@@ -3,7 +3,7 @@
 **Lane:** real-nethttp (real Go 1.27.1 `net/http`, no bridges)
 **Worktree:** `~/workspace/worktrees/graalgo/real-nethttp`
 **Branch:** `wt/f7467b85-7da6-4da0-b9ec-94631a60dafe/real-nethttp`
-**Updated:** 2026-10-15 ~22:30 UTC
+**Updated:** 2026-10-15 ~23:00 UTC
 
 ## Goal
 Make the REAL Go stdlib `net/http` package compile and run under graalgo.
@@ -13,11 +13,12 @@ No synthetic net/http, no special-casing. This is the path to the Caddy HTTP dem
 Driving the export-probe loop: `gofrontend test/corpus/wave3/net/http/00_pipe_roundtrip.go`
 must export clean. Each cycle surfaces one gap; fixes are general mechanisms.
 
-**Export progress (as of tip 9bf5b400):**
+**Export progress (as of tip 3e71fe56):**
 - `net/http/internal/http2` type-checks (past `strings.SplitSeq`, `tls.ConnectionState`,
   `tls.Dialer`, `net.Dialer.DialContext`, `tls.Conn.NetConn` gaps).
 - Now in `net/http/transport.go` → `golang.org/x/net/http/httpproxy`
-  (past `net.IPNet.Contains` gap; export in progress).
+  (past `net.IPNet.Contains` gap; export blocked on build-cache contention,
+  retry pending).
 
 ## Commits this session (tip 9bf5b400)
 1. `22fb52ba` — previous worker's nil-guards (committed after cleanup)
