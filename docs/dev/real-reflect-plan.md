@@ -118,3 +118,34 @@ flat memory model; p3unsafe is handle/object-based — verified 2026-10-15).
 - Java runtime: `internal/backend/interop/src/main/java/graalgo/p3reflect/` (~4000 lines)
 - `GoTypeDescriptor`: `internal/backend/truffle/src/main/java/graalgo/values/GoTypeDescriptor.java`
 - `ReflectTypes` table: built from wire type table, has field/method info
+
+## Merge 2026-10-15 (replacement worker): master 704932ce merged
+
+Conflict resolutions (all in frontend; gofmt-clean, build pending load):
+- `internal/frontend/export.go`:
+  - Kept the lane's general var-block fix (one vardecl per ValueSpec via
+    `exportVarSpec`; fixes values/objs length mismatch on mixed specs) —
+    master lacks it (still accumulates all specs into one vardecl).
+  - Dropped the retired P3-M4 sync-overlay machinery (`typeIsSync`,
+    `syntheticPrimitiveNamed`, `syncnew` emission): master deleted it
+    (f0cc582e; sync/sync-atomic now resolve from disk, real zero values
+    are usable, backend factory manufactures field zeros).
+  - Adopted master's `syntheticSources` map lookup replacing the
+    package-name-keyed qualified-ident chain (review-n1); verified every
+    chain package is in the merged map or disk-imported (incl. our
+    `internal/cpu`).
+- `internal/frontend/mrdesugar_m5.go`:
+  - Adopted master's 7-field m7 table entries (`ifaceFallback` bool) and
+    the new `classifyM7MultiResultCallIfaceFallback` + recvName retry.
+  - Kept the lane's removal of the 7 stale synthetic-reflect entries
+    (disk-imported reflect uses mrReflectTypelinks/mrReflectRuntime +
+    the WS G disk interface path instead).
+- `internal/frontend/synth_machinery.go` auto-merged: keeps master's
+  sync/sync-atomic retirement and our reflect removal + `internal/cpu`.
+- Master deleted the root REFLECT_PLAN.md (root-debris cleanup); the plan
+  now lives here per the no-debris rule.
+
+Still to do (Phase 3→5): Value data-path memory primitives (typed
+load/store/add through unsafe.Pointer), the 3 runtime linknames
+(reflectcall/zeroVal/getStaticuint64s), reflect package tests, fmt
+verification, and killing the Fmt.java/FmtScan.java duplications.
