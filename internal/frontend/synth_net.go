@@ -536,6 +536,48 @@ type IPNet struct {
 	Mask IPMask // network mask
 }
 
+// networkNumberAndMask returns the network number and mask of n.
+func networkNumberAndMask(n *IPNet) (ip IP, m IPMask) {
+	if ip = n.IP.To4(); ip == nil {
+		ip = n.IP
+		if len(ip) != IPv6len {
+			return nil, nil
+		}
+	}
+	m = n.Mask
+	switch len(m) {
+	case IPv4len:
+		if len(ip) != IPv4len {
+			return nil, nil
+		}
+	case IPv6len:
+		if len(ip) == IPv4len {
+			m = m[12:]
+		}
+	default:
+		return nil, nil
+	}
+	return
+}
+
+// Contains reports whether the network includes ip.
+func (n *IPNet) Contains(ip IP) bool {
+	nn, m := networkNumberAndMask(n)
+	if x := ip.To4(); x != nil {
+		ip = x
+	}
+	l := len(ip)
+	if l != len(nn) {
+		return false
+	}
+	for i := 0; i < l; i++ {
+		if nn[i]&m[i] != ip[i]&m[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // IPMask represents an IP mask.
 type IPMask []byte
 
@@ -1990,6 +2032,12 @@ const (
 	netIPv4len = 4
 	netIPv6len = 16
 )
+
+// IPv4len is the length of an IPv4 address in bytes.
+const IPv4len = 4
+
+// IPv6len is the length of an IPv6 address in bytes.
+const IPv6len = 16
 
 func (n *IPNet) String() string {
 	if n == nil {
