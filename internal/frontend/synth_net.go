@@ -1241,11 +1241,10 @@ func (c *TCPConn) SetDeadline(t time.Time) error    { return c.fd.setDeadline(t,
 func (c *TCPConn) SetReadDeadline(t time.Time) error  { return c.fd.setDeadline(t, 'r') }
 func (c *TCPConn) SetWriteDeadline(t time.Time) error { return c.fd.setDeadline(t, 'w') }
 
-func (fd *netFD) setDeadline(t interface{}, mode int) error {
-	tt := t
+func (fd *netFD) setDeadline(t time.Time, mode int) error {
 	var d int64
-	if !tt.IsZero() {
-		d = int64(time.Until(tt))
+	if !t.IsZero() {
+		d = int64(time.Until(t))
 		if d == 0 {
 			d = -1
 		}

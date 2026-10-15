@@ -457,9 +457,11 @@ func (overlayImporter) Import(path string) (*types.Package, error) {
 }
 
 // syntheticFmtPackage builds the D4 fmt stub package for the Phase-1 import
-// overlay (PLAN.md D4): exactly the seven pure functions with exact
-// variadic signatures. Calls to any other fmt.X are a scope error naming
-// Phase 3.
+// overlay (PLAN.md D4): the pure print functions with exact gc 1.27.1
+// variadic signatures, plus the F-family (Gate-1 #4) and the Append-family
+// (real-nethttp: real stdlib log/time use fmt.Append — the backend's
+// FmtCallNode executes all of them). Calls to any other fmt.X are a scope
+// error naming Phase 3.
 func syntheticFmtPackage() *types.Package {
 	pkg := types.NewPackage("fmt", "fmt")
 	anyT := types.NewInterfaceType(nil, nil).Complete()
@@ -498,6 +500,14 @@ func syntheticFmtPackage() *types.Package {
 	insert("Fprint", types.NewTuple(w, a), types.NewTuple(n, errRes))
 	insert("Fprintf", types.NewTuple(w, format, a), types.NewTuple(n, errRes))
 	insert("Fprintln", types.NewTuple(w, a), types.NewTuple(n, errRes))
+	// real-nethttp (gc 1.27.1 exact signatures): the Append-family.
+	// Real stdlib log/time call fmt.Append; the backend's FmtCallNode
+	// executes these (Fmt.append/appendf/appendln on GoSlice).
+	bb := param("b", types.NewSlice(types.Typ[types.Byte]))
+	byteSliceRes := param("", types.NewSlice(types.Typ[types.Byte]))
+	insert("Append", types.NewTuple(bb, a), types.NewTuple(byteSliceRes))
+	insert("Appendf", types.NewTuple(bb, format, a), types.NewTuple(byteSliceRes))
+	insert("Appendln", types.NewTuple(bb, a), types.NewTuple(byteSliceRes))
 	// P3-M9 (wave 3): the State/Scanner/Formatter interfaces (gc 1.27.1
 	// exact signatures). math/big's Int/Float Format/Scan methods are
 	// declared against them. Types only — the stub keeps just the seven
@@ -575,12 +585,15 @@ func syntheticFmtPackage() *types.Package {
 	return pkg
 }
 
-// fmtOverlayFuncs are the seven D4 symbols (PLAN.md D4) plus the F-family
-// (Gate-1 #4: Fprint/Fprintf/Fprintln, executed by the backend's FmtCallNode).
+// fmtOverlayFuncs are the D4 symbols (PLAN.md D4) plus the F-family
+// (Gate-1 #4: Fprint/Fprintf/Fprintln, executed by the backend's FmtCallNode)
+// plus the Append-family (real-nethttp: real stdlib log/time use
+// fmt.Append; the backend's FmtCallNode already executes them).
 var fmtOverlayFuncs = map[string]bool{
 	"Print": true, "Printf": true, "Println": true,
 	"Sprint": true, "Sprintf": true, "Sprintln": true, "Errorf": true,
 	"Fprint": true, "Fprintf": true, "Fprintln": true,
+	"Append": true, "Appendf": true, "Appendln": true,
 }
 
 // runtimeStackMethod reports whether a MethodVal selection is one of the
@@ -8647,9 +8660,9 @@ func (e *exporter) exportAtomicStorePointerStmt(s *ast.ExprStmt, c *ast.CallExpr
 	}), true, nil
 }
 
-// exportFmtCall exports a call to one of the seven D4 fmt stub functions
-// (M6, WS H — the Phase-1 fmt import overlay, PLAN.md D4). Any other fmt.X
-// is a scope error naming Phase 3.
+// exportFmtCall exports a call to one of the fmt stub functions in
+// fmtOverlayFuncs (M6, WS H — the Phase-1 fmt import overlay, PLAN.md D4).
+// Any other fmt.X is a scope error naming Phase 3.
 func (e *exporter) exportFmtCall(c *ast.CallExpr, sel *ast.SelectorExpr) (*Node, error) {
 	name := sel.Sel.Name
 	if !fmtOverlayFuncs[name] {
