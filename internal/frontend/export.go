@@ -10956,8 +10956,7 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 					return nil, multiResultSyntheticError(fn)
 				}
 			}
-			pos := e.fset.Position(c.Pos())
-			return nil, scopeErrorf("multi-valued call result DEBUG at %s: %s", pos, "not supported in frontend/v1 scope (WS D)")
+			return nil, scopeErrorf("multi-valued call result is not supported in frontend/v1 scope (WS D)")
 		}
 		tid, err := e.typeID(tv.Type)
 		if err != nil {
