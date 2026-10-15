@@ -177,3 +177,32 @@ func main() {
 		t.Fatalf("ExportFile with runtime.Frame fields: %v", err)
 	}
 }
+
+// TestRuntimeCallerReturnPosition: a helper-less intrinsic multi-result
+// call in return position (return runtime.Caller(0)) desugars via the
+// shared intrinsicMRCallNode, exactly like the assignment case —
+// hoistMRCallArg must not fall into the __-helper path.
+//
+// Red-green: panics before the fix ("no synthetic source for ").
+func TestRuntimeCallerReturnPosition(t *testing.T) {
+	src := `package main
+
+import "runtime"
+
+func caller() (uintptr, string, int, bool) {
+	return runtime.Caller(0)
+}
+
+func main() {
+	pc, _, _, ok := caller()
+	println(pc != 0, ok)
+}
+`
+	out, err := ExportFile(writeSyncProg(t, src))
+	if err != nil {
+		t.Fatalf("ExportFile with return-position runtime.Caller: %v", err)
+	}
+	if !strings.Contains(out, `"kind": "runtimecaller"`) {
+		t.Errorf("exported JSON missing \"kind\": \"runtimecaller\"")
+	}
+}

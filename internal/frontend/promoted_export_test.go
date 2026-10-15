@@ -399,3 +399,77 @@ func main() {
 	}
 	requireRecvSelector(t, mr, []int{0}, "Inner")
 }
+
+// TestPromotedCallAnonymousStruct: a method promoted through an embedded
+// field of an ANONYMOUS struct type (no named receiver): c.Get() on
+// struct{Inner; ...} resolves to Inner.Get with receiver adaptation along
+// selpath [0], exactly like named-receiver promotion. This is the
+// reflect.funcLookupCache shape (struct{sync.Mutex; ...}.Lock()).
+//
+// Red-green: fails before the fix with "method call Get on non-named
+// receiver struct{...} (WS H)".
+func TestPromotedCallAnonymousStruct(t *testing.T) {
+	const src = `package main
+
+type Inner struct{ V int }
+
+func (i Inner) Get() int { return i.V }
+
+func main() {
+	var c struct {
+		Inner
+		name string
+	}
+	c.V = 42
+	println(c.Get())
+}
+`
+	out, err := ExportFile(writeIfaceProg(t, src))
+	if err != nil {
+		t.Fatalf("ExportFile: %v", err)
+	}
+	doc := decodeExport(t, out)
+	mr := singleMethodRef(t, doc)
+	if name := methodRefFuncName(t, doc, mr); name != "Get" {
+		t.Fatalf("methodref resolves to %q, want the promoted Inner.Get", name)
+	}
+	requireRecvSelector(t, mr, []int{0}, "Inner")
+}
+
+// TestPromotedCallAnonymousStructPtrRecv: pointer-receiver method promoted
+// through a value-embedded field of an anonymous struct: c.Set(42) on an
+// addressable struct{Inner} takes the implicit & (fix-purego-wsd), like
+// the named-receiver case.
+func TestPromotedCallAnonymousStructPtrRecv(t *testing.T) {
+	const src = `package main
+
+type Inner struct{ V int }
+
+func (i *Inner) Set(v int) { i.V = v }
+
+func main() {
+	var c struct{ Inner }
+	c.Set(42)
+	println(c.V)
+}
+`
+	out, err := ExportFile(writeIfaceProg(t, src))
+	if err != nil {
+		t.Fatalf("ExportFile: %v", err)
+	}
+	doc := decodeExport(t, out)
+	mr := singleMethodRef(t, doc)
+	if name := methodRefFuncName(t, doc, mr); name != "Set" {
+		t.Fatalf("methodref resolves to %q, want the promoted (*Inner).Set", name)
+	}
+	// The receiver is wrapped in addrof before the recvPath adaptation
+	// (implicit & of the addressable receiver, fix-purego-wsd).
+	if r := methodRefRecv(t, mr); r["kind"] != "addrof" {
+		t.Fatalf("methodref recv kind = %v, want addrof (implicit & before adaptation)", r["kind"])
+	}
+}
+
+// (go/types rejects genuinely missing selectors at type-check time, so
+// the pre-check's false branch for missing methods is unreachable from
+// valid Go; interface receivers keep WS H per the pinned
+// typeparam-exclusions.)
