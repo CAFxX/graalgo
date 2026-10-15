@@ -1335,6 +1335,12 @@ func (e *exporter) exportSyntheticBodies(doc *Doc) error {
 				e.subst, e.substTypeIDs = savedSubst, savedSubstTypeIDs
 				return err
 			}
+			// WS G (P3-M9): a skipped multi-result stub returns (nil, nil);
+			// it must not leave a null slot in doc.Funcs (the backend
+			// requires every entry to be a funcdecl node).
+			if f == nil {
+				continue
+			}
 			doc.Funcs = append(doc.Funcs, f)
 		}
 		e.fset, e.src, e.info, e.pkg = savedFset, savedSrc, savedInfo, savedPkg
