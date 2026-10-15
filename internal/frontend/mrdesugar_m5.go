@@ -1244,14 +1244,12 @@ var m8IfaceMultiResultMethods = []m8IfaceMultiResultMethod{
 	// interfaces with the same shape dispatch too.
 	{"io", "WriteTo", "ioWriteToPair", []string{"n", "err"}},
 	{"io", "ReadFrom", "ioReadFromPair", []string{"n", "err"}},
-	// P3-M8 (wave 2, reflect): the Type interface's multi-result methods.
-	// The itab maps each to the concrete rtype's pair-returning
-	// __-helper (wired via multiResultHelperFor/methodTableEntries); the
-	// pair field names/types are positionally identical to the method's
-	// results (checked by classifyIfaceMultiResultCall).
-	{"reflect", "MethodByName", "reflectMethodPair", []string{"m", "ok"}},
-	{"reflect", "FieldByName", "reflectStructFieldPair", []string{"f", "ok"}},
-	{"reflect", "FieldByNameFunc", "reflectStructFieldPair", []string{"f", "ok"}},
+	// P3-M8 (wave 2, reflect): REMOVED (real-reflect lane) — the Type
+	// interface's multi-result methods were served by the synthetic
+	// reflect package's pair types (reflectMethodPair etc.); reflect is
+	// now disk-imported, so these go through the WS G disk interface
+	// path (classifyDiskIfaceMultiResultCall, BUG-MODPROBE-005 specs).
+	// (hash, Clone etc. below are unaffected: hash/encoding stay synthetic.)
 	// P3-M8b (wave 2, crypto): hash.Cloner.Clone and the
 	// encoding.BinaryMarshaler/BinaryAppender methods, dispatched on the
 	// hash.Cloner / encoding.BinaryMarshaler interfaces. The itab maps
