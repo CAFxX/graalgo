@@ -957,6 +957,95 @@ func readMIMEHeader(r *__mpTextprotoReader, maxMemory, maxHeaders int64) (__mpMI
 // ErrMessageTooLarge is returned by ReadForm if the message is too large.
 var ErrMessageTooLarge = errors.New("multipart: message too large")
 '''
+    # real-nethttp (2026-10-15): real net/http references multipart.Form,
+    # multipart.FileHeader (+Open), multipart.File, and Form.RemoveAll
+    # (request.go, clone.go, server.go). formdata.go itself stays skipped
+    # (ReadForm needs os tempfiles + the textproto readMIMEHeader linkname);
+    # these are faithful gc 1.27.1 replicas of the types/methods net/http
+    # needs to compile and run. Header uses __mpMIMEHeader (the textproto
+    # stand-in above), matching the Part struct adaptation.
+    src = src.replace('\t"mime/quotedprintable"\n',
+                      '\t"mime/quotedprintable"\n\t"os"\n')
+    src += '''
+// Form is a parsed multipart form.
+// Its File parts are stored either in memory or on disk,
+// and are accessible via the [*FileHeader]'s Open method.
+// Its Value parts are stored as strings.
+// Both are keyed by field name.
+type Form struct {
+\tValue map[string][]string
+\tFile  map[string][]*FileHeader
+}
+
+// RemoveAll removes any temporary files associated with a [Form].
+func (f *Form) RemoveAll() error {
+\tvar err error
+\tfor _, fhs := range f.File {
+\t\tfor _, fh := range fhs {
+\t\t\tif fh.tmpfile != "" {
+\t\t\t\te := os.Remove(fh.tmpfile)
+\t\t\t\tif e != nil && !errors.Is(e, os.ErrNotExist) && err == nil {
+\t\t\t\t\terr = e
+\t\t\t\t}
+\t\t\t}
+\t\t}
+\t}
+\treturn err
+}
+
+// A FileHeader describes a file part of a multipart request.
+type FileHeader struct {
+\tFilename string
+\tHeader   __mpMIMEHeader
+\tSize     int64
+
+\tcontent   []byte
+\ttmpfile   string
+\ttmpoff    int64
+\ttmpshared bool
+}
+
+// Open opens and returns the [FileHeader]'s associated File.
+func (fh *FileHeader) Open() (File, error) {
+\tif b := fh.content; b != nil {
+\t\tr := io.NewSectionReader(bytes.NewReader(b), 0, int64(len(b)))
+\t\treturn sectionReadCloser{r, nil}, nil
+\t}
+\tif fh.tmpshared {
+\t\tf, err := os.Open(fh.tmpfile)
+\t\tif err != nil {
+\t\t\treturn nil, err
+\t\t}
+\t\tr := io.NewSectionReader(f, fh.tmpoff, fh.Size)
+\t\treturn sectionReadCloser{r, f}, nil
+\t}
+\treturn os.Open(fh.tmpfile)
+}
+
+// File is an interface to access the file part of a multipart message.
+// Its contents may be either stored in memory or on disk.
+// If stored on disk, the File's underlying concrete type will be an *os.File.
+type File interface {
+\tio.Reader
+\tio.ReaderAt
+\tio.Seeker
+\tio.Closer
+}
+
+// helper types to turn a []byte into a File
+
+type sectionReadCloser struct {
+\t*io.SectionReader
+\tio.Closer
+}
+
+func (rc sectionReadCloser) Close() error {
+\tif rc.Closer != nil {
+\t\treturn rc.Closer.Close()
+\t}
+\treturn nil
+}
+'''
     return src
 
 def qp_adapt(src, pkg_prefix):
