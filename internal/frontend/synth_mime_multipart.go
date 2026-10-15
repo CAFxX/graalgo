@@ -21,6 +21,7 @@ import (
 	"maps"
 	"mime"
 	"mime/quotedprintable"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"

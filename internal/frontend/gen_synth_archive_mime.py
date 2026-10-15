@@ -840,6 +840,10 @@ PACKAGES = {
         'const_name': 'syntheticMimeMultipartSource',
         'pkg_prefix': 'mp',
         'adapt': 'multipart_adapt',
+        # real-nethttp: the adapt appends Form/FileHeader (RemoveAll/Open),
+        # which need os. formdata.go is skipped so os is not collected from
+        # sources; extra_imports feeds the import filter below.
+        'extra_imports': ['os'],
     },
     'mime/quotedprintable': {
         'files': [
@@ -963,9 +967,8 @@ var ErrMessageTooLarge = errors.New("multipart: message too large")
     # (ReadForm needs os tempfiles + the textproto readMIMEHeader linkname);
     # these are faithful gc 1.27.1 replicas of the types/methods net/http
     # needs to compile and run. Header uses __mpMIMEHeader (the textproto
-    # stand-in above), matching the Part struct adaptation.
-    src = src.replace('\t"mime/quotedprintable"\n',
-                      '\t"mime/quotedprintable"\n\t"os"\n')
+    # stand-in above), matching the Part struct adaptation. The os import
+    # comes via the package's extra_imports (see PACKAGES above).
     src += '''
 // Form is a parsed multipart form.
 // Its File parts are stored either in memory or on disk,
@@ -1227,6 +1230,9 @@ def process_package(pkg_path, cfg):
     # Strip comments first to avoid false positives.
     src_no_comments = re.sub(r'//.*', '', full_src)
     src_no_comments = re.sub(r'/\*.*?\*/', '', src_no_comments, flags=re.DOTALL)
+    # extra_imports: packages the adapt function needs (its appended code
+    # references them) that no processed source file imports.
+    all_imports.update(cfg.get('extra_imports', []))
     filtered_imports = []
     for imp in sorted(all_imports):
         if imp.startswith('internal/'):
