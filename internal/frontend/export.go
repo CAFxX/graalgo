@@ -6109,6 +6109,10 @@ func (e *exporter) exportLinknameDecl(fi *funcDeclInfo) (*Node, error) {
 		// the normal pair-returning convention. The symbol is either
 		// pkgpath.name (two-field form) or a bare name (single-field form,
 		// which is a provider declaration, not a consumer).
+		// Note: the lookup covers synthetic providers only (synthFuncIDs).
+		// A linkname to a func in a disk (real-source) package falls back
+		// to the backend Linknames dispatch; extending the alias to disk
+		// providers is future work if such a case arises.
 		if strings.Contains(symbol, ".") {
 			if providerFi, ok := e.synthFuncIDs[symbol]; ok && providerFi != nil {
 				if e.linknameAlias == nil {
