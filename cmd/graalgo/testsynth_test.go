@@ -162,3 +162,252 @@ func TestBlank(t *testing.T) {}
 		t.Errorf("driver dropped a blank import:\n%s", src)
 	}
 }
+
+// TestNoInlineForExternalOnly is the regression test for PKG-002's
+// primary fix: when no test file needs white-box access (every test
+// file is declared outside the package itself), the package's own
+// sources are NOT inlined. The tests exercise the real imported
+// package, so a dot-import of the package under test cannot redeclare
+// anything, and the package's types keep their identity where other
+// packages' APIs mention them.
+func TestNoInlineForExternalOnly(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/extonly\n\ngo 1.21\n")
+	writeFile(t, root, "dot.go", "package extonly\n\nconst UpperCase = 1\n\nfunc Shout(s string) string { return s }\n")
+	writeFile(t, root, "dot_test.go", `package extonly_test
+
+import (
+	. "example.com/extonly"
+	"testing"
+)
+
+func TestDot(t *testing.T) {
+	if Shout("x") == "" || UpperCase != 1 {
+		t.Fatal("bad")
+	}
+}
+`)
+	testFile := filepath.Join(root, "dot_test.go")
+	tests, err := discoverTests(testFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := synthDriver(t, root,
+		[]fileTests{{file: testFile, tests: tests}},
+		[]string{filepath.Join(root, "dot.go")})
+	// The package's sources are not inlined...
+	if strings.Contains(src, "// --- from dot.go ---") {
+		t.Errorf("driver inlined sources no test file needs:\n%s", src)
+	}
+	// ...so the dot-import of the real package must be kept: it is
+	// load-bearing for the test's unqualified references.
+	if !strings.Contains(src, `. "example.com/extonly"`) {
+		t.Errorf("driver dropped the load-bearing dot-import:\n%s", src)
+	}
+	if !strings.Contains(src, `Shout("x")`) {
+		t.Errorf("driver lost the test body:\n%s", src)
+	}
+}
+
+// TestDotSelfImportDroppedWhenInlining covers the other half of
+// PKG-002: when a test file IS in the package itself (white-box), the
+// sources are inlined, and a dot self-import from an external test
+// file must be dropped — otherwise it redeclares every inlined name.
+func TestDotSelfImportDroppedWhenInlining(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/mixedwb\n\ngo 1.21\n")
+	writeFile(t, root, "m.go", "package mixedwb\n\nconst Answer = 42\n")
+	writeFile(t, root, "m_test.go", `package mixedwb
+
+import "testing"
+
+func TestWhiteBox(t *testing.T) {
+	if Answer != 42 {
+		t.Fatal("bad")
+	}
+}
+`)
+	writeFile(t, root, "e_test.go", `package mixedwb_test
+
+import (
+	. "example.com/mixedwb"
+	"testing"
+)
+
+func TestExternal(t *testing.T) {
+	if Answer != 42 {
+		t.Fatal("bad")
+	}
+}
+`)
+	for _, tf := range []string{filepath.Join(root, "m_test.go"), filepath.Join(root, "e_test.go")} {
+		tests, err := discoverTests(tf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tests) != 1 {
+			t.Fatalf("discoverTests(%s) = %v", tf, tests)
+		}
+	}
+	src := synthDriver(t, root,
+		[]fileTests{
+			{file: filepath.Join(root, "m_test.go"), tests: []string{"TestWhiteBox"}},
+			{file: filepath.Join(root, "e_test.go"), tests: []string{"TestExternal"}},
+		},
+		[]string{filepath.Join(root, "m.go")})
+	// White-box access needs the sources inlined...
+	if !strings.Contains(src, "const Answer = 42") {
+		t.Errorf("driver did not inline sources needed for white-box access:\n%s", src)
+	}
+	// ...so the dot self-import must go.
+	if strings.Contains(src, `. "example.com/mixedwb"`) {
+		t.Errorf("driver kept the dot self-import alongside inlined sources:\n%s", src)
+	}
+}
+
+// TestMixedSelfImportForms pins the import list's multi-form support:
+// one test file dot-imports the package under test while another
+// references it qualified. Both forms must survive — collapsing to one
+// would leave the other's references undefined (gc accepts both forms
+// in one import block).
+func TestMixedSelfImportForms(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/multiform\n\ngo 1.21\n")
+	writeFile(t, root, "m.go", "package multiform\n\nfunc Hello() string { return \"hi\" }\n")
+	writeFile(t, root, "a_test.go", `package multiform_test
+
+import (
+	. "example.com/multiform"
+	"testing"
+)
+
+func TestA(t *testing.T) {
+	if Hello() != "hi" {
+		t.Fatal("bad")
+	}
+}
+`)
+	writeFile(t, root, "b_test.go", `package multiform_test
+
+import (
+	"example.com/multiform"
+	"testing"
+)
+
+func TestB(t *testing.T) {
+	if multiform.Hello() != "hi" {
+		t.Fatal("bad")
+	}
+}
+`)
+	testsA, err := discoverTests(filepath.Join(root, "a_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testsB, err := discoverTests(filepath.Join(root, "b_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := synthDriver(t, root,
+		[]fileTests{
+			{file: filepath.Join(root, "a_test.go"), tests: testsA},
+			{file: filepath.Join(root, "b_test.go"), tests: testsB},
+		},
+		[]string{filepath.Join(root, "m.go")})
+	if !strings.Contains(src, `. "example.com/multiform"`) {
+		t.Errorf("driver dropped the dot self-import form:\n%s", src)
+	}
+	if !strings.Contains(src, "\t\"example.com/multiform\"\n") {
+		t.Errorf("driver dropped the plain self-import form:\n%s", src)
+	}
+}
+
+// TestQualifiedSelfImportKept pins the other half of the PKG-002 design:
+// a plain (qualified) self-import is kept, because external test files
+// may reference the package's exported API through the qualifier.
+func TestQualifiedSelfImportKept(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/qualself\n\ngo 1.21\n")
+	writeFile(t, root, "q.go", "package qualself\n\nfunc Hello() string { return \"hi\" }\n")
+	writeFile(t, root, "q_test.go", `package qualself_test
+
+import (
+	"example.com/qualself"
+	"testing"
+)
+
+func TestQual(t *testing.T) {
+	if qualself.Hello() != "hi" {
+		t.Fatal("bad")
+	}
+}
+`)
+	testFile := filepath.Join(root, "q_test.go")
+	tests, err := discoverTests(testFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := synthDriver(t, root,
+		[]fileTests{{file: testFile, tests: tests}},
+		[]string{filepath.Join(root, "q.go")})
+	if !strings.Contains(src, `"example.com/qualself"`) {
+		t.Errorf("driver dropped the qualified self-import:\n%s", src)
+	}
+}
+
+// TestBuildExcludedFileIgnoredForPkgName is the regression test for
+// PKG-003: packageNameInDir must honor build constraints. A generator
+// file that sorts before the real sources (package main, //go:build
+// ignore — like sort's gen_sort_variants.go) must not determine the
+// import's package name; otherwise the pruner drops the import as
+// unreferenced and the driver fails with "undefined: <pkg>".
+func TestBuildExcludedFileIgnoredForPkgName(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/genignored\n\ngo 1.21\n")
+	sub := filepath.Join(root, "sortlike")
+	writeFile(t, sub, "agen_main.go", "//go:build ignore\n\npackage main\n\nfunc main() {}\n")
+	writeFile(t, sub, "sortlike.go", "package sortlike\n\nfunc SortInts(x []int) {}\n")
+	writeFile(t, root, "u.go", "package genignored\n")
+	writeFile(t, root, "u_test.go", `package genignored
+
+import (
+	"example.com/genignored/sortlike"
+	"testing"
+)
+
+func TestUsesIt(t *testing.T) {
+	sortlike.SortInts(nil)
+}
+`)
+	if got := resolveImportPkgName(root, "example.com/genignored/sortlike"); got != "sortlike" {
+		t.Fatalf("resolveImportPkgName = %q, want sortlike", got)
+	}
+	testFile := filepath.Join(root, "u_test.go")
+	tests, err := discoverTests(testFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := synthDriver(t, root,
+		[]fileTests{{file: testFile, tests: tests}},
+		[]string{filepath.Join(root, "u.go")})
+	if !strings.Contains(src, `"example.com/genignored/sortlike"`) {
+		t.Errorf("driver dropped the import whose name was misresolved:\n%s", src)
+	}
+}
+
+// TestIsSelfImportShortPath covers self-import detection when there is
+// no module context at all: a package under a (fake) GOROOT whose test
+// files import it by its short path. Detection must work purely by
+// resolved source directory.
+func TestIsSelfImportShortPath(t *testing.T) {
+	fake := t.TempDir()
+	writeFile(t, fake, "src/mypkg/mypkg.go", "package mypkg\n")
+	t.Setenv("GOROOT", fake)
+	dir := filepath.Join(fake, "src", "mypkg")
+	if !isSelfImport(dir, "mypkg") {
+		t.Errorf("isSelfImport(mypkg dir, \"mypkg\") = false, want true")
+	}
+	if isSelfImport(dir, "otherpkg") {
+		t.Errorf("isSelfImport(mypkg dir, \"otherpkg\") = true, want false")
+	}
+}
