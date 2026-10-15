@@ -279,14 +279,15 @@ func (r *Reader) ReadContinuedLine() (string, error) {
 
 func trim(s []byte) []byte {
 	i := 0
-	for i < len(s) && isASCIISpace(s[i]) {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
 		i++
 	}
-	n := len(s)
-	for n > i && isASCIISpace(s[n-1]) {
+	s = s[i:]
+	n := len(s) - 1
+	for n >= 0 && (s[n] == ' ' || s[n] == '\t') {
 		n--
 	}
-	return s[i:n]
+	return s[:n+1]
 }
 
 // ReadContinuedLineBytes is like ReadContinuedLine but
@@ -522,11 +523,6 @@ func validHeaderValueByte(c byte) bool {
 	var masklo uint64 = 0 |
 		(1<<10)-1<<32 // sp, ! ... ~
 	return (c < 64 && masklo&(1<<c) != 0) || (c >= 64 && c < 128 && mask&(1<<(c-64)) != 0)
-}
-
-// isASCIISpace reports whether c is ASCII whitespace.
-func isASCIISpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0b || c == 0x0c
 }
 
 // closeDot is a no-op placeholder; the dot-reader protocol is not
