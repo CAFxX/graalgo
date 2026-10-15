@@ -543,7 +543,8 @@ type __mrDialerDialPair struct {
 }
 
 func (d *Dialer) dialImpl(network, addr string) __mrDialerDialPair {
-	return d.dialContextImpl(context.Background(), network, addr)
+	p := d.dialContextImpl(context.Background(), network, addr)
+	return __mrDialerDialPair{p.v0, p.v1}
 }
 
 func (d *Dialer) netDialer() *net.Dialer {
