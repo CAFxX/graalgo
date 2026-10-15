@@ -510,19 +510,34 @@ func isASCIILetter(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
-// validHeaderValueByte reports whether c is a valid byte in a header value.
+// validHeaderValueByte reports whether c is a valid byte in a header
+// field value. RFC 7230 says:
+//
+//	field-content  = field-vchar [ 1*( SP / HTAB ) field-vchar ]
+//
+//	field-vchar    = VCHAR / obs-text
+//
+//	obs-text       = %x80-FF
+//
+// RFC 5234 says:
+//
+//	HTAB           =  %x09
+//
+//	SP             =  %x20
+//
+//	VCHAR          =  %x21-7E
 func validHeaderValueByte(c byte) bool {
 	// mask is a 128-bit bitmap with 1s for allowed bytes,
 	// so that the byte c can be tested with a shift and an and.
-	// If c > 128, then 1<<c and 1<<(c-64) will both be zero,
-	// and this function will return false.
-	var mask uint64 = 0 |
-		(1<<10)-1<<32 | // sp, ! ... ~
-		1<<9 | // tab
-		1<<13 // carriage return
-	var masklo uint64 = 0 |
-		(1<<10)-1<<32 // sp, ! ... ~
-	return (c < 64 && masklo&(1<<c) != 0) || (c >= 64 && c < 128 && mask&(1<<(c-64)) != 0)
+	// If c >= 128, then 1<<c and 1<<(c-64) will both be zero.
+	// Since this is the obs-text range, we invert the mask to
+	// create a bitmap with 1s for disallowed bytes.
+	const mask = 0 |
+		(1<<(0x7f-0x21)-1)<<0x21 | // VCHAR: %x21-7E
+		1<<0x20 | // SP: %x20
+		1<<0x09 // HTAB: %x09
+	return ((uint64(1)<<c)&^(mask&(1<<64-1)) |
+		(uint64(1)<<(c-64))&^(mask>>64)) == 0
 }
 
 // closeDot is a no-op placeholder; the dot-reader protocol is not
