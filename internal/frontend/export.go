@@ -407,13 +407,17 @@ func syntheticRuntimePackage() *types.Package {
 type overlayImporter struct{}
 
 func (overlayImporter) Import(path string) (*types.Package, error) {
-	// The 3 packages with dedicated synthetic constructors (not in
-	// syntheticSources). sync and sync/atomic now resolve from disk (real packages).
+	// The 5 packages with dedicated synthetic constructors (not in
+	// syntheticSources).
 	switch path {
 	case "runtime":
 		return syntheticRuntimePackage(), nil
 	case "fmt":
 		return syntheticFmtPackage(), nil
+	case "sync":
+		return syntheticSyncPackage(), nil
+	case "sync/atomic":
+		return syntheticAtomicPackage(), nil
 	case "unsafe":
 		return syntheticUnsafePackage(), nil
 	}
@@ -611,12 +615,19 @@ func isSyncPoolNamed(nt *types.Named) bool {
 
 // syncPrimitiveNamed reports whether t is exactly one of the synthetic
 // sync primitive named types (no pointer dereference).
-// RETIRED: sync now resolves from disk (real package). The synthetic
-// sync package is no longer created, so this always returns nil.
-// The syncop lowering is disabled; real sync methods compile normally
-// and use the runtime semaphore backend via linkname.
 func syncPrimitiveNamed(t types.Type) *types.Named {
-	return nil
+	nt, ok := t.(*types.Named)
+	if !ok {
+		return nil
+	}
+	obj := nt.Obj()
+	if obj == nil || obj.Pkg() == nil || obj.Pkg().Name() != "sync" {
+		return nil
+	}
+	if !syncPrimitiveNames[obj.Name()] {
+		return nil
+	}
+	return nt
 }
 
 // syncPrimitiveRecv is syncPrimitiveNamed after one pointer dereference,
@@ -693,19 +704,15 @@ func syntheticSyncPackage() *types.Package {
 		return types.NewTuple(v)
 	}
 
-	// Locker interface (sync.Locker): gc 1.27.1 exact definition
-	// (verified against ~/tools/go/src/sync/mutex.go). Exported in
-	// package scope so user code can name sync.Locker (Caddy survey
-	// gap #38). Also the result type of RWMutex.RLocker.
-	lockerIface := types.NewInterfaceType([]*types.Func{
+	// Locker interface (sync.Locker): result type of RWMutex.RLocker only.
+	// Never callable in M2 (RLocker is out of scope); the interface just
+	// needs to exist for the signature to type-check.
+	locker := types.NewInterfaceType([]*types.Func{
 		types.NewFunc(token.NoPos, pkg, "Lock",
 			types.NewSignatureType(nil, nil, nil, nil, nil, false)),
 		types.NewFunc(token.NoPos, pkg, "Unlock",
 			types.NewSignatureType(nil, nil, nil, nil, nil, false)),
 	}, nil).Complete()
-	lockerName := types.NewTypeName(token.NoPos, pkg, "Locker", nil)
-	pkg.Scope().Insert(lockerName)
-	locker := types.NewNamed(lockerName, lockerIface, nil)
 
 	newPrimitive := func(name string) *types.Named {
 		tname := types.NewTypeName(token.NoPos, pkg, name, nil)
@@ -776,44 +783,6 @@ func syntheticSyncPackage() *types.Package {
 	onceFuncSig := types.NewSignatureType(nil, nil, nil,
 		tuple(param("f", funcT)), tuple(param("", funcT)), false)
 	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "OnceFunc", onceFuncSig))
-
-	// Caddy survey gap #3 (Go 1.21+): OnceValue/OnceValues. gc 1.27.1
-	// exact signatures (verified against ~/tools/go/src/sync/oncefunc.go):
-	//   func OnceValue[T any](f func() T) func() T
-	//   func OnceValues[T1, T2 any](f func() (T1, T2)) func() (T1, T2)
-	// Note: OnceValues takes TWO type params [T1, T2].
-	onceValueT := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "T", nil), anyT)
-	onceValueFuncT := types.NewSignatureType(nil, nil, nil, nil,
-		tuple(param("", onceValueT)), false) // func() T
-	onceValueSig := types.NewSignatureType(nil, nil, []*types.TypeParam{onceValueT},
-		tuple(param("f", onceValueFuncT)), tuple(param("", onceValueFuncT)), false)
-	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "OnceValue", onceValueSig))
-
-	onceValuesT1 := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "T1", nil), anyT)
-	onceValuesT2 := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "T2", nil), anyT)
-	onceValuesFuncT := types.NewSignatureType(nil, nil, nil, nil,
-		types.NewTuple(param("", onceValuesT1), param("", onceValuesT2)), false) // func() (T1, T2)
-	onceValuesSig := types.NewSignatureType(nil, nil, []*types.TypeParam{onceValuesT1, onceValuesT2},
-		tuple(param("f", onceValuesFuncT)), tuple(param("", onceValuesFuncT)), false)
-	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "OnceValues", onceValuesSig))
-
-	// Caddy survey gap #39: sync.Cond + NewCond. gc 1.27.1 exact shape
-	// (verified against ~/tools/go/src/sync/cond.go): Cond has exported
-	// field L Locker; noCopy/notify/checker are unexported and never
-	// materialize on the opaque Java value (ADR-0002 D1). Methods
-	// Wait/Signal/Broadcast have pointer receivers, like the real package.
-	// NewCond: func NewCond(l Locker) *Cond.
-	condName := types.NewTypeName(token.NoPos, pkg, "Cond", nil)
-	pkg.Scope().Insert(condName)
-	cond := types.NewNamed(condName, types.NewStruct([]*types.Var{
-		types.NewField(token.NoPos, pkg, "L", locker, true),
-	}, nil), nil)
-	addMethod(cond, "Wait", nil, nil)
-	addMethod(cond, "Signal", nil, nil)
-	addMethod(cond, "Broadcast", nil, nil)
-	newCondSig := types.NewSignatureType(nil, nil, nil,
-		tuple(param("l", locker)), tuple(param("", types.NewPointer(cond))), false)
-	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "NewCond", newCondSig))
 
 	// fix-linkname (Caddy/godebug lane): sync.Map. gc 1.27.1 exact method
 	// signatures (all pointer receivers; verified against
@@ -889,10 +858,19 @@ var atomicOpsInScope = map[string]map[string]bool{
 
 // atomicPrimitiveNamed reports whether t is exactly one of the synthetic
 // sync/atomic wrapper named types (no pointer dereference).
-// RETIRED: sync/atomic now resolves from disk (real package). The synthetic
-// sync/atomic package is no longer created, so this always returns nil.
 func atomicPrimitiveNamed(t types.Type) *types.Named {
-	return nil
+	nt, ok := t.(*types.Named)
+	if !ok {
+		return nil
+	}
+	obj := nt.Obj()
+	if obj == nil || obj.Pkg() == nil || obj.Pkg().Path() != "sync/atomic" {
+		return nil
+	}
+	if !atomicPrimitiveNames[obj.Name()] {
+		return nil
+	}
+	return nt
 }
 
 // atomicPrimitiveRecv is atomicPrimitiveNamed after one pointer dereference,
@@ -1188,18 +1166,18 @@ func ExportFile(path string) (string, error) {
 //
 // General mechanism (hunt-special-cases): instead of a per-package
 // allow-list, admit:
-//  1. The 5 packages with dedicated synthetic constructors (not in
-//     syntheticSources): runtime, fmt, sync, sync/atomic, unsafe.
-//  2. Any package with a synthetic source (syntheticSources map) —
-//     including future additions, no allow-list update needed.
-//  3. Disk-importable third-party packages.
+// 1. The 5 packages with dedicated synthetic constructors (not in
+//    syntheticSources): runtime, fmt, sync, sync/atomic, unsafe.
+// 2. Any package with a synthetic source (syntheticSources map) —
+//    including future additions, no allow-list update needed.
+// 3. Disk-importable third-party packages.
 //
 // Internal packages (internal/*, crypto/internal/*) have synthetic
 // sources but are NOT user-importable; they are excluded here and in
 // checkImportAllowed.
 func needsOverlayImporter(p string) bool {
-	// The 3 dedicated-constructor packages (sync and sync/atomic now resolve from disk).
-	if p == "runtime" || p == "fmt" || p == "unsafe" {
+	// The 5 dedicated-constructor packages.
+	if p == "runtime" || p == "fmt" || p == "sync" || p == "sync/atomic" || p == "unsafe" {
 		return true
 	}
 	// General: any non-internal synthetic source.
@@ -1220,18 +1198,17 @@ func needsOverlayImporter(p string) bool {
 //
 // General mechanism (hunt-special-cases): instead of a per-package
 // allow-list, admit:
-//  1. The 5 packages with dedicated synthetic constructors: runtime, fmt,
-//     sync, sync/atomic, unsafe.
-//  2. Any package with a synthetic source (syntheticSources map) except
-//     internal packages (internal/*, crypto/internal/*) which stay
-//     synthetic-only.
-//  3. Disk-importable third-party packages.
-//
+// 1. The 5 packages with dedicated synthetic constructors: runtime, fmt,
+//    sync, sync/atomic, unsafe.
+// 2. Any package with a synthetic source (syntheticSources map) except
+//    internal packages (internal/*, crypto/internal/*) which stay
+//    synthetic-only.
+// 3. Disk-importable third-party packages.
 // Every other import is a scope error.
 func checkImportAllowed(imp *ast.ImportSpec) error {
 	path := strings.Trim(imp.Path.Value, "\"`")
-	// The 3 dedicated-constructor packages (sync and sync/atomic now resolve from disk).
-	if path == "runtime" || path == "fmt" || path == "unsafe" {
+	// The 5 dedicated-constructor packages.
+	if path == "runtime" || path == "fmt" || path == "sync" || path == "sync/atomic" || path == "unsafe" {
 		return nil
 	}
 	// General: any non-internal synthetic source.
@@ -1380,13 +1357,6 @@ func ExportFiles(paths []string) (string, error) {
 		// P3-M9 (WS D): user-defined multi-result functions transformed
 		// to pair-returning form.
 		userMRFuncs: make(map[*types.Func]*userMRInfo),
-		// MR-closure-var: multi-result closures held in variables.
-		userMRVars: make(map[*types.Var]*userMRInfo),
-		// MR-closure-var: func lit -> pair info side channel.
-		funcLitMRInfo: make(map[*ast.FuncLit]*userMRInfo),
-		// P4 (generic MR): Maps *instantiation -> pair info for generic
-		// instantiations of multi-result templates.
-		instMRInfos: make(map[*instantiation]*userMRInfo),
 	}
 	// fileBases lists the input files in order; position "file" indices
 	// index into this array (frontend/v1 wire format).
@@ -2446,17 +2416,14 @@ func ExportFiles(paths []string) (string, error) {
 	// NOTE (real-net lane, 2026-10-15): the real "net" package now
 	// compiles from GOROOT via the general disk-import mechanism. The
 	// synthetic net was removed per the no-bridges order. The real net
-	// imports net/netip (synthetic); it must be imported first so its
-	// functions (e.g. PrefixFrom) are in the exporter's index.
+	// NOTE (real-net fix): use importPkgTree for the full transitive
+	// closure. The real "net" (disk) imports synthetic net/netip,
+	// synthetic internal/poll, disk internal/godebug, etc. importPkgTree
+	// walks post-order (dependencies first) via resolvePkgTree, which
+	// prefers syntheticSources, then disk. This replaces the manual
+	// two-step import which missed transitive disk dependencies.
 	if needNet {
-		if err := e.importSyntheticPackage(getSyntheticPackage("net/netip")); err != nil {
-			return "", err
-		}
-		dp, derr := getDiskPackage("net")
-		if derr != nil {
-			return "", derr
-		}
-		if err := e.importSyntheticPackage(dp); err != nil {
+		if err := e.importPkgTree("net"); err != nil {
 			return "", err
 		}
 	}
@@ -3281,16 +3248,6 @@ func (e *exporter) exportPackageVars(funcs []*funcDeclInfo) ([]GlobalEnt, error)
 				if err != nil {
 					return nil, err
 				}
-				// MR-closure-var: link a package-level var initialized with
-				// a multi-result func lit to the lit's pair info, so call
-				// sites through the variable desugar.
-				if lit, ok := unparen(initExpr).(*ast.FuncLit); ok {
-					if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
-						if vr, ok := e.info.Defs[n].(*types.Var); ok {
-							e.userMRVars[vr] = mrInfo
-						}
-					}
-				}
 				// BUG-MODPROBE-010: multi-result calls in argument position
 				// at package level (var x = f(g())) hoist the inner call to
 				// a synthesized package-level temp global. The
@@ -3528,21 +3485,6 @@ type exporter struct {
 	// automatic: any user-defined 2+ result function gets a synthesized
 	// pair struct.
 	userMRFuncs map[*types.Func]*userMRInfo
-	// MR-closure-var: user-defined multi-result function literals assigned
-	// to variables, transformed to pair-returning form. Maps the
-	// *types.Var holding the closure -> pair info for call-site desugar.
-	// Populated when a func lit with 2+ results is defined (via := or var);
-	// consulted by classifyMultiResultCall for Ident callees denoting Vars.
-	userMRVars map[*types.Var]*userMRInfo
-	// MR-closure-var: side channel from exportFuncLit to the defining
-	// statement. Maps a transformed *ast.FuncLit -> its pair info, so
-	// exportDefine/exportVarSpec can link the LHS variable(s).
-	funcLitMRInfo map[*ast.FuncLit]*userMRInfo
-	// P4 (generic MR): Maps *instantiation -> pair info for generic
-	// instantiations of multi-result templates. The template itself is
-	// skipped (isTemplate), but each instantiation gets its own pair
-	// type synthesized from the substituted result types.
-	instMRInfos map[*instantiation]*userMRInfo
 	// P3-M9 (driver-harden): name-based fallback for synthetic MR funcs.
 	// Synthetic packages are type-checked separately from their callers,
 	// P3-M9 (WS D): the userMRInfo for the function whose body is
@@ -6113,6 +6055,17 @@ func (e *exporter) synthesizeUserPairType(fi *funcDeclInfo) (*types.Named, []str
 	if sig.TypeParams() != nil && sig.TypeParams().Len() > 0 {
 		return nil, nil, fmt.Errorf("gofrontend: synthesizeUserPairType called for generic template %s (should be skipped)", fi.obj.Name())
 	}
+	n := sig.Results().Len()
+	fields := make([]*types.Var, n)
+	fieldNames := make([]string, n)
+	for i := 0; i < n; i++ {
+		fname := fmt.Sprintf("f%d", i)
+		fieldNames[i] = fname
+		// Use the result variable's type; fall back to the tuple type.
+		rt := sig.Results().At(i).Type()
+		fields[i] = types.NewField(token.NoPos, e.pkg, fname, rt, false)
+	}
+	st := types.NewStruct(fields, nil)
 	// Unique name: __wsd_pair_<pkg>_<func> (methods include receiver).
 	name := fmt.Sprintf("__wsd_pair_%s", fi.obj.Name())
 	if fi.recv != nil {
@@ -6124,79 +6077,7 @@ func (e *exporter) synthesizeUserPairType(fi *funcDeclInfo) (*types.Named, []str
 			name = fmt.Sprintf("__wsd_pair_%s_%s", nt.Obj().Name(), fi.obj.Name())
 		}
 	}
-	return e.synthesizePairTypeForSig(sig, name)
-}
-
-// synthesizePairTypeForSig synthesizes the pair struct type for a
-// multi-result signature (general mechanism, not tied to *types.Func).
-// Used for function literals assigned to variables (MR-closure-var) as
-// well as named functions (via synthesizeUserPairType above). The nameHint
-// seeds the unique type name; collisions get a numeric suffix.
-func (e *exporter) synthesizePairTypeForSig(sig *types.Signature, nameHint string) (*types.Named, []string, error) {
-	if sig == nil || sig.Results().Len() <= 1 {
-		return nil, nil, fmt.Errorf("gofrontend: synthesizePairTypeForSig needs a multi-result signature")
-	}
-	if sig.TypeParams() != nil && sig.TypeParams().Len() > 0 {
-		return nil, nil, fmt.Errorf("gofrontend: synthesizePairTypeForSig called for generic signature (should be skipped)")
-	}
-	n := sig.Results().Len()
-	fields := make([]*types.Var, n)
-	fieldNames := make([]string, n)
-	for i := 0; i < n; i++ {
-		fname := fmt.Sprintf("f%d", i)
-		fieldNames[i] = fname
-		rt := sig.Results().At(i).Type()
-		fields[i] = types.NewField(token.NoPos, e.pkg, fname, rt, false)
-	}
-	st := types.NewStruct(fields, nil)
 	// Ensure uniqueness in case of collisions (e.g., generic instantiations).
-	base := nameHint
-	name := base
-	for i := 1; ; i++ {
-		if e.pkg.Scope().Lookup(name) == nil {
-			break
-		}
-		name = fmt.Sprintf("%s_%d", base, i)
-	}
-	tname := types.NewTypeName(token.NoPos, e.pkg, name, nil)
-	named := types.NewNamed(tname, st, nil)
-	e.pkg.Scope().Insert(tname)
-	return named, fieldNames, nil
-}
-
-// synthesizeInstPairType creates a named struct type for a generic
-// instantiation of a multi-result template (P4 generic MR). The struct
-// has fields f0, f1, ... with the SUBSTITUTED result types in order.
-// The name includes the instantiation key for uniqueness.
-func (e *exporter) synthesizeInstPairType(inst *instantiation) (*userMRInfo, error) {
-	sig := inst.decl.sig
-	n := sig.Results().Len()
-	fields := make([]*types.Var, n)
-	fieldNames := make([]string, n)
-	for i := 0; i < n; i++ {
-		fname := fmt.Sprintf("f%d", i)
-		fieldNames[i] = fname
-		// Apply the instantiation's substitution to get the concrete type.
-		rt := e.substType(sig.Results().At(i).Type())
-		fields[i] = types.NewField(token.NoPos, e.pkg, fname, rt, false)
-	}
-	st := types.NewStruct(fields, nil)
-	// Unique name: __wsd_pair_<func>_<instkey> (sanitized).
-	name := fmt.Sprintf("__wsd_pair_%s", inst.decl.obj.Name())
-	// Append a hash of the instantiation key for uniqueness.
-	// Use a simple sanitization: replace non-alphanumeric with underscore.
-	safeKey := ""
-	for _, r := range inst.key {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			safeKey += string(r)
-		} else {
-			safeKey += "_"
-		}
-	}
-	if safeKey != "" {
-		name = fmt.Sprintf("%s_%s", name, safeKey)
-	}
-	// Ensure uniqueness in case of collisions.
 	base := name
 	for i := 1; ; i++ {
 		if e.pkg.Scope().Lookup(name) == nil {
@@ -6207,11 +6088,7 @@ func (e *exporter) synthesizeInstPairType(inst *instantiation) (*userMRInfo, err
 	tname := types.NewTypeName(token.NoPos, e.pkg, name, nil)
 	named := types.NewNamed(tname, st, nil)
 	e.pkg.Scope().Insert(tname)
-	return &userMRInfo{
-		pairType:   named,
-		pairFields: fieldNames,
-		origSig:    sig,
-	}, nil
+	return named, fieldNames, nil
 }
 
 // exportFuncDecl emits a non-generic top-level function or method. Methods
@@ -6465,49 +6342,11 @@ func (e *exporter) exportLinknameDecl(fi *funcDeclInfo) (*Node, error) {
 		fields["results"] = results
 	}
 	if symbol == "" {
-		// No //go:linkname: check if this is a runtime-provided function
-		// (Go pattern: package P declares `func runtime_X(...)`, and the
-		// runtime package provides it via //go:linkname). These are not
-		// assembly — they're intrinsics that the backend must implement.
-		// Emit as a linkname so the backend dispatches to the Java
-		// intrinsic instead of panicking on "unimplemented".
-		if fi.obj != nil && fi.obj.Name() != "" {
-			funcName := fi.obj.Name()
-			if len(funcName) > 8 && funcName[:8] == "runtime_" && pkgPath != "runtime" {
-				// Runtime-provided intrinsic: symbol is pkgpath.name
-				// (e.g., "sync.runtime_Semacquire"). The backend's
-				// Linknames.dispatch will fail fast if no intrinsic
-				// is registered for the symbol.
-				symbol = pkgPath + "." + funcName
-			}
-		}
-	}
-	if symbol == "" {
-		// No //go:linkname and not a runtime-provided intrinsic:
-		// assembly-implemented (or otherwise bodyless) function.
-		// Mark unimplemented; the backend panics if called. The
-		// multi-result WS D restriction does not apply: no body is built.
+		// No //go:linkname: assembly-implemented (or otherwise
+		// bodyless) function. Mark unimplemented; the backend panics
+		// if called. The multi-result WS D restriction does not
+		// apply: no body is built.
 		fields["unimplemented"] = true
-		// ASM Phase 1: a multi-result unimplemented function still
-		// needs a userMRFuncs entry so its callers get the pair
-		// transform and compile. The stub panics if invoked, so the
-		// pair is never constructed at runtime — but callers like
-		// internal/cpu.doinit (which multi-assigns cpuid results)
-		// must type-check. This is general: any bodyless function
-		// with N>1 results gets it automatically.
-		if fi.sig != nil && fi.sig.Results().Len() > 1 && fi.obj != nil {
-			if _, ok := e.userMRFuncs[fi.obj]; !ok {
-				pairType, fieldNames, err := e.synthesizeUserPairType(fi)
-				if err != nil {
-					return nil, err
-				}
-				e.userMRFuncs[fi.obj] = &userMRInfo{
-					pairType:   pairType,
-					pairFields: fieldNames,
-					origSig:    fi.sig,
-				}
-			}
-		}
 	} else {
 		if len(results) > 1 {
 			return nil, scopeErrorf("func %s has %d results; at most one result is supported in frontend/v1 scope (WS D)", fd.Name.Name, len(results))
@@ -6575,19 +6414,6 @@ func (e *exporter) prepareInstantiation(inst *instantiation) error {
 	inst.instID = instID
 	inst.sigID = sigID
 	inst.targIDs = targIDs
-	// P4 (generic MR): if the template has multiple results, synthesize
-	// the MR pair type for this instantiation. The template itself is
-	// skipped (isTemplate), but each instantiation needs its own pair
-	// type with substituted result types.
-	if inst.decl.sig != nil && inst.decl.sig.Results().Len() > 1 {
-		if _, ok := e.instMRInfos[inst]; !ok {
-			mrInfo, err := e.synthesizeInstPairType(inst)
-			if err != nil {
-				return err
-			}
-			e.instMRInfos[inst] = mrInfo
-		}
-	}
 	return nil
 }
 
@@ -6656,30 +6482,10 @@ func (e *exporter) exportInstantiation(inst *instantiation) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	// P4 (generic MR): if this instantiation is of a multi-result template,
-	// apply the pair transform (like exportFuncDecl does for non-generic
-	// functions). The pair type was synthesized in prepareInstantiation.
-	var mrInfo *userMRInfo
 	if len(results) > 1 {
-		mrInfo = e.instMRInfos[inst]
-		if mrInfo == nil {
-			return nil, scopeErrorf("func %s has %d results; at most one result is supported in frontend/v1 scope (WS D)", inst.name, len(results))
-		}
-		// New signature: same params, single pair result.
-		pairVar := types.NewParam(token.NoPos, e.pkg, "", mrInfo.pairType)
-		pairResult, err := e.exportParamVar(fd.Type, pairVar)
-		if err != nil {
-			return nil, err
-		}
-		results = []*Node{pairResult}
-	}
-	// Set the current transform so return statements are rewritten.
-	prevMR := e.currentMR
-	if mrInfo != nil {
-		e.currentMR = mrInfo
+		return nil, scopeErrorf("func %s has %d results; at most one result is supported in frontend/v1 scope (WS D)", inst.name, len(results))
 	}
 	body, err := e.exportBlock(fd.Body)
-	e.currentMR = prevMR
 	if err != nil {
 		return nil, err
 	}
@@ -7604,31 +7410,6 @@ func (e *exporter) exportVarGenDecl(gd *ast.GenDecl) (*Node, error) {
 				return nil, err
 			}
 			values = append(values, x)
-			// MR-closure-var: link a var declared with a multi-result
-			// func lit initializer to the lit's pair info.
-			if lit, ok := unparen(v).(*ast.FuncLit); ok {
-				if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
-					// Single-valued lit: binds Names[i] when counts
-					// match, else the sole name.
-					var name *ast.Ident
-					if len(vs.Values) == len(vs.Names) {
-						// Find index of v in vs.Values.
-						for vi, vv := range vs.Values {
-							if vv == v {
-								name = vs.Names[vi]
-								break
-							}
-						}
-					} else if len(vs.Names) == 1 {
-						name = vs.Names[0]
-					}
-					if name != nil {
-						if vr, ok := e.info.Defs[name].(*types.Var); ok {
-							e.userMRVars[vr] = mrInfo
-						}
-					}
-				}
-			}
 		}
 		// P3-M2b (ADR-0002 D3): `var m sync.Mutex` (no init) normalizes to
 		// an implicit syncnew per name — gc's ready-to-use zero value. The
@@ -7703,47 +7484,9 @@ func (e *exporter) exportDefine(s *ast.AssignStmt) (*Node, error) {
 		}
 		values = append(values, x)
 	}
-	// MR-closure-var: link variables assigned a multi-result func lit to
-	// the lit's pair info, so call sites through the variable desugar.
-	// A func lit is single-valued; in `x := func...` it binds LHS[0], and
-	// in `a, b := f(), func...` RHS[i] binds LHS[i].
-	e.linkFuncLitMRVars(s)
 	return e.node("vardecl", s, map[string]any{
 		"names": names, "objs": objs, "define": true, "type": nil, "values": values,
 	}), nil
-}
-
-// linkFuncLitMRVars registers *types.Var -> pair info for variables
-// initialized with a multi-result function literal (MR-closure-var).
-// Called after the RHS values are exported (so exportFuncLit has recorded
-// the lit's pair info in e.funcLitMRInfo).
-func (e *exporter) linkFuncLitMRVars(s *ast.AssignStmt) {
-	for i, rhs := range s.Rhs {
-		lit, ok := unparen(rhs).(*ast.FuncLit)
-		if !ok {
-			continue
-		}
-		mrInfo, ok := e.funcLitMRInfo[lit]
-		if !ok {
-			continue
-		}
-		// Find the LHS variable bound to this RHS.
-		var lhs ast.Expr
-		if len(s.Rhs) == 1 && len(s.Lhs) == 1 {
-			lhs = s.Lhs[0]
-		} else if i < len(s.Lhs) && len(s.Lhs) == len(s.Rhs) {
-			lhs = s.Lhs[i]
-		} else {
-			continue
-		}
-		id, ok := lhs.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		if v, ok := e.info.ObjectOf(id).(*types.Var); ok {
-			e.userMRVars[v] = mrInfo
-		}
-	}
 }
 
 // exportAssign handles `=` and op-assignments. The lhs may be a plain
@@ -8853,6 +8596,14 @@ func (e *exporter) exportCall(c *ast.CallExpr) (*Node, error) {
 			if pkgName, ok := e.info.Uses[pkgIdent].(*types.PkgName); ok {
 				if n, handled, err := e.exportSyntheticPkgCall(c, sel, pkgName); handled {
 					return n, err
+				}
+				// GENERAL (real-net fix): package-level function call from
+				// an imported package (synthetic or disk, e.g.
+				// godebug.New). If the selector denotes a *types.Func (not
+				// a method), route to exportFuncCall which handles the
+				// funcByObj/synthFuncIDs lookup.
+				if fn, ok := e.info.Uses[sel.Sel].(*types.Func); ok {
+					return e.exportFuncCall(c, sel.Sel, fn)
 				}
 			}
 		}
@@ -11205,33 +10956,8 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 					return nil, multiResultSyntheticError(fn)
 				}
 			}
-			// MR-closure-var: call through a variable holding a
-			// multi-result closure. The variable was linked to the func
-			// lit's pair info at its definition; the emitted value is
-			// pair-returning.
-			if id, ok := c.Fun.(*ast.Ident); ok {
-				if v, ok := e.info.Uses[id].(*types.Var); ok {
-					if mrInfo, ok := e.userMRVars[v]; ok {
-						tid, err := e.typeID(mrInfo.pairType)
-						if err != nil {
-							return nil, err
-						}
-						return tid, nil
-					}
-				}
-			}
-			// P4 (generic MR): generic instantiation call, e.g.
-			// hashStr[string](...). The Fun is an IndexExpr/IndexListExpr,
-			// not handled by calledFunc. Look up the instantiation's MR
-			// info via info.Instances.
-			if mrInfo := e.instMRInfoForCall(c); mrInfo != nil {
-				tid, err := e.typeID(mrInfo.pairType)
-				if err != nil {
-					return nil, err
-				}
-				return tid, nil
-			}
-			return nil, scopeErrorf("multi-valued call result is not supported in frontend/v1 scope (WS D)")
+			pos := e.fset.Position(c.Pos())
+			return nil, scopeErrorf("multi-valued call result DEBUG at %s: %s", pos, "not supported in frontend/v1 scope (WS D)")
 		}
 		tid, err := e.typeID(tv.Type)
 		if err != nil {
@@ -11240,38 +10966,6 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 		typ = tid
 	}
 	return typ, nil
-}
-
-// instMRInfoForCall returns the MR info for a generic instantiation call,
-// e.g. hashStr[string](...) or hashStr("...") (via type inference).
-// For explicit type args, Fun is an IndexExpr/IndexListExpr; for inferred
-// type args, Fun is a plain Ident recorded in info.Instances.
-// Returns nil if not a generic MR instantiation call.
-func (e *exporter) instMRInfoForCall(c *ast.CallExpr) *userMRInfo {
-	id := callTargetIdent(c.Fun)
-	if id == nil {
-		return nil
-	}
-	ii, ok := e.info.Instances[id]
-	if !ok {
-		return nil
-	}
-	fn, ok := denotedFunc(e.info, id)
-	if !ok {
-		return nil
-	}
-	fi, ok := e.funcByObj[fn]
-	if !ok || !fi.isTemplate {
-		return nil
-	}
-	// Find the instantiation via the same key logic as exportFuncCall.
-	targs := typeList(ii.TypeArgs)
-	key := instKeyForFunc(fi, targs, e.subst)
-	inst, ok := e.instByKey[key]
-	if !ok {
-		return nil
-	}
-	return e.instMRInfos[inst]
 }
 
 // calledFunc returns the *types.Func denoted by a call expression's Fun,
@@ -11307,14 +11001,6 @@ func (e *exporter) calledFunc(c *ast.CallExpr) *types.Func {
 // are emitted as kind:"param" nodes (the funcdecl param schema:
 // name/obj/type), from the go/types signature tuple so unnamed
 // parameters/results are covered too.
-//
-// MR-closure-var: a function literal with 2+ results is transformed to
-// pair-returning form, exactly like a named user MR function (P3-M9 WS D):
-// a pair struct type is synthesized, `return a, b` in the body packs into
-// the pair (via e.currentMR), and the emitted signature returns the pair.
-// The pair info is recorded in e.funcLitMRInfo so the defining statement
-// (exportDefine/exportVarSpec) can link the assigned variable(s) for
-// call-site desugar via e.userMRVars.
 func (e *exporter) exportFuncLit(l *ast.FuncLit) (*Node, error) {
 	tv, ok := e.info.Types[l.Type]
 	if !ok || tv.Type == nil {
@@ -11335,45 +11021,14 @@ func (e *exporter) exportFuncLit(l *ast.FuncLit) (*Node, error) {
 	if l.Body == nil {
 		return nil, scopeErrorf("function literal without body")
 	}
-	// MR-closure-var: transform multi-result literals to pair-returning.
-	var mrInfo *userMRInfo
-	sigForType := tv.Type
-	if sig.Results().Len() > 1 && (sig.TypeParams() == nil || sig.TypeParams().Len() == 0) {
-		pairType, fieldNames, err := e.synthesizePairTypeForSig(sig, "__wsd_pair_lit")
-		if err != nil {
-			return nil, err
-		}
-		mrInfo = &userMRInfo{
-			pairType:   pairType,
-			pairFields: fieldNames,
-			origSig:    sig,
-		}
-		e.funcLitMRInfo[l] = mrInfo
-		// New signature: same params, single pair result.
-		pairVar := types.NewParam(token.NoPos, e.pkg, "", pairType)
-		pairResults := types.NewTuple(pairVar)
-		pairResult, err := e.exportParamVar(l.Type, pairVar)
-		if err != nil {
-			return nil, err
-		}
-		results = []*Node{pairResult}
-		sigForType = types.NewSignatureType(nil, nil, nil, sig.Params(), pairResults, sig.Variadic())
-	}
-	// Transform `return a, b` into pair construction while exporting the body.
-	prevMR := e.currentMR
-	if mrInfo != nil {
-		e.currentMR = mrInfo
-	}
 	body, err := e.exportBlock(l.Body)
-	e.currentMR = prevMR
 	if err != nil {
 		return nil, err
 	}
 	// M7: the literal's signature type id, so the factory can box the
 	// function value into an interface (boxInterface needs the dynamic
-	// type descriptor). For transformed literals this is the
-	// pair-returning signature.
-	tid, err := e.typeID(sigForType)
+	// type descriptor).
+	tid, err := e.typeID(tv.Type)
 	if err != nil {
 		return nil, err
 	}

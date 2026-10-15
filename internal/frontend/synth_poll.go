@@ -51,8 +51,13 @@ type String string
 // These are test hooks; the synthetic poll's FD methods don't use them,
 // but net references them.
 var CloseFunc func(int) error = syscall.Close
-var AcceptFunc func(int) (int, syscall.Sockaddr, error) = syscall.Accept
-var Accept4Func func(int, int) (int, syscall.Sockaddr, error) = syscall.Accept4
+// NOTE (real-net fix): AcceptFunc/Accept4Func are test hooks. In the
+// synthetic stub world, syscall.Accept/Accept4 are table-driven
+// multi-result functions that cannot be used as values (v1 scope).
+// They default to nil; real net only calls them via the hook vars,
+// and tests can override them as in real Go.
+var AcceptFunc func(int) (int, syscall.Sockaddr, error)
+var Accept4Func func(int, int) (int, syscall.Sockaddr, error)
 
 type DeadlineExceededError struct{}
 
