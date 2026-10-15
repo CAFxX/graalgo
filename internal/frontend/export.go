@@ -5084,12 +5084,22 @@ func (e *exporter) resolveMethodCall(sel *ast.SelectorExpr, selection *types.Sel
 		return &methodCall{decl: fi, subst: sub, key: key, name: name, needsInst: true,
 			rawTargsForEmit: rawTargs}, nil
 	}
-	// The receiver is not a named type: it must be a type parameter being
+	// The receiver is not a named type: either a type parameter being
 	// instantiated (bound-method call on a type param, e.g. v.String() with
-	// v: T). Resolve the concrete type through the substitution and look
-	// the method up in its method set (devirtualized per instantiation).
+	// v: T — devirtualized per instantiation below), or an anonymous
+	// struct (or pointer to one) whose method is promoted through an
+	// embedded field (e.g. funcLookupCache.Lock() on
+	// struct{sync.Mutex; ...} in reflect, or GOROOT method.go's zs.val()
+	// on struct{S}). The promoted path is general: it resolves through
+	// types.NewMethodSet on the receiver type and adapts along the
+	// embedding path, exactly like named-receiver promotion. Only
+	// genuinely promoted resolutions qualify — anything else keeps the
+	// historical WS H scope error (interface dispatch, missing methods).
 	tp, ok := selection.Recv().(*types.TypeParam)
 	if !ok {
+		if promotedResolvable(selection.Recv(), mname) {
+			return e.resolvePromotedMethodCall(sel, selection, nil, mname, methodTargs, subst)
+		}
 		return nil, scopeErrorf("method call %s on non-named receiver %s (WS H)", mname, selection.Recv())
 	}
 	if subst == nil {
@@ -5207,7 +5217,26 @@ func (e *exporter) resolveMethodCall(sel *ast.SelectorExpr, selection *types.Sel
 // the path in recvPath; methodRefNode rewrites the receiver expression by
 // walking it (a "selector" wire node with selpath), so the call is exactly
 // o.Inner.M(args) at the factory.
-//
+// promotedResolvable reports whether mname resolves to a PROMOTED method
+// (embedding depth >= 1, i.e. selection index length >= 2) in the method
+// set of recv or *recv. Anonymous struct types cannot declare methods, so
+// any method found on them is promoted through an embedded field; this
+// predicate lets resolveMethodCall route those calls to the general
+// promoted-method path while keeping the WS H scope error for interface
+// dispatch (direct interface methods have index length 1) and genuinely
+// missing methods.
+func promotedResolvable(recv types.Type, mname string) bool {
+	for _, t := range []types.Type{recv, types.NewPointer(recv)} {
+		ms := types.NewMethodSet(t)
+		for i := 0; i < ms.Len(); i++ {
+			if s := ms.At(i); s.Obj().Name() == mname && len(s.Index()) >= 2 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Ambiguous selectors never resolve: go/types rejects them at type-check
 // time ("ambiguous selector") and they are absent from the method set, so
 // no candidate is ever silently picked. A nil selection object (defensive:
@@ -5216,15 +5245,22 @@ func (e *exporter) resolveMethodCall(sel *ast.SelectorExpr, selection *types.Sel
 // Anything unresolvable here reports the historical "method %s not found
 // on %s" error, so genuinely missing methods fail exactly as before.
 func (e *exporter) resolvePromotedMethodCall(sel *ast.SelectorExpr, selection *types.Selection, rn *types.Named, mname string, methodTargs []types.Type, subst *typeSubst) (*methodCall, error) {
+	// rn may be nil for anonymous receivers (e.g. a package-level var of
+	// anonymous struct type with an embedded sync.Mutex, as in
+	// reflect's funcLookupCache); the type string is used in errors then.
+	recvName := selection.Recv().String()
+	if rn != nil {
+		recvName = rn.Obj().Name()
+	}
 	notFound := func() (*methodCall, error) {
-		return nil, fmt.Errorf("gofrontend: method %s not found on %s", mname, rn.Obj().Name())
+		return nil, fmt.Errorf("gofrontend: method %s not found on %s", mname, recvName)
 	}
 	// Defensive: an ambiguous selector has no denoted method object.
 	// go/types rejects these during type-checking, so this is
 	// unreachable in practice — but resolving one would mean silently
 	// picking a candidate, which must never happen.
 	if selection.Obj() == nil {
-		return nil, fmt.Errorf("gofrontend: ambiguous selector %s on %s: no candidate chosen", mname, rn.Obj().Name())
+		return nil, fmt.Errorf("gofrontend: ambiguous selector %s on %s: no candidate chosen", mname, recvName)
 	}
 	var msel *types.Selection
 	var recvAddrOf bool

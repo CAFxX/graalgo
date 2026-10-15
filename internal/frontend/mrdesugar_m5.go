@@ -2255,18 +2255,14 @@ func (e *exporter) classifyReflectRuntime(obj *types.Func) *mrPlan {
 // mrM7 via desugarExtract. The backend fills f1 with the materialized
 // []*abi.Type (all known types) and f2 with nil (no plugin modules).
 func (e *exporter) desugarReflectTypelinks(s *ast.AssignStmt, c *ast.CallExpr, plan *mrPlan, define bool) (*Node, error) {
-	if len(c.Args) != 0 {
-		return nil, fmt.Errorf("gofrontend: reflect.compiledTypelinks takes no arguments")
+	call, err := e.intrinsicMRCallNode(c, plan)
+	if err != nil {
+		return nil, err
 	}
 	tmpTid, err := e.typeID(plan.tmpType)
 	if err != nil {
 		return nil, err
 	}
-	call := e.node("reflectop", c, map[string]any{
-		"op":   "typelinks",
-		"args": []*Node{},
-		"type": tmpTid,
-	})
 	e.chanSeq++
 	tmpName := fmt.Sprintf("__p5mr_%d", e.chanSeq)
 	v := types.NewVar(token.NoPos, nil, tmpName, plan.tmpType)
@@ -2285,7 +2281,7 @@ func (e *exporter) desugarReflectTypelinks(s *ast.AssignStmt, c *ast.CallExpr, p
 // declaration and field extraction then proceed exactly like mrM7 via
 // desugarExtract.
 func (e *exporter) desugarReflectRuntime(s *ast.AssignStmt, c *ast.CallExpr, plan *mrPlan, define bool) (*Node, error) {
-	args, err := e.exportCallArgs(c)
+	call, err := e.intrinsicMRCallNode(c, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -2293,11 +2289,6 @@ func (e *exporter) desugarReflectRuntime(s *ast.AssignStmt, c *ast.CallExpr, pla
 	if err != nil {
 		return nil, err
 	}
-	call := e.node("reflectop", c, map[string]any{
-		"op":   plan.helperName,
-		"args": args,
-		"type": tmpTid,
-	})
 	e.chanSeq++
 	tmpName := fmt.Sprintf("__p5mr_%d", e.chanSeq)
 	v := types.NewVar(token.NoPos, nil, tmpName, plan.tmpType)
@@ -3020,6 +3011,134 @@ func (e *exporter) desugarMultiResult(s *ast.AssignStmt, c *ast.CallExpr, plan *
 	return e.desugarExtract(s, c, plan, define, tmpName, tmpID, tmpTid, helperCall, preStmts)
 }
 
+// intrinsicMRCallNode builds the wire call node for a helper-less
+// multi-result intrinsic plan (mrRuntimeStack, mrSyncMap,
+// mrReflectTypelinks, mrReflectRuntime). The assignment-path desugars
+// and hoistMRCallArg (argument/return position) share it, so a call in
+// any position desugars exactly like the assignment case: no __-helper
+// exists for these kinds — previously argument/return-position calls
+// fell into the helper path and panicked ("no synthetic source for ").
+func (e *exporter) intrinsicMRCallNode(c *ast.CallExpr, plan *mrPlan) (*Node, error) {
+	switch plan.kind {
+	case mrRuntimeStack:
+		var kind string
+		var args []*Node
+		switch plan.rtStackOp {
+		case rtStackCaller:
+			// runtime.Caller(skip): package-level call, one argument.
+			if len(c.Args) != 1 {
+				return nil, fmt.Errorf("gofrontend: runtime.Caller takes 1 argument")
+			}
+			kind = "runtimecaller"
+			a, err := e.exportExpr(c.Args[0])
+			if err != nil {
+				return nil, err
+			}
+			args = []*Node{a}
+		case rtStackFramesNext, rtStackFuncFileLine:
+			// Method calls: the receiver is the first wire-node argument
+			// (prependRecv, mirroring multiResultHelperArgs).
+			sel, ok := unwrapSelector(c.Fun)
+			if !ok {
+				return nil, fmt.Errorf("gofrontend: runtime stack method call has non-selector fun %T", c.Fun)
+			}
+			recv, err := e.exportExpr(sel.X)
+			if err != nil {
+				return nil, err
+			}
+			args = []*Node{recv}
+			if plan.rtStackOp == rtStackFuncFileLine {
+				if len(c.Args) != 1 {
+					return nil, fmt.Errorf("gofrontend: runtime.Func.FileLine takes 1 argument")
+				}
+				kind = "runtimefuncfileline"
+				a, err := e.exportExpr(c.Args[0])
+				if err != nil {
+					return nil, err
+				}
+				args = append(args, a)
+			} else {
+				kind = "runtimeframesnext"
+				if len(c.Args) != 0 {
+					return nil, fmt.Errorf("gofrontend: runtime.Frames.Next takes no arguments")
+				}
+			}
+		default:
+			return nil, fmt.Errorf("gofrontend: unknown runtime stack op %d", plan.rtStackOp)
+		}
+		tmpTid, err := e.typeID(plan.tmpType)
+		if err != nil {
+			return nil, err
+		}
+		fields := map[string]any{"type": tmpTid}
+		switch plan.rtStackOp {
+		case rtStackCaller:
+			fields["skip"] = args[0]
+		case rtStackFramesNext:
+			fields["f"] = args[0]
+		case rtStackFuncFileLine:
+			fields["f"] = args[0]
+			fields["pc"] = args[1]
+		}
+		return e.node(kind, c, fields), nil
+	case mrSyncMap:
+		sel, ok := unwrapSelector(c.Fun)
+		if !ok {
+			return nil, fmt.Errorf("gofrontend: sync.Map method call has non-selector fun %T", c.Fun)
+		}
+		recv, err := e.exportExpr(sel.X)
+		if err != nil {
+			return nil, err
+		}
+		args, err := e.exportCallArgs(c)
+		if err != nil {
+			return nil, err
+		}
+		wantArgs := map[string]int{
+			"Load": 1, "LoadOrStore": 2, "LoadAndDelete": 1, "Swap": 2,
+		}[plan.syncMapOp]
+		if wantArgs == 0 && plan.syncMapOp != "" {
+			return nil, fmt.Errorf("gofrontend: unknown sync.Map op %q", plan.syncMapOp)
+		}
+		if len(args) != wantArgs {
+			return nil, fmt.Errorf("gofrontend: sync.Map.%s takes %d arguments, got %d",
+				plan.syncMapOp, wantArgs, len(args))
+		}
+		pairTid, err := e.typeID(plan.tmpType)
+		if err != nil {
+			return nil, err
+		}
+		return e.node("syncop", c, map[string]any{
+			"op": plan.syncMapOp, "synctyp": "Map", "recv": recv, "args": args, "type": pairTid,
+		}), nil
+	case mrReflectTypelinks:
+		if len(c.Args) != 0 {
+			return nil, fmt.Errorf("gofrontend: reflect.compiledTypelinks takes no arguments")
+		}
+		tmpTid, err := e.typeID(plan.tmpType)
+		if err != nil {
+			return nil, err
+		}
+		return e.node("reflectop", c, map[string]any{
+			"op": "typelinks", "args": []*Node{}, "type": tmpTid,
+		}), nil
+	case mrReflectRuntime:
+		args, err := e.exportCallArgs(c)
+		if err != nil {
+			return nil, err
+		}
+		tmpTid, err := e.typeID(plan.tmpType)
+		if err != nil {
+			return nil, err
+		}
+		return e.node("reflectop", c, map[string]any{
+			"op": plan.helperName, "args": args, "type": tmpTid,
+		}), nil
+	default:
+		return nil, fmt.Errorf("gofrontend: intrinsicMRCallNode: no intrinsic node for plan kind %d", plan.kind)
+	}
+}
+
 // desugarRuntimeStack desugars the synthetic runtime package's
 // multi-result stack-inspection calls: runtime.Caller(skip),
 // (*Frames).Next(), (*Func).FileLine(pc). Unlike every other Appendix M
@@ -3029,66 +3148,14 @@ func (e *exporter) desugarMultiResult(s *ast.AssignStmt, c *ast.CallExpr, plan *
 // pair-typed result; the __p5mr_N temp declaration and field extraction
 // then proceed exactly like mrM7 via desugarExtract.
 func (e *exporter) desugarRuntimeStack(s *ast.AssignStmt, c *ast.CallExpr, plan *mrPlan, define bool) (*Node, error) {
-	var kind string
-	var args []*Node
-	switch plan.rtStackOp {
-	case rtStackCaller:
-		// runtime.Caller(skip): package-level call, one argument.
-		if len(c.Args) != 1 {
-			return nil, fmt.Errorf("gofrontend: runtime.Caller takes 1 argument")
-		}
-		kind = "runtimecaller"
-		a, err := e.exportExpr(c.Args[0])
-		if err != nil {
-			return nil, err
-		}
-		args = []*Node{a}
-	case rtStackFramesNext, rtStackFuncFileLine:
-		// Method calls: the receiver is the first wire-node argument
-		// (prependRecv, mirroring multiResultHelperArgs).
-		sel, ok := unwrapSelector(c.Fun)
-		if !ok {
-			return nil, fmt.Errorf("gofrontend: runtime stack method call has non-selector fun %T", c.Fun)
-		}
-		recv, err := e.exportExpr(sel.X)
-		if err != nil {
-			return nil, err
-		}
-		args = []*Node{recv}
-		if plan.rtStackOp == rtStackFuncFileLine {
-			if len(c.Args) != 1 {
-				return nil, fmt.Errorf("gofrontend: runtime.Func.FileLine takes 1 argument")
-			}
-			kind = "runtimefuncfileline"
-			a, err := e.exportExpr(c.Args[0])
-			if err != nil {
-				return nil, err
-			}
-			args = append(args, a)
-		} else {
-			kind = "runtimeframesnext"
-			if len(c.Args) != 0 {
-				return nil, fmt.Errorf("gofrontend: runtime.Frames.Next takes no arguments")
-			}
-		}
-	default:
-		return nil, fmt.Errorf("gofrontend: unknown runtime stack op %d", plan.rtStackOp)
+	call, err := e.intrinsicMRCallNode(c, plan)
+	if err != nil {
+		return nil, err
 	}
 	tmpTid, err := e.typeID(plan.tmpType)
 	if err != nil {
 		return nil, err
 	}
-	fields := map[string]any{"type": tmpTid}
-	switch plan.rtStackOp {
-	case rtStackCaller:
-		fields["skip"] = args[0]
-	case rtStackFramesNext:
-		fields["f"] = args[0]
-	case rtStackFuncFileLine:
-		fields["f"] = args[0]
-		fields["pc"] = args[1]
-	}
-	call := e.node(kind, c, fields)
 	e.chanSeq++
 	tmpName := fmt.Sprintf("__p5mr_%d", e.chanSeq)
 	v := types.NewVar(token.NoPos, nil, tmpName, plan.tmpType)
@@ -3106,35 +3173,14 @@ func (e *exporter) desugarRuntimeStack(s *ast.AssignStmt, c *ast.CallExpr, plan 
 // pair-temp + field extraction (desugarExtract) splits it across the
 // targets. Arity is checked per op (fail-fast, never silent).
 func (e *exporter) desugarSyncMap(s *ast.AssignStmt, c *ast.CallExpr, plan *mrPlan, define bool) (*Node, error) {
-	sel, ok := unwrapSelector(c.Fun)
-	if !ok {
-		return nil, fmt.Errorf("gofrontend: sync.Map method call has non-selector fun %T", c.Fun)
-	}
-	recv, err := e.exportExpr(sel.X)
+	call, err := e.intrinsicMRCallNode(c, plan)
 	if err != nil {
 		return nil, err
-	}
-	args, err := e.exportCallArgs(c)
-	if err != nil {
-		return nil, err
-	}
-	wantArgs := map[string]int{
-		"Load": 1, "LoadOrStore": 2, "LoadAndDelete": 1, "Swap": 2,
-	}[plan.syncMapOp]
-	if wantArgs == 0 && plan.syncMapOp != "" {
-		return nil, fmt.Errorf("gofrontend: unknown sync.Map op %q", plan.syncMapOp)
-	}
-	if len(args) != wantArgs {
-		return nil, fmt.Errorf("gofrontend: sync.Map.%s takes %d arguments, got %d",
-			plan.syncMapOp, wantArgs, len(args))
 	}
 	pairTid, err := e.typeID(plan.tmpType)
 	if err != nil {
 		return nil, err
 	}
-	call := e.node("syncop", c, map[string]any{
-		"op": plan.syncMapOp, "synctyp": "Map", "recv": recv, "args": args, "type": pairTid,
-	})
 	e.chanSeq++
 	tmpName := fmt.Sprintf("__p5mr_%d", e.chanSeq)
 	v := types.NewVar(token.NoPos, nil, tmpName, plan.tmpType)
@@ -3436,6 +3482,27 @@ func (e *exporter) hoistMRCallArg(inner *ast.CallExpr, plan *mrPlan) ([]*Node, [
 			return nil, nil, err
 		}
 		return []*Node{x}, nil, nil
+	} else if plan.kind == mrRuntimeStack || plan.kind == mrSyncMap ||
+		plan.kind == mrReflectTypelinks || plan.kind == mrReflectRuntime {
+		// Intrinsic wire-node kinds (no __-helper exists): build the call
+		// node directly, exactly like the assignment path, then hoist to
+		// a temp whose pair fields spread as the arguments.
+		var err error
+		callNode, err = e.intrinsicMRCallNode(inner, plan)
+		if err != nil {
+			return nil, nil, err
+		}
+		tmpTid, err = e.typeID(plan.tmpType)
+		if err != nil {
+			return nil, nil, err
+		}
+		e.chanSeq++
+		tmpName = fmt.Sprintf("__p5mr_%d", e.chanSeq)
+		v := types.NewVar(token.NoPos, nil, tmpName, plan.tmpType)
+		tmpID, err = e.defVar(v, false)
+		if err != nil {
+			return nil, nil, err
+		}
 	} else {
 		// Synthetic/disk MR: export args (with nested hoisting), then
 		// build the __-helper call.
