@@ -7552,106 +7552,106 @@ func (e *exporter) exportVarSpec(vs *ast.ValueSpec) (*Node, error) {
 	objs := []int{}
 	var typ any
 	values := make([]*Node, 0)
-		var typeTid int
-		var typeIsSync *types.Named
-		var typeIsTimer *types.Named
-		hasType := false
-		if vs.Type != nil {
-			tid, err := e.exprType(vs.Type)
-			if err != nil {
-				return nil, err
-			}
-			typ = tid
-			typeTid, hasType = tid, true
-			if tv, ok := e.info.Types[vs.Type]; ok && tv.Type != nil {
-				// P3-M4 (WS C, ADR-0004): the sync/atomic overlay shares
-				// the D3 zero-value normalization.
-				typeIsSync = syntheticPrimitiveNamed(tv.Type)
-				// P3-M5 (WS E, ADR-0005 D1): time.Timer/Ticker value
-				// positions are not in M5 scope (checked below).
-				typeIsTimer = timeTimerTickerNamedExact(tv.Type)
+	var typeTid int
+	var typeIsSync *types.Named
+	var typeIsTimer *types.Named
+	hasType := false
+	if vs.Type != nil {
+		tid, err := e.exprType(vs.Type)
+		if err != nil {
+			return nil, err
+		}
+		typ = tid
+		typeTid, hasType = tid, true
+		if tv, ok := e.info.Types[vs.Type]; ok && tv.Type != nil {
+			// P3-M4 (WS C, ADR-0004): the sync/atomic overlay shares
+			// the D3 zero-value normalization.
+			typeIsSync = syntheticPrimitiveNamed(tv.Type)
+			// P3-M5 (WS E, ADR-0005 D1): time.Timer/Ticker value
+			// positions are not in M5 scope (checked below).
+			typeIsTimer = timeTimerTickerNamedExact(tv.Type)
+		}
+	}
+	for _, n := range vs.Names {
+		v, ok := e.info.Defs[n].(*types.Var)
+		if !ok {
+			return nil, fmt.Errorf("gofrontend: var name %q has no *types.Var object", n.Name)
+		}
+		id, err := e.defVar(v, false)
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, n.Name)
+		objs = append(objs, id)
+	}
+	for _, v := range vs.Values {
+		// P3-M8 (WS D; REVIEW-1 P2-5): a multi-result interface call
+		// in a `var` declaration (ValueSpec) position is a named loud
+		// limitation. exportMultiResultDesugar handles only
+		// *ast.AssignStmt (2-target := and =, incl. if-init) —
+		// consistent with the pre-existing M5/M7 concrete desugar.
+		// The ifacemethod node yields a single pair-typed value which
+		// cannot be split across the declared names, so exporting it
+		// would be a silent wire-shape divergence: fail fast
+		// instead. (The REVIEW-1 P1 fix routed interface calls to
+		// exportIfaceMethodCall before the synthetic fail-fast; this
+		// check restores loudness for the ValueSpec position.)
+		// Re-test trigger: extend exportMultiResultDesugar to
+		// ValueSpec positions (see DESIGN.md §5).
+		if c, ok := unparen(v).(*ast.CallExpr); ok {
+			if plan := e.classifyMultiResultCall(c); plan != nil && plan.kind == mrIfaceMethod {
+				return nil, scopeErrorf("multi-result interface call in var declaration is not supported in frontend/v1 scope (M8 limitation: only 2-target := and = desugar; see DESIGN.md §5)")
 			}
 		}
-		for _, n := range vs.Names {
-			v, ok := e.info.Defs[n].(*types.Var)
-			if !ok {
-				return nil, fmt.Errorf("gofrontend: var name %q has no *types.Var object", n.Name)
-			}
-			id, err := e.defVar(v, false)
-			if err != nil {
-				return nil, err
-			}
-			names = append(names, n.Name)
-			objs = append(objs, id)
+		x, err := e.exportExpr(v)
+		if err != nil {
+			return nil, err
 		}
-		for _, v := range vs.Values {
-			// P3-M8 (WS D; REVIEW-1 P2-5): a multi-result interface call
-			// in a `var` declaration (ValueSpec) position is a named loud
-			// limitation. exportMultiResultDesugar handles only
-			// *ast.AssignStmt (2-target := and =, incl. if-init) —
-			// consistent with the pre-existing M5/M7 concrete desugar.
-			// The ifacemethod node yields a single pair-typed value which
-			// cannot be split across the declared names, so exporting it
-			// would be a silent wire-shape divergence: fail fast
-			// instead. (The REVIEW-1 P1 fix routed interface calls to
-			// exportIfaceMethodCall before the synthetic fail-fast; this
-			// check restores loudness for the ValueSpec position.)
-			// Re-test trigger: extend exportMultiResultDesugar to
-			// ValueSpec positions (see DESIGN.md §5).
-			if c, ok := unparen(v).(*ast.CallExpr); ok {
-				if plan := e.classifyMultiResultCall(c); plan != nil && plan.kind == mrIfaceMethod {
-					return nil, scopeErrorf("multi-result interface call in var declaration is not supported in frontend/v1 scope (M8 limitation: only 2-target := and = desugar; see DESIGN.md §5)")
-				}
-			}
-			x, err := e.exportExpr(v)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, x)
-			// MR-closure-var: link a var declared with a multi-result
-			// func lit initializer to the lit's pair info.
-			if lit, ok := unparen(v).(*ast.FuncLit); ok {
-				if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
-					// Single-valued lit: binds Names[i] when counts
-					// match, else the sole name.
-					var name *ast.Ident
-					if len(vs.Values) == len(vs.Names) {
-						// Find index of v in vs.Values.
-						for vi, vv := range vs.Values {
-							if vv == v {
-								name = vs.Names[vi]
-								break
-							}
-						}
-					} else if len(vs.Names) == 1 {
-						name = vs.Names[0]
-					}
-					if name != nil {
-						if vr, ok := e.info.Defs[name].(*types.Var); ok {
-							e.userMRVars[vr] = mrInfo
+		values = append(values, x)
+		// MR-closure-var: link a var declared with a multi-result
+		// func lit initializer to the lit's pair info.
+		if lit, ok := unparen(v).(*ast.FuncLit); ok {
+			if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
+				// Single-valued lit: binds Names[i] when counts
+				// match, else the sole name.
+				var name *ast.Ident
+				if len(vs.Values) == len(vs.Names) {
+					// Find index of v in vs.Values.
+					for vi, vv := range vs.Values {
+						if vv == v {
+							name = vs.Names[vi]
+							break
 						}
 					}
+				} else if len(vs.Names) == 1 {
+					name = vs.Names[0]
+				}
+				if name != nil {
+					if vr, ok := e.info.Defs[name].(*types.Var); ok {
+						e.userMRVars[vr] = mrInfo
+					}
 				}
 			}
 		}
-		// P3-M2b (ADR-0002 D3): `var m sync.Mutex` (no init) normalizes to
-		// an implicit syncnew per name — gc's ready-to-use zero value. The
-		// factory's struct zero would be an unusable empty struct, and the
-		// factory is frozen, so the exporter supplies the init. One
-		// syncnew per name: each variable is a distinct mutex.
-		// P3-M5 (WS E, ADR-0005 D1): `var t time.Timer` / `var t
-		// time.Ticker` (with or without init) is not in M5 scope — gc's
-		// zero Timer is uninitialized; use time.NewTimer/NewTicker.
-		if hasType && typeIsTimer != nil {
-			return nil, timerScopeErrorf(typeIsTimer, "var declaration")
+	}
+	// P3-M2b (ADR-0002 D3): `var m sync.Mutex` (no init) normalizes to
+	// an implicit syncnew per name — gc's ready-to-use zero value. The
+	// factory's struct zero would be an unusable empty struct, and the
+	// factory is frozen, so the exporter supplies the init. One
+	// syncnew per name: each variable is a distinct mutex.
+	// P3-M5 (WS E, ADR-0005 D1): `var t time.Timer` / `var t
+	// time.Ticker` (with or without init) is not in M5 scope — gc's
+	// zero Timer is uninitialized; use time.NewTimer/NewTicker.
+	if hasType && typeIsTimer != nil {
+		return nil, timerScopeErrorf(typeIsTimer, "var declaration")
+	}
+	if hasType && typeIsSync != nil && len(vs.Values) == 0 {
+		for range vs.Names {
+			values = append(values, e.node("syncnew", vs, map[string]any{
+				"synctyp": syntheticOpTypeName(typeIsSync), "type": typeTid,
+			}))
 		}
-		if hasType && typeIsSync != nil && len(vs.Values) == 0 {
-			for range vs.Names {
-				values = append(values, e.node("syncnew", vs, map[string]any{
-					"synctyp": syntheticOpTypeName(typeIsSync), "type": typeTid,
-				}))
-			}
-		}
+	}
 	return e.node("vardecl", vs, map[string]any{
 		"names": names, "objs": objs, "define": false, "type": typ, "values": values,
 	}), nil

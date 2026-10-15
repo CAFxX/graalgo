@@ -1470,6 +1470,23 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 			if obj.Pkg() != nil {
 				pkgPath := obj.Pkg().Path()
 				targs := targsFromInstances(e, id)
+				// real-reflect: reflect.compiledTypelinks is a
+				// //go:linknamestd bodyless function; it desugars to
+				// the "reflectop" typelinks wire node (backend
+				// materializes []*abi.Type from its type registry).
+				if pkgPath == "reflect" && obj.Name() == "compiledTypelinks" {
+					if plan := e.classifyReflectTypelinks(obj); plan != nil {
+						return plan
+					}
+				}
+				// real-reflect: other bodyless //go:noescape
+				// runtime functions in reflect (e.g. chanrecv) desugar
+				// to their wire node (or a runtime trap).
+				if pkgPath == "reflect" && e.isBodylessFunc(obj) {
+					if plan := e.classifyReflectRuntime(obj); plan != nil {
+						return plan
+					}
+				}
 				if plan := classifyM7MultiResultCall(pkgPath, obj, targs); plan != nil {
 					return plan
 				}
@@ -1488,25 +1505,8 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 				// WS G (P3-M9): disk-package multi-result (dynamic table).
 				if plan := classifyDiskMultiResultCall(pkgPath, obj, targs); plan != nil {
 					return plan
-					// real-reflect: reflect.compiledTypelinks is a
-					// //go:linknamestd bodyless function; it desugars to
-					// the "reflectop" typelinks wire node (backend
-					// materializes []*abi.Type from its type registry).
-					if pkgPath == "reflect" && obj.Name() == "compiledTypelinks" {
-						if plan := e.classifyReflectTypelinks(obj); plan != nil {
-							return plan
-						}
-					}
-					// real-reflect: other bodyless //go:noescape
-					// runtime functions in reflect (e.g. chanrecv) desugar
-					// to their wire node (or a runtime trap).
-					if pkgPath == "reflect" && e.isBodylessFunc(obj) {
-						if plan := e.classifyReflectRuntime(obj); plan != nil {
-							return plan
-						}
-					}
-					}
 				}
+			}
 		}
 		return nil
 	}
@@ -1531,11 +1531,7 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 			}
 		}
 	}
-				}
-			}
-			return nil
-		}
-	}
+
 	sel, ok := unwrapSelector(c.Fun)
 	if !ok {
 		return nil
@@ -1920,12 +1916,12 @@ func classifyTrivialForwarder(f *types.Func) *mrPlan {
 //
 // Design: the field holds a function value. For the call to work, the
 // stored value must be pair-returning. This holds because:
-// - Synthetic packages declare pair-returning field types explicitly
-//   (e.g., nistCurve.generate)
-// - Disk/user packages: the field is assigned a function that has been
-//   pair-transformed (via userMRFuncs or the disk MR table), so the
-//   value is pair-returning even though the declared field type is
-//   multi-result.
+//   - Synthetic packages declare pair-returning field types explicitly
+//     (e.g., nistCurve.generate)
+//   - Disk/user packages: the field is assigned a function that has been
+//     pair-transformed (via userMRFuncs or the disk MR table), so the
+//     value is pair-returning even though the declared field type is
+//     multi-result.
 //
 // The desugar emits a regular "call" node (not "funcfieldcall") with the
 // pair type — the backend already handles selector-fun calls via
