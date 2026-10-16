@@ -77,7 +77,10 @@ deliverable until the design lands.
     `isAliasIntrinsicFunc` (~line 2088), `isAbiFuncPCIntrinsicFunc`
     (~line 1701);
   - [synth_reflect.go](../../internal/frontend/synth_reflect.go):
-    `isReflectIntrinsicFunc` (~line 2898);
+    `isReflectIntrinsicFunc` (~line 144); the retired synthetic reflect /
+    reflectlite sources were deleted 2026-10-16 (real-reflect2 lane) — the
+    file now holds only the still-live `syntheticIterSource` plus this
+    inert `__reflect_*` glue (Phase-3 deletion owned by frontend-rewrite);
   - [diskimport.go](../../internal/frontend/diskimport.go):
     `overlayImporter`/`resolvePkgTree` `"runtime"`/`"fmt"`/`"unsafe"`
     switches (~line 402) and the linkname package allowlist;
