@@ -8,6 +8,7 @@ import graalgo.frontend.Json;
 import graalgo.frontend.NodeFactory;
 import graalgo.values.GoKind;
 import graalgo.values.GoPointer;
+import graalgo.values.GoStruct;
 
 /**
  * {@code *T → unsafe.Pointer} (P3-M8): the {@code "unsafefromptr"} wire
@@ -45,6 +46,15 @@ public final class UnsafeFromPtrNode extends GoExprNode {
             return 0;
         }
         if (!(p instanceof GoPointer gp)) {
+            // real-reflect (Phase 3, item 3): a materialized *abi.Type
+            // descriptor is allocated as the most-derived GoStruct, not
+            // wrapped in a GoPointer. unsafe.Pointer(t) on it interns the
+            // descriptor object directly; unsafetooptr round-trips the same
+            // object (handle-based pointer model), so (*rtype)(unsafe.Pointer(t))
+            // and the (*structType)/( *funcType) downcasts work.
+            if (p instanceof GoStruct gs) {
+                return UnsafeTable.current().intern(gs);
+            }
             throw new FrontendException("unsafefromptr: expected a *T value, got "
                     + p.getClass().getSimpleName());
         }

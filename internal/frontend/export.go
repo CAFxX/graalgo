@@ -9271,6 +9271,20 @@ func (e *exporter) exportFuncCall(c *ast.CallExpr, funIdent *ast.Ident, fn *type
 	if providerFi, ok := e.linknameAlias[fn]; ok && providerFi != nil {
 		fn = providerFi.obj
 	}
+	// real-reflect (Phase 3): internal/abi.NoEscape is the escape-analysis
+	// hint whose body (uintptr(p) -> unsafe.Pointer(x^0)) traps under D5.
+	// Semantically identity; lower calls to the argument itself (see
+	// reflect_mem.go). Intercepted before the funcByObj lookup.
+	if isAbiNoEscapeFunc(fn) {
+		return e.exportAbiNoEscape(c)
+	}
+	// real-reflect (Phase 3): reflect.toRType is the *abi.Type -> *rtype
+	// conversion. The body reinterprets the pointer, but the backend needs
+	// an actual rtype struct. Lower calls to reflectop{op:tortype} (see
+	// reflect_mem.go). Intercepted before the funcByObj lookup.
+	if isReflectToRTypeFunc(fn) {
+		return e.exportReflectToRType(c)
+	}
 	// real-reflect (Phase 3, item 5): reflect.add is the pointer-arithmetic
 	// primitive; its body (uintptr(p)) traps under D5. Lower calls to
 	// reflectop{op:memadd} (see reflect_mem.go). Intercepted before the

@@ -201,6 +201,62 @@ func isReflectAddFunc(fn *types.Func) bool {
 	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && fn.Name() == "add"
 }
 
+// isReflectToRTypeFunc reports whether fn is reflect.toRType — the
+// *abi.Type -> *rtype conversion. The body ((*rtype)(unsafe.Pointer(t)))
+// reinterprets the pointer, but the backend's GoStruct model needs an
+// actual rtype struct ({ t abi.Type }) wrapping the abi.Type. Calls lower
+// to reflectop{op:tortype} (see exportReflectToRType).
+func isReflectToRTypeFunc(fn *types.Func) bool {
+	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && fn.Name() == "toRType"
+}
+
+// exportReflectToRType lowers reflect.toRType(t) to reflectop{op:tortype}.
+// The backend wraps the *abi.Type's GoStruct in a proper reflect.rtype
+// struct ({ t abi.Type }), so promoted field accesses (t.Kind_ with
+// selpath [0,6]) work.
+func (e *exporter) exportReflectToRType(c *ast.CallExpr) (*Node, error) {
+	args, err := e.exportCallArgs(c)
+	if err != nil {
+		return nil, err
+	}
+	if len(args) != 1 {
+		return nil, scopeErrorf("reflect.toRType takes 1 argument")
+	}
+	typ, err := e.callType(c)
+	if err != nil {
+		return nil, err
+	}
+	return e.node("reflectop", c, map[string]any{
+		"op":   "tortype",
+		"args": []*Node{args[0]},
+		"type": typ,
+	}), nil
+}
+
+// isAbiNoEscapeFunc reports whether fn is internal/abi.NoEscape — the
+// escape-analysis hint whose body (uintptr(p) -> unsafe.Pointer(x^0))
+// traps under D5. Semantically identity; calls lower to the argument
+// itself (see exportAbiNoEscape).
+func isAbiNoEscapeFunc(fn *types.Func) bool {
+	return fn.Pkg() != nil && fn.Pkg().Path() == "internal/abi" && fn.Name() == "NoEscape"
+}
+
+// exportAbiNoEscape lowers abi.NoEscape(p) to p itself. NoEscape is
+// semantically the identity function (it only affects gc's escape
+// analysis); its body's uintptr round-trip traps under D5, so the call
+// is replaced by its argument. The argument is exported normally (gc
+// argument evaluation order preserved — a single argument).
+func (e *exporter) exportAbiNoEscape(c *ast.CallExpr) (*Node, error) {
+	args, err := e.exportCallArgs(c)
+	if err != nil {
+		return nil, err
+	}
+	if len(args) != 1 {
+		return nil, scopeErrorf("abi.NoEscape takes 1 argument")
+	}
+	return args[0], nil
+}
+
 // exportReflectMemAdd lowers add(ptr, offset, whySafe) to
 // reflectop{op:memadd}. The whySafe string is evaluated (gc argument
 // evaluation order) and discarded — it is documentation only.

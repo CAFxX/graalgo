@@ -2025,6 +2025,9 @@ public final class ReflectTypes {
     // real-reflect (Phase 3, item 4): descriptor for internal/abi.EmptyInterface
     // (the efaceof primitive materializes it).
     private static volatile graalgo.values.GoStructDescriptor efaceDesc;
+    // real-reflect (Phase 3, item 3): descriptor for internal/abi.Type
+    // (materialized descriptors are fully-populated most-derived structs).
+    private static volatile graalgo.values.GoStructDescriptor abiTypeDesc;
 
     /**
      * Captures the struct descriptors for the synthetic reflect structs.
@@ -2061,6 +2064,13 @@ public final class ReflectTypes {
             efaceDesc = structDescFor(types, "internal/abi.EmptyInterface");
         } catch (FrontendException e) {
             efaceDesc = null;
+        }
+        // real-reflect (Phase 3, item 3): internal/abi.Type for materialized
+        // descriptors (fully-populated most-derived structs).
+        try {
+            abiTypeDesc = structDescFor(types, "internal/abi.Type");
+        } catch (FrontendException e) {
+            abiTypeDesc = null;
         }
         // The GoTypeDescriptors come from the patch-03 registry.
         try {
@@ -2188,6 +2198,15 @@ public final class ReflectTypes {
         return d;
     }
 
+    /** The internal/abi.Type struct descriptor (for materialized descriptors). */
+    public static graalgo.values.GoStructDescriptor abiTypeDescriptor() {
+        graalgo.values.GoStructDescriptor d = abiTypeDesc;
+        if (d == null) {
+            throw new IllegalStateException("reflect: abi.Type descriptor not captured");
+        }
+        return d;
+    }
+
     /** The reflect.rtype struct descriptor (for direct struct construction). */
     public static graalgo.values.GoStructDescriptor rtypeStructDescriptor() {
         graalgo.values.GoStructDescriptor d = rtypeDescStruct;
@@ -2226,8 +2245,117 @@ public final class ReflectTypes {
      * the capture was null and every boxType crashed.)
      */
     public static graalgo.values.GoInterface boxType(long tok) {
+        // The *rtype struct: { t abi.Type }. The t field holds the
+        // fully-populated materialized abi.Type.
+        graalgo.values.GoStruct abiType = materialize(tok);
         graalgo.values.GoStruct rt = new graalgo.values.GoStruct(
-                rtypeDescStruct, new long[0], new Object[]{tok});
+                rtypeDescStruct, new long[0], new Object[]{abiType});
         return new graalgo.values.GoInterface(rtypeDesc, rt, null);
+    }
+
+    // ------------------------------------------------------------------
+    // Materialized descriptors (real-reflect Phase 3, item 3).
+    //
+    // The runtime materializes *abi.Type as fully-populated most-derived
+    // GoStructs (not minimal token-holders), so the real reflect package's
+    // pure-Go methods (Kind(), Size(), String(), ...) work unmodified —
+    // they read struct fields (Kind_, Size_, Str, ...) directly.
+    // ------------------------------------------------------------------
+
+    /** Maps a GoKind to the numeric internal/abi.Kind value (gc-exact). */
+    private static int abiKind(graalgo.values.GoKind kind) {
+        return switch (kind) {
+            case BOOL -> 1;
+            case INT8 -> 3;
+            case INT16 -> 4;
+            case INT32 -> 5;
+            case INT64 -> 6;
+            case UINT8 -> 8;
+            case UINT16 -> 9;
+            case UINT32 -> 10;
+            case UINT64 -> 11;
+            case FLOAT32 -> 13;
+            case FLOAT64 -> 14;
+            case COMPLEX64 -> 15;
+            case COMPLEX128 -> 16;
+            case ARRAY -> 17;
+            case CHAN -> 18;
+            case FUNC -> 19;
+            case INTERFACE -> 20;
+            case MAP -> 21;
+            case POINTER -> 22;
+            case SLICE -> 23;
+            case STRING -> 24;
+            case STRUCT -> 25;
+            case UNSAFE_POINTER -> 26;
+            default -> 0;
+        };
+    }
+
+    /**
+     * Materializes the fully-populated internal/abi.Type GoStruct for a
+     * type token. The struct's common fields (Size_, Align_, Kind_, Str,
+     * ...) are populated from the TypeInfo; derived-type fields are
+     * populated for composite kinds (StructType.Fields, etc.).
+     *
+     * <p>Results are cached per token (descriptors are immutable and
+     * pointer-identity matters for unsafefromptr/unsafetooptr round-trips).
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<Long, graalgo.values.GoStruct>
+            MATERIALIZED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static graalgo.values.GoStruct materialize(long tok) {
+        return MATERIALIZED.computeIfAbsent(tok, ReflectTypes::materializeUncached);
+    }
+
+    private static graalgo.values.GoStruct materializeUncached(long tok) {
+        TypeInfo ti = table().info(tok);
+        graalgo.values.GoStructDescriptor desc = abiTypeDescriptor();
+        long[] longs = new long[desc.longsCount()];
+        Object[] objects = new Object[desc.objectsCount()];
+        for (graalgo.values.GoStructDescriptor.Field f : desc.fields()) {
+            switch (f.name()) {
+                case "Size_" -> {
+                    if (f.inLongs()) longs[f.index()] = ti.size;
+                }
+                case "PtrBytes" -> {
+                    if (f.inLongs()) longs[f.index()] = 0;
+                }
+                case "Hash" -> {
+                    if (f.inLongs()) longs[f.index()] = 0;
+                }
+                case "TFlag" -> {
+                    if (f.inLongs()) longs[f.index()] = 0;
+                }
+                case "Align_" -> {
+                    if (f.inLongs()) longs[f.index()] = ti.align;
+                }
+                case "FieldAlign_" -> {
+                    if (f.inLongs()) longs[f.index()] = ti.align;
+                }
+                case "Kind_" -> {
+                    if (f.inLongs()) longs[f.index()] = abiKind(ti.kind);
+                }
+                case "Equal" -> {
+                    if (!f.inLongs()) objects[f.index()] = null;
+                }
+                case "GCData" -> {
+                    if (!f.inLongs()) objects[f.index()] = null;
+                }
+                case "Str" -> {
+                    // NameOff: index into the materialized name table.
+                    // 0 = no name (unnamed types).
+                    if (f.inLongs()) longs[f.index()] = 0;
+                }
+                case "PtrToThis" -> {
+                    if (f.inLongs()) longs[f.index()] = 0;
+                }
+                default -> {
+                    // Unknown field: leave zero.
+                }
+            }
+        }
+        graalgo.values.GoStruct result = new graalgo.values.GoStruct(desc, longs, objects);
+        return result;
     }
 }

@@ -468,6 +468,11 @@ public final class ReflectOpNode extends GoExprNode {
             case "memadd" -> memAdd(asLong(argv[0]), asLong(argv[1]));
             // real-reflect (Phase 3, item 4): interface-word read.
             case "efaceof" -> efaceOf(argv[0]);
+            // real-reflect (Phase 3): reflect.toRType(t *abi.Type) *rtype.
+            // Wraps the *abi.Type's GoStruct in a proper reflect.rtype
+            // struct ({ t abi.Type }), so promoted field accesses work.
+            // The arg is a GoPointer to the abi.Type GoStruct (or null).
+            case "tortype" -> toRType(argv[0]);
             default -> throw new IllegalStateException("reflect: unknown op " + op);
         };
     }
@@ -1081,17 +1086,42 @@ public final class ReflectOpNode extends GoExprNode {
      */
     private static GoStruct efaceOf(Object iface) {
         long tok = ReflectValues.typeof(iface);
-        // The *rtype struct (not the boxed reflect.Type interface):
-        // EmptyInterface.Type is *abi.Type, and rtype embeds abi.Type.
-        GoStruct rtype = new GoStruct(ReflectTypes.rtypeStructDescriptor(),
-                new long[0], new Object[]{Long.valueOf(tok)});
+        // EmptyInterface.Type is *abi.Type (not *rtype). The materialized
+        // abi.Type is fully-populated so real reflect's pure-Go methods
+        // (Kind(), Size(), ...) work unmodified. The toRType conversion
+        // ((*rtype)(unsafe.Pointer(t))) reinterprets it as *rtype via the
+        // handle round-trip.
+        GoStruct abiType = ReflectTypes.materialize(tok);
         Object data = iface instanceof graalgo.values.GoInterface gi ? gi.data() : iface;
         long handle = ReflectRefs.intern(data);
         graalgo.values.GoStructDescriptor desc = ReflectTypes.efaceDescriptor();
         // EmptyInterface{Type *Type, Data unsafe.Pointer}: both are
         // object-carrier fields (UNSAFE_POINTER is not an int kind);
         // the handle is boxed as Long.
-        return new GoStruct(desc, new long[0], new Object[]{rtype, Long.valueOf(handle)});
+        return new GoStruct(desc, new long[0], new Object[]{abiType, Long.valueOf(handle)});
+    }
+
+    /**
+     * {@code reflect.toRType}: wraps a {@code *abi.Type} (GoPointer to the
+     * materialized abi.Type GoStruct) in a proper {@code reflect.rtype}
+     * struct ({@code t abi.Type}). Returns a GoPointer to the rtype struct
+     * (the {@code *rtype} value), or null for a nil input.
+     */
+    private static Object toRType(Object abiTypePtr) {
+        if (abiTypePtr == null) {
+            return null;
+        }
+        Object abiType = abiTypePtr instanceof graalgo.values.GoPointer gp
+                ? gp.referent()
+                : abiTypePtr;
+        if (!(abiType instanceof GoStruct gs)) {
+            throw new IllegalStateException(
+                    "reflect: toRType expected *abi.Type GoStruct, got "
+                            + (abiType == null ? "null" : abiType.getClass().getSimpleName()));
+        }
+        GoStruct rtype = new GoStruct(ReflectTypes.rtypeStructDescriptor(),
+                new long[0], new Object[]{gs});
+        return new graalgo.values.GoPointer(rtype);
     }
 
     private static void setBytes(GoStruct v, Object bytesObj) {
