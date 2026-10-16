@@ -210,3 +210,25 @@ IMPLEMENTED (frontend + backend, both compile):
   the untracked rangefunc desugar doesn't handle generic method array
   ranges. Blocks end-to-end testing of real reflect (reflect imports sync).
   Verified pre-existing (fails with pre-change binary too).
+
+2026-10-17 (real-reflect2 lane): reflect.TypeOf works end-to-end!
+- Full descriptor materialization: `ReflectTypes.materialize()` populates
+  all 11 `abi.Type` fields from wire TypeInfo with gc-exact `abi.Kind`
+  numeric values (gc 1.27.1 reference).
+- `efaceof`: EmptyInterface.Type now holds *abi.Type (was *rtype). The
+  toRType conversion wraps it in a proper reflect.rtype struct.
+- New `reflectop{op:tortype}`: frontend intercepts `reflect.toRType` calls;
+  backend creates the rtype GoStruct ({ t abi.Type }) wrapping the
+  materialized descriptor. Fixes promoted field access (t.Kind_ with
+  selpath [0,6] vs [6]).
+- `UnsafeFromPtrNode`: GoStruct interning for descriptor downcast
+  (plan item 3's most-derived allocation round-trip).
+- `abi.NoEscape`: identity lowering (body traps under D5).
+- Verified: `reflect.TypeOf(42)` returns non-nil `reflect.Type`
+  (probe prints 'true').
+- REMAINING: `t.Kind()` interface dispatch fails with
+  "method FieldByName missing for dynamic type *reflect.rtype" —
+  the IfaceMethodTable snapshot lacks FieldByName for *rtype.
+  The *rtype methods may not be exported in the wire method tables.
+  Also needed: name table for String() (resolveNameOff stub),
+  derived descriptors (abi.StructType etc.) for Elem()/Field().
