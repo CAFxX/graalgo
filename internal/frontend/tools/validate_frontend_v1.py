@@ -305,9 +305,14 @@ def check_node(ctx, path, node, expr):
         check_node(ctx, f"{fp}.stmt", f.get("stmt"), False)
     elif kind == "ident":
         need("name")
-        if "obj" in f and f["obj"] is not None:
-            ctx.check_obj_id(f"{fp}.obj", f["obj"])
-        type_ref("type")
+        if "builtin" in f:
+            # P3-M8 (reviewer-2 P1-4): builtin idents carry no "obj"/"type";
+            # calls dispatch via the call node's "builtin" marker.
+            pass
+        else:
+            if "obj" in f and f["obj"] is not None:
+                ctx.check_obj_id(f"{fp}.obj", f["obj"])
+            type_ref("type")
     elif kind == "basiclit":
         need("value")
         type_ref("type")
@@ -457,6 +462,24 @@ def check_node(ctx, path, node, expr):
         duration_field(ctx, fp, f)
         expr_node("func")
         type_ref("type")
+    elif kind == "funclit":
+        # Function literal (closures; also emitted by the range-over-func
+        # desugar for the yield closure and by the defer/go wrappers).
+        # "type" is the literal's signature for interface boxing (M7);
+        # immediate-call wrappers (defer/ifacemethod) omit it.
+        for k in ("params", "results"):
+            need(k)
+            for j, s in enumerate(f.get(k, [])):
+                check_node(ctx, f"{fp}.{k}[{j}]", s, False)
+        expr_node("body")
+        type_ref("type", nullable=True)
+    elif kind == "defer":
+        # P3-M5 (WS E): defer call — the call's fun may be a funclit
+        # wrapping an ifacemethod call.
+        expr_node("call")
+    elif kind == "gostmt":
+        # P2-M1 (WS A): go f(args) desugar — zero-arg funclit call.
+        expr_node("call")
     else:
         ctx.err(path, f"unknown node kind {kind!r}")
 
@@ -572,6 +595,51 @@ def selftest():
                               "fields": {"value": "1", "type": 0}},
                         "to": 99}}),
         "dangling type id")
+    pos1 = {"file": 0, "line": 1, "col": 1, "off": 0, "len": 1}
+    funclit_node = {"kind": "funclit", "pos": pos1,
+                    "fields": {"params": [], "results": [],
+                               "body": {"kind": "block", "pos": pos1,
+                                        "fields": {"stmts": []}},
+                               "type": 0}}
+    bad("ok-funclit",
+        lambda d: d["funcs"][0]["fields"]["body"]["fields"]["stmts"].append(
+            {"kind": "exprstmt", "pos": pos1,
+             "fields": {"x": {"kind": "call", "pos": pos1,
+                              "fields": {"fun": funclit_node,
+                                         "args": [], "type": 0}}}}),
+        None)
+    bad("ok-funclit-no-type",
+        lambda d: d["funcs"][0]["fields"]["body"]["fields"]["stmts"].append(
+            {"kind": "defer", "pos": pos1,
+             "fields": {"call": {"kind": "call", "pos": pos1,
+                                "fields": {"fun": {"kind": "funclit", "pos": pos1,
+                                                   "fields": {"params": [], "results": [],
+                                                              "body": {"kind": "block", "pos": pos1,
+                                                                       "fields": {"stmts": []}}}},
+                                           "args": [], "type": 0}}}}),
+        None)
+    bad("ok-gostmt",
+        lambda d: d["funcs"][0]["fields"]["body"]["fields"]["stmts"].append(
+            {"kind": "gostmt", "pos": pos1,
+             "fields": {"call": {"kind": "call", "pos": pos1,
+                                "fields": {"fun": funclit_node,
+                                           "args": [], "type": 0}}}}),
+        None)
+    bad("ok-builtin-ident",
+        lambda d: d["funcs"][0]["fields"]["body"]["fields"]["stmts"].append(
+            {"kind": "exprstmt", "pos": pos1,
+             "fields": {"x": {"kind": "call", "pos": pos1,
+                              "fields": {"fun": {"kind": "ident", "pos": pos1,
+                                                 "fields": {"builtin": "println",
+                                                            "name": "println"}},
+                                         "args": [], "builtin": "println",
+                                         "type": 0}}}}),
+        None)
+    bad("bad-funclit-missing-body",
+        lambda d: d["funcs"][0]["fields"]["body"]["fields"]["stmts"].append(
+            {"kind": "funclit", "pos": pos1,
+             "fields": {"params": [], "results": [], "type": 0}}),
+        "missing field 'body'")
 
     failures = 0
     for name, doc, want in cases:

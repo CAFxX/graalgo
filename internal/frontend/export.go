@@ -625,8 +625,6 @@ func (overlayImporter) Import(path string) (*types.Package, error) {
 	return failImporter{}.Import(path)
 }
 
-
-
 // runtimeStackMethod reports whether a MethodVal selection is one of the
 // synthetic runtime stack-inspection methods ((*Frames).Next,
 // (*Func).Name/Entry/FileLine), returning the method name. The check is
@@ -981,7 +979,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 		synthFuncIDs: make(map[string]*funcDeclInfo),
 		// real-nethttp: linkname stub -> provider aliases.
 		linknameAlias: make(map[*types.Func]*funcDeclInfo),
-		sizes:        types.SizesFor("gc", "amd64"),
+		sizes:         types.SizesFor("gc", "amd64"),
 		// P3-M8: track imported synthetic packages for idempotency.
 		importedSynthetic: make(map[string]bool),
 		// WS G (P3-M9): track importPkgTree walks for idempotency.
@@ -2951,7 +2949,7 @@ type exporter struct {
 	// pair-returning convention. General mechanism: any linkname whose
 	// symbol resolves via synthFuncIDs gets an alias.
 	linknameAlias map[*types.Func]*funcDeclInfo
-	sizes        types.Sizes
+	sizes         types.Sizes
 	// M6 (WS H): active type-parameter substitution while exporting a
 	// monomorphized instantiation body (nil outside instantiations). See
 	// typeSubst below.
@@ -3022,9 +3020,6 @@ type exporter struct {
 	// __select_blank_*, __close_*); keeps the names unique across
 	// selects/ranges/closes in one export.
 	chanSeq int
-	// Range-over-func desugar (rangefunc.go): sequence counter for the
-	// synthetic __rf_next_/__rf_rv_/__rf_p_ temporaries; unique per loop.
-	rangeFuncSeq int
 	// P3-M5 (WS E, ADR-0005): synthetic time/context package state.
 	// synthGlobals holds the synthetic packages' package-level globals
 	// in declaration order (exported during importSyntheticPackage;
@@ -3087,16 +3082,6 @@ type exporter struct {
 	// its own execution (tracked via length), so nested statements flush
 	// correctly.
 	mrHoistPre []*Node
-	// Range-over-func desugar (Go 1.23 iterators; see rangefunc.go): stack
-	// of active desugar contexts. Non-empty while exporting a range-over-func
-	// loop body (including nested loops); exportStmt consults the top entry
-	// to rewrite break/continue/return. Cleared when entering a nested
-	// func literal (its returns belong to the literal, not the loop).
-	rangeFuncStack []*rangeFuncCtx
-	// The result tuple of the function/literal whose body is currently being
-	// exported (nil outside). Used by the range-over-func desugar to size
-	// the #rv temporaries for `return` inside a loop body.
-	curFuncResults *types.Tuple
 }
 
 // userMRInfo describes a user-defined multi-result function transformed
@@ -6013,30 +5998,6 @@ func (e *exporter) exportFuncDecl(fi *funcDeclInfo) (*Node, error) {
 		if fi.obj != nil && isAbiFuncPCIntrinsicFunc(fi.obj) {
 			return e.exportAbiFuncPCDecl(fi)
 		}
-		// real-reflect (Phase 3): a bodyless declaration in an imported
-		// (synthetic/disk) package is always a gc-backend/asm/linkname
-		// implementation — gc itself would fail to link it without the
-		// backend. internal/abi FuncPC* intrinsics keep their dedicated
-		// wire node (above); //go:linkname declarations keep theirs
-		// (below); every other bodyless imported declaration (runtime/sys
-		// intrinsics like GetCallerPC, //go:noescape asm stubs like
-		// maps.memHashAES, plain stubs like
-		// maps.checkMasksAndShiftsAlignment) emits a funcdecl whose body
-		// is a fail-fast trap (see exportIntrinsicTrapDecl). Scoped to
-		// imported declarations (fi.synthPkg != nil); user code keeps the
-		// historical "without body" scope error via exportLinknameDecl.
-		if fi.obj != nil && fi.synthPkg != nil {
-			if symbol, lerr := linknameDirective(fd, funcPkgPath(e, fi)); lerr != nil {
-				return nil, lerr
-			} else if symbol != "" && (fi.isTemplate || fi.sig.Results().Len() <= 1) {
-				return e.exportLinknameDecl(fi)
-			}
-			// Multi-result linkname stubs in imported packages (reflect's
-			// badlinkname.go: "Do not call them in this package") cannot
-			// use the linkname wire shape (frontend/v1: at most one
-			// result). The fail-fast trap is unreachable in practice.
-			return e.exportIntrinsicTrapDecl(fi)
-		}
 		// P3-M4 (WS C, ADR-0004 D1): a bodyless function carrying
 		// //go:linkname binds to an intrinsic by symbol name.
 		return e.exportLinknameDecl(fi)
@@ -6106,13 +6067,8 @@ func (e *exporter) exportFuncDecl(fi *funcDeclInfo) (*Node, error) {
 	if mrInfo != nil {
 		e.currentMR = mrInfo
 	}
-	// Range-over-func desugar: the body's `return` statements size their #rv
-	// temporaries from the true (pre-pair-transform) result tuple.
-	prevResults := e.curFuncResults
-	e.curFuncResults = fi.sig.Results()
 	body, err := e.exportBlock(fd.Body)
 	e.currentMR = prevMR
-	e.curFuncResults = prevResults
 	if err != nil {
 		return nil, err
 	}
@@ -6625,21 +6581,7 @@ func (e *exporter) exportStmt(s ast.Stmt) (*Node, error) {
 	preLen := len(e.mrHoistPre)
 	var n *Node
 	var err error
-	// Range-over-func desugar (rangefunc.go): while a loop body is being
-	// exported, break/continue/return/defer are rewritten against the innermost
-	// active desugar context.
-	if len(e.rangeFuncStack) > 0 {
-		var handled bool
-		n, handled, err = e.rangeFuncHook(s)
-		if err != nil {
-			return nil, err
-		}
-		if !handled {
-			n, err = e.exportStmtInner(s)
-		}
-	} else {
-		n, err = e.exportStmtInner(s)
-	}
+	n, err = e.exportStmtInner(s)
 	if err != nil {
 		return nil, err
 	}
@@ -7250,7 +7192,7 @@ func (e *exporter) exportVarGenDecl(gd *ast.GenDecl) (*Node, error) {
 		if !ok {
 			return nil, scopeErrorf("non-value var spec %T is not supported in frontend/v1 scope", spec)
 		}
-		d, err := e.exportVarSpec(vs)
+		d, err := e.exportVarSpec(gd, vs)
 		if err != nil {
 			return nil, err
 		}
@@ -7266,8 +7208,9 @@ func (e *exporter) exportVarGenDecl(gd *ast.GenDecl) (*Node, error) {
 // A `var (...)` block with mixed-type or mixed init/no-init specs cannot
 // share one vardecl: the backend requires values/objs length match and a
 // single type per vardecl, so each spec gets its own (general fix, not
-// reflect-specific).
-func (e *exporter) exportVarSpec(vs *ast.ValueSpec) (*Node, error) {
+// reflect-specific). The node keeps the GenDecl position (matching the
+// pre-split convention) so per-spec positions don't churn goldens.
+func (e *exporter) exportVarSpec(gd *ast.GenDecl, vs *ast.ValueSpec) (*Node, error) {
 	names := []string{}
 	objs := []int{}
 	var typ any
@@ -7354,7 +7297,7 @@ func (e *exporter) exportVarSpec(vs *ast.ValueSpec) (*Node, error) {
 	if hasType && typeIsTimer != nil {
 		return nil, timerScopeErrorf(typeIsTimer, "var declaration")
 	}
-	return e.node("vardecl", vs, map[string]any{
+	return e.node("vardecl", gd, map[string]any{
 		"names": names, "objs": objs, "define": false, "type": typ, "values": values,
 	}), nil
 }
@@ -7732,11 +7675,6 @@ func (e *exporter) exportRange(s *ast.RangeStmt) (*Node, error) {
 	if tv, ok := e.info.Types[s.X]; ok && tv.Type != nil {
 		if _, ok := tv.Type.Underlying().(*types.Chan); ok {
 			return e.exportRangeChan(s)
-		}
-		// Range-over-func (Go 1.23 iterators; see rangefunc.go): desugar to
-		// a yield-closure call. General mechanism, not package-specific.
-		if sig := rangeFuncSig(tv.Type); sig != nil {
-			return e.exportRangeFunc(s, sig)
 		}
 	}
 	var define bool
@@ -9267,7 +9205,6 @@ func (e *exporter) exportAtomicStorePointerStmt(s *ast.ExprStmt, c *ast.CallExpr
 		"tok": "=", "lhs": []*Node{lhs}, "rhs": []*Node{vx},
 	}), true, nil
 }
-
 
 // exportFuncCall exports a call to a named top-level function (M6, WS H).
 // Generic functions resolve to their monomorphized instantiation via
@@ -11178,18 +11115,8 @@ func (e *exporter) exportFuncLit(l *ast.FuncLit) (*Node, error) {
 	} else {
 		e.currentMR = nil
 	}
-	// Range-over-func desugar: a return inside this literal belongs to the
-	// literal, not to any enclosing loop — suspend the desugar stack while
-	// exporting the literal body. The literal's own results size its #rv
-	// temporaries if it contains a range-over-func loop.
-	prevResults := e.curFuncResults
-	e.curFuncResults = sig.Results()
-	prevRFStack := e.rangeFuncStack
-	e.rangeFuncStack = nil
 	body, err := e.exportBlock(l.Body)
 	e.currentMR = prevMR
-	e.curFuncResults = prevResults
-	e.rangeFuncStack = prevRFStack
 	if err != nil {
 		return nil, err
 	}
@@ -11683,4 +11610,3 @@ func isCommaOkRhs(r ast.Expr) bool {
 	}
 	return false
 }
-
