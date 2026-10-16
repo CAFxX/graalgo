@@ -103,14 +103,54 @@ NOT pursued: real gc-layout flat memory for descriptors (backend has no
 flat memory model; p3unsafe is handle/object-based — verified 2026-10-15).
 
 ### Phase 4: Runtime linknames
-- [ ] Implement `runtime.reflectcall` (for Value.Call)
-- [ ] Implement `runtime.zeroVal` (for zero values)
-- [ ] Implement `runtime.getStaticuint64s` (static data)
+- [x] Implement `runtime.getStaticuint64s` (static data) — registered
+      2026-10-16: shared 256-element uint64 array (0..255), GoPointer via
+      UnsafeTable (LinknameIntrinsics.java).
+- [x] `runtime.zeroVal` — works via zero-initialized global; no special
+      handling needed (verified 2026-10-16).
+- [ ] Implement `runtime.reflectcall` (for Value.Call) — STUBBED
+      2026-10-16: throws UnsupportedOperationException. Full Value.Call
+      on the Truffle backend is the remaining Phase 4 work.
 
 ### Phase 5: Verification
 - [ ] Run reflect package tests
 - [ ] Verify fmt works with real reflect
 - [ ] Kill backend Fmt.java/FmtScan.java duplications
+
+## Merge 2026-10-16 (resume worker): master 886ffb51 merged
+
+Commit ae830483 (proper merge, parents: lane HEAD + 886ffb51). The prior
+resume agent had staged the resolution as uncommitted changes; this worker
+audited it, restored 5 master test files the prior agent had deleted
+(functype_fixes_test.go, isaddressable_nilobj_test.go,
+pkg081_selector_addrof_test.go, typeassert_addrof_test.go,
+vardecl_multispec_test.go), fixed gofmt, and committed as a merge.
+
+Master-side adoptions: export.go (master's exportVarGenDecl/exportVarSpec
+per-spec vardecl; exportLinknameDecl uniformly handles bodyless imported
+decls per PKG-079/080, replacing the lane's exportIntrinsicTrapDecl
+panic-trap); synth_machinery.go (master's syntheticSources); 
+validate_frontend_v1.py (funclit/defer/gostmt/builtin-ident kinds);
+regenerated pkgvar_mrarg.json.gz golden.
+
+Lane-side retentions: reflect_mem.go + hooks (Phase 3); mrdesugar_m5.go
+real-reflect fork; synth_machinery.go real-reflect deltas; export.go
+promotedResolvable + P3-M9 determinism fix.
+
+Dropped (master has neither; owned elsewhere): rangefunc.go +
+rangefunc_export_test.go (range-over-func desugar) — the real-nethttp
+lane owns range-over-func/non-local return.
+
+Verification 2026-10-16: frontend builds; TestGolden passes; gofmt clean
+on touched files. Two test failures (TestMRFuncValueSyntheticAccept,
+TestMRFuncValueFailFastKept) are PRE-EXISTING on master — verified failing
+on 886ffb51 (merge base) and on current master 75d6ac52. Not lane
+regressions; owned by red-master lanes.
+
+Remaining: runtime.reflectcall implementation (Value.Call), reflect
+package tests, fmt verification, Fmt.java/FmtScan.java removal. Blockers:
+selector-addrof fixed on master (PKG-081 test present); range-over-func
+gap owned by real-nethttp lane.
 
 ## Current State
 
