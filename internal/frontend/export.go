@@ -9045,12 +9045,30 @@ var atomicWordOps = map[string]atomicWordOp{
 	//     same And/Or wire op as AndUint32/OrUint32 (the produced value is
 	//     discarded — gc only permits them in statement position), the
 	//     same shape as the existing void Store entries.
-	// Deliberately excluded: Loadp/StorepNoWB/Xchgp/Casp1 (pointer-sized
-	// ops need the Pointer-cell path, cf. exportAtomicLoadPointer, not the
-	// word table), Load8/Store8/Xchg8/And8/Or8 (no sync/atomic uint8
-	// equivalent exists), and the stubs.go int32/int64/uintptr aliases
-	// (Xaddint32, Casint32, Storeint32, Loadint32, ...) which are
-	// arch-fallback spellings for the same ops.
+	// Deliberately excluded: Loadp/StorepNoWB/Xchgp/Casp1 and the
+	// unexported casPointer/storePointer (pointer-sized ops need the
+	// Pointer-cell path, cf. exportAtomicLoadPointer, not the word
+	// table) and Load8/Store8/Xchg8/And8/Or8 (no sync/atomic uint8
+	// equivalent exists). Note casPointer/storePointer ARE reachable:
+	// UnsafePointer.Store/CompareAndSwap call them unqualified, and
+	// those methods are used by real runtime code
+	// (runtime/mcleanup.go:475, runtime/mgcmark_greenteagc.go:522,646,745).
+	// They currently fall through to the bodyless path — a follow-up
+	// lane must lower them via the Pointer-cell mechanism; the word
+	// table (int64/int32 cells only) cannot represent them.
+	// fix-atomic-rtatomic (review remediation): the stubs.go
+	// int32/int64/uintptr/uint family tabled below are NOT "arch-fallback
+	// spellings" (the a5ab0a3a comment claimed that; it was wrong).
+	// stubs.go is //go:build !wasm, so it is ACTIVE on amd64; each name is
+	// declared //go:noescape with no Go body and its real implementation
+	// is TEXT in atomic_amd64.s (JMP to the uint32/uint64 variant, e.g.
+	// Xaddint32->Xadd, Casint64->Cas64, Loaduint->Load64). Without a table
+	// entry they fall through to the bodyless-function path and trap at
+	// runtime — the exact class this lane eliminates. Twelve are called
+	// unqualified from types.go method bodies (1 call each); Loaduint is
+	// called qualified from runtime/chan.go (2 calls: chan.go:364,502).
+	// On amd64 uint is 64 bits, so Loaduint takes the Uint64/int64 shape
+	// (same as Loaduintptr).
 	"Load":        {"Load", "atomic.Uint32", "int32", 0},
 	"Store":       {"Store", "atomic.Uint32", "int32", 1},
 	"Xchg":        {"Swap", "atomic.Uint32", "int32", 1},
@@ -9077,6 +9095,23 @@ var atomicWordOps = map[string]atomicWordOp{
 	"Casuintptr":  {"CompareAndSwap", "atomic.Uintptr", "int64", 2},
 	"Anduintptr":  {"And", "atomic.Uintptr", "int64", 1},
 	"Oruintptr":   {"Or", "atomic.Uintptr", "int64", 1},
+	// fix-atomic-rtatomic (review remediation): the stubs.go
+	// int32/int64/uintptr/uint family — real amd64 ops (see the comment
+	// above), with the int32/int64/uintptr triples; Loaduint takes the
+	// 64-bit shape (uint is 64 bits on amd64).
+	"Loadint32":    {"Load", "atomic.Int32", "int32", 0},
+	"Storeint32":   {"Store", "atomic.Int32", "int32", 1},
+	"Xchgint32":    {"Swap", "atomic.Int32", "int32", 1},
+	"Xaddint32":    {"Add", "atomic.Int32", "int32", 1},
+	"Casint32":     {"CompareAndSwap", "atomic.Int32", "int32", 2},
+	"Loadint64":    {"Load", "atomic.Int64", "int64", 0},
+	"Storeint64":   {"Store", "atomic.Int64", "int64", 1},
+	"Xchgint64":    {"Swap", "atomic.Int64", "int64", 1},
+	"Xaddint64":    {"Add", "atomic.Int64", "int64", 1},
+	"Casint64":     {"CompareAndSwap", "atomic.Int64", "int64", 2},
+	"Loaduintptr":  {"Load", "atomic.Uintptr", "int64", 0},
+	"Storeuintptr": {"Store", "atomic.Uintptr", "int64", 1},
+	"Loaduint":     {"Load", "atomic.Uint64", "int64", 0},
 }
 
 // exportAtomicWordOp lowers a package-level sync/atomic word/bool call

@@ -4,6 +4,13 @@ package main
 // symbol resolution, sync.Map, and package-level sync/atomic word ops.
 
 import (
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -160,9 +167,13 @@ func main() {
 // Bare And/Or are VOID in gc (no return value); they share the And/Or
 // wire op with AndUint32/OrUint32 and the produced value is discarded
 // (gc permits them in statement position only) — the same shape as the
-// existing void Store entries. Names with no word-sized equivalent
-// (pointer ops, 8-bit ops) must stay absent rather than map to a wrong
-// shape.
+// existing void Store entries. The stubs.go int32/int64/uintptr/uint
+// family (Xaddint32, Casint32, Storeint32, Loadint32, Loaduint, ...)
+// are real amd64 ops, not arch-fallback spellings: stubs.go is
+// //go:build !wasm (active on amd64) and atomic_amd64.s provides the
+// TEXT bodies (JMP to the uint32/uint64 variants). Names with no
+// word-sized equivalent (pointer ops, 8-bit ops) must stay absent rather
+// than map to a wrong shape.
 func TestRtatomicWordOpsTable(t *testing.T) {
 	// rtatomic name -> sync/atomic name with identical lowering triple.
 	equiv := map[string]string{
@@ -184,6 +195,20 @@ func TestRtatomicWordOpsTable(t *testing.T) {
 		"Xchguintptr":     "SwapUintptr",
 		"Casuintptr":      "CompareAndSwapUintptr",
 		"Anduintptr":      "AndUintptr", "Oruintptr": "OrUintptr",
+		// fix-atomic-rtatomic (review remediation): the stubs.go
+		// int32/int64/uintptr/uint family — real amd64 ops (JMP to the
+		// uint32/uint64 variants in atomic_amd64.s), called unqualified
+		// from types.go (int32/int64/uintptr) and from runtime/chan.go
+		// (Loaduint).
+		"Loadint32": "LoadInt32", "Storeint32": "StoreInt32",
+		"Xchgint32": "SwapInt32", "Xaddint32": "AddInt32",
+		"Casint32":  "CompareAndSwapInt32",
+		"Loadint64": "LoadInt64", "Storeint64": "StoreInt64",
+		"Xchgint64": "SwapInt64", "Xaddint64": "AddInt64",
+		"Casint64":     "CompareAndSwapInt64",
+		"Loaduintptr":  "LoadUintptr",
+		"Storeuintptr": "StoreUintptr",
+		"Loaduint":     "LoadUint64",
 	}
 	for rt, sa := range equiv {
 		got, ok := atomicWordOps[rt]
@@ -205,10 +230,76 @@ func TestRtatomicWordOpsTable(t *testing.T) {
 	// equivalent and must not be silently mapped.
 	for _, absent := range []string{
 		"Loadp", "StorepNoWB", "Xchgp", "Casp1",
+		"casPointer", "storePointer",
 		"Load8", "Store8", "Xchg8", "And8", "Or8",
 	} {
 		if _, ok := atomicWordOps[absent]; ok {
 			t.Errorf("atomicWordOps must not contain %s (no word-sized equivalent)", absent)
 		}
+	}
+}
+
+// TestRtatomicWordOpsTableComplete (fix-atomic-rtatomic review
+// remediation): enumerate the REAL compiled package's bodyless funcs —
+// every FuncDecl with no Go body in the host-arch-active sources of
+// internal/runtime/atomic under the toolchain GOROOT (the exact sources
+// graalgo compiles; build constraints resolved by go/build) — and assert
+// each is either tabled in atomicWordOps or explicitly justified below.
+// The a5ab0a3a commit claimed "full surface" while 13 reachable bodyless
+// funcs still fell through to panic stubs; this test makes that class of
+// miss fail loudly instead of recurring silently.
+func TestRtatomicWordOpsTableComplete(t *testing.T) {
+	dir := filepath.Join(runtime.GOROOT(), "src", "internal", "runtime", "atomic")
+	pkg, err := build.ImportDir(dir, 0)
+	if err != nil {
+		t.Fatalf("build.ImportDir(%s): %v", dir, err)
+	}
+	if len(pkg.GoFiles) == 0 {
+		t.Fatalf("no Go files for host arch in %s", dir)
+	}
+	// Bodyless funcs that deliberately stay out of the word table, with
+	// the reason each is excluded (reviewer-verified 2026-10-16).
+	justifiedAbsent := map[string]string{
+		"Casp1":      "pointer-sized: lowered via the Pointer-cell path, not the word table",
+		"StorepNoWB": "pointer-sized: lowered via the Pointer-cell path, not the word table",
+		// NOTE: casPointer/storePointer are REACHABLE, not dead code:
+		// UnsafePointer.Store/CompareAndSwap call them unqualified and
+		// those methods are used by real runtime code
+		// (runtime/mcleanup.go:475, runtime/mgcmark_greenteagc.go:522).
+		// They stay out of the word table only because its cells are
+		// int64/int32 — a follow-up lane must lower them via the
+		// Pointer-cell mechanism.
+		"casPointer":   "pointer-sized: lowered via the Pointer-cell path, not the word table",
+		"storePointer": "pointer-sized: lowered via the Pointer-cell path, not the word table",
+		"And8":         "8-bit op: no sync/atomic uint8 equivalent exists",
+		"Or8":          "8-bit op: no sync/atomic uint8 equivalent exists",
+		"Store8":       "8-bit op: no sync/atomic uint8 equivalent exists",
+		"Xchg8":        "8-bit op: no sync/atomic uint8 equivalent exists",
+	}
+	var missing []string
+	for _, f := range pkg.GoFiles {
+		fset := token.NewFileSet()
+		fast, err := parser.ParseFile(fset, filepath.Join(dir, f), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", f, err)
+		}
+		for _, decl := range fast.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body != nil {
+				continue
+			}
+			name := fd.Name.Name
+			if _, ok := atomicWordOps[name]; ok {
+				continue
+			}
+			if _, ok := justifiedAbsent[name]; ok {
+				continue
+			}
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) != 0 {
+		t.Errorf("bodyless internal/runtime/atomic funcs with no table entry and no justification: %v", missing)
 	}
 }
