@@ -63,6 +63,11 @@ public final class ReflectRefs {
         @Override
         public Object referent() {
             Object b = resolve(base);
+            // real-reflect (Phase 3, item 5): the base may be a ReflectData
+            // carrier (from memadd); unwrap to the storage.
+            if (b instanceof ReflectData rd) {
+                b = rd.storage;
+            }
             if (b instanceof Cell c) {
                 b = c.value;
             }
@@ -107,6 +112,11 @@ public final class ReflectRefs {
         @Override
         public Object referent() {
             Object b = resolve(base);
+            // real-reflect (Phase 3, item 5): the base may be a ReflectData
+            // carrier (from memadd); unwrap to the storage.
+            if (b instanceof ReflectData rd) {
+                b = rd.storage;
+            }
             if (b instanceof Cell c) {
                 b = c.value;
             }

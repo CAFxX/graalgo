@@ -95,7 +95,7 @@ public final class ReflectOpNode extends GoExprNode {
         for (int i = 0; i < args.length; i++) {
             argv[i] = boxArg(args[i], frame);
         }
-        return dispatch(op, argv);
+        return dispatch(op, argv, kind());
     }
 
     /**
@@ -259,7 +259,7 @@ public final class ReflectOpNode extends GoExprNode {
     // Dispatch.
     // ------------------------------------------------------------------
 
-    private static Object dispatch(String op, Object[] argv) {
+    private static Object dispatch(String op, Object[] argv, GoKind kind) {
         return switch (op) {
             case "tKind" -> (long) ReflectTypes.kindOf(asTok(argv[0]));
             case "tString" -> GoString.fromUtf8(ReflectTypes.typeString(asTok(argv[0])));
@@ -296,7 +296,7 @@ public final class ReflectOpNode extends GoExprNode {
             case "tStructOf" -> ReflectTypes.structOf(toStringArray(asSlice(argv[0])),
                     toTokArray(asSlice(argv[1])), toStringArray(asSlice(argv[2])),
                     toStringArray(asSlice(argv[3])), toBoolArray(asSlice(argv[4])));
-            default -> dispatchValue(op, argv);
+            default -> dispatchValue(op, argv, kind);
         };
     }
 
@@ -344,7 +344,7 @@ public final class ReflectOpNode extends GoExprNode {
         };
     }
 
-    private static Object dispatchValue(String op, Object[] argv) {
+    private static Object dispatchValue(String op, Object[] argv, GoKind kind) {
         return switch (op) {
             case "typeof" -> ReflectValues.typeof(argv[0]);
             case "valueof" -> valueOf(argv[0]);
@@ -458,6 +458,16 @@ public final class ReflectOpNode extends GoExprNode {
                 mapIterReset(asTok(argv[0]), asValue(argv[1]));
                 yield null;
             }
+            // real-reflect (Phase 3, item 5): value data-path memory
+            // primitives. See docs/dev/real-reflect-mem-primitives.md.
+            case "memload" -> memLoad(asLong(argv[0]), kind);
+            case "memstore" -> {
+                memStore(asLong(argv[0]), argv[1], kind);
+                yield null;
+            }
+            case "memadd" -> memAdd(asLong(argv[0]), asLong(argv[1]));
+            // real-reflect (Phase 3, item 4): interface-word read.
+            case "efaceof" -> efaceOf(argv[0]);
             default -> throw new IllegalStateException("reflect: unknown op " + op);
         };
     }
@@ -850,6 +860,191 @@ public final class ReflectOpNode extends GoExprNode {
             return;
         }
         throw new IllegalStateException("reflect: cannot store through " + ref);
+    }
+
+    // ------------------------------------------------------------------
+    // Real-reflect value data-path memory primitives (Phase 3, item 5).
+    // See docs/dev/real-reflect-mem-primitives.md.
+    // ------------------------------------------------------------------
+
+    /**
+     * {@code memload}: typed load through a data-pointer handle.
+     * The handle resolves to a {@link ReflectData} (from real-reflect
+     * {@code Value} constructors), a {@link ReflectRefs.Cell}, or a
+     * derived reference ({@code FieldRef}, {@code ArrayElemRef},
+     * {@code SliceElemRef}).
+     */
+    private static Object memLoad(long handle, GoKind kind) {
+        Object ref = ReflectRefs.resolve(handle);
+        if (ref instanceof ReflectData rd) {
+            Object v = rd.storage instanceof ReflectRefs.Cell c ? c.value : rd.storage;
+            return convertToKind(v, kind);
+        }
+        // real-reflect: &zeroVal[0] (and similar) yields an UnsafeTable.ArrayRef
+        // over a byte[]; read the primitive via little-endian bytes.
+        if (ref instanceof graalgo.p3unsafe.UnsafeTable.ArrayRef ar
+                && ar.array() instanceof byte[] bytes) {
+            return loadFromBytes(bytes, ar.offset(), kind);
+        }
+        return ReflectRefs.denotedValue(handle, kind);
+    }
+
+    /**
+     * {@code memstore}: typed store through a data-pointer handle.
+     * Stores to unaddressable (non-cell) storage update the box; this is
+     * unreachable for well-typed reflect code ({@code Set*} checks
+     * assignability first) but harmless.
+     */
+    private static void memStore(long handle, Object val, GoKind kind) {
+        Object boxed = convertToKind(val, kind);
+        Object ref = ReflectRefs.resolve(handle);
+        if (ref instanceof ReflectData rd) {
+            if (rd.storage instanceof ReflectRefs.Cell c) {
+                c.value = boxed;
+            } else {
+                rd.storage = boxed;
+            }
+            return;
+        }
+        // real-reflect: &zeroVal[0] (and similar) yields an UnsafeTable.ArrayRef
+        // over a byte[]; write the primitive via little-endian bytes.
+        if (ref instanceof graalgo.p3unsafe.UnsafeTable.ArrayRef ar
+                && ar.array() instanceof byte[] bytes) {
+            storeToBytes(bytes, ar.offset(), kind, boxed);
+            return;
+        }
+        if (ref instanceof ReflectRefs.Cell c) {
+            c.value = boxed;
+            return;
+        }
+        storeThroughRef(ref, kind, boxed);
+    }
+
+    /** Reads a primitive of the given kind from bytes at offset (little-endian). */
+    private static Object loadFromBytes(byte[] bytes, int offset, GoKind kind) {
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(bytes, offset, bytes.length - offset)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        return switch (kind) {
+            case INT8 -> Integer.valueOf(bb.get());
+            case INT16 -> Integer.valueOf(bb.getShort());
+            case INT32 -> Integer.valueOf(bb.getInt());
+            case INT64 -> Long.valueOf(bb.getLong());
+            case UINT8 -> Integer.valueOf(bb.get() & 0xFF);
+            case UINT16 -> Integer.valueOf(bb.getShort() & 0xFFFF);
+            case UINT32 -> Integer.valueOf(bb.getInt());
+            case UINT64 -> Long.valueOf(bb.getLong());
+            case FLOAT32 -> Float.valueOf(bb.getFloat());
+            case FLOAT64 -> Double.valueOf(bb.getDouble());
+            case BOOL -> Boolean.valueOf(bb.get() != 0);
+            default -> throw new FrontendException(
+                    "reflect: memload of " + kind + " through byte array not supported");
+        };
+    }
+
+    /** Writes a primitive of the given kind to bytes at offset (little-endian). */
+    private static void storeToBytes(byte[] bytes, int offset, GoKind kind, Object boxed) {
+        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(bytes, offset, bytes.length - offset)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        switch (kind) {
+            case INT8, UINT8 -> bb.put(((Number) boxed).byteValue());
+            case INT16, UINT16 -> bb.putShort(((Number) boxed).shortValue());
+            case INT32, UINT32 -> bb.putInt(((Number) boxed).intValue());
+            case INT64, UINT64 -> bb.putLong(((Number) boxed).longValue());
+            case FLOAT32 -> bb.putFloat(((Number) boxed).floatValue());
+            case FLOAT64 -> bb.putDouble(((Number) boxed).doubleValue());
+            case BOOL -> bb.put(((Boolean) boxed) ? (byte) 1 : (byte) 0);
+            default -> throw new FrontendException(
+                    "reflect: memstore of " + kind + " through byte array not supported");
+        }
+    }
+
+    /**
+     * {@code memadd}: typed pointer arithmetic. The byte offset is
+     * interpreted via the referent's type ({@link ReflectData#typeTok}):
+     * struct offsets map to fields (returned as a {@link ReflectRefs.FieldRef}
+     * handle, so stores propagate), array offsets map to elements
+     * ({@link ReflectRefs.ArrayElemRef}).
+     */
+    private static long memAdd(long handle, long off) {
+        Object ref = ReflectRefs.resolve(handle);
+        if (!(ref instanceof ReflectData rd)) {
+            throw new FrontendException(
+                    "reflect: memadd through non-ReflectData referent " + ref);
+        }
+        Object storage = rd.storage instanceof ReflectRefs.Cell c ? c.value : rd.storage;
+        TypeInfo t = ReflectTypes.table().info(rd.typeTok);
+        if (t.kind == GoKind.STRUCT) {
+            if (!(storage instanceof GoStruct)) {
+                throw new FrontendException(
+                        "reflect: memadd struct offset on non-struct storage");
+            }
+            for (int i = 0; i < t.fields.size(); i++) {
+                ReflectTypes.FieldInfo f = t.fields.get(i);
+                if (f.offset == off) {
+                    return ReflectRefs.intern(new ReflectRefs.FieldRef(handle, i));
+                }
+            }
+            throw new FrontendException(
+                    "reflect: memadd offset " + off + " is not a field offset of "
+                            + ReflectTypes.typeString(rd.typeTok));
+        }
+        if (t.kind == GoKind.ARRAY) {
+            long elemSize = ReflectTypes.table().info(t.elem.tok).size;
+            if (elemSize <= 0 || off % elemSize != 0) {
+                throw new FrontendException(
+                        "reflect: memadd unaligned array offset " + off);
+            }
+            long idx = off / elemSize;
+            if (idx < 0 || idx >= t.arrayLen) {
+                throw new FrontendException(
+                        "reflect: memadd array index out of range " + idx);
+            }
+            return ReflectRefs.intern(new ReflectRefs.ArrayElemRef(handle, (int) idx));
+        }
+        throw new FrontendException(
+                "reflect: memadd on kind " + t.kind + " (only struct/array)");
+    }
+
+    /**
+     * Converts a D5-boxed value to the expected kind's canonical boxed
+     * form. Values already of the right shape pass through; numeric
+     * mismatches (Integer vs Long, etc.) are converted.
+     */
+    private static Object convertToKind(Object v, GoKind kind) {
+        if (v == null) {
+            return null;
+        }
+        return switch (kind) {
+            case INT8, INT16, INT32, UINT8, UINT16, UINT32 ->
+                Integer.valueOf(((Number) v).intValue());
+            case INT64, UINT64 ->
+                Long.valueOf(((Number) v).longValue());
+            case FLOAT32 -> Float.valueOf(((Number) v).floatValue());
+            case FLOAT64 -> Double.valueOf(((Number) v).doubleValue());
+            case BOOL -> v instanceof Boolean b ? b : Boolean.valueOf(((Number) v).longValue() != 0);
+            default -> v;
+        };
+    }
+
+    /**
+     * {@code efaceof}: interface-word read (real-reflect Phase 3, item 4).
+     * Materializes {@code abi.EmptyInterface{Type, Data}} from a graalgo
+     * interface value: Type is the materialized {@code *rtype} for the
+     * dynamic type, Data is a handle to the payload.
+     */
+    private static GoStruct efaceOf(Object iface) {
+        long tok = ReflectValues.typeof(iface);
+        // The *rtype struct (not the boxed reflect.Type interface):
+        // EmptyInterface.Type is *abi.Type, and rtype embeds abi.Type.
+        GoStruct rtype = new GoStruct(ReflectTypes.rtypeStructDescriptor(),
+                new long[0], new Object[]{Long.valueOf(tok)});
+        Object data = iface instanceof graalgo.values.GoInterface gi ? gi.data() : iface;
+        long handle = ReflectRefs.intern(data);
+        graalgo.values.GoStructDescriptor desc = ReflectTypes.efaceDescriptor();
+        // EmptyInterface{Type *Type, Data unsafe.Pointer}: both are
+        // object-carrier fields (UNSAFE_POINTER is not an int kind);
+        // the handle is boxed as Long.
+        return new GoStruct(desc, new long[0], new Object[]{rtype, Long.valueOf(handle)});
     }
 
     private static void setBytes(GoStruct v, Object bytesObj) {

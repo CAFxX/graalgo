@@ -2022,6 +2022,9 @@ public final class ReflectTypes {
     private static volatile graalgo.values.GoStructDescriptor structFieldDesc;
     private static volatile graalgo.values.GoStructDescriptor rtypeDescStruct;
     private static volatile graalgo.values.GoTypeDescriptor rtypeDesc;
+    // real-reflect (Phase 3, item 4): descriptor for internal/abi.EmptyInterface
+    // (the efaceof primitive materializes it).
+    private static volatile graalgo.values.GoStructDescriptor efaceDesc;
 
     /**
      * Captures the struct descriptors for the synthetic reflect structs.
@@ -2052,6 +2055,12 @@ public final class ReflectTypes {
             rtypeDescStruct = structDescFor(types, "reflect.rtype");
         } catch (FrontendException e) {
             rtypeDescStruct = null;
+        }
+        // real-reflect (Phase 3, item 4): internal/abi.EmptyInterface for efaceof.
+        try {
+            efaceDesc = structDescFor(types, "internal/abi.EmptyInterface");
+        } catch (FrontendException e) {
+            efaceDesc = null;
         }
         // The GoTypeDescriptors come from the patch-03 registry.
         try {
@@ -2163,6 +2172,27 @@ public final class ReflectTypes {
         graalgo.values.GoStructDescriptor d = valueDesc;
         if (d == null) {
             throw new IllegalStateException("reflect: descriptors not captured");
+        }
+        return d;
+    }
+
+    /**
+     * The internal/abi.EmptyInterface struct descriptor (real-reflect Phase 3,
+     * item 4: the efaceof primitive).
+     */
+    public static graalgo.values.GoStructDescriptor efaceDescriptor() {
+        graalgo.values.GoStructDescriptor d = efaceDesc;
+        if (d == null) {
+            throw new IllegalStateException("reflect: EmptyInterface descriptor not captured");
+        }
+        return d;
+    }
+
+    /** The reflect.rtype struct descriptor (for direct struct construction). */
+    public static graalgo.values.GoStructDescriptor rtypeStructDescriptor() {
+        graalgo.values.GoStructDescriptor d = rtypeDescStruct;
+        if (d == null) {
+            throw new IllegalStateException("reflect: rtype descriptor not captured");
         }
         return d;
     }

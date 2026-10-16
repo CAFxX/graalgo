@@ -456,6 +456,30 @@ public final class LinknameIntrinsics {
             Synctest.waitForBubble();
             return null;
         }, 0);
+        // real-reflect (Phase 4): runtime linknames for the real reflect package.
+        // reflect.call -> runtime.reflectcall (Value.Call).
+        Linknames.register("runtime.reflectcall", args -> {
+            throw new UnsupportedOperationException(
+                    "reflect: runtime.reflectcall (Value.Call) not yet implemented");
+        }, 7);
+        // reflect.getStaticuint64s -> runtime.getStaticuint64s: shared 256-element
+        // uint64 array (0..255). Returns a GoPointer to the array.
+        Linknames.register("runtime.getStaticuint64s", args -> {
+            graalgo.p3unsafe.UnsafeTable table = graalgo.p3unsafe.UnsafeTable.current();
+            long handle = table.intern(STATIC_UINT64S);
+            return graalgo.p3unsafe.UnsafeTable.pointerFor(table.resolve(handle));
+        }, 0);
+    }
+
+    /**
+     * Shared 256-element uint64 array for {@code runtime.getStaticuint64s}
+     * (real-reflect Phase 4): {@code staticuint64s[i] == i}.
+     */
+    private static final long[] STATIC_UINT64S = new long[256];
+    static {
+        for (int i = 0; i < STATIC_UINT64S.length; i++) {
+            STATIC_UINT64S[i] = i;
+        }
     }
 
     /**

@@ -145,7 +145,28 @@ Conflict resolutions (all in frontend; gofmt-clean, build pending load):
 - Master deleted the root REFLECT_PLAN.md (root-debris cleanup); the plan
   now lives here per the no-debris rule.
 
-Still to do (Phase 3→5): Value data-path memory primitives (typed
-load/store/add through unsafe.Pointer), the 3 runtime linknames
-(reflectcall/zeroVal/getStaticuint64s), reflect package tests, fmt
-verification, and killing the Fmt.java/FmtScan.java duplications.
+Still to do (Phase 3→5): reflect package tests, fmt verification, and
+killing the Fmt.java/FmtScan.java duplications.
+
+2026-10-16 (real-reflect2 lane): Value data-path memory primitives
+IMPLEMENTED (frontend + backend, both compile):
+- Frontend (`internal/frontend/reflect_mem.go`): `*(*T)(ptr)` loads/stores
+  in reflect/internal-abi lower to `reflectop{op:memload/memstore}`;
+  `reflect.add` calls lower to `reflectop{op:memadd}`;
+  `*(*abi.EmptyInterface)(unsafe.Pointer(&i))` lowers to
+  `reflectop{op:efaceof}`. Design: `docs/dev/real-reflect-mem-primitives.md`.
+- Backend (`p3reflect`): `ReflectData` typed referent; `memLoad`/`memStore`
+  via `ReflectRefs` (Cell/FieldRef/ArrayElemRef) + `byte[]` support for
+  `&zeroVal[0]`; `memAdd` interprets offsets via `ReflectTypes` (struct
+  fields → FieldRef, array → ArrayElemRef); `efaceof` materializes
+  `abi.EmptyInterface{Type,Data}`.
+- Linknames registered: `runtime.getStaticuint64s` (shared 256 uint64s);
+  `runtime.reflectcall` (stub, throws — Value.Call not yet implemented).
+  `runtime.zeroVal` works via zero-initialized global (no special handling).
+- `abifuncpc` registered in `P3KindRegistrations` (was only in P3SyncMain;
+  main launcher couldn't build real reflect).
+- BLOCKER (pre-existing, out of scope): `internal/sync.HashTrieMap.iter`
+  range-over-array fails in backend with "cannot range over FUNC" —
+  the untracked rangefunc desugar doesn't handle generic method array
+  ranges. Blocks end-to-end testing of real reflect (reflect imports sync).
+  Verified pre-existing (fails with pre-change binary too).

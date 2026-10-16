@@ -3005,6 +3005,9 @@ type exporter struct {
 	// __select_blank_*, __close_*); keeps the names unique across
 	// selects/ranges/closes in one export.
 	chanSeq int
+	// Range-over-func desugar (rangefunc.go): sequence counter for the
+	// synthetic __rf_next_/__rf_rv_/__rf_p_ temporaries; unique per loop.
+	rangeFuncSeq int
 	// P3-M5 (WS E, ADR-0005): synthetic time/context package state.
 	// synthGlobals holds the synthetic packages' package-level globals
 	// in declaration order (exported during importSyntheticPackage;
@@ -3058,6 +3061,16 @@ type exporter struct {
 	// its own execution (tracked via length), so nested statements flush
 	// correctly.
 	mrHoistPre []*Node
+	// Range-over-func desugar (Go 1.23 iterators; see rangefunc.go): stack
+	// of active desugar contexts. Non-empty while exporting a range-over-func
+	// loop body (including nested loops); exportStmt consults the top entry
+	// to rewrite break/continue/return. Cleared when entering a nested
+	// func literal (its returns belong to the literal, not the loop).
+	rangeFuncStack []*rangeFuncCtx
+	// The result tuple of the function/literal whose body is currently being
+	// exported (nil outside). Used by the range-over-func desugar to size
+	// the #rv temporaries for `return` inside a loop body.
+	curFuncResults *types.Tuple
 }
 
 // userMRInfo describes a user-defined multi-result function transformed
@@ -5043,7 +5056,23 @@ func (e *exporter) scanRoots(info *types.Info, files []*ast.File, tmplFuncs []*f
 	}
 
 	// Roots: generic-function instantiations in non-generic code.
-	for id, inst := range e.info.Instances {
+	// Deterministic order: e.info.Instances is a Go map — collect and sort
+	// the roots by source position. Map iteration order would shuffle the
+	// instantiation (and hence type-table) order across runs, breaking
+	// golden determinism (P3-M9 determinism fix).
+	instIdents := make([]*ast.Ident, 0, len(e.info.Instances))
+	for id := range e.info.Instances {
+		instIdents = append(instIdents, id)
+	}
+	sort.Slice(instIdents, func(i, j int) bool {
+		pi, pj := e.fset.Position(instIdents[i].Pos()), e.fset.Position(instIdents[j].Pos())
+		if pi.Filename != pj.Filename {
+			return pi.Filename < pj.Filename
+		}
+		return pi.Offset < pj.Offset
+	})
+	for _, id := range instIdents {
+		inst := e.info.Instances[id]
 		if inTemplate[id] {
 			continue
 		}
@@ -5143,7 +5172,20 @@ func (e *exporter) scanRoots(info *types.Info, files []*ast.File, tmplFuncs []*f
 		enqueue(ni)
 	}
 	// Roots: method calls in non-generic code.
-	for sel, selection := range e.info.Selections {
+	// Deterministic order (same map-iteration hazard as above).
+	selExprs := make([]*ast.SelectorExpr, 0, len(e.info.Selections))
+	for sel := range e.info.Selections {
+		selExprs = append(selExprs, sel)
+	}
+	sort.Slice(selExprs, func(i, j int) bool {
+		pi, pj := e.fset.Position(selExprs[i].Pos()), e.fset.Position(selExprs[j].Pos())
+		if pi.Filename != pj.Filename {
+			return pi.Filename < pj.Filename
+		}
+		return pi.Offset < pj.Offset
+	})
+	for _, sel := range selExprs {
+		selection := e.info.Selections[sel]
 		if inTemplate[sel.Sel] {
 			continue
 		}
@@ -5960,8 +6002,13 @@ func (e *exporter) exportFuncDecl(fi *funcDeclInfo) (*Node, error) {
 	if mrInfo != nil {
 		e.currentMR = mrInfo
 	}
+	// Range-over-func desugar: the body's `return` statements size their #rv
+	// temporaries from the true (pre-pair-transform) result tuple.
+	prevResults := e.curFuncResults
+	e.curFuncResults = fi.sig.Results()
 	body, err := e.exportBlock(fd.Body)
 	e.currentMR = prevMR
+	e.curFuncResults = prevResults
 	if err != nil {
 		return nil, err
 	}
@@ -6403,7 +6450,23 @@ func (e *exporter) exportBlock(b *ast.BlockStmt) (*Node, error) {
 // wrapped in a block with the hoisted vardecls first.
 func (e *exporter) exportStmt(s ast.Stmt) (*Node, error) {
 	preLen := len(e.mrHoistPre)
-	n, err := e.exportStmtInner(s)
+	var n *Node
+	var err error
+	// Range-over-func desugar (rangefunc.go): while a loop body is being
+	// exported, break/continue/return/defer are rewritten against the innermost
+	// active desugar context.
+	if len(e.rangeFuncStack) > 0 {
+		var handled bool
+		n, handled, err = e.rangeFuncHook(s)
+		if err != nil {
+			return nil, err
+		}
+		if !handled {
+			n, err = e.exportStmtInner(s)
+		}
+	} else {
+		n, err = e.exportStmtInner(s)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -7114,6 +7177,16 @@ func (e *exporter) exportAssign(s *ast.AssignStmt) (*Node, error) {
 	if isCommaOkRecv(s) {
 		return e.exportRecvCommaOkDesugar(s, false)
 	}
+	// real-reflect (Phase 3, item 5): *(*T)(ptr) = val data-path stores
+	// in reflect/internal-abi lower to reflectop{op:memstore} (see
+	// reflect_mem.go).
+	if inReflectMemScope(e) && s.Tok.String() == "=" && len(s.Lhs) == 1 && len(s.Rhs) == 1 {
+		if star, ok := unparen(s.Lhs[0]).(*ast.StarExpr); ok {
+			if T, ptrExpr, ok := reflectMemDerefTarget(e, star); ok && isReflectMemDataType(T) {
+				return e.exportReflectMemStore(s, star, T, ptrExpr)
+			}
+		}
+	}
 	commaOk := len(s.Lhs) == 2 && len(s.Rhs) == 1 && isCommaOkRhs(s.Rhs[0])
 	lhs := make([]*Node, 0, len(s.Lhs))
 	for _, l := range s.Lhs {
@@ -7182,6 +7255,21 @@ func (e *exporter) exportDerefAssignable(s *ast.StarExpr) (*Node, error) {
 // "deref" wire node as the assignment lhs; the factory builds a read
 // node from it in expression position.
 func (e *exporter) exportDeref(s *ast.StarExpr) (*Node, error) {
+	// real-reflect (Phase 3, items 4-5): unsafe.Pointer data-path loads
+	// in reflect/internal-abi lower to reflectop primitives (see
+	// reflect_mem.go); the generic deref path cannot serve the
+	// handle-based data pointer.
+	if inReflectMemScope(e) {
+		// Item 4: *(*abi.EmptyInterface)(unsafe.Pointer(&i)) —
+		// interface-word read (abi.TypeOf, reflect.TypeOf, unpackEface).
+		if ifaceExpr, ok := reflectEfaceTarget(e, s); ok {
+			return e.exportReflectEface(s, ifaceExpr)
+		}
+		// Item 5: *(*T)(ptr) typed loads.
+		if T, ptrExpr, ok := reflectMemDerefTarget(e, s); ok && isReflectMemDataType(T) {
+			return e.exportReflectMemLoad(s, T, ptrExpr)
+		}
+	}
 	return e.exportDerefAssignable(s)
 }
 
@@ -7300,6 +7388,11 @@ func (e *exporter) exportRange(s *ast.RangeStmt) (*Node, error) {
 	if tv, ok := e.info.Types[s.X]; ok && tv.Type != nil {
 		if _, ok := tv.Type.Underlying().(*types.Chan); ok {
 			return e.exportRangeChan(s)
+		}
+		// Range-over-func (Go 1.23 iterators; see rangefunc.go): desugar to
+		// a yield-closure call. General mechanism, not package-specific.
+		if sig := rangeFuncSig(tv.Type); sig != nil {
+			return e.exportRangeFunc(s, sig)
 		}
 	}
 	var define bool
@@ -8826,6 +8919,13 @@ func (e *exporter) exportFuncCall(c *ast.CallExpr, funIdent *ast.Ident, fn *type
 	// exportAbiFuncPCDecl).
 	if isAbiFuncPCIntrinsicFunc(fn) {
 		return e.exportAbiFuncPCIntrinsic(c, fn.Name())
+	}
+	// real-reflect (Phase 3, item 5): reflect.add is the pointer-arithmetic
+	// primitive; its body (uintptr(p)) traps under D5. Lower calls to
+	// reflectop{op:memadd} (see reflect_mem.go). Intercepted before the
+	// funcByObj lookup.
+	if isReflectAddFunc(fn) {
+		return e.exportReflectMemAdd(c)
 	}
 	// P3-M5 (WS E, ADR-0005): multi-result synthetic functions fail fast
 	// (WS D; F4 precedent) — e.g. a synthetic-internal call to
@@ -10594,8 +10694,18 @@ func (e *exporter) exportFuncLit(l *ast.FuncLit) (*Node, error) {
 	if mrInfo != nil {
 		e.currentMR = mrInfo
 	}
+	// Range-over-func desugar: a return inside this literal belongs to the
+	// literal, not to any enclosing loop — suspend the desugar stack while
+	// exporting the literal body. The literal's own results size its #rv
+	// temporaries if it contains a range-over-func loop.
+	prevResults := e.curFuncResults
+	e.curFuncResults = sig.Results()
+	prevRFStack := e.rangeFuncStack
+	e.rangeFuncStack = nil
 	body, err := e.exportBlock(l.Body)
 	e.currentMR = prevMR
+	e.curFuncResults = prevResults
+	e.rangeFuncStack = prevRFStack
 	if err != nil {
 		return nil, err
 	}
