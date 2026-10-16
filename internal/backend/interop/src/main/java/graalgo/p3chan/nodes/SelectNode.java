@@ -104,7 +104,10 @@ public final class SelectNode extends GoStmtNode {
             if (c.isSend) {
                 // Kind-aware: a primitive-kind value (e.g. int literal)
                 // does not carry its value in executeObject.
-                sendVals[i] = ChanWire.evalBoxed(c.valueExpr, frame);
+                // bug-038: a select send copies the value, like ch <- v —
+                // the sender keeps its own array (gc value semantics).
+                sendVals[i] = graalgo.frontend.Boxing.copyForAssign(c.valueExpr.kind(),
+                        ChanWire.evalBoxed(c.valueExpr, frame));
             }
         }
         // Phase 2: drop nil-channel cases (gc-exact — never ready); remap

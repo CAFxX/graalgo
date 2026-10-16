@@ -92,8 +92,13 @@ public final class Boxing {
      * deep-copy (struct elements are copied, not aliased — a shallow
      * array clone would let {@code b := a; b[i].f = x} observably mutate
      * {@code a}), everything else is already a reference or immutable.
+     *
+     * <p>Public for cross-module value crossings with the same rule
+     * (channel send in {@code graalgo.p3chan.nodes}): any boundary that
+     * moves a Go value out of its current storage must route value kinds
+     * through here.
      */
-    static Object copyForAssign(GoKind kind, Object value) {
+    public static Object copyForAssign(GoKind kind, Object value) {
         if (value instanceof GoStruct gs && kind == GoKind.STRUCT) {
             return gs.deepCopy();
         }

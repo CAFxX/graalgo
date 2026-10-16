@@ -42,7 +42,11 @@ public final class ChanSendNode extends GoStmtNode {
         // kind-aware: a primitive-kind value node (e.g. an int literal)
         // does not carry its value in executeObject.
         Object ch = chanNode.executeObject(frame);
-        Object v = ChanWire.evalBoxed(valueNode, frame);
+        // bug-038: a channel send copies the value (like a call argument) —
+        // the sender keeps its own array; without the copy a later sender-side
+        // mutation would be visible to the receiver, which gc never does.
+        Object v = graalgo.frontend.Boxing.copyForAssign(valueNode.kind(),
+                ChanWire.evalBoxed(valueNode, frame));
         if (ch == null) {
             ChanWire.parkForeverNilChannel(ChannelOp.SEND);
         }

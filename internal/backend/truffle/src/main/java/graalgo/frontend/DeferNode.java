@@ -100,7 +100,15 @@ public final class DeferNode extends GoStmtNode {
             GoExprNode[] fargs = fmtCall.fmtArgs();
             Object[] argVals = new Object[fargs.length];
             for (int i = 0; i < fargs.length; i++) {
-                argVals[i] = FmtCallNode.readArg(fargs[i], frame);
+                // bug-038: Go evaluates AND copies defer arguments at the
+                // defer statement (value semantics for arrays/structs). The
+                // formatting replays at unwind time from the captured
+                // Fmt.Arg values, so an array/struct argument must be
+                // detached here — otherwise a mutation between the defer
+                // statement and the return would leak into the deferred
+                // output, which gc never does.
+                argVals[i] = Boxing.copyForAssign(fargs[i].kind(),
+                        FmtCallNode.readArg(fargs[i], frame));
             }
             dc = DeferredCall.fmtCall(fmtCall.funcName(), buildFmtArgs(fmtCall, argVals));
         } else {
