@@ -14,7 +14,9 @@
 // ~/workspace/graalgo-stdlib/go1.27.1/strconv/*.go and
 // ~/workspace/graalgo-stdlib/go1.27.1/internal/strconv/*.go).
 // Implementations are ports of gc's algorithms to self-contained pure Go
-// with one import: "errors" (already a synthetic package). In particular:
+// with no imports (PKG-022 cut the strconv->errors edge via the local
+// strconvError type below, breaking the errors->reflect->strconv->errors
+// import cycle). In particular:
 //   - unsafe.Pointer bit casts (internal/strconv/deps.go) are replaced by
 //     exact float64 arithmetic (every multiplication is by a power of two,
 //     so float64frombits/float32frombits/float64bits/float32bits are
@@ -55,11 +57,22 @@ package main
 
 // syntheticStrconvSource is the P3-M7 synthetic `strconv` package.
 // Exact gc 1.27.1 signatures for the full public API; pure-Go
-// implementations with one import ("errors"); fail-fast bodies for the
+// implementations with no imports (see above); fail-fast bodies for the
 // multi-result declarations (see above).
 const syntheticStrconvSource = `package strconv
 
-import "errors"
+// strconvError is a local string-based error type. The strconv package
+// must not import "errors": errors.As is implemented over reflect,
+// reflect imports strconv (StructTag unquoting), so a strconv→errors
+// import would close an import cycle (errors→reflect→strconv→errors)
+// and hang the overlay importer in infinite recursion. The observable
+// behavior is identical to errors.New (same Error() text, same ==
+// identity for the package vars); only the unobservable dynamic type
+// name differs, which no Go program can name (it is unexported in the
+// real stdlib too).
+type strconvError string
+
+func (e strconvError) Error() string { return string(e) }
 
 // ---------------------------------------------------------------------------
 // Bit-cast layer (replaces internal/strconv/deps.go's unsafe.Pointer).
@@ -3866,10 +3879,10 @@ func appendComplex(dst []byte, c complex128, fmt byte, prec, bitSize int) []byte
 // ---------------------------------------------------------------------------
 
 // ErrRange indicates that a value is out of range for the target type.
-var ErrRange = errors.New("value out of range")
+var ErrRange = strconvError("value out of range")
 
 // ErrSyntax indicates that a value does not have the right syntax for the target type.
-var ErrSyntax = errors.New("invalid syntax")
+var ErrSyntax = strconvError("invalid syntax")
 
 // A NumError records a failed conversion.
 type NumError struct {
@@ -3908,11 +3921,11 @@ func rangeError(fn, str string) *NumError {
 }
 
 func baseError(fn, str string, base int) *NumError {
-	return &NumError{fn, str, errors.New("invalid base " + Itoa(base))}
+	return &NumError{fn, str, strconvError("invalid base " + Itoa(base))}
 }
 
 func bitSizeError(fn, str string, bitSize int) *NumError {
-	return &NumError{fn, str, errors.New("invalid bit size " + Itoa(bitSize))}
+	return &NumError{fn, str, strconvError("invalid bit size " + Itoa(bitSize))}
 }
 
 // ParseBool returns the boolean value represented by the string.

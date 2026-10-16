@@ -77,7 +77,7 @@ entries by index. Shape: `{ "kind": "<kind>", "detail": { ... } }`.
 | `interface` | `empty`: bool, `methods`: [{`name`, `sig`: id, `implkey`: method-identity key, same computation as on `named`/`pointer` `methods` entries — the assertion implements check tests `implkey` inclusion}], `embedded`: [ids] |
 | `union` | `terms`: [{`tilde`: bool, `type`: id}] |
 | `typeparam` | `name`, `constraint`: type id |
-| `alias` | `name` (qualified), `rhs`: type id |
+| `alias` | `name` (qualified), `rhs`: type id — **no longer emitted since PKG-041**: type aliases canonicalize to the aliased type's entry (`types.Unalias` in `typeID`, the single choke point for wire type ids), so every spelling of one Go type (e.g. `os.PathError` = `fs.PathError`, or the universe alias `any` = `interface{}`) maps to a single wire id. In gc an alias IS the aliased type (one identity for `==` and `reflect`); minting per-spelling entries broke both. The backend keeps its `"alias"`-kind branches as dead-but-harmless fallbacks. |
 
 Recursive types are handled (the id is registered before the entry is
 described). All integer reference fields must satisfy `0 <= id < len(types)`;
@@ -267,6 +267,12 @@ the extension:
   `methods` list on `named` type-table entries is populated since P3-M3
   (ADR-0003: one `{name, obj, recv}` per method via `types.NewMethodSet`);
   `pointer` entries carry the same field with the full `*T` method set.
+  `struct` entries carry it too when the struct has embedded fields
+  (PKG-036): an anonymous struct can promote methods via embedding
+  (including embedded interfaces, e.g. `struct{ Reader io.Reader }`)
+  and be boxed into an interface, so it needs a method table for
+  dispatch; structs without embedded fields have an empty method set
+  and carry no list.
   Generic structs carry field offsets of `-1`
   (instantiation-dependent; see §6).
 - statements: block, `var`/`:=`, `=`/op-assign (lhs: identifier, index,
@@ -316,6 +322,12 @@ These changes bump to **`v2`** (and require a new/updated factory):
 `NodeFactory.buildProgram` rejects any document whose `frontend` is not
 `"v1"` with a `FrontendException` quoting this rule. The exporter stamps
 `frontendVersion` (`frontend/export.go`); the golden tests pin the wire bytes.
+Goldens live in [internal/frontend/testdata/](../../internal/frontend/testdata/) as `<name>.json`; one whose
+uncompressed export exceeds the GitHub API blob size limit (10MB) is stored
+gzip-compressed as `<name>.json.gz` instead (PKG-059: `mr_return_named`'s
+`encoding/json` import pulls ~45MB of stdlib type info into the export).
+`TestGolden` decompresses `.json.gz` transparently and `UPDATE_GOLDEN=1`
+re-writes the already-registered form.
 
 ## 9. Extending NodeFactory — WS D/E hook points
 

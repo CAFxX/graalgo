@@ -36,7 +36,9 @@ const syntheticNetSource = `// Copyright 2009 The Go Authors. All rights reserve
 package net
 
 import _ "unsafe" // for go:linkname
+import "context"
 import "errors"
+import "internal/poll"
 import "io"
 import "strconv"
 import "strings"
@@ -72,9 +74,9 @@ type Conn interface {
 	Close() error
 	LocalAddr() Addr
 	RemoteAddr() Addr
-	SetDeadline(t interface{}) error
-	SetReadDeadline(t interface{}) error
-	SetWriteDeadline(t interface{}) error
+	SetDeadline(t time.Time) error
+	SetReadDeadline(t time.Time) error
+	SetWriteDeadline(t time.Time) error
 }
 
 // timeoutError is the local deadline-exceeded error with Timeout()==true.
@@ -86,6 +88,17 @@ func (e *timeoutError) Error() string   { return "i/o timeout" }
 func (e *timeoutError) Timeout() bool   { return true }
 func (e *timeoutError) Temporary() bool { return true }
 var errDeadlineExceeded = &timeoutError{}
+
+// errClosed exists just so that the docs for ErrClosed don't mention
+// the internal package poll (gc 1.27.1, src/net/net.go).
+var errClosed = poll.ErrNetClosing
+
+// ErrClosed is the error returned by an I/O call on a network
+// connection that has already been closed, or that is closed by
+// another goroutine before the I/O is completed. This may be wrapped
+// in another error, and should normally be tested using
+// errors.Is(err, net.ErrClosed).
+var ErrClosed error = errClosed
 
 func (e *timeoutError) Is(target error) bool {
 	return target == errDeadlineExceeded
@@ -414,6 +427,51 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
+// Mask returns the result of masking the IP address ip with mask.
+// Ported from GOROOT net/ip.go (required by real crypto/x509 from disk;
+// see networkNumberAndMask above).
+func (ip IP) Mask(mask IPMask) IP {
+	if len(mask) == netIPv6len && len(ip) == netIPv4len && __allFF(mask[:12]) {
+		mask = mask[12:]
+	}
+	if len(mask) == netIPv4len && len(ip) == netIPv6len && __isV4InV6Prefix(ip[:12]) {
+		ip = ip[12:]
+	}
+	n := len(ip)
+	if n != len(mask) {
+		return nil
+	}
+	out := make(IP, n)
+	for i := 0; i < n; i++ {
+		out[i] = ip[i] & mask[i]
+	}
+	return out
+}
+
+// __allFF reports whether b consists entirely of 0xff bytes.
+func __allFF(b []byte) bool {
+	for _, c := range b {
+		if c != 0xff {
+			return false
+		}
+	}
+	return true
+}
+
+// __isV4InV6Prefix reports whether b is the 12-byte IPv4-in-IPv6 prefix
+// (::ffff:0:0/96).
+func __isV4InV6Prefix(b []byte) bool {
+	if len(b) != 12 {
+		return false
+	}
+	for i := 0; i < 10; i++ {
+		if b[i] != 0 {
+			return false
+		}
+	}
+	return b[10] == 0xff && b[11] == 0xff
+}
+
 // To4 converts the IPv4 address ip to a 4-byte representation.
 // If ip is not an IPv4 address, To4 returns nil.
 func (ip IP) To4() IP {
@@ -521,6 +579,48 @@ func (ip IP) Equal(x IP) bool {
 type IPNet struct {
 	IP   IP     // network number
 	Mask IPMask // network mask
+}
+
+// networkNumberAndMask returns the network number and mask of n.
+func networkNumberAndMask(n *IPNet) (ip IP, m IPMask) {
+	if ip = n.IP.To4(); ip == nil {
+		ip = n.IP
+		if len(ip) != IPv6len {
+			return nil, nil
+		}
+	}
+	m = n.Mask
+	switch len(m) {
+	case IPv4len:
+		if len(ip) != IPv4len {
+			return nil, nil
+		}
+	case IPv6len:
+		if len(ip) == IPv4len {
+			m = m[12:]
+		}
+	default:
+		return nil, nil
+	}
+	return
+}
+
+// Contains reports whether the network includes ip.
+func (n *IPNet) Contains(ip IP) bool {
+	nn, m := networkNumberAndMask(n)
+	if x := ip.To4(); x != nil {
+		ip = x
+	}
+	l := len(ip)
+	if l != len(nn) {
+		return false
+	}
+	for i := 0; i < l; i++ {
+		if nn[i]&m[i] != ip[i]&m[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // IPMask represents an IP mask.
@@ -714,29 +814,23 @@ func (p *pipeConn) Close() error {
 func (p *pipeConn) LocalAddr() Addr { return &pipeAddr{} }
 func (p *pipeConn) RemoteAddr() Addr { return &pipeAddr{} }
 
-func (p *pipeConn) SetDeadline(t interface{}) error {
+func (p *pipeConn) SetDeadline(t time.Time) error {
 	if err := p.SetReadDeadline(t); err != nil {
 		return err
 	}
 	return p.SetWriteDeadline(t)
 }
 
-func (p *pipeConn) SetReadDeadline(t interface{}) error {
-	tt, ok := t.(time.Time)
-	if !ok {
-		return &OpError{Op: "setdeadline", Net: "pipe", Err: errors.New("net: deadline must be time.Time")}
-	}
+func (p *pipeConn) SetReadDeadline(t time.Time) error {
+	tt := t
 	<-p.st.mu
 	p.rdDeadline = tt
 	p.st.mu <- struct{}{}
 	return nil
 }
 
-func (p *pipeConn) SetWriteDeadline(t interface{}) error {
-	tt, ok := t.(time.Time)
-	if !ok {
-		return &OpError{Op: "setdeadline", Net: "pipe", Err: errors.New("net: deadline must be time.Time")}
-	}
+func (p *pipeConn) SetWriteDeadline(t time.Time) error {
+	tt := t
 	<-p.st.mu
 	p.wrDeadline = tt
 	p.st.mu <- struct{}{}
@@ -768,9 +862,9 @@ type PacketConn interface {
 	WriteTo(b []byte, addr Addr) (n int, err error)
 	Close() error
 	LocalAddr() Addr
-	SetDeadline(t interface{}) error
-	SetReadDeadline(t interface{}) error
-	SetWriteDeadline(t interface{}) error
+	SetDeadline(t time.Time) error
+	SetReadDeadline(t time.Time) error
+	SetWriteDeadline(t time.Time) error
 }
 
 // IPAddr represents the address of an IP end point.
@@ -1243,18 +1337,14 @@ func (c *TCPConn) Write(b []byte) (int, error) {
 func (c *TCPConn) Close() error                       { return c.fd.close() }
 func (c *TCPConn) LocalAddr() Addr                    { return c.fd.laddr }
 func (c *TCPConn) RemoteAddr() Addr                   { return c.fd.raddr }
-func (c *TCPConn) SetDeadline(t interface{}) error    { return c.fd.setDeadline(t, 'r'+'w') }
-func (c *TCPConn) SetReadDeadline(t interface{}) error  { return c.fd.setDeadline(t, 'r') }
-func (c *TCPConn) SetWriteDeadline(t interface{}) error { return c.fd.setDeadline(t, 'w') }
+func (c *TCPConn) SetDeadline(t time.Time) error    { return c.fd.setDeadline(t, 'r'+'w') }
+func (c *TCPConn) SetReadDeadline(t time.Time) error  { return c.fd.setDeadline(t, 'r') }
+func (c *TCPConn) SetWriteDeadline(t time.Time) error { return c.fd.setDeadline(t, 'w') }
 
-func (fd *netFD) setDeadline(t interface{}, mode int) error {
-	tt, ok := t.(time.Time)
-	if !ok {
-		return &OpError{Op: "setdeadline", Net: fd.net, Err: errors.New("net: deadline must be time.Time")}
-	}
+func (fd *netFD) setDeadline(t time.Time, mode int) error {
 	var d int64
-	if !tt.IsZero() {
-		d = int64(time.Until(tt))
+	if !t.IsZero() {
+		d = int64(time.Until(t))
 		if d == 0 {
 			d = -1
 		}
@@ -1365,6 +1455,24 @@ type Dialer struct {
 // Dial connects to the address on the named network.
 func (d *Dialer) Dial(network, address string) (Conn, error) {
 	panic("net.Dialer.Dial: unreachable (Appendix-M desugar did not fire)")
+}
+
+// DialContext connects to the address on the named network using the
+// provided context. (real-nethttp: needed by crypto/tls.Dialer.)
+func (d *Dialer) DialContext(ctx context.Context, network, address string) (Conn, error) {
+	panic("net.Dialer.DialContext: unreachable (Appendix-M desugar did not fire)")
+}
+
+// __dialerDialContext is the Appendix M desugar target behind
+// (*Dialer).DialContext: the real body, returning the dialPair.
+func __dialerDialContext(d *Dialer, ctx context.Context, network, address string) dialPair {
+	// Context cancellation is not wired to the dial timeout in this
+	// synthetic implementation; the context is accepted for API
+	// compatibility. A nil context is equivalent to context.Background.
+	if d.Timeout != 0 {
+		return __dialTimeout(network, address, d.Timeout)
+	}
+	return __dial(network, address)
 }
 
 // __dialerDial is the Appendix M desugar target behind (*Dialer).Dial:
@@ -1575,9 +1683,9 @@ func (c *UDPConn) WriteTo(b []byte, addr Addr) (int, error) {
 
 func (c *UDPConn) Close() error                     { return c.fd.close() }
 func (c *UDPConn) LocalAddr() Addr                  { return c.fd.laddr }
-func (c *UDPConn) SetDeadline(t interface{}) error   { return c.fd.setDeadline(t, 'r'+'w') }
-func (c *UDPConn) SetReadDeadline(t interface{}) error  { return c.fd.setDeadline(t, 'r') }
-func (c *UDPConn) SetWriteDeadline(t interface{}) error { return c.fd.setDeadline(t, 'w') }
+func (c *UDPConn) SetDeadline(t time.Time) error   { return c.fd.setDeadline(t, 'r'+'w') }
+func (c *UDPConn) SetReadDeadline(t time.Time) error  { return c.fd.setDeadline(t, 'r') }
+func (c *UDPConn) SetWriteDeadline(t time.Time) error { return c.fd.setDeadline(t, 'w') }
 
 type readFromPair struct {
 	n    int
@@ -1968,6 +2076,13 @@ func CIDRMask(ones, bits int) IPMask {
 const (
 	netIPv4len = 4
 	netIPv6len = 16
+)
+
+// IPv4len and IPv6len are the byte lengths of IPv4 and IPv6 addresses.
+// Exported names matching GOROOT net (required by real crypto/x509 from disk).
+const (
+	IPv4len = netIPv4len
+	IPv6len = netIPv6len
 )
 
 func (n *IPNet) String() string {

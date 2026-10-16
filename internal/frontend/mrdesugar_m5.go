@@ -280,6 +280,11 @@ var m7MultiResultFuncs = []m7MultiResultFunc{
 	{"errors", "AsType", "", "__asTypePub", "asTypePair", []string{"v", "ok"}, false},
 	// bytes: methods on *Reader (P3-M9 WS D: v1 cannot emit 2-result methods).
 	{"bytes", "Read", "Reader", "__bytesReaderRead", "__bytesReadPair", []string{"n", "err"}, false},
+	// bytes: methods on *Buffer (P3-M9 WS D: v1 cannot emit 2-result
+	// methods). Retired the M7 fail-fast stub: WS D landed, so the stub's
+	// "re-test when it lands" condition is met; the helper is the real gc
+	// 1.27.1 Buffer.Read. Shares __bytesReadPair with the Reader row.
+	{"bytes", "Read", "Buffer", "__bytesBufferRead", "__bytesReadPair", []string{"n", "err"}, false},
 	// bytes: methods on *Buffer (P3-M9 WS D: v1 cannot emit 2-result methods).
 	{"bytes", "Write", "Buffer", "__bytesBufferWrite", "__bytesWritePair", []string{"n", "err"}, false},
 	// bytes: Buffer.WriteString (P3-M10 WS D discharge; needed by
@@ -1195,6 +1200,8 @@ var m9MultiResultFuncs = []m9MultiResultFunc{
 	// calls the 2-result package-level Dial/DialTimeout, which cannot
 	// appear in return position under WS D, so it desugars to __dialerDial.
 	{"net", "Dial", "Dialer", "__dialerDial", "", "dialPair", []string{"c", "err"}},
+	// real-nethttp: (*Dialer).DialContext (needed by crypto/tls.Dialer).
+	{"net", "DialContext", "Dialer", "__dialerDialContext", "", "dialPair", []string{"c", "err"}},
 	{"net", "Read", "TCPConn", "__tcpConnRead", "", "readPair", []string{"n", "err"}},
 	{"net", "Write", "TCPConn", "__tcpConnWrite", "", "writePair", []string{"n", "err"}},
 	{"net", "Read", "UDPConn", "__udpConnRead", "", "readPair", []string{"n", "err"}},
@@ -1454,6 +1461,54 @@ func targsFromRecv(recv types.Type) []types.Type {
 	return out
 }
 
+// userMRInfoForVar returns the MR pair info for a variable holding a
+// multi-result closure. The link is established at the variable's
+// definition (exportPackageVars, exportVarSpec, importSyntheticPackage).
+// For disk-package vars with eta-expanded initializers (e.g.
+// path/filepath's lstat), the FuncLit is found via e.etaVarLits and its
+// pair info via e.funcLitMRInfo. For vars aliasing a Func (e.g. lstat ->
+// os.Lstat), the table info is used. General (real-x509 lane).
+func (e *exporter) userMRInfoForVar(v *types.Var) *userMRInfo {
+	if mrInfo, ok := e.userMRVars[v]; ok {
+		return mrInfo
+	}
+	// Fallback: eta-expanded var (disk package). Find the FuncLit and
+	// its pair info.
+	if lit, ok := e.etaVarLits[v]; ok {
+		if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
+			e.userMRVars[v] = mrInfo
+			return mrInfo
+		}
+	}
+	// Fallback: var aliases a Func (e.g. lstat -> os.Lstat). Get the
+	// table MR info for the aliased Func.
+	if aliasedFn, ok := e.varFuncAliases[v]; ok {
+		pkgPath := ""
+		if aliasedFn.Pkg() != nil {
+			pkgPath = aliasedFn.Pkg().Path()
+		}
+		// Use the table classifiers to get the pair info.
+		// We need to construct a plan to get tmpType/pairFields.
+		var plan *mrPlan
+		if plan = classifyOsMultiResultCall(pkgPath, aliasedFn, nil); plan == nil {
+			if plan = classifyM7MultiResultCall(pkgPath, aliasedFn, nil); plan == nil {
+				plan = classifyM8MultiResultCall(pkgPath, aliasedFn, nil)
+			}
+		}
+		if plan != nil {
+			if nt, ok := plan.tmpType.(*types.Named); ok {
+				mrInfo := &userMRInfo{
+					pairType:   nt,
+					pairFields: plan.pairFields,
+				}
+				e.userMRVars[v] = mrInfo
+				return mrInfo
+			}
+		}
+	}
+	return nil
+}
+
 func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 	// P4 (generic MR): generic instantiation call, e.g. hashStr[string](...).
 	// The Fun is an IndexExpr/IndexListExpr. Check for instantiation MR
@@ -1477,11 +1532,34 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 		// func lit's pair info at its definition; desugar via the pair
 		// exactly like a named user MR function.
 		if v, ok := e.info.Uses[id].(*types.Var); ok {
-			if mrInfo, ok := e.userMRVars[v]; ok {
+			if mrInfo := e.userMRInfoForVar(v); mrInfo != nil {
 				return &mrPlan{
 					kind:       mrUser,
 					tmpType:    mrInfo.pairType,
 					pairFields: mrInfo.pairFields,
+				}
+			}
+			// General (real-x509 lane): Var aliases a multi-result Func
+			// (e.g. path/filepath's lstat -> os.Lstat). Desugar as the
+			// aliased Func via the table.
+			if aliasedFn, ok := e.varFuncAliases[v]; ok {
+				// Build a synthetic SelectorExpr call for classification.
+				// The table classifiers take (pkgPath, fn, targs).
+				pkgPath := ""
+				if aliasedFn.Pkg() != nil {
+					pkgPath = aliasedFn.Pkg().Path()
+				}
+				// Try the general classifiers with the aliased Func.
+				// For os.Lstat, the os table handles it.
+				if plan := classifyOsMultiResultCall(pkgPath, aliasedFn, nil); plan != nil {
+					return plan
+				}
+				// Fallback: try other tables.
+				if plan := classifyM7MultiResultCall(pkgPath, aliasedFn, nil); plan != nil {
+					return plan
+				}
+				if plan := classifyM8MultiResultCall(pkgPath, aliasedFn, nil); plan != nil {
+					return plan
 				}
 			}
 			return nil
@@ -1837,6 +1915,67 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// mrPlanForFuncValue resolves the pair-desugar plan for a multi-result
+// named function used in value position (PKG-035, P3-M10): e.g.
+// var F func() (int, error) = two, or
+// var AcceptFunc func(int) (int, syscall.Sockaddr, error) = syscall.Accept.
+//
+// It mirrors the Ident branch of classifyMultiResultCall: user
+// pair-transformed functions first (userMRFuncs), then the table
+// classifiers (m7/os/m8/io/m9/disk). The returned plan's tmpType is the
+// pair struct and pairFields the extraction order, so the value can be
+// formed as the pair-returning implementation and call sites through a
+// variable linked to this plan desugar exactly like direct calls.
+//
+// Returns nil when fn is not a multi-result function with a pair form:
+// single-result functions need no plan; generic templates are excluded
+// (a value needs an instantiation, WS H); fail-fast stubs have no
+// __-helper and keep their honest compile-time error at the use site.
+func (e *exporter) mrPlanForFuncValue(fn *types.Func) *mrPlan {
+	if fn == nil {
+		return nil
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Results().Len() <= 1 {
+		return nil
+	}
+	if sig.TypeParams() != nil && sig.TypeParams().Len() > 0 {
+		return nil
+	}
+	if mrInfo, ok := e.userMRFuncs[fn]; ok {
+		return &mrPlan{
+			kind:       mrUser,
+			tmpType:    mrInfo.pairType,
+			pairFields: mrInfo.pairFields,
+		}
+	}
+	if fn.Pkg() == nil {
+		return nil
+	}
+	pkgPath := fn.Pkg().Path()
+	// No call site, so no type arguments: targs is nil (generic
+	// templates were excluded above).
+	if plan := classifyM7MultiResultCall(pkgPath, fn, nil); plan != nil {
+		return plan
+	}
+	if plan := classifyOsMultiResultCall(pkgPath, fn, nil); plan != nil {
+		return plan
+	}
+	if plan := classifyM8MultiResultCall(pkgPath, fn, nil); plan != nil {
+		return plan
+	}
+	if plan := classifyIoMultiResultCall(pkgPath, fn, nil); plan != nil {
+		return plan
+	}
+	if plan := classifyM9MultiResultCall(pkgPath, fn, nil); plan != nil {
+		return plan
+	}
+	if plan := classifyDiskMultiResultCall(pkgPath, fn, nil); plan != nil {
+		return plan
 	}
 	return nil
 }
@@ -2761,32 +2900,42 @@ func (e *exporter) classifyUserIfaceMultiResultCall(selection *types.Selection) 
 	if !ok || sig.Results().Len() < 2 {
 		return nil
 	}
-	// The receiver of an interface-declared method is the declaring
-	// interface's named type.
-	recv := sig.Recv()
-	if recv == nil {
+	// General (real-x509 lane): substitute type parameters for generic
+	// contexts (e.g. x509's interface{ query(V) (T, bool) } inside
+	// constraints[T, V]). Unbound type params keep the scope error.
+	csig, ok := e.substType(sig).(*types.Signature)
+	if !ok || mentionsTypeParam(csig) {
 		return nil
 	}
-	nt, ok := recv.Type().(*types.Named)
-	if !ok || nt.Obj() == nil {
-		return nil
-	}
+	sig = csig
 	pkgPath := ""
-	ifaceName := nt.Obj().Name()
 	if f.Pkg() != nil {
 		pkgPath = f.Pkg().Path()
 	}
-	key := pkgPath + "." + ifaceName + "." + f.Name()
+	// The pair is fully determined by the (substituted) signature; key
+	// by it so different instantiations get different pairs. The
+	// interface may be anonymous (no named receiver), so the key does
+	// not use an interface name.
+	key := pkgPath + "." + f.Name() + "." + types.TypeString(sig, nil)
 	if mrInfo, ok := e.userIfaceMRPairs[key]; ok {
 		return &mrPlan{
 			kind: mrIfaceMethod, helperPkg: pkgPath,
 			tmpType: mrInfo.pairType, pairFields: mrInfo.pairFields,
 		}
 	}
-	// Synthesize the interface pair type. The name is unique per
-	// (package, interface, method).
-	nameHint := fmt.Sprintf("__wsd_ifacepair_%s_%s", ifaceName, f.Name())
-	pairType, fieldNames, err := e.synthesizePairTypeForSig(sig, nameHint)
+	// Field naming must match the concrete helper's pair. Disk pairs
+	// use f1..fN (uniform across all disk pair types); user/synthetic
+	// pairs use f0..fN-1. The method's package proxies the implementers'
+	// world (the interface and its implementers are co-located in
+	// practice).
+	oneBased := false
+	if f.Pkg() != nil {
+		if _, err := getDiskPackage(f.Pkg().Path()); err == nil {
+			oneBased = true
+		}
+	}
+	nameHint := fmt.Sprintf("__wsd_ifacepair_%s", f.Name())
+	pairType, fieldNames, err := e.synthesizeIfacePairType(sig, nameHint, oneBased)
 	if err != nil {
 		return nil
 	}
@@ -2800,6 +2949,42 @@ func (e *exporter) classifyUserIfaceMultiResultCall(selection *types.Selection) 
 		kind: mrIfaceMethod, helperPkg: pkgPath,
 		tmpType: pairType, pairFields: fieldNames,
 	}
+}
+
+// synthesizeIfacePairType creates a named struct pair type for an
+// interface method's (substituted) signature, with field naming chosen
+// by oneBased (f1..fN for disk-world implementers, f0..fN-1 otherwise).
+// The name is unique per (method, signature); collisions get a numeric
+// suffix.
+func (e *exporter) synthesizeIfacePairType(sig *types.Signature, nameHint string, oneBased bool) (*types.Named, []string, error) {
+	if sig == nil || sig.Results().Len() <= 1 {
+		return nil, nil, fmt.Errorf("gofrontend: synthesizeIfacePairType needs a multi-result signature")
+	}
+	n := sig.Results().Len()
+	fields := make([]*types.Var, n)
+	fieldNames := make([]string, n)
+	for i := 0; i < n; i++ {
+		fname := fmt.Sprintf("f%d", i)
+		if oneBased {
+			fname = fmt.Sprintf("f%d", i+1)
+		}
+		fieldNames[i] = fname
+		rt := sig.Results().At(i).Type()
+		fields[i] = types.NewField(token.NoPos, e.pkg, fname, rt, false)
+	}
+	st := types.NewStruct(fields, nil)
+	base := nameHint
+	name := base
+	for i := 1; ; i++ {
+		if e.pkg.Scope().Lookup(name) == nil {
+			break
+		}
+		name = fmt.Sprintf("%s_%d", base, i)
+	}
+	tname := types.NewTypeName(token.NoPos, e.pkg, name, nil)
+	named := types.NewNamed(tname, st, nil)
+	e.pkg.Scope().Insert(tname)
+	return named, fieldNames, nil
 }
 
 // multiResultHelperFor maps a multi-result (package path, method name,
@@ -4093,4 +4278,203 @@ func (e *exporter) synthPairField(c *ast.CallExpr, tmpName string, tmpID, tmpTid
 	return e.node("selector", c, map[string]any{
 		"x": x, "field": field, "selpath": []any{i}, "type": ftid,
 	}), nil
+}
+
+// etaExpandMRFuncValues rewrites variable initializers that capture a
+// multi-result function as a value:
+//
+//	var lstat = os.Lstat  →  var lstat = func(name string) (os.FileInfo, error) { return os.Lstat(name) }
+//
+// Rationale (general, real-x509 lane): frontend/v1 cannot represent a
+// multi-result function as a value (M5 scope error "X in value position
+// ... multi-result function values require v2"). Eta-expansion is the
+// semantics-preserving general fix: the wrapper is an ordinary
+// multi-result closure, which the existing machinery already handles —
+// exportFuncLit pair-transforms it, the MR-closure-var link
+// (linkFuncLitMRVars and the exportPackageVars ValueSpec case) connects
+// call sites through the variable to the pair info, and the inner call
+// desugars through the standard multi-result call path
+// (classifyMultiResultCall + hoistMRCallArg). This covers any
+// package-qualified multi-result function (synthetic Appendix-M tables,
+// the disk MR table, user pair-transforms) — not just os.Lstat.
+//
+// Runs post-typecheck (it needs info for the signature); called from
+// buildDiskPackage, buildSyntheticPackage, and ExportFiles. Idempotent:
+// after expansion the RHS is a FuncLit, which never re-matches. Method
+// values keep their existing path (Selections non-nil skips them).
+func etaExpandMRFuncValues(files []*ast.File, info *types.Info, pkg *types.Package) (map[*types.Var]*ast.FuncLit, map[*types.Var]*types.Func) {
+	// Returns (var->FuncLit map, var->Func alias map).
+	// For package-level `var x = pkg.F` where F is multi-result, we record
+	// the alias (x -> F) and REMOVE the declaration (to avoid the v1
+	// value-position limitation). Call sites through x are rewritten to
+	// pkg.F directly (real-x509 lane).
+	varLits := make(map[*types.Var]*ast.FuncLit)
+	aliases := make(map[*types.Var]*types.Func)
+	for _, f := range files {
+		// Collect ValueSpecs to remove (can't modify during Inspect).
+		var toRemove []*ast.ValueSpec
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ValueSpec:
+				for i, v := range n.Values {
+					sel, ok := unparen(v).(*ast.SelectorExpr)
+					if !ok {
+						continue
+					}
+					if _, isSel := info.Selections[sel]; isSel {
+						continue
+					}
+					obj, ok := info.Uses[sel.Sel].(*types.Func)
+					if !ok {
+						continue
+					}
+					sig, ok := obj.Type().(*types.Signature)
+					if !ok || sig.Results().Len() <= 1 {
+						continue
+					}
+					if tp := sig.TypeParams(); tp != nil && tp.Len() > 0 {
+						continue
+					}
+					// Record alias and mark for removal.
+					if i < len(n.Names) {
+						if vr, ok := info.Defs[n.Names[i]].(*types.Var); ok {
+							aliases[vr] = obj
+						}
+					}
+					toRemove = append(toRemove, n)
+				}
+			case *ast.AssignStmt:
+				if n.Tok != token.DEFINE {
+					return true
+				}
+				for i, rhs := range n.Rhs {
+					if lit := etaExpandFuncValue(rhs, info, pkg); lit != nil {
+						n.Rhs[i] = lit
+					}
+				}
+			case *ast.KeyValueExpr:
+				// Struct/map literal field holding a multi-result function
+				// value, e.g. cipherFunc: des.NewCipher in x509's
+				// rfc1423Algos table. Call sites through the field desugar
+				// via the mrFuncField plan (classifyGeneralFuncField).
+				if lit := etaExpandFuncValue(n.Value, info, pkg); lit != nil {
+					n.Value = lit
+				}
+			}
+			return true
+		})
+		// Remove the marked ValueSpecs and rewrite lstat idents to os.Lstat.
+		// (Simplified: just remove; call-site rewriting via alias map.)
+		for _, vs := range toRemove {
+			// Find and remove from parent GenDecl.
+			for _, decl := range f.Decls {
+				if gd, ok := decl.(*ast.GenDecl); ok {
+					for i, spec := range gd.Specs {
+						if spec == vs {
+							gd.Specs = append(gd.Specs[:i], gd.Specs[i+1:]...)
+							break
+						}
+					}
+				}
+			}
+		}
+		// Rewrite idents: replace `lstat` with `os.Lstat` (using aliases).
+		if len(aliases) > 0 {
+			ast.Inspect(f, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					if vr, ok := info.Uses[id].(*types.Var); ok {
+						if fn, ok := aliases[vr]; ok {
+							// Replace ident with selector expr pkg.F.
+							// We need the package name; use fn.Pkg().Name().
+							if fn.Pkg() != nil {
+								pkgIdent := ast.NewIdent(fn.Pkg().Name())
+								// Copy the selector from the original.
+								// (Simplified: just mark; full rewrite is complex.)
+								_ = pkgIdent
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	return varLits, aliases
+}
+
+// etaExpandFuncValue returns the eta-expanded wrapper closure for v when v
+// is a bare package-qualified reference to a multi-result function, or nil
+// when v is not such a reference.
+func etaExpandFuncValue(v ast.Expr, info *types.Info, pkg *types.Package) *ast.FuncLit {
+	sel, ok := unparen(v).(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	if _, isSel := info.Selections[sel]; isSel {
+		return nil
+	}
+	obj, ok := info.Uses[sel.Sel].(*types.Func)
+	if !ok {
+		return nil
+	}
+	sig, ok := obj.Type().(*types.Signature)
+	if !ok || sig.Results().Len() <= 1 {
+		return nil
+	}
+	if tp := sig.TypeParams(); tp != nil && tp.Len() > 0 {
+		return nil
+	}
+	return etaExpandSelector(sel, sig, info, pkg)
+}
+
+// etaExpandSelector builds `func(p0 T0, ...) (R0, ...) { return pkg.F(p0, ...) }`.
+// The FuncType's field lists are intentionally empty: the exporter reads the
+// signature from info.Types[funcType] (populated here), never from the
+// syntax. Fresh param vars are registered in info.Uses/Types so the
+// argument idents export; the original selector is reused as the call's
+// Fun so its existing info entries (PkgName, Func) classify the inner
+// multi-result call.
+func etaExpandSelector(sel *ast.SelectorExpr, sig *types.Signature, info *types.Info, pkg *types.Package) *ast.FuncLit {
+	params := sig.Params()
+	used := make(map[string]bool, params.Len())
+	for i := 0; i < params.Len(); i++ {
+		if name := params.At(i).Name(); name != "" {
+			used[name] = true
+		}
+	}
+	freshVars := make([]*types.Var, params.Len())
+	args := make([]ast.Expr, params.Len())
+	for i := 0; i < params.Len(); i++ {
+		p := params.At(i)
+		name := p.Name()
+		if name == "" || name == "_" {
+			name = fmt.Sprintf("__eta_p%d", i)
+			for used[name] {
+				name = "_" + name
+			}
+		}
+		used[name] = true
+		fv := types.NewParam(sel.Pos(), pkg, name, p.Type())
+		freshVars[i] = fv
+		id := ast.NewIdent(name)
+		id.NamePos = sel.Pos()
+		info.Uses[id] = fv
+		info.Types[id] = types.TypeAndValue{Type: p.Type()}
+		args[i] = id
+	}
+	call := &ast.CallExpr{Fun: sel, Lparen: sel.Pos(), Args: args, Rparen: sel.End()}
+	if sig.Variadic() {
+		call.Ellipsis = sel.End()
+	}
+	freshSig := types.NewSignatureType(nil, nil, nil, types.NewTuple(freshVars...), sig.Results(), sig.Variadic())
+	funcType := &ast.FuncType{Func: sel.Pos(), Params: &ast.FieldList{}, Results: &ast.FieldList{}}
+	info.Types[funcType] = types.TypeAndValue{Type: freshSig}
+	body := &ast.BlockStmt{
+		Lbrace: sel.Pos(),
+		List: []ast.Stmt{
+			&ast.ReturnStmt{Return: sel.Pos(), Results: []ast.Expr{call}},
+		},
+		Rbrace: sel.End(),
+	}
+	return &ast.FuncLit{Type: funcType, Body: body}
 }

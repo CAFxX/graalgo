@@ -60,6 +60,14 @@ Related: [Makefile](../Makefile) (root build entry point),
       [types/](../internal/frontend/types/),
       [desugar/](../internal/frontend/desugar/) — empty placeholders for the
       planned package split (blocked by an exporter/desugar import cycle).
+    - [v2/](../internal/frontend/v2/) — separate module (own `go.mod`): the
+      frontend v2 rewrite (parser → checker → emitter stages plus the
+      Go→Java binary interface in
+      [encode/](../internal/frontend/v2/encode/), decoded by
+      [BinaryDecoder.java](../internal/backend/truffle/src/main/java/graalgo/frontend/v2/BinaryDecoder.java)
+      in the Java backend; wire contract pinned by
+      `TestEncodeIntContract`/`TestEncodeGoldenDoc` on the Go side and
+      `BinaryDecoderTest` on the Java side; `make test-v2` runs its suite).
   - The IR is the `frontend/v1` JSON wire format: specified in
     [docs/arch/frontend-v1.md](arch/frontend-v1.md), produced by
     [gofrontend](../internal/frontend/) (validated by
@@ -114,6 +122,10 @@ Related: [Makefile](../Makefile) (root build entry point),
       (the synthetic `runtime` package's stack-inspection intrinsics:
       `Callers`/`Caller`/`CallersFrames`/`FuncForPC` and the
       `Frames`/`Func` methods) plus
+      [`graalgo.rtmemstats`](../internal/backend/interop/src/main/java/graalgo/rtmemstats/)
+      (the synthetic `runtime` package's MemStats-family intrinsics:
+      `ReadMemStats`/`GOROOT`/`Version`/`Stack`, implemented against JVM
+      telemetry) plus
       [`graalgo.p3log`](../internal/backend/interop/src/main/java/graalgo/p3log/)
       (shared diagnostic logging for launch-time warnings; backed by
       `java.util.logging` — raw `System.err` printing is rejected by the
@@ -157,6 +169,10 @@ Related: [Makefile](../Makefile) (root build entry point),
   - [snapshots/](../test/snapshots/) — committed behavior snapshots
     (`go1.27.1.json`); `make snapshot-check` fails on drift. See
     [test/snapshots/README.md](../test/snapshots/README.md).
+  - [regression/](../test/regression/) — regression tests for fixed
+    package-level bugs (`pkg031/` covers the PKG-031 strings.Repeat hang);
+    run through the graalgo driver + backend via `make test-regression`
+    (in `make all`, hence per-push CI).
 - [docs/](../docs/)
   - [REPO_STRUCTURE.md](../docs/REPO_STRUCTURE.md) — this map.
   - [arch/](../docs/arch/) — architecture documentation, consolidated from

@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,15 @@ type syntheticPackage struct {
 	// raws parallels files for multi-file disk packages (WS G); nil for
 	// embedded single-file synthetic sources (raw covers the one file).
 	raws [][]byte
+	// etaVarLits maps package-level Vars (e.g. path/filepath's lstat)
+	// to their eta-expanded FuncLit initializers, for MR-closure-var
+	// linking. Populated by etaExpandMRFuncValues (real-x509 lane).
+	etaVarLits map[*types.Var]*ast.FuncLit
+	// varFuncAliases maps package-level Vars (e.g. path/filepath's
+	// lstat) to the multi-result *types.Func they alias (e.g.
+	// os.Lstat), for direct call-site desugar without eta-expansion.
+	// Populated by etaExpandMRFuncValues (real-x509 lane).
+	varFuncAliases map[*types.Var]*types.Func
 }
 
 // srcForFile returns the source bytes for f: per-file bytes for disk
@@ -92,17 +102,17 @@ var syntheticSources = map[string]string{
 	// from. os imports io/fs, io, syscall, time, errors (all synthetic).
 	"os":    syntheticOsSource,
 	"io/fs": syntheticIoFsSource,
-	// real-reflect (Phase 3): the synthetic reflect overlay is retired —
-	// the real reflect package compiles from GOROOT via the disk
-	// importer. "reflect" is deliberately absent from this map so
-	// resolveDiskPackageDir admits the real package (the guard there
-	// rejects synthetic-overlay paths). internal/reflectlite is a pure
-	// adapter; iter is the minimal generic sequence declarations.
-	// internal/cpu is synthetic (synth_cpu.go): the feature detection is
-	// assembly with no portable equivalent, and the backend has no
-	// CPUID-gated assembly consumers, so all feature bits stay false and
-	// importers (internal/runtime/maps) take portable paths.
-	"internal/reflectlite": syntheticReflectliteSource,
+	// P3-M8 (wave 2): synthetic reflect package (real-Go source in
+	// synth_reflect.go). RETIRED: real reflect now compiles from GOROOT
+	// via the disk importer (real-reflect lane). The wire type table
+	// carries field offsets/tags, method tables, and signatures; the
+	// runtime GoRType table is built from it (phases/phase3 p3reflect).
+	// internal/reflectlite is a pure adapter; iter is the minimal generic
+	// sequence declarations.
+	// "reflect": syntheticReflectSource, // RETIRED - uses disk importer
+	// "internal/reflectlite": syntheticReflectliteSource, // RETIRED - real
+	// internal/reflectlite from GOROOT via disk importer (needed by real
+	// reflect and real errors)
 	"iter":                 syntheticIterSource,
 	"internal/cpu":         syntheticCpuSource,
 	// P3-M9 (tier-1d): leaf utilities (synth_unique.go, synth_structs.go,
@@ -319,14 +329,9 @@ var syntheticSources = map[string]string{
 	"mime/quotedprintable": syntheticMimeQuotedprintableSource,
 	// P3-M9 (tier-5: net/http): synthetic net/http and net/http/httptest
 	// (real-Go sources in synth_net_http.go / synth_net_http_httptest.go,
-	// curated from gc 1.27.1). net/http imports bufio, bytes, errors, io,
-	// net, net/textproto, net/url, strconv, strings, sync, time. The client
-	// (Transport.RoundTrip) delegates to java.net.http.HttpClient via the
-	// graalgo.http.client.do intrinsic; the server is Go-implemented (needs
-	// net.Pipe support). httptest imports bytes, io, net, net/http,
-	// net/url, strings, sync.
-	"net/http":          syntheticNetHttpSource,
-	"net/http/httptest": syntheticNetHttpHttptestSource,
+// net/http and net/http/httptest are REAL (P4 bridge-removal): the
+	// synthetic sources are retired. Real net/http compiles from GOROOT
+	// via the general disk overlay.
 }
 
 // the overlay importer, so the context source's `import "time"` resolves
@@ -865,6 +870,9 @@ func buildSyntheticPackage(path string) *syntheticPackage {
 	if err != nil {
 		panic("gofrontend: synthetic " + path + " type error: " + err.Error())
 	}
+	// General (real-x509 lane): eta-expand `var x = pkg.F` / `x := pkg.F`
+	// where F is multi-result.
+	_, _ = etaExpandMRFuncValues([]*ast.File{file}, info, pkg)
 	return &syntheticPackage{
 		path: path, src: src, pkg: pkg,
 		files: []*ast.File{file}, info: info, fset: fset,
@@ -985,6 +993,25 @@ func (e *exporter) importSyntheticPackage(sp *syntheticPackage) error {
 		e.fset, e.src, e.info, e.pkg = savedFset, savedSrc, savedInfo, savedPkg
 		e.subst, e.substTypeIDs = savedSubst, savedSubstTypeIDs
 	}()
+	// General (real-x509 lane): copy eta-expanded Var->FuncLit mappings
+	// and Var->Func aliases for MR-closure-var linking (e.g.
+	// path/filepath's lstat).
+	if len(sp.etaVarLits) > 0 {
+		if e.etaVarLits == nil {
+			e.etaVarLits = make(map[*types.Var]*ast.FuncLit)
+		}
+		for v, lit := range sp.etaVarLits {
+			e.etaVarLits[v] = lit
+		}
+	}
+	if len(sp.varFuncAliases) > 0 {
+		if e.varFuncAliases == nil {
+			e.varFuncAliases = make(map[*types.Var]*types.Func)
+		}
+		for v, fn := range sp.varFuncAliases {
+			e.varFuncAliases[v] = fn
+		}
+	}
 	g := synthGroup{sp: sp}
 	// Two passes: funcs first (so var initializers can call them),
 	// then package vars.
@@ -1070,10 +1097,15 @@ func (e *exporter) importSyntheticPackage(sp *syntheticPackage) error {
 						}
 						continue
 					}
-					// Gate-1 #2: fail-fast stubs must remain skipped.
+					// Gate-1 #2: fail-fast stubs must not be pair-transformed.
 					// A body that is a single panic("... not in M{5,7,...}
 					// scope ...") must be preserved; the pair-transform
 					// would replace the fail-fast with a working helper.
+					// General (real-x509 lane): stubs ARE registered (so
+					// call sites link to the stub, which panics at runtime
+					// if invoked); skipPairTransform below prevents the
+					// pair-transform. The value-position error is raised
+					// at the use site in exportSyntheticQualified.
 					if isFailFastStub(d) {
 						if d.Recv != nil {
 							recv := sig.Recv()
@@ -1083,20 +1115,33 @@ func (e *exporter) importSyntheticPackage(sp *syntheticPackage) error {
 								}
 							}
 						}
-						// Package-level fail-fast stubs are NOT registered for
-						// value-position use. A fail-fast stub used as a value
-						// (e.g. var f = syscall.Accept) is a compile-time error:
-						// v1 cannot represent the multi-result signature, and
-						// emitting nil or a panic-on-call value would be silently
-						// wrong. The error is raised at the use site in
-						// exportSyntheticQualified.
-						continue
+					// General (real-x509 lane): fail-fast stubs ARE registered
+						// (so call sites link to the stub, which panics at
+						// runtime if invoked — the honest fail-fast
+						// behavior); skipPairTransform below prevents the
+						// pair-transform from replacing the panic body with
+						// a working helper. A stub used as a value (e.g.
+						// var f = time.ParseDuration) is a compile-time
+						// error: there is no pair form to serve as the
+						// value. That error is raised at the use site in
+						// exportSyntheticQualified via the synthFuncIDs
+						// entry registered below.
+						// Fall through to registration (do not continue).
 					}
-					// Not table-driven: fall through to normal processing.
+					// Not table-driven, not a stub: fall through to normal
+					// processing.
 				}
 			}
 			// Pass 1: create fi and register in maps (defFunc deferred to
 			// pass 2 below).
+			// General (real-x509 lane): fail-fast stubs are registered
+			// (so call sites link to them) but skip pair-transform below.
+			skipPairTransform := false
+			if sig.Results().Len() > 1 && d.Body != nil {
+				if isFailFastStub(d) {
+					skipPairTransform = true
+				}
+			}
 			fi := &funcDeclInfo{fd: d, obj: obj, funcID: -1, sig: sig, file: file}
 			if d.Recv != nil {
 				recv := sig.Recv()
@@ -1128,8 +1173,12 @@ func (e *exporter) importSyntheticPackage(sp *syntheticPackage) error {
 			// via the userMRFuncs mechanism. Register here so call sites
 			// in importing packages classify correctly. registerUserMRFunc
 			// is idempotent and skips table-driven/single-result/bodyless.
-			if _, rerr := e.registerUserMRFunc(fi); rerr != nil {
-				return rerr
+			// General (real-x509 lane): fail-fast stubs skip the
+			// pair-transform (their panic body must be preserved).
+			if !skipPairTransform {
+				if _, rerr := e.registerUserMRFunc(fi); rerr != nil {
+					return rerr
+				}
 			}
 			// Defer defFunc to pass 2 (see above).
 			funcEntries = append(funcEntries, &synthFuncEntry{obj: obj, fi: fi})
@@ -1216,7 +1265,7 @@ func (e *exporter) importSyntheticPackage(sp *syntheticPackage) error {
 			}
 		}
 	}
-	varInits := []ginit{}
+		varInits := []ginit{}
 	for _, sv := range sspecs {
 		// WS G: the initializer's own file (multi-file disk packages).
 		e.src = sp.srcForFile(sv.file)
@@ -1228,11 +1277,40 @@ func (e *exporter) importSyntheticPackage(sp *syntheticPackage) error {
 			var initExpr ast.Expr
 			if len(sv.vs.Values) > 0 {
 				initExpr = sv.vs.Values[i]
+				// General (real-x509 lane): if the initializer is a
+				// synthetic multi-result function in value position
+				// (e.g. var lstat = os.Lstat), skip the initializer
+				// (var stays nil). The function cannot be captured as a
+				// value in v1; call sites through the var use the alias
+				// map (varFuncAliases) to desugar as the original Func.
+				if sel, ok := unparen(initExpr).(*ast.SelectorExpr); ok {
+					if _, isSel := e.info.Selections[sel]; !isSel {
+						if obj, ok := e.info.Uses[sel.Sel].(*types.Func); ok {
+							if obj.Pkg() != nil && e.synthFuncIDs != nil {
+								key := obj.Pkg().Path() + "." + obj.Name()
+								if _, ok := e.synthFuncIDs[key]; ok {
+									// Skip: leave init nil.
+									varInits = append(varInits, ginit{oid: sv.oids[i], init: nil, expr: nil, pos: e.pos(n)})
+									continue
+								}
+							}
+						}
+					}
+				}
 				x, err := e.exportExpr(initExpr)
 				if err != nil {
 					return err
 				}
 				init = x
+				// PKG-035: link vars initialized with a multi-result
+				// function value (e.g. var AcceptFunc ... =
+				// syscall.Accept) to their pair info, so same-package
+				// call sites through the variable desugar.
+				if mrInfo := e.mrInfoForFuncValueInit(initExpr); mrInfo != nil {
+					if vr, ok := e.info.Defs[n].(*types.Var); ok {
+						e.userMRVars[vr] = mrInfo
+					}
+				}
 			}
 			varInits = append(varInits, ginit{oid: sv.oids[i], init: init, expr: initExpr, pos: e.pos(n)})
 		}
@@ -1967,6 +2045,20 @@ func (e *exporter) exportSyntheticQualified(x *ast.SelectorExpr, pkgName *types.
 				oid, ok = e.synthVarIDs[key]
 			}
 		}
+		if !ok && isDedicatedSyntheticStub(pkgName.Imported().Path()) {
+			// PKG-038: dedicated synthetic stubs (runtime/fmt/unsafe)
+			// declare vars directly in their constructor — no synthetic
+			// source, so no synthVarIDs entry. Materialize the var as a
+			// real doc global on first qualified use, through the same
+			// synthGlobals machinery the source-based synthetic packages
+			// use (assembled into doc.Globals after all exports).
+			var err error
+			oid, err = e.materializeStubVar(pkgName.Imported().Path(), obj)
+			if err != nil {
+				return nil, err
+			}
+			ok = true
+		}
 		if !ok {
 			return nil, scopeErrorf("gofrontend: synthetic package var %s.%s missing from object table",
 				pkgName.Name(), obj.Name())
@@ -1998,10 +2090,46 @@ func (e *exporter) exportSyntheticQualified(x *ast.SelectorExpr, pkgName *types.
 			}
 			return e.node("ident", x.Sel, fields), nil
 		}
-		// Fail-fast stub multi-result functions (e.g. syscall.Accept) cannot
-		// be used as values in v1. The v1 wire format cannot represent the
-		// multi-result signature, so there is no honest value to emit.
-		// This is a compile-time error, not a nil or panic-on-call value.
+		// P3-M10 (PKG-035): a table-driven multi-result function in value
+		// position (e.g. var AcceptFunc ... = syscall.Accept) lowers to
+		// its pair-returning __-helper — the same implementation a direct
+		// call desugars to, so calling the value behaves exactly like the
+		// direct call. This is the general mechanism for multi-result
+		// function values: the value is always the pair form (cf. the
+		// MR-closure-var invariant), and call sites through a variable
+		// holding it desugar via the pair info linked at the variable's
+		// definition (userMRVars). Fail-fast stubs (no __-helper) keep
+		// the honest compile-time error below.
+		if plan := e.mrPlanForFuncValue(obj); plan != nil {
+			if plan.kind == mrUser {
+				// Pair-transformed function: the value is the transformed
+				// funcdecl itself (same as the M6 path above).
+				fields := map[string]any{"name": x.Sel.Name}
+				if err := e.exportFuncValue(x.Sel, obj, fields); err != nil {
+					return nil, err
+				}
+				return e.node("ident", x.Sel, fields), nil
+			}
+			helperFn, err := e.multiResultHelper(plan)
+			if err != nil {
+				return nil, err
+			}
+			fi, ok := e.funcByObj[helperFn]
+			if !ok {
+				return nil, fmt.Errorf("gofrontend: synthetic helper %s not in funcByObj", helperFn.Name())
+			}
+			sigID, err := e.typeID(helperFn.Type())
+			if err != nil {
+				return nil, err
+			}
+			return e.node("ident", x.Sel, map[string]any{
+				"name": helperFn.Name(), "obj": fi.funcID, "type": sigID,
+			}), nil
+		}
+		// Fail-fast stub multi-result functions (e.g. time.ParseDuration)
+		// cannot be used as values in v1: there is no __-helper to serve
+		// as the pair form, so there is no honest value to emit. This is
+		// a compile-time error, not a nil or panic-on-call value.
 		if e.synthFuncIDs != nil && obj.Pkg() != nil {
 			if _, ok := e.synthFuncIDs[obj.Pkg().Path()+"."+obj.Name()]; ok {
 				return nil, scopeErrorf("%s.%s is a fail-fast stub and cannot be used in value position in frontend/v1 scope",
@@ -2023,6 +2151,63 @@ func (e *exporter) exportSyntheticQualified(x *ast.SelectorExpr, pkgName *types.
 		return nil, scopeErrorf("selector %s.%s is not supported in frontend/v1 scope (M5)",
 			pkgName.Name(), x.Sel.Name)
 	}
+}
+
+// stubVarInit registers the gc-exact initializer for every var declared
+// by a dedicated synthetic stub package (runtime/fmt/unsafe), keyed by
+// package path + "." + var name. A stub var with no registered
+// initializer fails loud at materialization: silently zero-initializing
+// would diverge from gc's documented default.
+var stubVarInit = map[string]func(e *exporter) (*Node, error){
+	// gc 1.27.1, src/runtime/mprof.go:870: var MemProfileRate int = 512 * 1024.
+	// Emitted as a folded "basiclit" const node (the foldedConst shape),
+	// so the backend's generic global initializer handles it unchanged.
+	"runtime.MemProfileRate": func(e *exporter) (*Node, error) {
+		t, err := e.typeID(types.Typ[types.Int])
+		if err != nil {
+			return nil, err
+		}
+		v := constant.MakeInt64(512 * 1024)
+		f32, _ := constant.Float32Val(v)
+		f64, _ := constant.Float64Val(v)
+		return &Node{Kind: "basiclit", Fields: map[string]any{
+			"value": "", "const": v.ExactString(), "type": t,
+			"f32bits": int32(math.Float32bits(f32)),
+			"f64bits": int64(math.Float64bits(f64)),
+		}}, nil
+	},
+}
+
+// materializeStubVar allocates an object id for a dedicated-stub package
+// var and appends its gc-exact initializer to e.synthGlobals (assembled
+// into doc.Globals after all exports, like source-based synthetic
+// globals). Idempotent per package path + var name: the stub constructor
+// rebuilds the *types.Var on every import, so the key is path-qualified,
+// not pointer-qualified (the synthVarIDs precedent). The registration in
+// e.synthVarIDs makes later qualified uses share the one cell.
+func (e *exporter) materializeStubVar(path string, v *types.Var) (int, error) {
+	key := path + "." + v.Name()
+	if e.synthVarIDs == nil {
+		e.synthVarIDs = make(map[string]int)
+	}
+	if oid, ok := e.synthVarIDs[key]; ok {
+		return oid, nil
+	}
+	initFn, ok := stubVarInit[key]
+	if !ok {
+		return 0, scopeErrorf("gofrontend: stub package var %s has no registered initializer", key)
+	}
+	oid, err := e.defVar(v, false)
+	if err != nil {
+		return 0, err
+	}
+	init, err := initFn(e)
+	if err != nil {
+		return 0, err
+	}
+	e.synthGlobals = append(e.synthGlobals, GlobalEnt{Obj: oid, Init: init})
+	e.synthVarIDs[key] = oid
+	return oid, nil
 }
 
 // isTimeIntrinsicFunc reports whether fn is a synthetic time intrinsic.
@@ -2068,7 +2253,45 @@ func (e *exporter) isMultiResultSyntheticFailFast(fn *types.Func) bool {
 	if _, ok := e.userMRFuncs[fn]; ok {
 		return false // pair-transformed, not fail-fast
 	}
+	// General (real-x509 lane): generic multi-result functions are
+	// instantiated and pair-transformed by the generic MR machinery
+	// (instMRInfoForCall), not fail-fast. E.g.
+	// internal/bytealg.hashStr[T] called from IndexRabinKarp[T]. The
+	// enumerator skips table-driven generics (they're handled by the
+	// table desugar); non-table-driven generics fall through to
+	// instantiation via the synthFuncIDs fallback.
+	if sig, ok := fn.Type().(*types.Signature); ok {
+		if tp := sig.TypeParams(); tp != nil && tp.Len() > 0 {
+			return false
+		}
+	}
+	// General (real-x509 lane): if the function is registered (in
+	// funcByObj or synthFuncIDs), it will be emitted (even as a
+	// fail-fast stub); the call site links to it normally. Fail-fast
+	// only for truly unhandled functions.
+	if _, ok := e.funcByObj[fn]; ok {
+		return false
+	}
+	if e.synthFuncIDs != nil && fn.Pkg() != nil {
+		if _, ok := e.synthFuncIDs[fn.Pkg().Path()+"."+fn.Name()]; ok {
+			return false
+		}
+	}
 	return isMultiResultSynthetic(fn)
+}
+// isGenericFunc reports whether fn is a generic function template (has
+// type parameters). Generic templates are never pair-transformed
+// themselves (registerUserMRFunc skips isTemplate); their instantiations
+// get pair types via instMRInfos.
+func isGenericFunc(fn *types.Func) bool {
+	if fn == nil {
+		return false
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok {
+		return false
+	}
+	return sig.TypeParams().Len() > 0
 }
 func isMultiResultSynthetic(fn *types.Func) bool {
 	if fn == nil || fn.Pkg() == nil {

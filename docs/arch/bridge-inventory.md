@@ -43,33 +43,6 @@ deliverable until the design lands.
 
 ## Active bridges
 
-### B-1. `FmtCallNode` + `graalgo.runtime.Fmt`/`FmtScan` (Java reimplementations of `fmt`)
-
-- **What:** [FmtCallNode.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/FmtCallNode.java)
-  is a custom wire node matching ~25 hardcoded `fmt.*` names
-  (`Print`/`Printf`/`Sprint`/`Errorf`/Append/Scan families/`FormatString`);
-  it delegates to
-  [graalgo/runtime/](../../internal/backend/runtime/src/main/java/graalgo/runtime/)
-  `Fmt`/`FmtScan` — Java reimplementations of stdlib `fmt` formatting and
-  scanning logic.
-  - **Frontend half (P1-N2, review-n1):** in
-    [internal/frontend/export.go](../../internal/frontend/export.go),
-    `exportCall` dispatches on the *identifier spelling*
-    (`pkgIdent.Name == "fmt"`) to `exportFmtCall`, which emits the
-    `"fmtcall"` wire node for the ten D4 overlay functions
-    (`fmtOverlayFuncs`) — instead of routing through the general
-    package-level call path. The spelling check (not the resolved package
-    path) is the name-keyed special case.
-- **Why:** the real `fmt` sources did not compile under graalgo, so
-  formatting was reimplemented in Java behind a name-keyed node.
-- **Root-cause fix:** make the real `fmt` package compile (fix the
-  compiler/runtime properly), then delete the node and the Java
-  reimplementations. In flight: worktrees `real-fmt2` and `real-fmt-rebase`
-  ("Retire synthetic fmt package — real fmt now compiles") — `real-fmt2`
-  already removes the frontend dispatch (`exportFmtCall` deleted there);
-  retire this entry when that lands on master.
-- **Phase:** 1.
-
 ### B-2. `NodeFactory.syncPrimitiveName` (name-keyed sync lowering)
 
 - **What:**
@@ -83,6 +56,15 @@ deliverable until the design lands.
   (the 2026-10-15 on-demand disk method indexing work already routes `sync`
   through the disk importer — the remaining step is retiring the name-keyed
   lowering once the real package links end-to-end), then delete the method.
+- **Partial retirement (PKG-053, 2026-10-16):** `sync.Mutex`/`sync.RWMutex`/
+  `sync.WaitGroup`/`sync.Once` no longer lower to cells — their real method
+  bodies (compiled from disk) assume struct layout, so they now materialize
+  as plain `GoStruct`s and the real bodies run end-to-end. The
+  `sync/atomic.*` wrappers keep the cell representation (atomicity is
+  load-bearing); their real bodies are bridged by cell-transparent `&x.v`
+  ([FieldAddrNode.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/FieldAddrNode.java)).
+  `sync.Pool`/`sync.Map` keep their Java objects. Full deletion of the
+  method awaits those.
 - **Phase:** 3 (after the last synthetic package that depends on it retires).
 
 ### B-3. Frontend package-name-keyed special-case machinery
@@ -115,6 +97,17 @@ deliverable until the design lands.
   `frontend-rewrite` (frontend-v2) replaces this machinery entirely
   (Phase 4).
 - **Phase:** 1 (reflect/time/math predicates) → 2 (shrink) → 3 (delete).
+- **Note (2026-10-16, PKG-023 independent review + PKG-038):** completing
+  the *declared view* of the already-inventoried dedicated stubs
+  (`syntheticRuntimePackage` in [export.go](../../internal/frontend/export.go),
+  `syntheticFmtPackage`, `syntheticUnsafePackage`) is NOT a new bridge.
+  The mechanical gate flags `addFunc(` lines in `export.go`, but the
+  overlay's existence is grandfathered by this entry — extending its
+  declared API surface toward gc's documented API adds no new bridge
+  machinery (no new synth files, no new wire nodes, no new
+  package-name-keyed branches). The PKG-023 reviewer judged the flag a
+  mechanical false positive, not a veto; the same judgment covers the
+  PKG-038 runtime-view completion.
 
 ### B-4. 142 generated `synth_*.go` + 12 `p3frontend` mirrors (synthetic stdlib)
 
@@ -183,11 +176,70 @@ deliverable until the design lands.
   then delete the synthetic intrinsics.
 - **Phase:** 4.
 
+## Adjudicated non-bridges
+
+Mechanical gate ([check_no_bridges.py](../../.github/scripts/check_no_bridges.py))
+false positives: additions the gate flags by pattern that an independent
+reviewer adjudicated as real implementations, not bridges. Each entry names
+the commit, the reviewer verdict, and the narrowly-scoped allowlist in the
+gate script (`ADJUDICATED_WIRE_NODES` / `ADJUDICATED_REGISTRATIONS`). Do NOT
+extend these entries or add new ones without a fresh independent review.
+
+- **2026-10-16 — `runtimenumgoroutine` wire node + `runtime.NumGoroutine`
+  overlay declaration (PKG-023, commit `1d4e7964`).** The gate flags two
+  added lines in [internal/frontend/export.go](../../internal/frontend/export.go):
+  the additive `"runtimenumgoroutine"` wire node and
+  `addFunc("NumGoroutine", ...)`. Independent review: CLEAN, no veto —
+  adjudicated a mechanical false positive (first overlay addition since the
+  gate landed). This is a real implementation following the `runtimenumcpu`
+  precedent: the frontend declares `NumGoroutine() int` in the synthetic
+  `runtime` package and lowers calls to the additive wire node; the backend
+  [NumGoroutineNode.java](../../internal/backend/interop/src/main/java/graalgo/p3builtin/nodes/NumGoroutineNode.java)
+  implements it on the scheduler's live-goroutine counter
+  ([SchedulerCore.numGoroutines()](../../internal/backend/runtime/src/main/java/graalgo/sched/SchedulerCore.java)),
+  verified by `SchedulerCoreTest.testNumGoroutines` and
+  `TestRuntimeNumGoroutineExport`. Not a bridge: no synthetic stdlib logic,
+  no name-keyed special case — the same mechanism as the grandfathered
+  `runtimenumcpu`.
+
+- **2026-10-16 — `runtimegosched` wire node + `runtime.Gosched` overlay
+  declaration (PKG-040, lane commit `19786941` + coordinator adjudication).** The gate
+  flags the additive `\"runtimegosched\"` wire node in
+  [internal/frontend/export.go](../../internal/frontend/export.go); the
+  `addFunc(\"Gosched\", ...)` overlay declaration was provided by PKG-038
+  (master `bfc4b8e6`) and the lane's duplicate was dropped at integration.
+  Independent review: CLEAN, no veto — adjudicated a mechanical false
+  positive. This is a real implementation following the
+  `runtimenumgoroutine` precedent: the frontend lowers calls to the
+  additive STATEMENT wire node (Gosched returns no value, so bare
+  statements return it unwrapped per the `chanclose` precedent, and
+  defer/go positions desugar through a zero-arg funclit per the
+  `exportCloseDeferGo` precedent); the backend
+  [GoschedNode.java](../../internal/backend/interop/src/main/java/graalgo/p3builtin/nodes/GoschedNode.java)
+  implements it on the scheduler's voluntary-yield primitive
+  ([SchedulerCore.yieldCurrent()](../../internal/backend/runtime/src/main/java/graalgo/sched/SchedulerCore.java)),
+  registered via the public `registerStmtKind` hook in
+  `P3KindRegistrations`/`P3SyncMain` (no Phase-1 factory change),
+  verified by `SchedulerCoreTest.testGoschedYields`,
+  `TestRuntimeGoschedExport`, and `TestRuntimeGoschedDeferGoExport`. Not a
+  bridge: no synthetic stdlib logic, no name-keyed special case — the
+  call interception reuses the existing general runtime-overlay guard
+  block, exactly like `NumGoroutine`.
+
 ## Retired
 
 Entries move here when the bridge is gone (same change that removes the
 code, per [AGENTS.md](../../AGENTS.md) §7).
 
+- **2026-10-16 — B-1 `FmtCallNode` + `graalgo.runtime.Fmt`/`FmtScan`
+  (Java reimplementations of `fmt`).** The real `fmt` package now compiles
+  from GOROOT via the general disk importer (real-fmt2 lane, master
+  `c2c0718c`): synthetic `fmt` registration removed from
+  `dedicatedSyntheticStubs`, `exportFmtCall`/`fmtOverlayFuncs` deleted from
+  the frontend, and 5,091 lines of Java (`Fmt.java`, `FmtScan.java`,
+  `FmtCallNode.java`, `FmtHandleMethods.java`, `FmtMethodDispatch.java` plus
+  tests) deleted. `fmt.Append`/`Appendf`/`Appendln` verified working from
+  the real package.
 - **2026-10-15 — stale `# BRIDGE` self-labels in module Makefiles.** The
   comments in
   [internal/backend/interop/Makefile](../../internal/backend/interop/Makefile)

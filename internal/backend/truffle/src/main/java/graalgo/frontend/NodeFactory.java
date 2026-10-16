@@ -109,6 +109,13 @@ public final class NodeFactory {
          * builders. Null when no label applies.
          */
         public String pendingLabel;
+        /**
+         * PKG-039: frame slot holding the range-over-func defer stash (a
+         * {@code List<DeferredCall>} in push order; gc's
+         * {@code deferrangefunc}). Allocated on first range-over-func in
+         * this function; -1 when the function has none.
+         */
+        public int rangeStashSlot = -1;
         /** Canonical struct descriptors per type-table id (M4, WS E). */
         public final Map<Integer, GoStructDescriptor> structDescs = new HashMap<>();
         /** Struct field type ids parallel to descriptor fields (M4, WS E). */
@@ -351,8 +358,6 @@ public final class NodeFactory {
         // M5 (WS F): defer/panic/recover/Goexit + function literals.
         registerStmtKind("defer", this::buildDefer);
         registerExprKind("funclit", this::buildFuncLit);
-        // M6 (WS H): the D4 fmt stub via the Phase-1 import overlay.
-        registerExprKind("fmtcall", this::buildFmtCall);
         // P3-M9 (WS D): implicit address-of for method receivers. When a
         // pointer-receiver method is called on an addressable value, the
         // exporter wraps the receiver in an "addrof" node (x.M() → (&x).M()).
@@ -630,7 +635,7 @@ public final class NodeFactory {
                     body = new BlockNode(seq.toArray(new GoStmtNode[0]));
                 }
                 mainDescriptor = ctx.frames.build();
-                mainRoot = new GoRootNode(mainDescriptor, body);
+                mainRoot = new GoRootNode(mainDescriptor, body, ctx.rangeStashSlot);
                 mainRoot.setSourceSection(sectionFor(fn, "funcdecl"));
                 mainSlots = Map.copyOf(ctx.slotsByName);
                 mainKinds = Map.copyOf(ctx.kindsByName);
@@ -778,7 +783,7 @@ public final class NodeFactory {
                 : new BlockNode(entryStmts.toArray(new GoStmtNode[0]));
         GoFuncRootNode root = new GoFuncRootNode(ctx.frames.build(), entry, closureSlot,
                 paramSlots, paramKinds, resultSlot, resultKind, funcName, null,
-                ctx.resultBoxed);
+                ctx.resultBoxed, ctx.rangeStashSlot);
         root.setSourceSection(sectionFor(fn, "funcdecl"));
         return root;
     }
@@ -1954,8 +1959,23 @@ public final class NodeFactory {
         }
         if (name.startsWith("sync.")) {
             String base = name.substring(5);
+            // PKG-053: Mutex/RWMutex/WaitGroup/Once are NOT lowered to
+            // cells. Their real method bodies compile from disk
+            // (503608ea) and assume struct layout (m.mu.Lock(),
+            // o.done.Load(), wg.state.Add(), ...), but the opaque Java
+            // cells (GoMutex, GoRWMutex, GoWaitGroup, GoOnce) are not
+            // GoStructs — any real body touching one threw
+            // ClassCastException (the io.Pipe path died in
+            // (*sync.Once).doSlow → o.m.Lock() on the GoMutex-typed m
+            // field). As plain GoStructs the real bodies work
+            // end-to-end: their fields are either plain structs
+            // (isync.Mutex) or atomic wrappers, which stay cells for
+            // atomicity and are bridged by cell-transparent &x.v
+            // (FieldAddrNode). Pool and Map keep their Java objects:
+            // their real bodies need runtime support beyond struct
+            // layout (pool pinning, Go-== key semantics).
             switch (base) {
-                case "Mutex", "RWMutex", "WaitGroup", "Once", "Pool",
+                case "Pool",
                      // fix-linkname: sync.Map.
                      "Map":
                     return base;
@@ -3568,124 +3588,6 @@ public final class NodeFactory {
                 java.util.List.copyOf(kec), java.util.List.copyOf(nec));
     }
 
-    /**
-     * A call to one of the D4 {@code fmt} stub functions (M6, WS H — the
-     * Phase-1 import overlay; the wire {@code fmtcall} node is specified in
-     * docs/frontend-v1.md §6). Static per-argument type metadata comes from
-     * the wire type table; values are read from the children at runtime.
-     */
-    private GoExprNode buildFmtCall(Json.Object node, BuildCtx ctx) {
-        Json.Object f = fieldsOf(node, "fmtcall");
-        String path = "fmtcall.fields";
-        String func = f.string("func", path);
-        Json.Array argNodes = f.array("args", path);
-        int n = argNodes.size();
-        GoExprNode[] args = new GoExprNode[n];
-        GoKind[] kinds = new GoKind[n];
-        String[] typeNames = new String[n];
-        GoKind[] elemKinds = new GoKind[n];
-        String[] elemTypeNames = new String[n];
-        // M7-remediation (R2 P0-2): element kind/name chains for nested
-        // array/slice printing at arbitrary depth. The old single
-        // elemElemKind field structurally capped nesting at depth 2;
-        // walk the type table down to the scalar instead.
-        java.util.List<GoKind>[] elemKindChains = new java.util.List[n];
-        java.util.List<String>[] elemTypeNameChains = new java.util.List[n];
-        GoKind[] keyKinds = new GoKind[n];
-        String[] keyTypeNames = new String[n];
-        // M8 closeout: key kind/name chains for nested maps, parallel to the
-        // elem chains for nested arrays (see Fmt.Arg).
-        java.util.List<GoKind>[] keyKindChains = new java.util.List[n];
-        java.util.List<String>[] keyTypeNameChains = new java.util.List[n];
-        for (int i = 0; i < n; i++) {
-            String apath = path + ".args[" + i + "]";
-            args[i] = buildExpr(asObject(argNodes.get(i), apath), ctx);
-            int typeId = args[i].typeId();
-            if (typeId < 0) {
-                throw new FrontendException(apath + ": fmt argument without a type id (WS H)");
-            }
-            kinds[i] = kindOf(ctx, typeId, apath);
-            typeNames[i] = GoTypeStrings.of(ctx, typeId);
-            Json.Object entry = underlyingEntry(ctx, typeId, apath);
-            String k = entry.string("kind", apath);
-            Json.Object detail = entry.object("detail", apath);
-            if ("slice".equals(k) || "array".equals(k)) {
-                int elemId = detail.intValue("elem", apath);
-                elemKinds[i] = kindOf(ctx, elemId, apath);
-                elemTypeNames[i] = GoTypeStrings.of(ctx, elemId);
-                // M7-remediation (R2 P0-2): element kind/name chains for nested
-                // printing at arbitrary depth (see walkElemChain).
-                ChainWalk w = walkElemChain(elemId, ctx, apath);
-                elemKindChains[i] = w.kinds();
-                elemTypeNameChains[i] = w.names();
-                keyKindChains[i] = java.util.List.of();
-                keyTypeNameChains[i] = java.util.List.of();
-            } else if ("map".equals(k)) {
-                int keyId = detail.intValue("key", apath);
-                int elemId = detail.intValue("elem", apath);
-                keyKinds[i] = kindOf(ctx, keyId, apath);
-                keyTypeNames[i] = GoTypeStrings.of(ctx, keyId);
-                elemKinds[i] = kindOf(ctx, elemId, apath);
-                elemTypeNames[i] = GoTypeStrings.of(ctx, elemId);
-                // M8 closeout: key kind/name chains for nested maps, parallel to the
-                // elem chains for nested arrays (see walkMapChain).
-                MapChainWalk w = walkMapChain(elemId, ctx, apath);
-                keyKindChains[i] = w.keyKinds();
-                keyTypeNameChains[i] = w.keyNames();
-                elemKindChains[i] = w.elemKinds();
-                elemTypeNameChains[i] = w.elemNames();
-            } else if ("pointer".equals(k)) {
-                // M8 (fuzzer find): %v of a pointer to struct/array/slice/map
-                // prints &value (Go's printValue Pointer case), not the erased
-                // address. Thread the referent kind so fmtPointer takes the
-                // &-path; other referents keep the erased 0x0.
-                int elemId = detail.intValue("elem", apath);
-                elemKinds[i] = kindOf(ctx, elemId, apath);
-                elemTypeNames[i] = GoTypeStrings.of(ctx, elemId);
-                // P3-M10 (fix-fmt-funcs): pointer-to-composite (e.g. *[]byte
-                // scan destinations): populate the chains by walking the
-                // referent like the slice/map branches above; other
-                // referents keep empty chains.
-                Json.Object elemEntry = underlyingEntry(ctx, elemId, apath);
-                String ek = elemEntry.string("kind", apath);
-                if ("slice".equals(ek) || "array".equals(ek)) {
-                    ChainWalk w = walkElemChain(elemId, ctx, apath);
-                    elemKindChains[i] = w.kinds();
-                    elemTypeNameChains[i] = w.names();
-                    keyKindChains[i] = java.util.List.of();
-                    keyTypeNameChains[i] = java.util.List.of();
-                } else if ("map".equals(ek)) {
-                    MapChainWalk w = walkMapChain(elemId, ctx, apath);
-                    keyKindChains[i] = w.keyKinds();
-                    keyTypeNameChains[i] = w.keyNames();
-                    elemKindChains[i] = w.elemKinds();
-                    elemTypeNameChains[i] = w.elemNames();
-                } else {
-                    elemKindChains[i] = java.util.List.of();
-                    elemTypeNameChains[i] = java.util.List.of();
-                    keyKindChains[i] = java.util.List.of();
-                    keyTypeNameChains[i] = java.util.List.of();
-                }
-            } else {
-                elemKindChains[i] = java.util.List.of();
-                elemTypeNameChains[i] = java.util.List.of();
-                keyKindChains[i] = java.util.List.of();
-                keyTypeNameChains[i] = java.util.List.of();
-            }
-        }
-        // The wire "type" is null for the Print variants (results discarded,
-        // statement position only); a single id for the Sprint variants.
-        GoKind resultKind;
-        Json.Value t = f.opt("type");
-        if (t instanceof Json.Null || t == null) {
-            resultKind = GoKind.INTERFACE;
-        } else {
-            resultKind = kindOf(ctx, f.intValue("type", path), path);
-        }
-        return new FmtCallNode(func, args, kinds, typeNames, elemKinds, elemTypeNames,
-                elemKindChains, elemTypeNameChains, keyKinds, keyTypeNames,
-                keyKindChains, keyTypeNameChains, resultKind);
-    }
 
     /**
      * Builtin call wiring (M6, WS H — integration of the WS G intrinsic
@@ -4008,14 +3910,6 @@ public final class NodeFactory {
         String path = "defer.fields";
         Json.Object call = f.object("call", path);
         String callKind = call.string("kind", path + ".call");
-        // Deferred fmt overlay call (M7, e.g. `defer fmt.Println(x)`): build
-        // the FmtCallNode; DeferNode evaluates its arguments now and replays
-        // the formatting at return/unwind time.
-        if ("fmtcall".equals(callKind)) {
-            FmtCallNode fmtCall = (FmtCallNode) buildFmtCall(call, ctx);
-            fmtCall.setSourceSection(sectionFor(node, "defer"));
-            return new DeferNode(fmtCall);
-        }
         Json.Object cf = call.object("fields", path + ".call");
         String cpath = path + ".call.fields";
         // Deferred builtin: pass the builtin name through; DeferNode builds
@@ -4181,7 +4075,7 @@ public final class NodeFactory {
             }
             root = new GoFuncRootNode(frames.build(), entry, closureSlot,
                     paramSlots, paramKinds, fctx.resultSlot, fctx.resultKind, fctx.funcName,
-                    snapSlots, fctx.resultBoxed);
+                    snapSlots, fctx.resultBoxed, fctx.rangeStashSlot);
             root.setSourceSection(sectionFor(node, "funclit"));
             RootCallTarget target = root.getCallTarget();
             // Does the body capture? The hasCapture flag is set when CapReadNode
@@ -5233,6 +5127,10 @@ public final class NodeFactory {
         return switch (kind) {
             case FLOAT32 -> ConstNode.ofFloat(kind, Float.floatToIntBits(1f), 0L);
             case FLOAT64, UNTYPED_FLOAT -> ConstNode.ofFloat(kind, 0, Double.doubleToLongBits(1d));
+            // PKG-026: ++/-- on complex adds 1+0i (desugar paths build
+            // BinaryOpNode(ADD, kind, x, oneNode(kind))).
+            case COMPLEX64 -> ConstNode.ofObject(kind, new graalgo.values.GoComplex32(1f, 0f));
+            case COMPLEX128 -> ConstNode.ofObject(kind, new graalgo.values.GoComplex64(1d, 0d));
             default -> ConstNode.ofInt(kind, 1L);
         };
     }
@@ -5410,6 +5308,82 @@ public final class NodeFactory {
         return entry;
     }
 
+    /**
+     * PKG-039: Go 1.23 range-over-func. Resolves the sequence type's
+     * signature ({@code func(yield func(K[, V]) bool)}) and returns the
+     * yield function's parameter kinds (0, 1, or 2). The frontend
+     * type-checks the shape; the checks here are defensive.
+     */
+    private GoKind[] rangeFuncYieldKinds(Json.Object seqDetail, BuildCtx ctx, String path) {
+        Json.Array seqParams = seqDetail.array("params", path);
+        if (seqParams.size() != 1) {
+            throw new FrontendException(path + ": cannot range over function with "
+                    + seqParams.size() + " parameters (want func(yield func(...) bool))");
+        }
+        if (seqDetail.array("results", path).size() != 0) {
+            throw new FrontendException(path + ": cannot range over function with results"
+                    + " (want func(yield func(...) bool))");
+        }
+        int yieldTid = ((Json.Object) seqParams.get(0)).intValue("type", path);
+        Json.Object yieldEntry = underlyingEntry(ctx, yieldTid, path);
+        if (!"signature".equals(yieldEntry.string("kind", path))) {
+            throw new FrontendException(path + ": cannot range over function whose"
+                    + " parameter is not a function type");
+        }
+        Json.Object yieldDetail = yieldEntry.object("detail", path);
+        Json.Array yieldParams = yieldDetail.array("params", path);
+        if (yieldParams.size() > 2) {
+            throw new FrontendException(path + ": cannot range over function whose yield"
+                    + " takes " + yieldParams.size() + " parameters (want 0-2)");
+        }
+        Json.Array yieldResults = yieldDetail.array("results", path);
+        if (yieldResults.size() != 1
+                || kindOf(ctx, ((Json.Object) yieldResults.get(0)).intValue("type", path), path)
+                        != GoKind.BOOL) {
+            throw new FrontendException(path + ": cannot range over function whose yield"
+                    + " does not return bool");
+        }
+        GoKind[] kinds = new GoKind[yieldParams.size()];
+        for (int i = 0; i < kinds.length; i++) {
+            kinds[i] = kindOf(ctx,
+                    ((Json.Object) yieldParams.get(i)).intValue("type", path), path);
+        }
+        return kinds;
+    }
+
+    /**
+     * PKG-039: builds the range-over-func statement: a {@link RangeFuncNode}
+     * that initializes the iterator state, calls the sequence value with
+     * the synthesized yield closure, and checks for iterator misuse after
+     * the call. See {@link RangeFuncNode} for the semantics.
+     */
+    private GoStmtNode buildRangeFunc(BuildCtx ctx, String label, GoExprNode rangeX,
+                                      GoStmtNode body,
+                                      int keySlot, GoKind keyKind, boolean keyBoxed, boolean define,
+                                      int valSlot, GoKind valKind, boolean valBoxed, boolean valDefine) {
+        int stateSlot = ctx.frames.addSlot(FrameSlotKind.Object, "rangefuncstate$", null);
+        // PKG-039: one defer-stash slot per function (gc's deferrangefunc).
+        if (ctx.rangeStashSlot < 0) {
+            ctx.rangeStashSlot = ctx.frames.addSlot(FrameSlotKind.Object, "rangefuncstash$", null);
+        }
+        RangeFuncNode.YieldRoot yieldRoot = new RangeFuncNode.YieldRoot(
+                FrameDescriptor.newBuilder().build(),
+                body, stateSlot,
+                keySlot, keyKind, keyBoxed, define,
+                valSlot, valKind, valBoxed, valDefine,
+                label, ctx.rangeStashSlot);
+        RootCallTarget yieldTarget = yieldRoot.getCallTarget();
+        // The yield closure captures the enclosing frame (iteration
+        // variables, locals) via FuncLitNode's materialization.
+        GoExprNode yieldLit = new FuncLitNode(yieldTarget, true);
+        // A call with no results: the dummy kind is discarded by
+        // ExprStmtNode (same convention as callResultKind's void case).
+        GoStmtNode doCall = new ExprStmtNode(new FuncValueCallNode(
+                rangeX, new GoExprNode[] { yieldLit }, GoKind.INTERFACE, false, ctx.funcObjId));
+        return new RangeFuncNode(
+                new RangeFuncNode.InitState(stateSlot), doCall, new RangeFuncNode.PostCall(stateSlot));
+    }
+
     private GoStmtNode buildRange(Json.Object node, BuildCtx ctx) {
         Json.Object f = fieldsOf(node, "range");
         String path = "range.fields";
@@ -5425,6 +5399,7 @@ public final class NodeFactory {
         Json.Object detail = underlyingEntry(ctx, xtid, path).object("detail", path);
         GoKind keyKind;
         GoKind valKind;
+        GoKind[] funcYieldKinds = null; // PKG-039: set only for range-over-func
         boolean isIntRange = xk.isIntKind();
         // P3-M9 (WS E): range over *[N]T (pointer to array) — dereference
         // the pointer, then range over the array.
@@ -5452,6 +5427,14 @@ public final class NodeFactory {
             case MAP -> {
                 keyKind = kindOf(ctx, detail.intValue("key", path), path);
                 valKind = kindOf(ctx, detail.intValue("elem", path), path);
+            }
+            case FUNC -> {
+                // PKG-039: Go 1.23 range-over-func. The sequence type is
+                // func(yield func(K[, V]) bool); the iteration variable
+                // kinds come from the yield function's parameters.
+                funcYieldKinds = rangeFuncYieldKinds(detail, ctx, path);
+                keyKind = funcYieldKinds.length > 0 ? funcYieldKinds[0] : GoKind.INT64;
+                valKind = funcYieldKinds.length > 1 ? funcYieldKinds[1] : GoKind.INT64;
             }
             default -> {
                 // P3-M9 (WS E): Go 1.22+ integer ranges: for i := range n.
@@ -5483,6 +5466,23 @@ public final class NodeFactory {
         boolean keyBoxed = keyOid >= 0 && ctx.boxed.contains(keyOid);
         boolean valBoxed = valOid >= 0 && ctx.boxed.contains(valOid);
         GoStmtNode body = buildStmt(f.object("body", path), ctx);
+        if (xk == GoKind.FUNC) {
+            // PKG-039: Go 1.23 range-over-func takes the call-a-sequence
+            // path (RangeFuncNode), not the RepeatingNode path below.
+            // The frontend type-checks the variable count against the
+            // yield arity; the checks below are defensive.
+            if (keySlot >= 0 && funcYieldKinds.length < 1) {
+                throw new FrontendException(path + ": range over func() with no yield"
+                        + " parameters declares an iteration variable");
+            }
+            if (valSlot >= 0 && funcYieldKinds.length < 2) {
+                throw new FrontendException(path + ": range over func(func(K) bool)"
+                        + " declares two iteration variables");
+            }
+            return buildRangeFunc(ctx, label, rangeX, body,
+                    keySlot, keyKind, keyBoxed, define,
+                    valSlot, valKind, valBoxed, define);
+        }
         // M10, F-1: per-invocation range iteration state lives in frame
         // slots, never in node fields (the node object is shared by every
         // goroutine executing the same compiled function). Allocate hidden

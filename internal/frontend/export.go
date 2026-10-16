@@ -189,9 +189,7 @@ func (failImporter) Import(path string) (*types.Package, error) {
 // "runtime" exposing runtime.Goexit (plus the P2-M4 GC-interop surface
 // and the stack-inspection family: Callers/CallersFrames/Caller/FuncForPC
 // plus Frames/Frame/Func),
-// the synthetic package "fmt" exposing the seven D4 symbols (Print,
-// Printf, Println, Sprint, Sprintf, Sprintln, Errorf) with exact variadic
-// signatures, the synthetic package "sync" exposing the four P3-M2b
+// the synthetic package "sync" exposing the four P3-M2b
 // primitives (Mutex, RWMutex, WaitGroup, Once) with exact gc method
 // signatures, the synthetic package "sync/atomic" exposing the P3-M4
 // typed wrappers (Int64, Uint64, Int32, Uint32, Bool, Uintptr) plus the
@@ -219,10 +217,27 @@ func (failImporter) Import(path string) (*types.Package, error) {
 // implements each member as an intrinsic wire node (see exportCall and
 // graalgo.rtstack):
 //   - Goexit (M5, WS F), the build constants GOARCH/GOOS and NumCPU
-//     (P4 driver-harden), GOMAXPROCS (P4 driver-harden),
+//     (P4 driver-harden), GOMAXPROCS (P4 driver-harden), NumGoroutine
+//     (PKG-023: real implementation over the scheduler's live count),
+//     Gosched (PKG-040: real yield via the scheduler's voluntary-yield
+//     primitive),
 //   - the P2-M4 GC-interop surface (SetFinalizer/KeepAlive/GC, ADR-0002 D4),
 //   - the stack-inspection family: Callers, CallersFrames, Caller,
-//     FuncForPC, and the Frames/Frame/Func types with their methods.
+//     FuncForPC, and the Frames/Frame/Func types with their methods,
+//   - PKG-038: the rest of gc 1.27.1's documented public API
+//     (`go doc -all runtime`): the Error interface (error +
+//     RuntimeError) with the TypeAssertionError/PanicNilError/Pinner/
+//     Cleanup/StackRecord/BlockProfileRecord/MemProfileRecord types and
+//     their gc-exact methods and fields, the Compiler const, the
+//     MemProfileRate var (materialized as a real doc global with gc's
+//     512*1024 default), and every documented function (AddCleanup,
+//     BlockProfile, Breakpoint, CPUProfile, GoroutineProfile, Gosched,
+//     LockOSThread, MemProfile, MutexProfile, NumCgoCall, ReadTrace,
+//     SetBlockProfileRate, SetCPUProfileRate, SetCgoTraceback,
+//     SetDefaultGOMAXPROCS, SetMutexProfileFraction, StartTrace,
+//     StopTrace, ThreadCreateProfile, UnlockOSThread). Functions without
+//     a backend intrinsic yet keep the honest "call to unknown function"
+//     export error; the view never reports "undefined" for documented API.
 //
 // The multi-result members (Caller, (*Frames).Next, (*Func).FileLine) keep
 // their exact multi-result signatures for type-checking; call sites
@@ -283,6 +298,28 @@ func syntheticRuntimePackage() *types.Package {
 	// value; the backend tracks it as a no-op cell (no real scheduler
 	// tuning on the JVM) but the call must type-check and round-trip.
 	addFunc("GOMAXPROCS", tuple(param("n", intTyp)), tuple(param("", intTyp)))
+	// PKG-023: NumGoroutine (gc 1.27.1, src/runtime/debug.go:179:
+	// "NumGoroutine returns the number of goroutines that currently
+	// exist"). Implemented for real: the backend's "runtimenumgoroutine"
+	// wire node reads the scheduler's live-goroutine counter (see
+	// graalgo.sched.SchedulerCore.numGoroutines), which counts
+	// blocked/parked goroutines exactly like gc. Upstream test files
+	// (e.g. iter/pull_test.go) use it for goroutine-leak detection, so
+	// it is genuine stdlib surface, not harness-only.
+	addFunc("NumGoroutine", nil, tuple(param("", intTyp)))
+	// PKG-040 note: the Gosched() declaration is provided by the overlay
+	// function list (PKG-038 declared it as bare surface); PKG-040 gives
+	// it a real implementation (gc 1.27.1, src/runtime/proc.go: "Gosched
+	// yields the processor, allowing other goroutines to run. It does
+	// not suspend the current goroutine, so execution resumes
+	// automatically"). The frontend lowers calls to the additive
+	// "runtimegosched" STATEMENT wire node, and the backend's
+	// GoschedNode calls the scheduler's voluntary-yield primitive (see
+	// graalgo.sched.SchedulerCore.yieldCurrent), which re-queues the
+	// current goroutine through the same run lane as quantum expiry.
+	// Upstream test files (e.g. iter/pull_test.go) call it in
+	// goroutine-leak-detection helpers, so it is genuine stdlib surface,
+	// not harness-only.
 	// P2-M4 (GC interop, ADR-0002 D4): the Go-observable GC surface.
 	// Signatures match gc's runtime package exactly; the Java side is
 	// graalgo.runtime.GcInterop (Phase-1 stub, Phase-2 real).
@@ -407,32 +444,164 @@ func syntheticRuntimePackage() *types.Package {
 	addFunc("Stack", tuple(param("buf", byteSlice), param("all", boolTyp)),
 		tuple(param("", intTyp)))
 
+	// PKG-038: complete the view against gc 1.27.1's documented public
+	// API (enumerated via `go doc -all runtime`; every signature below
+	// verified against ~/tools/go/src/runtime/*.go). The view is the
+	// type-checking surface: each member user code may name is declared
+	// with a gc-exact signature. Members with backend intrinsics are
+	// wired in exportCall; the rest keep the pre-existing honest export
+	// error ("call to unknown function") — a call never degrades to
+	// "undefined".
+	//
+	// Types first (pure declarations; no backend support needed).
+	// Type Error (gc 1.27.1, src/runtime/error.go:26): the runtime-error
+	// interface — error plus the RuntimeError marker method.
+	errorIface := types.Universe.Lookup("error").Type()
+	errorNamed := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "Error", nil), nil, nil)
+	errorNamed.SetUnderlying(types.NewInterfaceType(
+		[]*types.Func{types.NewFunc(token.NoPos, pkg, "RuntimeError",
+			types.NewSignatureType(nil, nil, nil, nil, nil, false))},
+		[]types.Type{errorIface},
+	).Complete())
+	pkg.Scope().Insert(errorNamed.Obj())
+	// Type TypeAssertionError (gc: src/runtime/error.go:35). All fields
+	// are unexported, so the cross-package shape is opaque; the method
+	// set is gc-exact.
+	tae := newNamed("TypeAssertionError", types.NewStruct(nil, nil))
+	addMethod(tae, "Error", nil, tuple(param("", strTyp)))
+	addMethod(tae, "RuntimeError", nil, nil)
+	// Type PanicNilError (gc: src/runtime/panic.go:784). The _ [0]*T
+	// field is unexported, so the cross-package shape is opaque.
+	pne := newNamed("PanicNilError", types.NewStruct(nil, nil))
+	addMethod(pne, "Error", nil, tuple(param("", strTyp)))
+	addMethod(pne, "RuntimeError", nil, nil)
+	// Type Pinner (gc: src/runtime/pinner.go:34). Embeds unexported
+	// *pinner, so the cross-package shape is opaque.
+	pinner := newNamed("Pinner", types.NewStruct(nil, nil))
+	addMethod(pinner, "Pin", tuple(param("pointer", anyT)), nil)
+	addMethod(pinner, "Unpin", nil, nil)
+	// Type Cleanup (gc: src/runtime/mcleanup.go:208). Unexported fields,
+	// so the cross-package shape is opaque. Stop has a VALUE receiver
+	// (gc: func (c Cleanup) Stop()), unlike the pointer-receiver
+	// methods above.
+	cleanup := newNamed("Cleanup", types.NewStruct(nil, nil))
+	cleanup.AddMethod(types.NewFunc(token.NoPos, pkg, "Stop",
+		types.NewSignatureType(types.NewParam(token.NoPos, pkg, "", cleanup),
+			nil, nil, nil, nil, false)))
+	// Type StackRecord (gc: src/runtime/mprof.go:841): gc-exact fields.
+	stackRecord := newNamed("StackRecord", types.NewStruct([]*types.Var{
+		newField("Stack0", types.NewArray(uintptrTyp, 32)),
+	}, nil))
+	addMethod(stackRecord, "Stack", nil, tuple(param("", types.NewSlice(uintptrTyp))))
+	// Type BlockProfileRecord (gc: src/runtime/mprof.go:1040).
+	blockProfileRecord := newNamed("BlockProfileRecord", types.NewStruct([]*types.Var{
+		newField("Count", types.Typ[types.Int64]),
+		newField("Cycles", types.Typ[types.Int64]),
+		types.NewField(token.NoPos, pkg, "StackRecord", stackRecord, true),
+	}, nil))
+	// Type MemProfileRecord (gc: src/runtime/mprof.go:880).
+	memProfileRecord := newNamed("MemProfileRecord", types.NewStruct([]*types.Var{
+		newField("AllocBytes", types.Typ[types.Int64]),
+		newField("FreeBytes", types.Typ[types.Int64]),
+		newField("AllocObjects", types.Typ[types.Int64]),
+		newField("FreeObjects", types.Typ[types.Int64]),
+		newField("Stack0", types.NewArray(uintptrTyp, 32)),
+	}, nil))
+	addMethod(memProfileRecord, "InUseBytes", nil, tuple(param("", types.Typ[types.Int64])))
+	addMethod(memProfileRecord, "InUseObjects", nil, tuple(param("", types.Typ[types.Int64])))
+	addMethod(memProfileRecord, "Stack", nil, tuple(param("", types.NewSlice(uintptrTyp))))
+
+	// Const Compiler. gc reports "gc" and gccgo reports "gccgo": each
+	// implementation reports its own name, so the overlay reports
+	// "graalgo" (deliberate, documented deviation from gc's value).
+	pkg.Scope().Insert(types.NewConst(token.NoPos, pkg, "Compiler", strTyp,
+		constant.MakeString("graalgo")))
+	// Var MemProfileRate (gc: src/runtime/mprof.go:870). Materialized as
+	// a real doc global on first qualified use (see materializeStubVar);
+	// its gc-exact initializer is registered in stubVarInit.
+	pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "MemProfileRate", intTyp))
+
+	// The remaining documented functions, gc-exact signatures. Calls
+	// lower through the general path to the honest "call to unknown
+	// function" export error until a backend intrinsic lands (the
+	// PKG-023 NumGoroutine precedent for adding the real thing).
+	// AddCleanup (gc: src/runtime/mcleanup.go:76):
+	// func AddCleanup[T, S any](ptr *T, cleanup func(S), arg S) Cleanup
+	tpT := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "T", nil), anyT)
+	tpS := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "S", nil), anyT)
+	cleanupFnSig := types.NewSignatureType(nil, nil, nil,
+		tuple(param("arg", tpS)), nil, false)
+	pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, "AddCleanup",
+		types.NewSignatureType(nil, nil, []*types.TypeParam{tpT, tpS},
+			tuple(
+				param("ptr", types.NewPointer(tpT)),
+				param("cleanup", cleanupFnSig),
+				param("arg", tpS),
+			),
+			tuple(param("", cleanup)),
+			false)))
+	// The rest are non-generic; signatures verified against the gc
+	// sources cited per group above.
+	unsafePtrTyp := types.Typ[types.UnsafePointer]
+	int64Typ := types.Typ[types.Int64]
+	addFunc("BlockProfile", tuple(param("p", types.NewSlice(blockProfileRecord))),
+		tuple(param("n", intTyp), param("ok", boolTyp)))
+	addFunc("Breakpoint", nil, nil)
+	addFunc("CPUProfile", nil, tuple(param("", byteSlice)))
+	addFunc("GoroutineProfile", tuple(param("p", types.NewSlice(stackRecord))),
+		tuple(param("n", intTyp), param("ok", boolTyp)))
+	addFunc("Gosched", nil, nil)
+	addFunc("LockOSThread", nil, nil)
+	addFunc("MemProfile",
+		tuple(param("p", types.NewSlice(memProfileRecord)), param("inuseZero", boolTyp)),
+		tuple(param("n", intTyp), param("ok", boolTyp)))
+	addFunc("MutexProfile", tuple(param("p", types.NewSlice(blockProfileRecord))),
+		tuple(param("n", intTyp), param("ok", boolTyp)))
+	addFunc("NumCgoCall", nil, tuple(param("", int64Typ)))
+	addFunc("ReadTrace", nil, tuple(param("", byteSlice)))
+	addFunc("SetBlockProfileRate", tuple(param("rate", intTyp)), nil)
+	addFunc("SetCPUProfileRate", tuple(param("hz", intTyp)), nil)
+	addFunc("SetCgoTraceback",
+		tuple(
+			param("version", intTyp),
+			param("traceback", unsafePtrTyp),
+			param("context", unsafePtrTyp),
+			param("symbolizer", unsafePtrTyp),
+		), nil)
+	addFunc("SetDefaultGOMAXPROCS", nil, nil)
+	addFunc("SetMutexProfileFraction", tuple(param("rate", intTyp)),
+		tuple(param("", intTyp)))
+	addFunc("StartTrace", nil, tuple(param("", errorIface)))
+	addFunc("StopTrace", nil, nil)
+	addFunc("ThreadCreateProfile", tuple(param("p", types.NewSlice(stackRecord))),
+		tuple(param("n", intTyp), param("ok", boolTyp)))
+	addFunc("UnlockOSThread", nil, nil)
+
 	pkg.MarkComplete()
 	return pkg
 }
 
 type overlayImporter struct{}
 
-// dedicatedSyntheticStubs maps the three import paths with dedicated
+// dedicatedSyntheticStubs maps the two import paths with dedicated
 // synthetic constructors (not in syntheticSources) to their builders.
 // sync and sync/atomic now resolve from disk (real packages).
 var dedicatedSyntheticStubs = map[string]func() *types.Package{
 	"runtime": syntheticRuntimePackage,
-	"fmt":     syntheticFmtPackage,
 	"unsafe":  syntheticUnsafePackage,
 }
 
-// isDedicatedSyntheticStub reports whether path is one of the three
+// isDedicatedSyntheticStub reports whether path is one of the two
 // packages with dedicated synthetic constructors (signature-only stubs,
-// not in syntheticSources). Single predicate for the triad (P2-F4,
-// review-n1) — do not re-enumerate the three names at call sites.
+// not in syntheticSources). Single predicate for the pair (P2-F4,
+// review-n1) — do not re-enumerate the two names at call sites.
 func isDedicatedSyntheticStub(path string) bool {
 	_, ok := dedicatedSyntheticStubs[path]
 	return ok
 }
 
 func (overlayImporter) Import(path string) (*types.Package, error) {
-	// The 3 packages with dedicated synthetic constructors (not in
+	// The 2 packages with dedicated synthetic constructors (not in
 	// syntheticSources). sync and sync/atomic now resolve from disk (real packages).
 	if isDedicatedSyntheticStub(path) {
 		return dedicatedSyntheticStubs[path](), nil
@@ -456,132 +625,7 @@ func (overlayImporter) Import(path string) (*types.Package, error) {
 	return failImporter{}.Import(path)
 }
 
-// syntheticFmtPackage builds the D4 fmt stub package for the Phase-1 import
-// overlay (PLAN.md D4): exactly the seven pure functions with exact
-// variadic signatures. Calls to any other fmt.X are a scope error naming
-// Phase 3.
-func syntheticFmtPackage() *types.Package {
-	pkg := types.NewPackage("fmt", "fmt")
-	anyT := types.NewInterfaceType(nil, nil).Complete()
-	anySlice := types.NewSlice(anyT)
-	errorT := types.Universe.Lookup("error").Type()
-	intT := types.Typ[types.Int]
-	stringT := types.Typ[types.String]
-	param := func(name string, t types.Type) *types.Var {
-		return types.NewParam(token.NoPos, pkg, name, t)
-	}
-	insert := func(name string, params, results *types.Tuple) {
-		sig := types.NewSignatureType(nil, nil, nil, params, results, true)
-		pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, name, sig))
-	}
-	a := param("a", anySlice)
-	format := param("format", stringT)
-	n := param("n", intT)
-	errRes := param("err", errorT)
-	strRes := param("", stringT)
-	errResOnly := param("", errorT)
-	insert("Print", types.NewTuple(a), types.NewTuple(n, errRes))
-	insert("Printf", types.NewTuple(format, a), types.NewTuple(n, errRes))
-	insert("Println", types.NewTuple(a), types.NewTuple(n, errRes))
-	insert("Sprint", types.NewTuple(a), types.NewTuple(strRes))
-	insert("Sprintf", types.NewTuple(format, a), types.NewTuple(strRes))
-	insert("Sprintln", types.NewTuple(a), types.NewTuple(strRes))
-	insert("Errorf", types.NewTuple(format, a), types.NewTuple(errResOnly))
-	// Gate-1 #4: the F-family (Fprint/Fprintf/Fprintln, gc 1.27.1 exact
-	// signatures). The backend's FmtCallNode executes them (writes to the
-	// io.Writer first arg via GoMethodDispatch); the exporter treats them
-	// like the Print variants (statement position, results discarded).
-	// The w parameter uses the synthetic io package's Writer type (io
-	// does not import fmt — no init cycle).
-	ioWriter := getSyntheticPackage("io").pkg.Scope().Lookup("Writer").Type()
-	w := param("w", ioWriter)
-	insert("Fprint", types.NewTuple(w, a), types.NewTuple(n, errRes))
-	insert("Fprintf", types.NewTuple(w, format, a), types.NewTuple(n, errRes))
-	insert("Fprintln", types.NewTuple(w, a), types.NewTuple(n, errRes))
-	// P3-M9 (wave 3): the State/Scanner/Formatter interfaces (gc 1.27.1
-	// exact signatures). math/big's Int/Float Format/Scan methods are
-	// declared against them. Types only — the stub keeps just the seven
-	// pure functions above.
-	boolT := types.Typ[types.Bool]
-	runeT := types.Typ[types.Rune]
-	ifaceMethod := func(name string, params, results *types.Tuple) *types.Func {
-		return types.NewFunc(token.NoPos, pkg, name,
-			types.NewSignatureType(nil, nil, nil, params, results, false))
-	}
-	stateNamed := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "State", nil), nil, nil)
-	// gc 1.27.1: State embeds io.Writer (Write method) alongside
-	// Width/Precision/Flag.
-	byteSliceT := types.NewSlice(types.Typ[types.Byte])
-	stateNamed.SetUnderlying(types.NewInterfaceType([]*types.Func{
-		ifaceMethod("Write", types.NewTuple(param("b", byteSliceT)),
-			types.NewTuple(param("n", intT), param("err", errorT))),
-		ifaceMethod("Width", types.NewTuple(),
-			types.NewTuple(param("wid", intT), param("ok", boolT))),
-		ifaceMethod("Precision", types.NewTuple(),
-			types.NewTuple(param("prec", intT), param("ok", boolT))),
-		ifaceMethod("Flag", types.NewTuple(param("c", intT)),
-			types.NewTuple(param("", boolT))),
-	}, nil).Complete())
-	pkg.Scope().Insert(stateNamed.Obj())
-	// NOTE: declared after ScanState (below) would be cleaner, but the
-	// Named is created first and the underlying is set after ScanState
-	// exists; see the deferred SetUnderlying below.
-	scannerNamed := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "Scanner", nil), nil, nil)
-	pkg.Scope().Insert(scannerNamed.Obj())
-	formatterNamed := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "Formatter", nil), nil, nil)
-	formatterNamed.SetUnderlying(types.NewInterfaceType([]*types.Func{
-		ifaceMethod("Format",
-			types.NewTuple(param("f", stateNamed), param("verb", runeT)),
-			types.NewTuple()),
-	}, nil).Complete())
-	pkg.Scope().Insert(formatterNamed.Obj())
-	// BUG-MODPROBE-010 verification: fmt.Stringer was missing from the
-	// synthetic fmt package (gc 1.27.1: type Stringer interface{ String() string }).
-	// The arrdispatch interface-boxing battery references it as a type.
-	stringerNamed := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "Stringer", nil), nil, nil)
-	stringerNamed.SetUnderlying(types.NewInterfaceType([]*types.Func{
-		ifaceMethod("String", types.NewTuple(), types.NewTuple(strRes)),
-	}, nil).Complete())
-	pkg.Scope().Insert(stringerNamed.Obj())
-	// P3-M9 (wave 3): fmt.ScanState (gc 1.27.1 exact signature). math/big's
-	// Int/Rat/Float Scan methods and intconv's byteReader embed it.
-	scanStateNamed := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "ScanState", nil), nil, nil)
-	runePred := types.NewSignatureType(nil, nil, nil,
-		types.NewTuple(param("r", runeT)),
-		types.NewTuple(param("", boolT)), false)
-	scanStateNamed.SetUnderlying(types.NewInterfaceType([]*types.Func{
-		ifaceMethod("ReadRune", types.NewTuple(),
-			types.NewTuple(param("r", runeT), param("size", intT), param("err", errorT))),
-		ifaceMethod("UnreadRune", types.NewTuple(),
-			types.NewTuple(param("", errorT))),
-		ifaceMethod("SkipSpace", types.NewTuple(), types.NewTuple()),
-		ifaceMethod("Token",
-			types.NewTuple(param("skipSpace", boolT), param("f", runePred)),
-			types.NewTuple(param("token", byteSliceT), param("err", errorT))),
-		ifaceMethod("Width", types.NewTuple(),
-			types.NewTuple(param("wid", intT), param("ok", boolT))),
-		ifaceMethod("Read", types.NewTuple(param("buf", byteSliceT)),
-			types.NewTuple(param("n", intT), param("err", errorT))),
-	}, nil).Complete())
-	pkg.Scope().Insert(scanStateNamed.Obj())
-	// Scanner's method takes a ScanState (not State) — set now that
-	// scanStateNamed exists.
-	scannerNamed.SetUnderlying(types.NewInterfaceType([]*types.Func{
-		ifaceMethod("Scan",
-			types.NewTuple(param("state", scanStateNamed), param("verb", runeT)),
-			types.NewTuple(param("", errorT))),
-	}, nil).Complete())
-	pkg.MarkComplete()
-	return pkg
-}
 
-// fmtOverlayFuncs are the seven D4 symbols (PLAN.md D4) plus the F-family
-// (Gate-1 #4: Fprint/Fprintf/Fprintln, executed by the backend's FmtCallNode).
-var fmtOverlayFuncs = map[string]bool{
-	"Print": true, "Printf": true, "Println": true,
-	"Sprint": true, "Sprintf": true, "Sprintln": true, "Errorf": true,
-	"Fprint": true, "Fprintf": true, "Fprintln": true,
-}
 
 // runtimeStackMethod reports whether a MethodVal selection is one of the
 // synthetic runtime stack-inspection methods ((*Frames).Next,
@@ -874,8 +918,6 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	conf := types.Config{Importer: failImporter{}}
 	// M5 (WS F): with the "runtime" import present, resolve it via the
 	// synthetic overlay package (runtime.Goexit only).
-	// M6 (WS H): with the "fmt" import present, resolve it via the
-	// synthetic overlay package (D4 fmt stub).
 	// P3-M2b (WS D, ADR-0002): with the "sync" import present, resolve it
 	// via the synthetic overlay package (four primitives).
 	// 503608ea: RETIRED — sync and sync/atomic now resolve from disk
@@ -901,6 +943,9 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("gofrontend: type error: %v", err)
 	}
+	// General (real-x509 lane): eta-expand `var x = pkg.F` / `x := pkg.F`
+	// where F is multi-result.
+	_, _ = etaExpandMRFuncValues(files, info, pkg)
 
 	e := &exporter{
 		fset:    fset,
@@ -934,6 +979,8 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 		// P3-M9: synthetic package funcs by (path, name) for cross-package
 		// generic instantiations.
 		synthFuncIDs: make(map[string]*funcDeclInfo),
+		// real-nethttp: linkname stub -> provider aliases.
+		linknameAlias: make(map[*types.Func]*funcDeclInfo),
 		sizes:        types.SizesFor("gc", "amd64"),
 		// P3-M8: track imported synthetic packages for idempotency.
 		importedSynthetic: make(map[string]bool),
@@ -1088,9 +1135,8 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	needZlib := false
 	needLzw := false
 	needBzip2 := false
-	// P3-M9 (tier-5: net/http): synthetic net/http and net/http/httptest.
-	needNetHttp := false
-	needNetHttpHttptest := false
+	// P4 bridge-removal: net/http and net/http/httptest are REAL now
+	// (resolved via disk overlay); no synthetic flags needed.
 	// P3-M9 (tier-4: net): synthetic net package (Dial/Listen/TCP/UDP).
 	needNet := false
 	needByteorder := false
@@ -1507,32 +1553,9 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 				needTime = true
 				// syscall NOT imported: pre-existing io/fs export issue.
 				// Errno constants are defined locally in the net source.
-			// P3-M9 (tier-5: net/http): synthetic net/http and net/http/httptest.
-			// net/http imports bufio, bytes, errors, io, net, net/textproto,
-			// net/url, strconv, strings, sync, time. The client delegates to
-			// java.net.http.HttpClient via the graalgo.http.client.do intrinsic.
-			// httptest imports bytes, io, net, net/http, net/url, strings, sync.
-			case "net/http":
-				needNetHttp = true
-				needNet = true
-				needBufio = true
-				needBytes = true
-				needErrors = true
-				needIo = true
-				needStrconv = true
-				needStrings = true
-				needTime = true
-				// net, net/textproto, net/url resolve via the overlay importer
-			case "net/http/httptest":
-				needNetHttpHttptest = true
-				needNetHttp = true
-				needBufio = true
-				needBytes = true
-				needErrors = true
-				needIo = true
-				needStrconv = true
-				needStrings = true
-				needTime = true
+			// P4 bridge-removal: net/http and net/http/httptest are REAL now.
+			// They resolve from GOROOT via the general disk overlay (default
+			// case below). The synthetic sources are retired.
 			default:
 				// WS G (P3-M9, module-probe lane): any other import that
 				// survived the ExportFile gate is a disk-resolvable third-party
@@ -1571,8 +1594,11 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	if err := e.importSyntheticPackage(getSyntheticPackage("internal/graalgo/fmtstate")); err != nil {
 		return "", err
 	}
-	// P3-M7 (wave 1): synthetic errors/sort are self-contained (no
-	// synthetic->synthetic imports), so no ordering constraints.
+	// P3-M7 (wave 1): synthetic sort is self-contained (no
+	// synthetic->synthetic imports). Synthetic errors imports reflect
+	// (PKG-022: real errors.As is implemented over the synthetic
+	// reflect package); importSyntheticPackage recurses into synthetic
+	// dependencies in post-order, so no manual ordering is needed here.
 	if needErrors {
 		if err := e.importSyntheticPackage(getSyntheticPackage("errors")); err != nil {
 			return "", err
@@ -1696,24 +1722,9 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// P3-M10: importSyntheticPackage does not recurse into imports, so
 	// the block lists net/http's full transitive closure explicitly
 	// (topological order, leaves first) — cf. the needCryptoRand block.
-	// Without net/url et al., method resolution fails with
-	// "gofrontend: method X not found on Y" for any program importing
-	// net/http.
-	if needNetHttp {
-		for _, p := range []string{"errors", "io", "strconv", "bytes", "strings", "time",
-			"bufio", "cmp", "iter", "internal/bytealg", "internal/byteorder",
-			"math", "math/bits", "unique", "slices", "net/netip",
-			"net/textproto", "net/url", "net", "net/http"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
-				return "", err
-			}
-		}
-	}
-	if needNetHttpHttptest {
-		if err := e.importSyntheticPackage(getSyntheticPackage("net/http/httptest")); err != nil {
-			return "", err
-		}
-	}
+	// P4 bridge-removal: net/http is REAL now; it resolves via the general
+	// disk overlay (default case in the import switch above). No synthetic
+	// import needed.
 	// P3-M9 (tier1c): synthetic path.
 	if needPath {
 		if err := e.importSyntheticPackage(getSyntheticPackage("path")); err != nil {
@@ -1744,7 +1755,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// importSyntheticPackage needed).
 	if needMathBig {
 		for _, p := range []string{"errors", "io", "bytes", "math", "strconv", "strings", "math/bits", "math/rand", "internal/byteorder", "math/big"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2017,7 +2028,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// with other need-blocks is safe.
 	if needFlag {
 		for _, p := range []string{"errors", "time", "io", "io/fs", "syscall", "strconv", "os", "iter", "reflect", "sort", "encoding", "flag"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2028,7 +2039,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// strings are frozen or M2/M4 primitives, always available.
 	if needTesting {
 		for _, p := range []string{"errors", "time", "io", "io/fs", "syscall", "strconv", "os", "iter", "reflect", "sort", "encoding", "flag", "bytes", "context", "testing"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2038,7 +2049,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// reflect (value generation), then testing/quick itself.
 	if needTestingQuick {
 		for _, p := range []string{"errors", "time", "io", "io/fs", "syscall", "strconv", "os", "iter", "reflect", "sort", "encoding", "flag", "testing/quick"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2048,7 +2059,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// testing/iotest itself.
 	if needTestingIotest {
 		for _, p := range []string{"errors", "time", "io", "io/fs", "syscall", "strconv", "os", "bytes", "testing/iotest"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2098,7 +2109,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// hmac <- {subtle,errors,hash}; rand <- io.
 	if needCrypto {
 		for _, p := range []string{"errors", "io", "hash", "strconv", "crypto"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2199,7 +2210,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 			// via graalgo.tls.* intrinsics; imports crypto/x509).
 			"crypto/tls",
 		} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2207,28 +2218,28 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	if needCryptoCipher {
 		// cipher also imports the synthetic bytes package (bytes.Clone).
 		for _, p := range []string{"errors", "io", "bytes", "crypto/subtle", "crypto/cipher"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needCryptoAes {
 		for _, p := range []string{"errors", "io", "bytes", "crypto/subtle", "crypto/cipher", "strconv", "crypto/aes"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needCryptoMd5 {
 		for _, p := range []string{"errors", "io", "hash", "strconv", "crypto", "crypto/md5"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needCryptoSha1 {
 		for _, p := range []string{"errors", "io", "hash", "strconv", "crypto", "crypto/sha1"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2236,21 +2247,21 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	if needCryptoSha3 {
 		// sha3 also imports the synthetic bytes package (bytes.Clone).
 		for _, p := range []string{"errors", "io", "hash", "strconv", "bytes", "crypto", "crypto/sha3"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needCryptoSha512 {
 		for _, p := range []string{"errors", "io", "hash", "strconv", "crypto", "crypto/sha512"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needCryptoHmac {
 		for _, p := range []string{"errors", "io", "hash", "crypto/subtle", "crypto/hmac"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2263,7 +2274,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 		// for any program importing crypto/rand (directly, or via
 		// hash/maphash's MakeSeed entropy path).
 		for _, p := range []string{"errors", "io", "bytes", "math", "strconv", "strings", "math/bits", "math/rand", "internal/byteorder", "math/big", "crypto/rand"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2292,28 +2303,28 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// packages, imported by their own need-blocks above.
 	if needHashAdler32 {
 		for _, p := range []string{"errors", "hash", "hash/adler32"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needHashCrc32 {
 		for _, p := range []string{"errors", "hash", "hash/crc32"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needHashCrc64 {
 		for _, p := range []string{"errors", "hash", "hash/crc64"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
 	}
 	if needHashFnv {
 		for _, p := range []string{"errors", "hash", "hash/fnv"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2325,7 +2336,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 	// explicit list here stays self-sufficient regardless of block order.
 	if needHashMaphash {
 		for _, p := range []string{"errors", "hash", "crypto/rand", "math", "hash/maphash"} {
-			if err := e.importSyntheticPackage(getSyntheticPackage(p)); err != nil {
+			if err := e.importPkgTree(p); err != nil {
 				return "", err
 			}
 		}
@@ -2793,14 +2804,13 @@ func (e *exporter) exportPackageVars(funcs []*funcDeclInfo) ([]GlobalEnt, error)
 				if err != nil {
 					return nil, err
 				}
-				// MR-closure-var: link a package-level var initialized with
-				// a multi-result func lit to the lit's pair info, so call
-				// sites through the variable desugar.
-				if lit, ok := unparen(initExpr).(*ast.FuncLit); ok {
-					if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
-						if vr, ok := e.info.Defs[n].(*types.Var); ok {
-							e.userMRVars[vr] = mrInfo
-						}
+				// MR-closure-var / PKG-035: link a package-level var
+				// initialized with a multi-result function value (func lit
+				// or named function) to its pair info, so call sites
+				// through the variable desugar.
+				if mrInfo := e.mrInfoForFuncValueInit(initExpr); mrInfo != nil {
+					if vr, ok := e.info.Defs[n].(*types.Var); ok {
+						e.userMRVars[vr] = mrInfo
 					}
 				}
 				// BUG-MODPROBE-010: multi-result calls in argument position
@@ -2934,6 +2944,13 @@ type exporter struct {
 	// isolation issue as vars; used when resolving generic instantiations
 	// from importing packages (e.g., slices.SortFunc from flate).
 	synthFuncIDs map[string]*funcDeclInfo
+	// real-nethttp: //go:linkname consumer stubs (bodyless funcdecls with a
+	// two-field symbol like net/textproto.readMIMEHeader) alias to their
+	// provider funcdecls. Calls to the stub are rewritten to direct calls
+	// to the provider, so multi-result providers work through the normal
+	// pair-returning convention. General mechanism: any linkname whose
+	// symbol resolves via synthFuncIDs gets an alias.
+	linknameAlias map[*types.Func]*funcDeclInfo
 	sizes        types.Sizes
 	// M6 (WS H): active type-parameter substitution while exporting a
 	// monomorphized instantiation body (nil outside instantiations). See
@@ -3043,6 +3060,15 @@ type exporter struct {
 	// statement. Maps a transformed *ast.FuncLit -> its pair info, so
 	// exportDefine/exportVarSpec can link the LHS variable(s).
 	funcLitMRInfo map[*ast.FuncLit]*userMRInfo
+	// General (real-x509 lane): maps Vars to their eta-expanded FuncLit
+	// initializers (from buildDiskPackage). Used by userMRInfoForVar to
+	// find the pair info for disk-package vars (e.g. path/filepath's
+	// lstat) where the link wasn't established during export.
+	etaVarLits map[*types.Var]*ast.FuncLit
+	// General (real-x509 lane): maps Vars to the multi-result Func they
+	// alias (e.g. path/filepath's lstat -> os.Lstat). Call sites through
+	// the Var desugar as the aliased Func via the table.
+	varFuncAliases map[*types.Var]*types.Func
 	// P4 (generic MR): Maps *instantiation -> pair info for generic
 	// instantiations of multi-result templates. The template itself is
 	// skipped (isTemplate), but each instantiation gets its own pair
@@ -3692,13 +3718,21 @@ func (e *exporter) typeID(t types.Type) (int, error) {
 	if b, ok := t.(*types.Basic); ok && b.Kind() == types.Invalid {
 		return 0, fmt.Errorf("gofrontend: types.Invalid reached typeID (would be types[%d]); refusing to serialize", len(e.types))
 	}
-	// P3-M8b: unwrap aliases to unsafe.Pointer (from the synthetic unsafe
-	// package) directly to the basic type. The alias indirection through
-	// the type table confuses kindOf; the basic type is the canonical form.
+	// PKG-041: canonicalize type aliases to the aliased type's descriptor.
+	// go/types represents every use of an alias as *types.Alias. In gc an
+	// alias IS the aliased type — one type, one identity: interface ==
+	// compares them equal and reflect reports a single name. Minting a
+	// separate "alias" wire entry per spelling (e.g. os.PathError, declared
+	// as `type PathError = fs.PathError`, vs io/fs.PathError) gives the
+	// same Go type two wire ids, breaking both. Canonicalize here — the
+	// single choke point for wire type ids — so every alias use maps to
+	// the aliased type's id and no alias entries are ever minted. General:
+	// all aliases, all packages — not PathError-specific, not name-keyed.
+	// This subsumes the P3-M8b unsafe.Pointer special case (types.Unalias
+	// resolves that alias to the basic type, which the "basic" arm below
+	// handles).
 	if a, ok := t.(*types.Alias); ok {
-		if b, ok := types.Unalias(a).(*types.Basic); ok && b.Kind() == types.UnsafePointer {
-			t = b
-		}
+		t = types.Unalias(a)
 	}
 	// P3-M9 (WS H, graalgo-wsh-fallback): apply substitution BEFORE the
 	// TypeParam check. When in an instantiation (e.subst != nil), a type
@@ -4162,7 +4196,37 @@ func (e *exporter) describeType(t types.Type) (TypeEnt, error) {
 				"exported": f.Exported(), "pkgpath": pkgPath,
 			})
 		}
-		return mk("struct", map[string]any{"fields": fields}), nil
+		detail := map[string]any{"fields": fields}
+		// PKG-036: an anonymous struct can carry promoted methods — via
+		// embedded fields, including embedded interfaces — and be boxed
+		// into an interface. Without a "methods" list the launcher
+		// installs no method table for it and dispatch dies fatally
+		// with 'no method table installed for dynamic type'. Populate
+		// the table exactly like the named/pointer cases:
+		// types.NewMethodSet covers promotion at any depth. A struct
+		// with no embedded fields provably has an empty method set
+		// (anonymous structs declare no methods of their own), so
+		// plain structs keep the old wire shape.
+		hasEmbedded := false
+		for i := 0; i < t.NumFields(); i++ {
+			if t.Field(i).Embedded() {
+				hasEmbedded = true
+				break
+			}
+		}
+		if hasEmbedded {
+			methods, tmplSkipped, err := e.methodTableEntries(t)
+			if err != nil {
+				return TypeEnt{}, err
+			}
+			detail["methods"] = methods
+			if tmplSkipped {
+				// P3-M3 remediation (R1 P1-2): same marker as the
+				// named/pointer cases.
+				detail["templateMethodsSkipped"] = true
+			}
+		}
+		return mk("struct", detail), nil
 	case *types.Signature:
 		// P3-M9 (generics, funcs): skip generic function template signatures.
 		// A signature with type params (e.g., func Sign[P Point[P]]) is a
@@ -4237,11 +4301,10 @@ func (e *exporter) describeType(t types.Type) (TypeEnt, error) {
 		}
 		return mk("typeparam", map[string]any{"name": t.Obj().Name(), "constraint": c}), nil
 	case *types.Alias:
-		rhs, err := e.typeID(t.Rhs())
-		if err != nil {
-			return TypeEnt{}, err
-		}
-		return mk("alias", map[string]any{"name": qualifiedName(t.Obj()), "rhs": rhs}), nil
+		// PKG-041: unreachable via typeID (aliases canonicalize to the
+		// aliased type there, so no alias entries are ever minted), but
+		// keep the invariant local — an alias denotes its aliased type.
+		return e.describeType(types.Unalias(t))
 	default:
 		return TypeEnt{}, fmt.Errorf("gofrontend: unsupported go/types type %T", t)
 	}
@@ -4416,6 +4479,46 @@ func derefNamed(t types.Type) *types.Named {
 	}
 	n, _ := t.(*types.Named)
 	return n
+}
+
+// unaliasType unwraps type aliases from t, preserving pointer structure.
+// go/types represents alias uses as *types.Alias; types.NewMethodSet does
+// not reliably resolve promoted methods through aliases (e.g. reflect's
+// `type funcType = abi.FuncType` — calling ft.Kind() where ft is *funcType
+// fails to find the promoted abi.Type.Kind method). Unwrapping the alias
+// to the underlying named type fixes the method set computation.
+// This is general: all aliases, all packages.
+func unaliasType(t types.Type) types.Type {
+	if p, ok := t.(*types.Pointer); ok {
+		elem := unaliasType(p.Elem())
+		if elem != p.Elem() {
+			return types.NewPointer(elem)
+		}
+		return t
+	}
+	if _, ok := t.(*types.Alias); ok {
+		return unaliasType(types.Unalias(t))
+	}
+	return t
+}
+
+// derefStruct unwraps pointer and alias layers, returning the underlying
+// *types.Struct when t is (a pointer to) an anonymous or named struct type,
+// or nil otherwise. Used to detect promoted-method receivers that are not
+// named types (general, real-x509 lane).
+func derefStruct(t types.Type) *types.Struct {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	for {
+		a, ok := t.(*types.Alias)
+		if !ok {
+			break
+		}
+		t = a.Rhs()
+	}
+	s, _ := t.(*types.Struct)
+	return s
 }
 
 // bindRecvParams binds the type parameters appearing in a method
@@ -4720,20 +4823,20 @@ func (e *exporter) resolveMethodCall(sel *ast.SelectorExpr, selection *types.Sel
 	}
 	// The receiver is not a named type: either a type parameter being
 	// instantiated (bound-method call on a type param, e.g. v.String() with
-	// v: T — devirtualized per instantiation below), or an anonymous
-	// struct (or pointer to one) whose method is promoted through an
-	// embedded field (e.g. funcLookupCache.Lock() on
-	// struct{sync.Mutex; ...} in reflect, or GOROOT method.go's zs.val()
-	// on struct{S}). The promoted path is general: it resolves through
-	// types.NewMethodSet on the receiver type and adapts along the
-	// embedding path, exactly like named-receiver promotion. Only
-	// genuinely promoted resolutions qualify — anything else keeps the
-	// historical WS H scope error (interface dispatch, missing methods).
+	// v: T), or an anonymous struct whose method is promoted through an
+	// embedded field (e.g. x509's struct{ sync.Once; v *Certificate }.Do).
+	// The promotion machinery above is receiver-shape-agnostic: walk the
+	// index path to the declaring named type and resolve there.
+	// General (real-x509 lane).
+	if derefStruct(selection.Recv()) != nil {
+		if mc, err := e.resolvePromotedMethodCall(sel, selection, nil, mname, methodTargs, subst); err == nil {
+			return mc, nil
+		}
+	}
+	// Resolve the concrete type through the substitution and look
+	// the method up in its method set (devirtualized per instantiation).
 	tp, ok := selection.Recv().(*types.TypeParam)
 	if !ok {
-		if promotedResolvable(selection.Recv(), mname) {
-			return e.resolvePromotedMethodCall(sel, selection, nil, mname, methodTargs, subst)
-		}
 		return nil, scopeErrorf("method call %s on non-named receiver %s (WS H)", mname, selection.Recv())
 	}
 	if subst == nil {
@@ -4854,23 +4957,6 @@ func (e *exporter) resolveMethodCall(sel *ast.SelectorExpr, selection *types.Sel
 // promotedResolvable reports whether mname resolves to a PROMOTED method
 // (embedding depth >= 1, i.e. selection index length >= 2) in the method
 // set of recv or *recv. Anonymous struct types cannot declare methods, so
-// any method found on them is promoted through an embedded field; this
-// predicate lets resolveMethodCall route those calls to the general
-// promoted-method path while keeping the WS H scope error for interface
-// dispatch (direct interface methods have index length 1) and genuinely
-// missing methods.
-func promotedResolvable(recv types.Type, mname string) bool {
-	for _, t := range []types.Type{recv, types.NewPointer(recv)} {
-		ms := types.NewMethodSet(t)
-		for i := 0; i < ms.Len(); i++ {
-			if s := ms.At(i); s.Obj().Name() == mname && len(s.Index()) >= 2 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // Ambiguous selectors never resolve: go/types rejects them at type-check
 // time ("ambiguous selector") and they are absent from the method set, so
 // no candidate is ever silently picked. A nil selection object (defensive:
@@ -4879,26 +4965,27 @@ func promotedResolvable(recv types.Type, mname string) bool {
 // Anything unresolvable here reports the historical "method %s not found
 // on %s" error, so genuinely missing methods fail exactly as before.
 func (e *exporter) resolvePromotedMethodCall(sel *ast.SelectorExpr, selection *types.Selection, rn *types.Named, mname string, methodTargs []types.Type, subst *typeSubst) (*methodCall, error) {
-	// rn may be nil for anonymous receivers (e.g. a package-level var of
-	// anonymous struct type with an embedded sync.Mutex, as in
-	// reflect's funcLookupCache); the type string is used in errors then.
-	recvName := selection.Recv().String()
+	recvDesc := selection.Recv().String()
 	if rn != nil {
-		recvName = rn.Obj().Name()
+		recvDesc = rn.Obj().Name()
 	}
 	notFound := func() (*methodCall, error) {
-		return nil, fmt.Errorf("gofrontend: method %s not found on %s", mname, recvName)
+		return nil, fmt.Errorf("gofrontend: method %s not found on %s", mname, recvDesc)
 	}
 	// Defensive: an ambiguous selector has no denoted method object.
 	// go/types rejects these during type-checking, so this is
 	// unreachable in practice — but resolving one would mean silently
 	// picking a candidate, which must never happen.
 	if selection.Obj() == nil {
-		return nil, fmt.Errorf("gofrontend: ambiguous selector %s on %s: no candidate chosen", mname, recvName)
+		return nil, fmt.Errorf("gofrontend: ambiguous selector %s on %s: no candidate chosen", mname, recvDesc)
 	}
 	var msel *types.Selection
 	var recvAddrOf bool
-	ms := types.NewMethodSet(selection.Recv())
+	// PKG-073: unwrap aliases from the receiver type before computing the
+	// method set. types.NewMethodSet does not reliably find promoted methods
+	// through alias types (e.g. *funcType where funcType = abi.FuncType).
+	recvType := unaliasType(selection.Recv())
+	ms := types.NewMethodSet(recvType)
 	for i := 0; i < ms.Len(); i++ {
 		if s := ms.At(i); s.Obj().Name() == mname {
 			msel = s
@@ -4918,7 +5005,7 @@ func (e *exporter) resolvePromotedMethodCall(sel *ast.SelectorExpr, selection *t
 		// non-addressable receiver keeps the named WS D scope error —
 		// never a confusing "not found" for a method that exists.
 		var pmsel *types.Selection
-		pms := types.NewMethodSet(types.NewPointer(selection.Recv()))
+		pms := types.NewMethodSet(types.NewPointer(recvType))
 		for i := 0; i < pms.Len(); i++ {
 			if s := pms.At(i); s.Obj().Name() == mname {
 				pmsel = s
@@ -4965,7 +5052,13 @@ func (e *exporter) resolvePromotedMethodCall(sel *ast.SelectorExpr, selection *t
 	}
 	fi, ok := e.methodIndex[methodKey{dn.Obj(), mname}]
 	if !ok {
-		return notFound()
+		// fix-sync-tests (generalized): on-demand disk method indexing,
+		// mirroring the named-receiver caller above. The declaring type
+		// may come from a disk-imported package (e.g. real sync.Once)
+		// whose methods are not in methodIndex yet.
+		if fi = e.indexDiskMethodOnDemand(dn.Obj(), mname); fi == nil {
+			return notFound()
+		}
 	}
 	// The instantiation (if any) is keyed by the DECLARING receiver, not
 	// the outer one: bindRecvParams binds the declaring origin's type
@@ -5152,6 +5245,14 @@ func (e *exporter) scanRoots(info *types.Info, files []*ast.File, tmplFuncs []*f
 			pkgPath := ""
 			if fn.Pkg() != nil {
 				pkgPath = fn.Pkg().Path()
+			}
+			// General (real-x509 lane): table-driven multi-result
+			// functions (e.g. fips140/ecdh.NewPrivateKey) are handled
+			// by the Appendix-M table desugar at the call site
+			// (including generic helper instantiation); they are never
+			// in funcByObj/synthFuncIDs. Skip instead of erroring.
+			if hasStaticMREntry(pkgPath, fn.Name(), "") {
+				continue
 			}
 			return fmt.Errorf("gofrontend: call to unknown function %s (pkg %s)", fn.Name(), pkgPath)
 		}
@@ -5649,6 +5750,12 @@ func (e *exporter) findNested(inst *instantiation, enqueue func(*instantiation),
 				}
 			}
 			if !ok {
+				// General (real-x509 lane): table-driven multi-result
+				// functions are handled by the Appendix-M table desugar;
+				// skip instead of erroring.
+				if fn.Pkg() != nil && hasStaticMREntry(fn.Pkg().Path(), fn.Name(), "") {
+					return true
+				}
 				err = fmt.Errorf("gofrontend: call to unknown function %s", fn.Name())
 				return false
 			}
@@ -5951,9 +6058,6 @@ func (e *exporter) exportFuncDecl(fi *funcDeclInfo) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Save the original results (with named result vars) before the
-	// multi-result transform below replaces them with the pair.
-	origResults := results
 	// P3-M9 (WS D): user-defined multi-result functions are automatically
 	// transformed to pair-returning form. Synthesize a pair struct type,
 	// change the signature to return it, and transform `return a, b` in
@@ -6016,25 +6120,9 @@ func (e *exporter) exportFuncDecl(fi *funcDeclInfo) (*Node, error) {
 	// names, define them as locals at the start of the body so assignments
 	// to named results work. The `return` packs them into the pair.
 	if mrInfo != nil {
-		var namedDecls []*Node
-		for _, r := range origResults {
-			name, _ := r.Fields["name"].(string)
-			if name == "" {
-				continue
-			}
-			oid, _ := r.Fields["obj"].(int)
-			tid, _ := r.Fields["type"].(int)
-			// Define as a local var (no initializer; zero value).
-			namedDecls = append(namedDecls, e.node("vardecl", fd.Type, map[string]any{
-				"names": []string{name}, "objs": []int{oid},
-				"define": true, "type": tid, "values": []*Node{},
-			}))
-		}
-		if len(namedDecls) > 0 {
-			stmts := body.Fields["stmts"].([]*Node)
-			body = e.node("block", fd.Body, map[string]any{
-				"stmts": append(namedDecls, stmts...),
-			})
+		body, err = e.prependMRNamedResultDecls(fd.Type, fd.Body, fi.sig, body)
+		if err != nil {
+			return nil, err
 		}
 	}
 	fields := map[string]any{
@@ -6047,6 +6135,52 @@ func (e *exporter) exportFuncDecl(fi *funcDeclInfo) (*Node, error) {
 		fields["results"] = results
 	}
 	return e.node("funcdecl", fd, fields), nil
+}
+
+// prependMRNamedResultDecls declares the named results of a pair-transformed
+// user multi-result function as locals at the start of body, so assignments
+// to named results — and a bare `return`, which the ReturnStmt case packs
+// into the pair — resolve to real frame slots. Unnamed and blank results are
+// skipped: they have no name to reference, and a bare return yields zeros
+// for them (the keyed pair literal leaves those fields unset and the backend
+// fills fresh zero values, matching gc). The obj ids come from the
+// already-exported signature vars, so uses inside the body (exported earlier
+// against the same *types.Var objects) share the slots. Shared by
+// exportFuncDecl, exportFuncLit, and the generic-instantiation path: all
+// three apply the pair transform and all three must declare the locals.
+func (e *exporter) prependMRNamedResultDecls(varPos, blockPos ast.Node, sig *types.Signature, body *Node) (*Node, error) {
+	var namedDecls []*Node
+	sigResults := sig.Results()
+	for i := 0; i < sigResults.Len(); i++ {
+		rv := sigResults.At(i)
+		name := rv.Name()
+		if name == "" || name == "_" {
+			continue
+		}
+		oid, ok := e.objIDs[rv]
+		if !ok {
+			return nil, fmt.Errorf("gofrontend: named result %q has no obj id (exporter bug)", name)
+		}
+		tid, err := e.typeID(rv.Type())
+		if err != nil {
+			return nil, err
+		}
+		// Define as a local var (no initializer; zero value).
+		namedDecls = append(namedDecls, e.node("vardecl", varPos, map[string]any{
+			"names": []string{name}, "objs": []int{oid},
+			"define": true, "type": tid, "values": []*Node{},
+		}))
+	}
+	if len(namedDecls) == 0 {
+		return body, nil
+	}
+	stmts, ok := body.Fields["stmts"].([]*Node)
+	if !ok {
+		return nil, fmt.Errorf("gofrontend: MR function body has no stmts (exporter bug)")
+	}
+	return e.node("block", blockPos, map[string]any{
+		"stmts": append(namedDecls, stmts...),
+	}), nil
 }
 
 // linknameDirective scans fd's doc comment for gc's //go:linkname
@@ -6191,10 +6325,41 @@ func (e *exporter) exportLinknameDecl(fi *funcDeclInfo) (*Node, error) {
 			}
 		}
 	} else {
-		if len(results) > 1 {
-			return nil, scopeErrorf("func %s has %d results; at most one result is supported in frontend/v1 scope (WS D)", fd.Name.Name, len(results))
-		}
 		fields["linkname"] = symbol
+		// real-nethttp: if the linkname symbol resolves to a compiled
+		// funcdecl (via synthFuncIDs), alias the stub to the provider so
+		// calls lower to a direct provider call. This makes multi-result
+		// linkname targets (e.g. net/textproto.readMIMEHeader) work through
+		// the normal pair-returning convention. The symbol is either
+		// pkgpath.name (two-field form) or a bare name (single-field form,
+		// which is a provider declaration, not a consumer).
+		//
+		// P4 (real-reflect): multi-result linkname consumers (e.g.
+		// reflect's badlinkname_rtype_FieldByName, which has 2 results)
+		// are only an error when no provider is found. With a provider,
+		// calls lower directly to it via linknameAlias. Without a
+		// provider, the backend's LinknameRootNode cannot handle
+		// multi-result dispatch, so emit as unimplemented (panic stub)
+		// rather than failing the entire package export. This is
+		// general: it applies to any bodyless multi-result linkname,
+		// not just reflect's shims.
+		hasProvider := false
+		if strings.Contains(symbol, ".") {
+			if providerFi, ok := e.synthFuncIDs[symbol]; ok && providerFi != nil {
+				if e.linknameAlias == nil {
+					e.linknameAlias = make(map[*types.Func]*funcDeclInfo)
+				}
+				e.linknameAlias[fi.obj] = providerFi
+				hasProvider = true
+			}
+		}
+		if len(results) > 1 && !hasProvider {
+			// No provider to alias to: mark unimplemented so the
+			// backend panics if called, instead of failing export.
+			// This matches the bodyless-no-linkname path above.
+			fields["unimplemented"] = true
+			delete(fields, "linkname")
+		}
 	}
 	return e.node("funcdecl", fd, fields), nil
 }
@@ -6364,6 +6529,14 @@ func (e *exporter) exportInstantiation(inst *instantiation) (*Node, error) {
 	e.currentMR = prevMR
 	if err != nil {
 		return nil, err
+	}
+	// Like exportFuncDecl: a transformed instantiation's named results are
+	// locals so assignments and bare returns resolve to real frame slots.
+	if mrInfo != nil {
+		body, err = e.prependMRNamedResultDecls(fd.Type, fd.Body, mrInfo.origSig, body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	fields := map[string]any{
 		"name": inst.name, "obj": inst.instID, "instof": inst.decl.funcID,
@@ -6578,6 +6751,12 @@ func (e *exporter) exportStmtInner(s ast.Stmt) (*Node, error) {
 		if err != nil {
 			return nil, err
 		}
+		// PKG-040: runtime.Gosched() exports as the "runtimegosched"
+		// STATEMENT wire node (it returns no value); like "chanclose"
+		// it is returned unwrapped, never inside "exprstmt".
+		if x.Kind == "runtimegosched" {
+			return x, nil
+		}
 		return e.node("exprstmt", s, map[string]any{"x": x}), nil
 	case *ast.ReturnStmt:
 		// BUG-MODPROBE-010 (generalized): a multi-result call in return
@@ -6639,6 +6818,54 @@ func (e *exporter) exportStmtInner(s ast.Stmt) (*Node, error) {
 			})
 			return e.node("return", s, map[string]any{"results": []*Node{pairNode}}), nil
 		}
+		// PKG-034: in a transformed user multi-result function, a bare
+		// `return` must pack the named results into the pair: `return`
+		// becomes `return Pair{f0: n, f1: err}`. Without this the zeroed
+		// pair slot was returned and every named result read back as its
+		// zero value (encoding/* streaming Write/Decode returned 0 /
+		// empty). Unnamed and blank result positions are omitted from the
+		// keyed literal; the backend fills them with fresh zero values,
+		// matching gc (a bare return yields zeros for results with no
+		// name to assign through). When no result is named, fall through
+		// to the plain bare return — the zeroed pair slot already holds
+		// the correct all-zero value.
+		if e.currentMR != nil && len(results) == 0 {
+			mr := e.currentMR
+			pairTypeID, err := e.typeID(mr.pairType)
+			if err != nil {
+				return nil, err
+			}
+			var keys []string
+			var vals []*Node
+			sigResults := mr.origSig.Results()
+			for i := 0; i < sigResults.Len(); i++ {
+				rv := sigResults.At(i)
+				if rv.Name() == "" || rv.Name() == "_" {
+					continue
+				}
+				oid, ok := e.objIDs[rv]
+				if !ok {
+					return nil, fmt.Errorf("gofrontend: named result %q has no obj id (exporter bug)", rv.Name())
+				}
+				tid, err := e.typeID(rv.Type())
+				if err != nil {
+					return nil, err
+				}
+				keys = append(keys, mr.pairFields[i])
+				vals = append(vals, e.node("ident", s, map[string]any{
+					"name": rv.Name(), "obj": oid, "type": tid,
+				}))
+			}
+			if len(vals) > 0 {
+				pairNode := e.node("complit", s, map[string]any{
+					"type":      pairTypeID,
+					"keyed":     true,
+					"values":    vals,
+					"fieldkeys": keys,
+				})
+				return e.node("return", s, map[string]any{"results": []*Node{pairNode}}), nil
+			}
+		}
 		return e.node("return", s, map[string]any{"results": results}), nil
 	case *ast.IncDecStmt:
 		x, err := e.exportAssignable(s.X)
@@ -6675,6 +6902,59 @@ func (e *exporter) exportStmtInner(s ast.Stmt) (*Node, error) {
 	}
 }
 
+// isGoschedCall reports whether x is a call to runtime.Gosched (resolved
+// against the synthetic runtime overlay package, not merely named
+// "runtime" — the exportCall interception's package check, mirrored here
+// for the statement-position interceptions below).
+func isGoschedCall(info *types.Info, x ast.Expr) (*ast.CallExpr, bool) {
+	c, ok := unparen(x).(*ast.CallExpr)
+	if !ok {
+		return nil, false
+	}
+	sel, ok := unwrapSelector(c.Fun)
+	if !ok {
+		return nil, false
+	}
+	pkgIdent, ok := sel.X.(*ast.Ident)
+	if !ok || pkgIdent.Name != "runtime" {
+		return nil, false
+	}
+	obj, ok := info.Uses[sel.Sel].(*types.Func)
+	if !ok || obj.Pkg() == nil || obj.Pkg().Name() != "runtime" {
+		return nil, false
+	}
+	if sel.Sel.Name != "Gosched" {
+		return nil, false
+	}
+	return c, true
+}
+
+// exportGoschedDeferGo desugars `defer runtime.Gosched()` /
+// `go runtime.Gosched()` through a synthesized zero-arg funclit: the
+// defer/gostmt wire nodes carry call nodes, and a bare "runtimegosched"
+// statement node is not a call (the exportCloseDeferGo precedent, with no
+// args to hoist — Gosched takes none).
+func (e *exporter) exportGoschedDeferGo(s ast.Stmt, c *ast.CallExpr, isDefer bool) (*Node, error) {
+	gosched, err := e.exportCall(c)
+	if err != nil {
+		return nil, err
+	}
+	if gosched.Kind != "runtimegosched" {
+		return nil, fmt.Errorf("gofrontend: exportGoschedDeferGo: expected runtimegosched, got %q", gosched.Kind)
+	}
+	body := e.node("block", c, map[string]any{"stmts": []*Node{gosched}})
+	funclit := e.node("funclit", c, map[string]any{
+		"params": []*Node{}, "results": []*Node{}, "body": body,
+	})
+	call := e.node("call", c, map[string]any{
+		"fun": funclit, "args": []*Node{}, "type": nil,
+	})
+	if isDefer {
+		return e.node("defer", s, map[string]any{"call": call}), nil
+	}
+	return e.node("gostmt", s, map[string]any{"call": call}), nil
+}
+
 // exportDeferStmt exports `defer f(args)` (M5, WS F). The deferred call is
 // exported as a call node; the call/args evaluation timing (evaluate now,
 // invoke at return/unwind) is the factory's job.
@@ -6683,6 +6963,11 @@ func (e *exporter) exportDeferStmt(s *ast.DeferStmt) (*Node, error) {
 	// funclit (defer-time channel evaluation, close at return time).
 	if c, ok := isCloseCall(e.info, s.Call); ok {
 		return e.exportCloseDeferGo(s, c, true)
+	}
+	// PKG-040: `defer runtime.Gosched()` desugars through a funclit (the
+	// "runtimegosched" wire node is a statement, not a call).
+	if c, ok := isGoschedCall(e.info, s.Call); ok {
+		return e.exportGoschedDeferGo(s, c, true)
 	}
 	call, err := e.exportCall(s.Call)
 	if err != nil {
@@ -6719,6 +7004,11 @@ func (e *exporter) exportGoStmt(s *ast.GoStmt) (*Node, error) {
 	// funclit with the channel hoisted (go-time evaluation).
 	if c, ok := isCloseCall(e.info, s.Call); ok {
 		return e.exportCloseDeferGo(s, c, false)
+	}
+	// PKG-040: `go runtime.Gosched()` desugars through a funclit (the
+	// "runtimegosched" wire node is a statement, not a call).
+	if c, ok := isGoschedCall(e.info, s.Call); ok {
+		return e.exportGoschedDeferGo(s, c, false)
 	}
 	call, err := e.exportCall(s.Call)
 	if err != nil {
@@ -7033,28 +7323,27 @@ func (e *exporter) exportVarSpec(vs *ast.ValueSpec) (*Node, error) {
 			return nil, err
 		}
 		values = append(values, x)
-		// MR-closure-var: link a var declared with a multi-result
-		// func lit initializer to the lit's pair info.
-		if lit, ok := unparen(v).(*ast.FuncLit); ok {
-			if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
-				// Single-valued lit: binds Names[i] when counts
-				// match, else the sole name.
-				var name *ast.Ident
-				if len(vs.Values) == len(vs.Names) {
-					// Find index of v in vs.Values.
-					for vi, vv := range vs.Values {
-						if vv == v {
-							name = vs.Names[vi]
-							break
-						}
+		// MR-closure-var / PKG-035: link a var declared with a
+		// multi-result function value initializer (func lit or named
+		// function) to its pair info.
+		if mrInfo := e.mrInfoForFuncValueInit(v); mrInfo != nil {
+			// Single-valued function value: binds Names[i] when counts
+			// match, else the sole name.
+			var name *ast.Ident
+			if len(vs.Values) == len(vs.Names) {
+				// Find index of v in vs.Values.
+				for vi, vv := range vs.Values {
+					if vv == v {
+						name = vs.Names[vi]
+						break
 					}
-				} else if len(vs.Names) == 1 {
-					name = vs.Names[0]
 				}
-				if name != nil {
-					if vr, ok := e.info.Defs[name].(*types.Var); ok {
-						e.userMRVars[vr] = mrInfo
-					}
+			} else if len(vs.Names) == 1 {
+				name = vs.Names[0]
+			}
+			if name != nil {
+				if vr, ok := e.info.Defs[name].(*types.Var); ok {
+					e.userMRVars[vr] = mrInfo
 				}
 			}
 		}
@@ -7119,28 +7408,83 @@ func (e *exporter) exportDefine(s *ast.AssignStmt) (*Node, error) {
 		}
 		values = append(values, x)
 	}
-	// MR-closure-var: link variables assigned a multi-result func lit to
-	// the lit's pair info, so call sites through the variable desugar.
-	// A func lit is single-valued; in `x := func...` it binds LHS[0], and
-	// in `a, b := f(), func...` RHS[i] binds LHS[i].
-	e.linkFuncLitMRVars(s)
+	// MR-closure-var / PKG-035: link variables assigned a multi-result
+	// function value (func lit or named function) to the pair info, so
+	// call sites through the variable desugar. A function value is
+	// single-valued; in `x := f` it binds LHS[0], and in
+	// `a, b := g(), h` RHS[i] binds LHS[i].
+	e.linkFuncValueMRVars(s)
 	return e.node("vardecl", s, map[string]any{
 		"names": names, "objs": objs, "define": true, "type": nil, "values": values,
 	}), nil
 }
 
-// linkFuncLitMRVars registers *types.Var -> pair info for variables
-// initialized with a multi-result function literal (MR-closure-var).
-// Called after the RHS values are exported (so exportFuncLit has recorded
-// the lit's pair info in e.funcLitMRInfo).
-func (e *exporter) linkFuncLitMRVars(s *ast.AssignStmt) {
-	for i, rhs := range s.Rhs {
-		lit, ok := unparen(rhs).(*ast.FuncLit)
-		if !ok {
-			continue
+// mrInfoForFuncValueInit returns the pair info for a variable initializer
+// that is a multi-result function value, so the variable can be linked in
+// userMRVars and call sites through it desugar (PKG-035, P3-M10). It covers:
+//   - a multi-result function literal (the existing MR-closure-var case),
+//   - a named function in value position (F := two),
+//   - a package-qualified named function (var F ... = syscall.Accept),
+//   - an alias of an already-linked variable (G := F).
+//
+// The pair info comes from the func lit's recorded transform
+// (funcLitMRInfo), from the named function's pair plan
+// (mrPlanForFuncValue: userMRFuncs or the table classifiers), or from the
+// aliased variable's existing link. Returns nil when the initializer is
+// not a multi-result function value.
+func (e *exporter) mrInfoForFuncValueInit(x ast.Expr) *userMRInfo {
+	x = unparen(x)
+	if lit, ok := x.(*ast.FuncLit); ok {
+		if mrInfo, ok := e.funcLitMRInfo[lit]; ok {
+			return mrInfo
 		}
-		mrInfo, ok := e.funcLitMRInfo[lit]
-		if !ok {
+		return nil
+	}
+	var fn *types.Func
+	switch x := x.(type) {
+	case *ast.Ident:
+		if f, ok := e.info.Uses[x].(*types.Func); ok {
+			fn = f
+		} else if v, ok := e.info.Uses[x].(*types.Var); ok {
+			// Alias: G := F where F already holds a multi-result
+			// function value (linked earlier in export order). The same
+			// pair-returning value flows, so the same pair info applies.
+			if mrInfo, ok := e.userMRVars[v]; ok {
+				return mrInfo
+			}
+		}
+	case *ast.SelectorExpr:
+		// Package-qualified reference (pkg.Fn): X must be a package name.
+		if id, ok := x.X.(*ast.Ident); ok {
+			if _, ok := e.info.Uses[id].(*types.PkgName); ok {
+				fn, _ = e.info.Uses[x.Sel].(*types.Func)
+			}
+		}
+	}
+	if fn == nil {
+		return nil
+	}
+	plan := e.mrPlanForFuncValue(fn)
+	if plan == nil {
+		return nil
+	}
+	nt, ok := plan.tmpType.(*types.Named)
+	if !ok {
+		return nil
+	}
+	sig, _ := fn.Type().(*types.Signature)
+	return &userMRInfo{pairType: nt, pairFields: plan.pairFields, origSig: sig}
+}
+
+// linkFuncValueMRVars registers *types.Var -> pair info for variables
+// initialized with a multi-result function value (func lit or named
+// function, PKG-035 generalizing MR-closure-var). Called after the RHS
+// values are exported (so exportFuncLit has recorded the lit's pair info
+// in e.funcLitMRInfo).
+func (e *exporter) linkFuncValueMRVars(s *ast.AssignStmt) {
+	for i, rhs := range s.Rhs {
+		mrInfo := e.mrInfoForFuncValueInit(rhs)
+		if mrInfo == nil {
 			continue
 		}
 		// Find the LHS variable bound to this RHS.
@@ -8047,12 +8391,6 @@ func (e *exporter) exportCall(c *ast.CallExpr) (*Node, error) {
 	// M6 (WS H): method calls — possibly wrapped in an index expression
 	// for explicit type arguments (s.M[T](...)).
 	if sel, ok := unwrapSelector(c.Fun); ok {
-		// M6 (WS H): fmt.X via the D4 import overlay.
-		if pkgIdent, ok := sel.X.(*ast.Ident); ok && pkgIdent.Name == "fmt" {
-			if _, ok := e.info.Uses[pkgIdent].(*types.PkgName); ok {
-				return e.exportFmtCall(c, sel)
-			}
-		}
 		// P3-M4 (WS C, ADR-0004 D2): package-level sync/atomic functions
 		// are defined with exact gc signatures but not implemented — they
 		// need &x (WS D). Fail fast with the named scope error, never a
@@ -8062,36 +8400,60 @@ func (e *exporter) exportCall(c *ast.CallExpr) (*Node, error) {
 		// a plain deref read (scoped divergence: atomicity without gc's
 		// ordering guarantee); atomic.StorePointer is statement-only and
 		// handled in exportStmt.
-		if pkgIdent, ok := sel.X.(*ast.Ident); ok && pkgIdent.Name == "atomic" {
-			if obj, ok := e.info.Uses[sel.Sel].(*types.Func); ok && obj.Pkg() != nil && obj.Pkg().Path() == "sync/atomic" {
-				if sel.Sel.Name == "LoadPointer" {
-					return e.exportAtomicLoadPointer(c)
+		if pkgIdent, ok := sel.X.(*ast.Ident); ok {
+			// Only intercept package-qualified calls (atomic.Foo,
+			// rtatomic.Bar). A selector on a non-package identifier is a
+			// method call (e.g. slot.Store on atomic.Pointer[T]); its
+			// *types.Func reports the defining package (sync/atomic) but
+			// it is NOT a package-level function and must fall through
+			// to the normal method-call path.
+			if _, isPkg := e.info.Uses[pkgIdent].(*types.PkgName); isPkg {
+				if obj, ok := e.info.Uses[sel.Sel].(*types.Func); ok && obj.Pkg() != nil && obj.Pkg().Path() == "sync/atomic" {
+					if sel.Sel.Name == "LoadPointer" {
+						return e.exportAtomicLoadPointer(c)
+					}
+					// fix-linkname (Caddy/godebug lane): package-level atomic
+					// word/bool ops (LoadUint64, StoreInt32, …). The address
+					// operand evaluates to a GoPointer; the "atomicaddr"
+					// wire node wraps it in a delegating AtomicLong /
+					// AtomicInteger cell, and the existing "syncop" atomic
+					// machinery (AtomicOpNode) performs the op — the same
+					// node that serves the typed wrappers. RMW ops
+					// (Add/Swap/CompareAndSwap) serialize on a shared lock
+					// (documented in GoPointerCell64); Load/Store are plain
+					// volatile-cell accesses, the exportAtomicLoadPointer
+					// precedent.
+					if n, handled, err := e.exportAtomicWordOp(c, sel.Sel.Name); handled {
+						return n, err
+					}
+					return nil, scopeErrorf("sync/atomic.%s is not in M4 scope (package-level atomics need addressable operands, WS D)", sel.Sel.Name)
 				}
-				// fix-linkname (Caddy/godebug lane): package-level atomic
-				// word/bool ops (LoadUint64, StoreInt32, …). The address
-				// operand evaluates to a GoPointer; the "atomicaddr"
-				// wire node wraps it in a delegating AtomicLong /
-				// AtomicInteger cell, and the existing "syncop" atomic
-				// machinery (AtomicOpNode) performs the op — the same
-				// node that serves the typed wrappers. RMW ops
-				// (Add/Swap/CompareAndSwap) serialize on a shared lock
-				// (documented in GoPointerCell64); Load/Store are plain
-				// volatile-cell accesses, the exportAtomicLoadPointer
-				// precedent.
-				if n, handled, err := e.exportAtomicWordOp(c, sel.Sel.Name); handled {
-					return n, err
+				// PKG-012: internal/runtime/atomic (used by sync.Pool via
+				// rtatomic). LoadAcquintptr/StoreReluintptr are functionally
+				// identical to the sync/atomic uintptr ops.
+				if obj, ok := e.info.Uses[sel.Sel].(*types.Func); ok && obj.Pkg() != nil &&
+					obj.Pkg().Path() == "internal/runtime/atomic" {
+					if n, handled, err := e.exportAtomicWordOp(c, sel.Sel.Name); handled {
+						return n, err
+					}
+					// Fall through: not a word op, let normal path handle it.
 				}
-				return nil, scopeErrorf("sync/atomic.%s is not in M4 scope (package-level atomics need addressable operands, WS D)", sel.Sel.Name)
 			}
 		}
-		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "runtime" && sel.Sel.Name == "Goexit" {
-			if obj, ok := e.info.Uses[sel.Sel].(*types.Func); !ok || obj.Pkg() == nil || obj.Pkg().Name() != "runtime" {
-				return nil, scopeErrorf("runtime.Goexit did not resolve to the overlay package")
+		// R2-P2-9: discriminate on the resolved object, not the identifier
+		// spelling — rt "runtime"; rt.Goexit() is intercepted; a shadowed
+		// local named runtime is not. The structural obj.Pkg().Name()
+		// check below stays as the second gate.
+		if pkg, ok := sel.X.(*ast.Ident); ok && sel.Sel.Name == "Goexit" {
+			if _, isPkg := e.info.Uses[pkg].(*types.PkgName); isPkg {
+				if obj, ok := e.info.Uses[sel.Sel].(*types.Func); !ok || obj.Pkg() == nil || obj.Pkg().Name() != "runtime" {
+					return nil, scopeErrorf("runtime.Goexit did not resolve to the overlay package")
+				}
+				if len(c.Args) != 0 {
+					return nil, fmt.Errorf("gofrontend: runtime.Goexit takes no arguments")
+				}
+				return e.node("call", c, map[string]any{"goexit": true, "args": []*Node{}}), nil
 			}
-			if len(c.Args) != 0 {
-				return nil, fmt.Errorf("gofrontend: runtime.Goexit takes no arguments")
-			}
-			return e.node("call", c, map[string]any{"goexit": true, "args": []*Node{}}), nil
 		}
 		// P3-M9 (driver-harden, go-cmp lane) note: runtime.FuncForPC was
 		// once rewritten to a panic ("no PC-to-function table"). The
@@ -8149,10 +8511,42 @@ func (e *exporter) exportCall(c *ast.CallExpr) (*Node, error) {
 					}
 					return e.node("runtimegomaxprocs", c, map[string]any{"x": arg, "type": typ}), nil
 				}
+				// PKG-023: runtime.NumGoroutine(). Emitted as an additive
+				// "runtimenumgoroutine" wire node; the backend returns the
+				// scheduler's live-goroutine count (gc semantics: running,
+				// runnable, and blocked/parked goroutines all count).
+				if sel.Sel.Name == "NumGoroutine" {
+					if len(c.Args) != 0 {
+						return nil, fmt.Errorf("gofrontend: runtime.NumGoroutine takes no arguments")
+					}
+					typ, err := e.callType(c)
+					if err != nil {
+						return nil, err
+					}
+					return e.node("runtimenumgoroutine", c, map[string]any{"type": typ}), nil
+				}
+				// PKG-040: runtime.Gosched() — yields the processor,
+				// allowing other goroutines to run (gc
+				// src/runtime/proc.go). Emitted as the additive
+				// "runtimegosched" STATEMENT wire node (Gosched returns
+				// no value, so it is never an expression); the backend
+				// implements it via SchedulerCore.yieldCurrent.
+				// Statement positions (ExprStmt, defer, go) unwrap it —
+				// see exportStmt and exportGoschedDeferGo. The enclosing
+				// guards already resolve the selector to the runtime
+				// overlay package (the PKG-023 NumGoroutine precedent),
+				// so no package-name conditional is added here.
+				if sel.Sel.Name == "Gosched" {
+					if len(c.Args) != 0 {
+						return nil, fmt.Errorf("gofrontend: runtime.Gosched takes no arguments")
+					}
+					return e.node("runtimegosched", c, map[string]any{}), nil
+				}
 				// MemStats family (unblocks runtime/debug, hence Badger via
 				// testify): runtime.ReadMemStats, GOROOT, Version, Stack.
 				// Emitted as additive wire nodes; the backend implements
-				// them as intrinsics (see graalgo.runtime.MemStatsInterop).
+				// them as intrinsics (see graalgo.rtmemstats, registered
+				// in P3KindRegistrations and P3SyncMain).
 				if sel.Sel.Name == "ReadMemStats" {
 					if len(c.Args) != 1 {
 						return nil, fmt.Errorf("gofrontend: runtime.ReadMemStats takes one argument")
@@ -8332,7 +8726,9 @@ func (e *exporter) exportCall(c *ast.CallExpr) (*Node, error) {
 			// resolveMethodCall's WS H ifacemethod fallback (now
 			// multi-result capable via the pair plan).
 			if f, ok := selection.Obj().(*types.Func); ok && e.isMultiResultSyntheticFailFast(f) {
-				if _, isTP := selection.Recv().(*types.TypeParam); !isTP {
+				// Generic methods (template or instantiation) are exempt,
+				// like generic functions (see exportFuncCall).
+				if _, isTP := selection.Recv().(*types.TypeParam); !isTP && !isGenericFunc(f) && !isGenericFunc(f.Origin()) {
 					return nil, multiResultSyntheticError(f)
 				}
 			}
@@ -8742,7 +9138,7 @@ type atomicWordOp struct {
 // atomicWordOps is the package-level atomic word/bool surface lowered to
 // the atomicaddr+syncop wire nodes (fix-linkname, Caddy/godebug lane).
 // gc's exact function names (verified against
-// ~/tools/go-1.27.1/src/sync/atomic/doc.go). And/Or, the Pointer/Value
+// ~/tools/go-1.27.1/src/sync/atomic/doc.go). The Pointer/Value
 // package funcs, and anything else stay M4: the caller fails fast with
 // the named scope error.
 var atomicWordOps = map[string]atomicWordOp{
@@ -8771,7 +9167,25 @@ var atomicWordOps = map[string]atomicWordOp{
 	"AddUintptr":            {"Add", "atomic.Uintptr", "int64", 1},
 	"SwapUintptr":           {"Swap", "atomic.Uintptr", "int64", 1},
 	"CompareAndSwapUintptr": {"CompareAndSwap", "atomic.Uintptr", "int64", 2},
+	// PKG-053: And/Or word ops (gc's exact function names, verified
+	// against ~/tools/go/src/sync/atomic/doc.go). The real
+	// (*Int32).And etc. bodies call these package-level funcs, so the
+	// typed-wrapper methods need them lowered like the rest.
+	"AndInt32":   {"And", "atomic.Int32", "int32", 1},
+	"OrInt32":    {"Or", "atomic.Int32", "int32", 1},
+	"AndInt64":   {"And", "atomic.Int64", "int64", 1},
+	"OrInt64":    {"Or", "atomic.Int64", "int64", 1},
+	"AndUint32":  {"And", "atomic.Uint32", "int32", 1},
+	"OrUint32":   {"Or", "atomic.Uint32", "int32", 1},
+	"AndUint64":  {"And", "atomic.Uint64", "int64", 1},
+	"OrUint64":   {"Or", "atomic.Uint64", "int64", 1},
+	"AndUintptr": {"And", "atomic.Uintptr", "int64", 1},
+	"OrUintptr":  {"Or", "atomic.Uintptr", "int64", 1},
 	// Note: no Bool entries — gc has no package-level bool atomics.
+	// PKG-012: internal/runtime/atomic (used by sync.Pool via rtatomic).
+	// Functionally identical to the sync/atomic uintptr ops.
+	"LoadAcquintptr":  {"Load", "atomic.Uintptr", "int64", 0},
+	"StoreReluintptr": {"Store", "atomic.Uintptr", "int64", 1},
 }
 
 // exportAtomicWordOp lowers a package-level sync/atomic word/bool call
@@ -8820,7 +9234,13 @@ func (e *exporter) exportAtomicStorePointerStmt(s *ast.ExprStmt, c *ast.CallExpr
 		return nil, false, nil
 	}
 	pkgIdent, ok := sel.X.(*ast.Ident)
-	if !ok || pkgIdent.Name != "atomic" {
+	if !ok {
+		return nil, false, nil
+	}
+	// R2-P1-1: discriminate on the resolved object, not the identifier
+	// spelling — a renamed import (atom "sync/atomic") is still the
+	// package; a shadowed local named "atomic" is not.
+	if _, isPkg := e.info.Uses[pkgIdent].(*types.PkgName); !isPkg {
 		return nil, false, nil
 	}
 	obj, ok := e.info.Uses[sel.Sel].(*types.Func)
@@ -8848,44 +9268,31 @@ func (e *exporter) exportAtomicStorePointerStmt(s *ast.ExprStmt, c *ast.CallExpr
 	}), true, nil
 }
 
-// exportFmtCall exports a call to one of the seven D4 fmt stub functions
-// (M6, WS H — the Phase-1 fmt import overlay, PLAN.md D4). Any other fmt.X
-// is a scope error naming Phase 3.
-func (e *exporter) exportFmtCall(c *ast.CallExpr, sel *ast.SelectorExpr) (*Node, error) {
-	name := sel.Sel.Name
-	if !fmtOverlayFuncs[name] {
-		return nil, scopeErrorf("fmt.%s is not supported in frontend/v1 scope (Phase 3)", name)
-	}
-	if obj, ok := e.info.Uses[sel.Sel].(*types.Func); !ok || obj.Pkg() == nil || obj.Pkg().Name() != "fmt" {
-		return nil, scopeErrorf("fmt.%s did not resolve to the overlay package", name)
-	}
-	args, err := e.exportCallArgs(c)
-	if err != nil {
-		return nil, err
-	}
-	// The Print variants return (int, error); Phase 1 supports them in
-	// statement position only (results discarded) — the wire type is null.
-	// The F-family (Fprint/Fprintf/Fprintln) is the same: the backend's
-	// FmtCallNode writes to the writer and discards (n, err).
-	// The Sprint variants and Errorf return a single value.
-	var typ any
-	switch name {
-	case "Print", "Printf", "Println", "Fprint", "Fprintf", "Fprintln":
-		typ = nil
-	default:
-		typ, err = e.callType(c)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return e.node("fmtcall", c, map[string]any{"func": name, "args": args, "type": typ}), nil
-}
 
 // exportFuncCall exports a call to a named top-level function (M6, WS H).
 // Generic functions resolve to their monomorphized instantiation via
 // info.Instances; the call target is an "ident" node whose obj is the
 // function/instantiation object id.
 func (e *exporter) exportFuncCall(c *ast.CallExpr, funIdent *ast.Ident, fn *types.Func) (*Node, error) {
+	// PKG-012: sync/atomic word ops called from within the sync/atomic
+	// package (e.g. StoreUint64 in (*Uint64).Store) lower to the
+	// atomicaddr+syncop wire nodes, like the qualified atomic.StoreUint64
+	// form. Intercepted before the funcByObj lookup (the bodyless funcs
+	// have no Go implementation to call).
+	if fn.Pkg() != nil && fn.Pkg().Path() == "sync/atomic" {
+		if n, handled, err := e.exportAtomicWordOp(c, fn.Name()); handled {
+			return n, err
+		}
+	}
+	// PKG-012 (fix-atomic-rtatomic): internal/runtime/atomic word ops
+	// called unqualified from within the package (e.g. in arch-specific
+	// files) lower the same way. The //go:noescape bodyless funcs have no
+	// Go implementation to call.
+	if fn.Pkg() != nil && fn.Pkg().Path() == "internal/runtime/atomic" {
+		if n, handled, err := e.exportAtomicWordOp(c, fn.Name()); handled {
+			return n, err
+		}
+	}
 	// P3-M5 (WS E, ADR-0005 D1): calls to synthetic time intrinsics from
 	// inside the synthetic packages (e.g. Since calling Now) lower to
 	// the §D3 wire nodes. Neither is exported as a funcdecl, so they must
@@ -8920,6 +9327,13 @@ func (e *exporter) exportFuncCall(c *ast.CallExpr, funIdent *ast.Ident, fn *type
 	if isAbiFuncPCIntrinsicFunc(fn) {
 		return e.exportAbiFuncPCIntrinsic(c, fn.Name())
 	}
+	// real-nethttp: //go:linkname consumer stubs alias to their provider.
+	// A call to the stub lowers to a direct call to the provider funcdecl,
+	// so multi-result linkname targets use the normal pair-returning
+	// convention. Intercepted before the funcByObj lookup.
+	if providerFi, ok := e.linknameAlias[fn]; ok && providerFi != nil {
+		fn = providerFi.obj
+	}
 	// real-reflect (Phase 3, item 5): reflect.add is the pointer-arithmetic
 	// primitive; its body (uintptr(p)) traps under D5. Lower calls to
 	// reflectop{op:memadd} (see reflect_mem.go). Intercepted before the
@@ -8930,7 +9344,16 @@ func (e *exporter) exportFuncCall(c *ast.CallExpr, funIdent *ast.Ident, fn *type
 	// P3-M5 (WS E, ADR-0005): multi-result synthetic functions fail fast
 	// (WS D; F4 precedent) — e.g. a synthetic-internal call to
 	// time.ParseDuration.
-	if e.isMultiResultSyntheticFailFast(fn) {
+	// P4 (generic MR, real-fmt2): generic templates are exempt. The
+	// template itself is never in userMRFuncs (registerUserMRFunc skips
+	// isTemplate), but each instantiation gets its own pair type via
+	// instMRInfos (see exportInstantiation). Fail-fasting here would
+	// incorrectly reject generic multi-result calls like
+	// internal/bytealg.hashStr[string] from real disk packages.
+	// Note: isGenericFunc only detects templates (type params in
+	// signature). For instantiations (e.g. hashStr[string]), check
+	// the Origin which returns the generic template.
+	if e.isMultiResultSyntheticFailFast(fn) && !isGenericFunc(fn) && !isGenericFunc(fn.Origin()) {
 		return nil, multiResultSyntheticError(fn)
 	}
 	fi, ok := e.funcByObj[fn]
@@ -9042,10 +9465,11 @@ func (e *exporter) implicitAddrOf(sel *ast.SelectorExpr, recv **Node, recvType *
 	if declElemStr != recvStr {
 		return false
 	}
-	// Check if sel.X is addressable.
-	if !isAddressable(sel.X, e.info) {
-		return false
-	}
+	// General (real-x509 lane): go/types already validated the call;
+	// if the method has a pointer receiver and the call type-checked,
+	// the receiver is addressable (otherwise it would be a compile
+	// error). The isAddressable re-check fails in generic contexts due
+	// to info mismatch; trust the type checker.
 	// Wrap in addrof node.
 	tid, err := e.typeID(declRecv)
 	if err != nil {
@@ -9488,6 +9912,14 @@ func embeddedFieldType(t types.Type, path []int) types.Type {
 				t = p.Elem()
 				continue
 			}
+			// PKG-073: unwrap type aliases (e.g. reflect's
+			// `type funcType = abi.FuncType`). go/types represents
+			// alias uses as *types.Alias; the underlying struct
+			// is on the aliased named type.
+			if a, ok := t.(*types.Alias); ok {
+				t = types.Unalias(a)
+				continue
+			}
 			if n, ok := t.(*types.Named); ok {
 				t = n.Underlying()
 				continue
@@ -9521,6 +9953,11 @@ func embeddedFieldName(t types.Type, path []int) string {
 				t = p.Elem()
 				continue
 			}
+			// PKG-073: unwrap type aliases (mirrors embeddedFieldType).
+			if a, ok := t.(*types.Alias); ok {
+				t = types.Unalias(a)
+				continue
+			}
 			if n, ok := t.(*types.Named); ok {
 				t = n.Underlying()
 				continue
@@ -9549,7 +9986,7 @@ func embeddedFieldName(t types.Type, path []int) string {
 // see the call site.
 func (e *exporter) recomputeMethodTables() error {
 	for id, t := range e.typeList {
-		switch t.(type) {
+		switch t := t.(type) {
 		case *types.Named, *types.Pointer:
 			methods, tmplSkipped, err := e.methodTableEntries(t)
 			if err != nil {
@@ -9559,6 +9996,32 @@ func (e *exporter) recomputeMethodTables() error {
 			// P3-M3 remediation (R1 P1-2): keep the
 			// "templateMethodsSkipped" marker in sync — the recompute
 			// pass is authoritative (funcByObj is populated here).
+			if tmplSkipped {
+				e.types[id].Detail["templateMethodsSkipped"] = true
+			} else {
+				delete(e.types[id].Detail, "templateMethodsSkipped")
+			}
+		case *types.Struct:
+			// PKG-036: struct entries with embedded fields carry a
+			// "methods" list (see describeType) — refresh them
+			// alongside named/pointer entries once all bodies are
+			// exported (funcByObj is populated here). Structs without
+			// embedded fields carry no list and are left untouched.
+			hasEmbedded := false
+			for i := 0; i < t.NumFields(); i++ {
+				if t.Field(i).Embedded() {
+					hasEmbedded = true
+					break
+				}
+			}
+			if !hasEmbedded {
+				continue
+			}
+			methods, tmplSkipped, err := e.methodTableEntries(t)
+			if err != nil {
+				return err
+			}
+			e.types[id].Detail["methods"] = methods
 			if tmplSkipped {
 				e.types[id].Detail["templateMethodsSkipped"] = true
 			} else {
@@ -10253,7 +10716,7 @@ func (e *exporter) exportIfaceMethodCall(c *ast.CallExpr, sel *ast.SelectorExpr,
 			pairPlan = e.classifyUserIfaceMultiResultCall(selection)
 		}
 		if pairPlan == nil {
-			if f, ok := selection.Obj().(*types.Func); ok && e.isMultiResultSyntheticFailFast(f) {
+			if f, ok := selection.Obj().(*types.Func); ok && e.isMultiResultSyntheticFailFast(f) && !isGenericFunc(f) && !isGenericFunc(f.Origin()) {
 				return nil, multiResultSyntheticError(f)
 			}
 			return nil, scopeErrorf("interface method %s has %d results; at most one result is supported in frontend/v1 scope (WS D)",
@@ -10521,6 +10984,11 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 			// to pair-returning form. The go/types type is still the
 			// original tuple, but the emitted function returns the pair.
 			if fn := e.calledFunc(c); fn != nil {
+				// real-nethttp: resolve linkname stub aliases to the provider
+				// so the provider's pair type is used.
+				if providerFi, ok := e.linknameAlias[fn]; ok && providerFi != nil {
+					fn = providerFi.obj
+				}
 				if mrInfo, ok := e.userMRFuncs[fn]; ok {
 					tid, err := e.typeID(mrInfo.pairType)
 					if err != nil {
@@ -10531,7 +10999,9 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 				// P3-M9: synthetic multi-result methods (bytes.Buffer.Read,
 				// etc.) fail fast with the named milestone scope error, not
 				// the generic WS D message — the test pins the attribution.
-				if e.isMultiResultSyntheticFailFast(fn) {
+				// Generic functions (template or instantiation) are exempt
+				// (see exportFuncCall).
+				if e.isMultiResultSyntheticFailFast(fn) && !isGenericFunc(fn) && !isGenericFunc(fn.Origin()) {
 					return nil, multiResultSyntheticError(fn)
 				}
 			}
@@ -10541,7 +11011,7 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 			// pair-returning.
 			if id, ok := c.Fun.(*ast.Ident); ok {
 				if v, ok := e.info.Uses[id].(*types.Var); ok {
-					if mrInfo, ok := e.userMRVars[v]; ok {
+					if mrInfo := e.userMRInfoForVar(v); mrInfo != nil {
 						tid, err := e.typeID(mrInfo.pairType)
 						if err != nil {
 							return nil, err
@@ -10575,10 +11045,18 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 // instMRInfoForCall returns the MR info for a generic instantiation call,
 // e.g. hashStr[string](...) or hashStr("...") (via type inference).
 // For explicit type args, Fun is an IndexExpr/IndexListExpr; for inferred
-// type args, Fun is a plain Ident recorded in info.Instances.
-// Returns nil if not a generic MR instantiation call.
+// type args, Fun is a plain Ident recorded in info.Instances. Package-
+// qualified calls (slices.BinarySearchFunc(...), with inferred or explicit
+// type args) unwrap to the selector's Sel ident, which carries the
+// info.Instances entry. Returns nil if not a generic MR instantiation call.
 func (e *exporter) instMRInfoForCall(c *ast.CallExpr) *userMRInfo {
 	id := callTargetIdent(c.Fun)
+	if id == nil {
+		// General (real-x509 lane): package-qualified generic call.
+		if sel, ok := unwrapSelector(c.Fun); ok {
+			id = sel.Sel
+		}
+	}
 	if id == nil {
 		return nil
 	}
@@ -10689,10 +11167,16 @@ func (e *exporter) exportFuncLit(l *ast.FuncLit) (*Node, error) {
 		results = []*Node{pairResult}
 		sigForType = types.NewSignatureType(nil, nil, nil, sig.Params(), pairResults, sig.Variadic())
 	}
-	// Transform `return a, b` into pair construction while exporting the body.
+	// Transform `return a, b` (and bare `return`) into pair construction
+	// while exporting the body. A literal without the transform is a fresh
+	// function: the outer pair transform must not leak into its returns —
+	// a bare `return` inside would otherwise pack the outer function's
+	// named results into a pair where the literal's single result belongs.
 	prevMR := e.currentMR
 	if mrInfo != nil {
 		e.currentMR = mrInfo
+	} else {
+		e.currentMR = nil
 	}
 	// Range-over-func desugar: a return inside this literal belongs to the
 	// literal, not to any enclosing loop — suspend the desugar stack while
@@ -10708,6 +11192,14 @@ func (e *exporter) exportFuncLit(l *ast.FuncLit) (*Node, error) {
 	e.rangeFuncStack = prevRFStack
 	if err != nil {
 		return nil, err
+	}
+	// Like exportFuncDecl: a transformed literal's named results are locals
+	// so assignments and bare returns resolve to real frame slots.
+	if mrInfo != nil {
+		body, err = e.prependMRNamedResultDecls(l.Type, l.Body, sig, body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// M7: the literal's signature type id, so the factory can box the
 	// function value into an interface (boxInterface needs the dynamic
@@ -10909,11 +11401,23 @@ func (e *exporter) exportIndex(x *ast.IndexExpr, commaOk bool) (*Node, error) {
 	var t int
 	var err error
 	if commaOk {
-		mt, ok := e.info.Types[x.X].Type.Underlying().(*types.Map)
-		if !ok {
-			return nil, fmt.Errorf("gofrontend: comma-ok index on non-map type %v", e.info.Types[x.X].Type)
+		// PKG-024: take the value type from the two-valued tuple go/types
+		// records on the index expression itself, instead of re-deriving
+		// it through the operand's underlying type. Underlying() is not
+		// authoritative here: for a type parameter constrained by
+		// ~map[K]V it yields the constraint interface (~map[K]V), not a
+		// *types.Map, so the old check rejected valid code
+		// (`v, ok := m2[k]` in maps.Equal). The tuple is authoritative:
+		// the program has already type-checked, so a comma-ok index in
+		// this position is necessarily on a map — whether via a plain
+		// map type, a defined type with a map underlying type, a generic
+		// instantiation, or a type parameter with a map core type.
+		tv, ok := e.info.Types[x]
+		tup, isTup := tv.Type.(*types.Tuple)
+		if !ok || !isTup || tup.Len() != 2 {
+			return nil, fmt.Errorf("gofrontend: comma-ok index without two-valued type info (operand type %v)", e.info.Types[x.X].Type)
 		}
-		if t, err = e.typeID(mt.Elem()); err != nil {
+		if t, err = e.typeID(tup.At(0).Type()); err != nil {
 			return nil, err
 		}
 	} else {
@@ -11043,6 +11547,18 @@ func (e *exporter) exportSelector(x *ast.SelectorExpr) (*Node, error) {
 	// fall through to the normal path.
 	if ident, ok := x.X.(*ast.Ident); ok {
 		if pkgName, ok := e.info.Uses[ident].(*types.PkgName); ok {
+			// PKG-038: dedicated synthetic stubs (runtime/fmt/unsafe)
+			// declare their members in a constructor, not from source:
+			// route qualified const/var idents straight to
+			// exportSyntheticQualified. The old path reached it only via
+			// getDiskPackage below (type-checking the real package from
+			// disk and discarding it); the stub's own view is
+			// authoritative for its members.
+			if isDedicatedSyntheticStub(pkgName.Imported().Path()) {
+				if _, isSel := e.info.Selections[x]; !isSel {
+					return e.exportSyntheticQualified(x, pkgName)
+				}
+			}
 			if _, ok := syntheticSources[pkgName.Imported().Path()]; ok {
 				if _, isSel := e.info.Selections[x]; !isSel {
 					return e.exportSyntheticQualified(x, pkgName)
@@ -11167,3 +11683,4 @@ func isCommaOkRhs(r ast.Expr) bool {
 	}
 	return false
 }
+
