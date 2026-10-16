@@ -147,3 +147,68 @@ func main() {
 		t.Errorf("atomic.LoadBool error was not 'undefined': %v", err)
 	}
 }
+
+// TestRtatomicWordOpsTable: every internal/runtime/atomic entry in
+// atomicWordOps must lower through the same op/synctyp/cell/nargs triple
+// as its documented sync/atomic equivalent. Execution shares the
+// atomicaddr+syncop path, so the triple IS the lowering — a mismatch
+// silently miscompiles. Value semantics were verified against go1.27.1
+// src/internal/runtime/atomic (atomic_amd64.go/.s, stubs.go):
+// Xadd*-family returns new (XADD then add), Xchg*-family returns old,
+// And32/Or32/And64/Or64/Anduintptr/Oruintptr return old (CAS loop),
+// acquire/release map to plain volatile accesses on the JVM.
+// Bare And/Or are VOID in gc (no return value); they share the And/Or
+// wire op with AndUint32/OrUint32 and the produced value is discarded
+// (gc permits them in statement position only) — the same shape as the
+// existing void Store entries. Names with no word-sized equivalent
+// (pointer ops, 8-bit ops) must stay absent rather than map to a wrong
+// shape.
+func TestRtatomicWordOpsTable(t *testing.T) {
+	// rtatomic name -> sync/atomic name with identical lowering triple.
+	equiv := map[string]string{
+		"Load": "LoadUint32", "Store": "StoreUint32",
+		"Xchg": "SwapUint32", "Xadd": "AddUint32",
+		"Cas":     "CompareAndSwapUint32",
+		"LoadAcq": "LoadUint32", "StoreRel": "StoreUint32",
+		"CasRel": "CompareAndSwapUint32",
+		"And":    "AndUint32", "Or": "OrUint32",
+		"And32": "AndUint32", "Or32": "OrUint32",
+		"Load64": "LoadUint64", "Store64": "StoreUint64",
+		"Xchg64": "SwapUint64", "Xadd64": "AddUint64",
+		"Cas64":     "CompareAndSwapUint64",
+		"LoadAcq64": "LoadUint64", "StoreRel64": "StoreUint64",
+		"And64": "AndUint64", "Or64": "OrUint64",
+		"LoadAcquintptr":  "LoadUintptr",
+		"StoreReluintptr": "StoreUintptr",
+		"Xadduintptr":     "AddUintptr",
+		"Xchguintptr":     "SwapUintptr",
+		"Casuintptr":      "CompareAndSwapUintptr",
+		"Anduintptr":      "AndUintptr", "Oruintptr": "OrUintptr",
+	}
+	for rt, sa := range equiv {
+		got, ok := atomicWordOps[rt]
+		if !ok {
+			t.Errorf("atomicWordOps missing internal/runtime/atomic.%s", rt)
+			continue
+		}
+		want, ok := atomicWordOps[sa]
+		if !ok {
+			t.Errorf("atomicWordOps missing sync/atomic.%s", sa)
+			continue
+		}
+		if got != want {
+			t.Errorf("internal/runtime/atomic.%s lowers as %+v, want identical to sync/atomic.%s %+v",
+				rt, got, sa, want)
+		}
+	}
+	// Deliberate gaps: pointer-sized and 8-bit ops have no word-table
+	// equivalent and must not be silently mapped.
+	for _, absent := range []string{
+		"Loadp", "StorepNoWB", "Xchgp", "Casp1",
+		"Load8", "Store8", "Xchg8", "And8", "Or8",
+	} {
+		if _, ok := atomicWordOps[absent]; ok {
+			t.Errorf("atomicWordOps must not contain %s (no word-sized equivalent)", absent)
+		}
+	}
+}

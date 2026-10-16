@@ -9020,6 +9020,63 @@ var atomicWordOps = map[string]atomicWordOp{
 	// Functionally identical to the sync/atomic uintptr ops.
 	"LoadAcquintptr":  {"Load", "atomic.Uintptr", "int64", 0},
 	"StoreReluintptr": {"Store", "atomic.Uintptr", "int64", 1},
+	// fix-atomic-rtatomic: the remaining word-sized internal/runtime/atomic
+	// surface used by real stdlib packages (internal/sync, runtime, sync
+	// via rtatomic aliases). These are gc assembly intrinsics
+	// (//go:noescape, no Go body), so without a table entry the
+	// interception silently falls through to the bodyless-function path
+	// and traps at runtime (the sync.Pool.pinSlow StoreReluintptr
+	// failure). The dispatch gates on the resolved package path
+	// (internal/runtime/atomic), so the bare names below can never
+	// collide with user code. Each entry maps to the sync/atomic
+	// equivalent with identical value semantics (verified against
+	// go1.27.1 src/internal/runtime/atomic/atomic_amd64.go,
+	// atomic_amd64.s and stubs.go):
+	//   - acquire/release variants (LoadAcq/StoreRel/CasRel/...) are plain
+	//     volatile accesses on the JVM (a volatile read is acquire, a
+	//     volatile write is release; CAS is a full barrier);
+	//   - Xadd/Xadd64/Xadduintptr return the NEW value (XADD then add, per
+	//     the amd64 asm), matching sync/atomic Add (addAndGet);
+	//   - Xchg/Xchg64/Xchguintptr return the OLD value (XCHG), matching
+	//     Swap (getAndSet);
+	//   - And32/Or32/And64/Or64/Anduintptr/Oruintptr return the OLD value
+	//     (CAS loop), matching package-level And/Or (previous-value loop);
+	//   - bare And/Or are VOID in gc (no return); they lower through the
+	//     same And/Or wire op as AndUint32/OrUint32 (the produced value is
+	//     discarded — gc only permits them in statement position), the
+	//     same shape as the existing void Store entries.
+	// Deliberately excluded: Loadp/StorepNoWB/Xchgp/Casp1 (pointer-sized
+	// ops need the Pointer-cell path, cf. exportAtomicLoadPointer, not the
+	// word table), Load8/Store8/Xchg8/And8/Or8 (no sync/atomic uint8
+	// equivalent exists), and the stubs.go int32/int64/uintptr aliases
+	// (Xaddint32, Casint32, Storeint32, Loadint32, ...) which are
+	// arch-fallback spellings for the same ops.
+	"Load":        {"Load", "atomic.Uint32", "int32", 0},
+	"Store":       {"Store", "atomic.Uint32", "int32", 1},
+	"Xchg":        {"Swap", "atomic.Uint32", "int32", 1},
+	"Xadd":        {"Add", "atomic.Uint32", "int32", 1},
+	"Cas":         {"CompareAndSwap", "atomic.Uint32", "int32", 2},
+	"LoadAcq":     {"Load", "atomic.Uint32", "int32", 0},
+	"StoreRel":    {"Store", "atomic.Uint32", "int32", 1},
+	"CasRel":      {"CompareAndSwap", "atomic.Uint32", "int32", 2},
+	"And":         {"And", "atomic.Uint32", "int32", 1},
+	"Or":          {"Or", "atomic.Uint32", "int32", 1},
+	"And32":       {"And", "atomic.Uint32", "int32", 1},
+	"Or32":        {"Or", "atomic.Uint32", "int32", 1},
+	"Load64":      {"Load", "atomic.Uint64", "int64", 0},
+	"Store64":     {"Store", "atomic.Uint64", "int64", 1},
+	"Xchg64":      {"Swap", "atomic.Uint64", "int64", 1},
+	"Xadd64":      {"Add", "atomic.Uint64", "int64", 1},
+	"Cas64":       {"CompareAndSwap", "atomic.Uint64", "int64", 2},
+	"LoadAcq64":   {"Load", "atomic.Uint64", "int64", 0},
+	"StoreRel64":  {"Store", "atomic.Uint64", "int64", 1},
+	"And64":       {"And", "atomic.Uint64", "int64", 1},
+	"Or64":        {"Or", "atomic.Uint64", "int64", 1},
+	"Xadduintptr": {"Add", "atomic.Uintptr", "int64", 1},
+	"Xchguintptr": {"Swap", "atomic.Uintptr", "int64", 1},
+	"Casuintptr":  {"CompareAndSwap", "atomic.Uintptr", "int64", 2},
+	"Anduintptr":  {"And", "atomic.Uintptr", "int64", 1},
+	"Oruintptr":   {"Or", "atomic.Uintptr", "int64", 1},
 }
 
 // exportAtomicWordOp lowers a package-level sync/atomic word/bool call
