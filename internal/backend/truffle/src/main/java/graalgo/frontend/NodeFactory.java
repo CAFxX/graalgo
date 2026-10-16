@@ -1065,6 +1065,7 @@ public final class NodeFactory {
         List<Integer> arrayLens = new ArrayList<>(fields.size());
         List<graalgo.values.GoKind> arrayElemKinds = new ArrayList<>(fields.size());
         List<GoStructDescriptor> arrayElemDescs = new ArrayList<>(fields.size());
+        List<GoStructDescriptor> structDescs = new ArrayList<>(fields.size());
         int[] fieldTypeIds = new int[fields.size()];
         for (int i = 0; i < fields.size(); i++) {
             Json.Value fv = fields.get(i);
@@ -1087,6 +1088,14 @@ public final class NodeFactory {
             // itself); the visiting guard above fails fast otherwise.
             arrayElemDescs.add(elemKind == GoKind.STRUCT
                     ? structDescriptorFor(ctx, arrInfo[1], path) : null);
+            // Nested-struct scope (P3-M4 extension): STRUCT-kind fields
+            // carry their nested descriptor so Intrinsics.structSizeBytes
+            // can compute ABI sizes recursively. Same termination argument
+            // as above — direct value recursion is illegal Go, and the
+            // structDescVisiting guard fails fast on cyclic type graphs.
+            GoKind fieldKind = kinds.get(i);
+            structDescs.add(fieldKind == GoKind.STRUCT
+                    ? structDescriptorFor(ctx, ftid, path) : null);
         }
         // P3-M8b: canonicalize process-wide so descriptor identity == type
         // identity across BuildCtxs (functions/packages). The per-BuildCtx
@@ -1105,7 +1114,8 @@ public final class NodeFactory {
         // type. Element keys are structural (not type-id-based) so identical
         // anonymous structs still share across BuildCtxs.
         String key = (qname != null ? "N:" + qname : "S:") + "|" + names + "|" + kinds + "|" + arrayLens
-                + "|" + arrayElemKinds + "|" + elemDescKeys(arrayElemDescs);
+                + "|" + arrayElemKinds + "|" + elemDescKeys(arrayElemDescs)
+                + "|" + elemDescKeys(structDescs);
         GoStructDescriptor cd = STRUCT_DESCS.get(key);
         if (cd == null) {
             // P0-fmt: use the qualified name for named structs so %#v renders
@@ -1113,7 +1123,7 @@ public final class NodeFactory {
             // (rendered structurally via GoTypeStrings).
             GoStructDescriptor nd = GoStructDescriptor.layout(
                     qname != null ? qname : "struct#" + typeId, names, kinds, arrayLens,
-                    arrayElemKinds, arrayElemDescs);
+                    arrayElemKinds, arrayElemDescs, structDescs);
             GoStructDescriptor prev = STRUCT_DESCS.putIfAbsent(key, nd);
             cd = prev != null ? prev : nd;
         }
@@ -1146,6 +1156,9 @@ public final class NodeFactory {
                 if (f.arrayElemDesc() != null) {
                     sb.append(structLayoutKey(f.arrayElemDesc()));
                 }
+            }
+            if (f.kind() == GoKind.STRUCT && f.structDesc() != null) {
+                sb.append(structLayoutKey(f.structDesc()));
             }
             sb.append(';');
         }
@@ -4983,19 +4996,28 @@ public final class NodeFactory {
             if (l.isBlank) {
                 continue; // evaluated already; discarded
             }
-            if (!l.isIdent) {
-                throw new FrontendException(path + ": comma-ok target must be a variable (WS E)");
-            }
             GoExprNode v = i == 0
-                    ? maybeConvert(valueNode, l.kind, l.typeId, ctx, path)
+                    ? maybeConvert(valueNode, targetKind(l), targetTypeId(l), ctx, path)
                     : okNode; // bool: no conversion
             GoStmtNode w;
-            if (l.oid >= 0 && isBoxedTransitive(ctx, l.oid)) {
-                // M6: boxed comma-ok target — fresh cell on :=, cell write on =.
-                w = isDecl ? new BoxDeclNode(l.slot, l.kind, v)
-                        : new BoxWriteNode(l.kind, boxWriteSlot(ctx, l.oid, path), v);
+            if (l.isIdent) {
+                if (l.oid >= 0 && isBoxedTransitive(ctx, l.oid)) {
+                    // M6: boxed comma-ok target — fresh cell on :=, cell write on =.
+                    w = isDecl ? new BoxDeclNode(l.slot, l.kind, v)
+                            : new BoxWriteNode(l.kind, boxWriteSlot(ctx, l.oid, path), v);
+                } else {
+                    w = isDecl ? new VarDeclNode(l.slot, l.kind, v) : new AssignNode(l.slot, l.kind, v);
+                }
             } else {
-                w = isDecl ? new VarDeclNode(l.slot, l.kind, v) : new AssignNode(l.slot, l.kind, v);
+                // Comma-ok with a non-ident lvalue, e.g. `w.err, _ = x.(error)`
+                // (fmt/errors.go): `:=` cannot declare a selector/index/deref
+                // target (invalid Go, rejected by the type-checker before
+                // export), so fail fast there; `=` mirrors the plain
+                // assignment path via writeLvalue.
+                if (isDecl) {
+                    throw new FrontendException(path + ": comma-ok := target must be a variable (WS E)");
+                }
+                w = writeLvalue(l, v, ctx, path);
             }
             w.setSourceSection(sectionFor(stmtNode, "comma-ok"));
             prog.add(w);
