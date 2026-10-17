@@ -278,3 +278,32 @@ func (e *exporter) exportReflectMemAdd(c *ast.CallExpr) (*Node, error) {
 		"type": typ,
 	}), nil
 }
+
+// isResolveNameOffFunc reports whether fn is reflect.resolveNameOff — the
+// //go:noescape runtime-implemented name resolver. Calls lower to
+// reflectop{op:resolvenameoff} (see exportResolveNameOff).
+func isResolveNameOffFunc(fn *types.Func) bool {
+	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && fn.Name() == "resolveNameOff"
+}
+
+// exportResolveNameOff lowers resolveNameOff(ptr, off) to
+// reflectop{op:resolvenameoff}. The backend resolves the *rtype to the
+// type's name bytes (gc name format).
+func (e *exporter) exportResolveNameOff(c *ast.CallExpr) (*Node, error) {
+	args, err := e.exportCallArgs(c)
+	if err != nil {
+		return nil, err
+	}
+	if len(args) != 2 {
+		return nil, scopeErrorf("resolveNameOff takes 2 arguments")
+	}
+	typ, err := e.callType(c)
+	if err != nil {
+		return nil, err
+	}
+	return e.node("reflectop", c, map[string]any{
+		"op":   "resolvenameoff",
+		"args": []*Node{args[0], args[1]},
+		"type": typ,
+	}), nil
+}

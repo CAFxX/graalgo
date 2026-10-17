@@ -260,3 +260,18 @@ blocker + fixed a merge break.
   IfaceMethodTables.java, IfaceDispatchNode.java.
 - Verification pending: backend rebuild + end-to-end t.Kind() probe
   (blocked on box load; backoff active).
+
+2026-10-17 (real-reflect2 lane, cont.): t.Kind() works end-to-end,
+byte-identical with gc!
+- Verified: `reflect.TypeOf(42).Kind()` returns 2 (reflect.Int),
+  matching gc 1.27.1 exactly (probe: non-nil=true, kind=2).
+- Differential bug fixed: GoKind has no INT/UINT (int is INT64 on
+  64-bit), but reflect.Kind distinguishes Int=2 from Int64=6.
+  ReflectTypes.abiKind now uses TypeInfo.basicName ("int" vs "int64")
+  for the mapping. Was returning 6 (Int64) for int; now 2 (Int).
+- The itab fix (unsupported targets for bodyless methods) is verified
+  working: warnings show "installed as unsupported", and t.Kind()
+  dispatches correctly while t.FieldByName would fail fast with
+  "has no compiled body" if called.
+- Next: String() (name table/resolveNameOff), Elem()/Field() (derived
+  descriptors), Value.Call (reflectcall), reflect package tests.

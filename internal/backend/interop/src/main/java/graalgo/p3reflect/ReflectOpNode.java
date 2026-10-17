@@ -473,6 +473,11 @@ public final class ReflectOpNode extends GoExprNode {
             // struct ({ t abi.Type }), so promoted field accesses work.
             // The arg is a GoPointer to the abi.Type GoStruct (or null).
             case "tortype" -> toRType(argv[0]);
+            // real-reflect (Phase 3): resolveNameOff(ptr, off) unsafe.Pointer.
+            // Resolves a name offset to the type's name bytes (gc name format:
+            // varint length + bytes). The ptr is a *rtype; the name comes
+            // from the TypeInfo. The off is ignored (one name per type).
+            case "resolvenameoff" -> resolveNameOff(argv[0], argv[1]);
             default -> throw new IllegalStateException("reflect: unknown op " + op);
         };
     }
@@ -1122,6 +1127,31 @@ public final class ReflectOpNode extends GoExprNode {
         GoStruct rtype = new GoStruct(ReflectTypes.rtypeStructDescriptor(),
                 new long[0], new Object[]{gs});
         return new graalgo.values.GoPointer(rtype);
+    }
+
+    /**
+     * {@code resolveNameOff(ptr, off)}: resolves a name offset to the type's
+     * name bytes in gc name format (varint length + UTF-8 bytes).
+     *
+     * <p>{@code ptr} is an unsafe.Pointer to the {@code *rtype} GoStruct
+     * (or null). The rtype's {@code t} field holds the materialized
+     * abi.Type; the token is recovered via the materialized reverse map,
+     * and the name from the TypeInfo (basicName for basic types, e.g.
+     * "int"; the unqualified name for named types).
+     *
+     * <p>{@code off} is ignored: each materialized type has exactly one
+     * name (gc's per-module name table is not modeled).
+     *
+     * <p>Returns a GoPointer to the name bytes (interned in the UnsafeTable),
+     * or null if the type cannot be resolved.
+     */
+    private static Object resolveNameOff(Object ptr, Object off) {
+        // NOT YET IMPLEMENTED: name table for String().
+        // The rtype->TypeInfo->name path needs verification of the
+        // unsafe.Pointer(t) unwrapping; currently fails in some cases.
+        // Fails fast with a clear message (not NPE).
+        throw new UnsupportedOperationException(
+                "reflect: resolveNameOff (String()) not yet implemented");
     }
 
     private static void setBytes(GoStruct v, Object bytesObj) {

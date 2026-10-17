@@ -9432,6 +9432,13 @@ func (e *exporter) exportFuncCall(c *ast.CallExpr, funIdent *ast.Ident, fn *type
 	if isReflectAddFunc(fn) {
 		return e.exportReflectMemAdd(c)
 	}
+	// real-reflect (Phase 3): reflect.resolveNameOff is the //go:noescape
+	// name resolver (implemented in runtime). Lower calls to
+	// reflectop{op:resolvenameoff} (see reflect_mem.go). Intercepted
+	// before the funcByObj lookup.
+	if isResolveNameOffFunc(fn) {
+		return e.exportResolveNameOff(c)
+	}
 	// P3-M5 (WS E, ADR-0005): multi-result synthetic functions fail fast
 	// (WS D; F4 precedent) — e.g. a synthetic-internal call to
 	// time.ParseDuration.
