@@ -2264,6 +2264,23 @@ public final class ReflectTypes {
 
     /** Maps a GoKind to the numeric internal/abi.Kind value (gc-exact). */
     private static int abiKind(graalgo.values.GoKind kind) {
+        return abiKind(kind, "");
+    }
+
+    /**
+     * Maps a GoKind (+ basic type name, for int/uint disambiguation) to the
+     * gc abi.Kind numeric value. GoKind has no INT/UINT (int is INT64 on
+     * 64-bit); the basicName ("int" vs "int64") distinguishes them, since
+     * reflect.Kind reports Int=2 for int and Int64=6 for int64.
+     */
+    private static int abiKind(graalgo.values.GoKind kind, String basicName) {
+        // int/uint vs int64/uint64: same GoKind, different reflect.Kind.
+        if (kind == graalgo.values.GoKind.INT64 && "int".equals(basicName)) {
+            return 2; // reflect.Int
+        }
+        if (kind == graalgo.values.GoKind.UINT64 && "uint".equals(basicName)) {
+            return 7; // reflect.Uint
+        }
         return switch (kind) {
             case BOOL -> 1;
             case INT8 -> 3;
@@ -2334,7 +2351,7 @@ public final class ReflectTypes {
                     if (f.inLongs()) longs[f.index()] = ti.align;
                 }
                 case "Kind_" -> {
-                    if (f.inLongs()) longs[f.index()] = abiKind(ti.kind);
+                    if (f.inLongs()) longs[f.index()] = abiKind(ti.kind, ti.basicName);
                 }
                 case "Equal" -> {
                     if (!f.inLongs()) objects[f.index()] = null;
