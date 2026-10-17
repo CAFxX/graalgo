@@ -1111,6 +1111,13 @@ public final class ReflectOpNode extends GoExprNode {
         // (Kind(), Size(), ...) work unmodified. The toRType conversion
         // ((*rtype)(unsafe.Pointer(t))) reinterprets it as *rtype via the
         // handle round-trip.
+        //
+        // The Type field holds a GoPointer to the canonical materialized
+        // struct, NOT the struct itself: Go assignment semantics deep-copy
+        // struct values (GoStruct.deepCopy, recursive), so storing the
+        // struct directly would break the identity-based MATERIALIZED_REV
+        // reverse map used by resolveNameOff. A GoPointer is a reference
+        // and survives deep-copy by sharing.
         GoStruct abiType = ReflectTypes.materialize(tok);
         Object data = iface instanceof graalgo.values.GoInterface gi ? gi.data() : iface;
         long handle = ReflectRefs.intern(data);
@@ -1118,7 +1125,8 @@ public final class ReflectOpNode extends GoExprNode {
         // EmptyInterface{Type *Type, Data unsafe.Pointer}: both are
         // object-carrier fields (UNSAFE_POINTER is not an int kind);
         // the handle is boxed as Long.
-        return new GoStruct(desc, new long[0], new Object[]{abiType, Long.valueOf(handle)});
+        return new GoStruct(desc, new long[0],
+                new Object[]{new graalgo.values.GoPointer(abiType), Long.valueOf(handle)});
     }
 
     /**

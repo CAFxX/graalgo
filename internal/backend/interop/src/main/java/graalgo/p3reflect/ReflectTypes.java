@@ -1492,6 +1492,10 @@ public final class ReflectTypes {
     }
 
     private static String structString(TypeInfo t) {
+        // gc renders the empty struct as "struct {}" (no inner spaces).
+        if (t.fields.isEmpty()) {
+            return "struct {}";
+        }
         StringBuilder sb = new StringBuilder("struct { ");
         for (int i = 0; i < t.fields.size(); i++) {
             if (i > 0) {
@@ -2326,6 +2330,14 @@ public final class ReflectTypes {
      * descriptors are canonical per token, so identity is equality here).
      * Used by resolveNameOff to recover the TypeInfo from an *rtype's
      * materialized abi.Type.
+     *
+     * <p>Identity (not value) is required: distinct types (e.g. a defined
+     * type vs its underlying, or two slice types) can materialize to
+     * value-equal GoStructs because the name is not stored in the
+     * descriptor. The canonical instance is preserved by storing a
+     * GoPointer (not the struct) in the EmptyInterface.Type field, so Go
+     * assignment deep-copies share the reference instead of copying the
+     * struct.
      */
     private static final java.util.Map<graalgo.values.GoStruct, Long> MATERIALIZED_REV =
             java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());

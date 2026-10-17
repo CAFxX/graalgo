@@ -305,3 +305,163 @@ byte-identical with gc!
   Value.Call/reflectcall (stubbed), Elem()/Field() derived descriptors.
 - Verification pending: backend rebuild + t.String() differential probe
   vs gc 1.27.1 (blocked on box load; backoff active).
+
+2026-10-17 (real-reflect2 lane, respawn after reboot): static review of the
+String() commit before the (still blocked) rebuild.
+- BUG FOUND + FIXED (uncommitted): `structString` rendered the empty struct
+  as "struct {  }" (two spaces); gc renders "struct {}". The probe's
+  `&struct{}{}` case (expected "*struct {}") would have caught it. Fixed
+  with an early return for empty fields.
+- Chain traced statically against gc 1.27.1 sources and found coherent:
+  `rtype.String()` = `t.nameOff(t.t.Str).Name()`; `nameOff` calls
+  `reflect.resolveNameOff` (frontend-intercepted); `(*byte)` conversion goes
+  `unsafetooptr` -> `UnsafeTable.pointerFor(ArrayRef)` -> element
+  `GoPointer(byte[], off)`; `Name.ReadVarint`/`DataChecked` deref `*byte`
+  through the generic `DerefNode` (element pointer referent); `addChecked`
+  -> `memadd` advances the ArrayRef view; `unsafe.String` builds the Go
+  string. `t.t.Str`/`t.t.TFlag` read zero from the materialized descriptor.
+- Probe + ground truth ready: `~/workspace/tmp-real-reflect2/probe_string.go`
+  (17 String() cases + Kind) vs `expected_string.txt` (gc 1.27.1 output).
+  Backend classes are stale (ReflectTypes.class built 06:26, before the
+  08:19 String() commit) — rebuild required before the probe.
+- NEXT (after String() differential is green): most-derived materialization
+  for Elem()/Field() — `materializeUncached` currently allocates a plain
+  abi.Type; real reflect's `(*abi.Type).Elem()` downcasts to
+  `*abi.ArrayType`/`ChanType`/`MapType`/`PtrType`/`SliceType` and
+  `(*rtype).Field(i)` downcasts to `*abi.StructType`. Per plan item 3,
+  allocate the most-derived GoStruct per kind and populate derived fields
+  (Elem/Key/Fields/...) from TypeInfo; the existing unsafetooptr
+  round-trip already reinterprets the same object.
+
+2026-10-17 (real-reflect2 lane, resume worker end-of-run): BLOCKED on box
+saturation — load 20-52 sustained for 75+ min, `load-shed.sh backoff`
+exit 1 the entire window (standing order: no heavy builds while backed
+off). All lightweight work complete:
+
+2026-10-17 (real-reflect2 lane, resume worker #2, post-reboot 15265c62):
+VM rebooted; worktree + uncommitted fix + probe + verify script all
+survived (verified from disk). Lightweight state re-verification:
+- Uncommitted `ReflectTypes.java` diff is exactly the empty-struct fix
+  (4 lines, `struct {}` early return); nothing else uncommitted in code.
+- gofrontend binary is CURRENT for the String() commit: built 08:09:44
+  from sources written 08:07 (committed 08:19 as 467360db), unmodified
+  since; binary strings contain the addChecked/resolvenameoff ops.
+- Code claims re-derived from disk: tokenOf (ReflectTypes.java:2348),
+  resolvenameoff intercept (reflect_mem.go:293-314, export.go:9445),
+  addChecked→memadd (reflect_mem.go:204-209, export.go:9435-9441),
+  memAdd ArrayRef-over-byte[] (ReflectOpNode.java:1029-1040).
+- Ground truth 17 lines matches the probe's 17 prints (incl. Kind→"int").
+- Backend classes stale (ReflectTypes.class 06:26) — interop rebuild
+  required; verify_string.sh gates itself on backoff.
+- Box hot post-boot (rebooted ~13 min before resume; load 18.79→15.16,
+  declining boot storm). verify_string.sh NOT run yet — waiting on
+  `load-shed.sh backoff` exit 0 (standing order).
+
+2026-10-17 (real-reflect2 lane, resume worker #2): NEW BLOCKER FOUND —
+probe failed, root-caused to a pre-existing frontend gap (not a lane
+regression; real fmt was never compiled end-to-end before).
+- Symptom: `graalgo-run: internal error building AST: assign.fields:
+  lhs/rhs length mismatch` (backend rebuild itself was clean).
+- Wire forensics (111MB wire.json): exactly one bad node —
+  `__ss_ReadRune` (fmt, synthesized by transformMRFunc from real
+  `(*ss).ReadRune`): `r, size, err = s.rs.ReadRune()` emitted as
+  assign{lhs:3, rhs:[ifacemethod]}. The two (2,1) typeassert nodes in
+  the wire are comma-ok (fields.commaOk=true) — fine.
+- Root cause: `s.rs` is `io.RuneScanner` (interface); the 3-result
+  interface call missed every classifier in `classifyMultiResultCall`'s
+  SelectorExpr interface arm (m8 whitelist has no ReadRune entry; disk
+  classifier misses) — and that arm LACKS the general
+  `classifyUserIfaceMultiResultCall` fallback that the expression path
+  (`exportIfaceMethodCall`, export.go) already has. Fell through to
+  plain exportAssign → invalid wire.
+- Fix (frontend, structural — mirrors the expression path; no
+  special-casing): added the `classifyUserIfaceMultiResultCall`
+  fallback to the `recvIface` arm of `classifyMultiResultCall`
+  (mrdesugar_m5.go). gofmt clean. The desugar tail
+  (desugarIfaceMultiResult → desugarExtract) is arity-generic via
+  pairFields (UnquoteChar precedent: 4 results).
+- Pending: frontend rebuild + probe re-run (box backed off again at
+  13.07; gated on backoff per standing order).
+- Empty-struct fix in `ReflectTypes.structString` (uncommitted, 4 lines).
+- `~/workspace/tmp-real-reflect2/verify_string.sh` pre-staged: rebuilds
+  interop, runs the 17-case probe, diffs vs gc ground truth. Run when
+  backoff clears.
+- Ground truth re-validated (`expected_string.txt` == gc 1.27.1 `go run`).
+Uncommitted: `ReflectTypes.java` (fix) + this plan file. Resume path is in
+the registry note. Registry left `active` (heartbeat 10:35Z, NOT refreshed
+at exit, so staleness/F1 detection works — a fresh heartbeat would trip
+the F2 guard and suppress re-dispatch).
+
+## Session 2026-10-17 (resume after VM reboot)
+
+### State verified from disk
+- Worktree intact: branch wt/f7467b85-7da6-4da0-b9ec-94631a60dafe/real-reflect2.
+- Uncommitted: ReflectTypes.java empty-struct fix, 17-case probe, gc ground truth,
+  ~/workspace/tmp-real-reflect2/verify_string.sh — all survived.
+- gofrontend binary current for String() commit (built 08:09:44, committed 08:19 as 467360db).
+
+### FIX 1: Frontend MR desugar gap (structural)
+- verify_string.sh failed: `internal error building AST: assign.fields: lhs/rhs length mismatch`.
+- Wire forensics (111MB): exactly one bad node — `__ss_ReadRune` (fmt, from
+  transformMRFunc): `r, size, err = s.rs.ReadRune()` emitted as assign{lhs:3,
+  rhs:[ifacemethod]}.
+- Root cause: classifyMultiResultCall's SelectorExpr interface arm lacked the
+  general classifyUserIfaceMultiResultCall fallback that exportIfaceMethodCall
+  already has. Added the fallback (mrdesugar_m5.go), mirroring the expression path.
+- Rebuilt gofrontend via ./build.sh build.
+
+### FIX 2: Main launcher run-state installation (structural)
+- After FIX 1, probe failed: `reflect: no run installed (launcher must call ReflectTypes.install)`.
+- Root cause: only P3SyncMain installed per-run state; the main graalgo-run launcher never did.
+- Fix: new RunInstaller ServiceLoader interface (internal/backend/truffle/.../RunInstaller.java);
+  new P3RunInstaller in interop + META-INF/services entry; P3SyncMain refactored to delegate;
+  Main.java added ServiceLoader discovery loop. Mirrors WireKindRegistrar pattern.
+- Rebuilt truffle/runtime/interop. Verified RunInstaller.class, P3RunInstaller.class on classpath.
+
+### sync.Pool runtime nil-deref (BLOCKER, pre-existing regression)
+- After FIX 2, probe compiles/builds/installs/executes but panics: nil pointer dereference
+  in sync.Pool.Get() via fmt's ppPool. Reproduced in isolation (probe_pool.go).
+- Wire for __Pool_pin/__Pool_pinSlow/Get verified structurally correct.
+- Component probes all pass: atomic ops, GOMAXPROCS, &slice[i], Mutex, defer, global slice
+  append, atomic.Uintptr, field addressing, global→method→helper→atomic chain.
+- TEMP-DEBUG in AtomicAddrNode produced NO output — atomicaddr(&p.localSize) is NOT the fault site.
+- Reproduces identically under graalgo-sync-run, exonerating the RunInstaller change.
+- 46_sync_pool passed at snapshot df7b9b87 (postdates sync going disk-imported) → REGRESSION,
+  not pre-existing breakage. Exact faulting operation still unidentified; needs dedicated lane.
+- WORKAROUND for String() differential: rewrote probe to use os.Stdout.WriteString(s+"\n")
+  instead of fmt.Println (byte-identical output for single-arg Println, verified vs gc).
+  This is a test-harness choice, not a product change.
+
+### FIX 3: MATERIALIZED_REV identity vs Go deep-copy (structural, root-caused)
+- After sidestepping fmt, String() returned "" for all types (Kind() worked).
+- Root cause chain (traced via TEMP-DEBUG through efaceOf → selector → unsafefromptr →
+  unsafetooptr → toRType → resolveNameOff):
+  - efaceOf stored the canonical materialized GoStruct directly in EmptyInterface.Type.
+  - `var eface = ...` triggers GoStruct.deepCopy() (Go assignment semantics, recursive).
+  - The deep copy recursed into the Type field, creating a value-equal but identity-distinct copy.
+  - resolveNameOff's tokenOf (IdentityHashMap) returned null → empty string.
+  - (A value-based map was tried first but REJECTED: distinct types like main.myint vs int,
+    []int vs []byte materialize to value-equal structs since names aren't stored.)
+- Fix: efaceOf now stores a GoPointer to the canonical struct (not the struct itself).
+  The Type field is semantically *abi.Type (a pointer); GoPointer is a reference and
+  survives deep-copy by sharing. toRType already unwraps GoPointer. MATERIALIZED_REV
+  stays IdentityHashMap (identity is correct now).
+- Result: String() differential 15/17 byte-identical vs gc 1.27.1.
+
+### Channel direction bug (separate, pre-existing, NOT reflect)
+- Lines 9-10 differ: `make(chan int)` and `make(<-chan int)` both report as `chan<- int`.
+- Wire has correct dir (both/recv/send); MakeChanNode ignores direction when creating GoChan.
+- GoChan carries no type descriptor; boxing as `any` loses direction.
+- This is a channel-implementation bug, not a reflect bug. Reflect faithfully reports
+  the (wrong) type it's given. Needs dedicated channel lane.
+
+### Status
+- String() differential: 15/17 byte-identical. Blocked on: (1) sync.Pool regression
+  (fmt unusable), (2) channel direction bug.
+- Uncommitted changes: ReflectTypes.java (empty-struct fix + MATERIALIZED_REV comment),
+  ReflectOpNode.java (efaceOf GoPointer + resolveNameOff), mrdesugar_m5.go (FIX 1),
+  RunInstaller.java (new), P3RunInstaller.java (new), META-INF/services entry (new),
+  P3SyncMain.java (refactor), Main.java (installer loop), this plan file.
+- All TEMP-DEBUG reverted (verified via grep).
+- Next: commit (explicit pathspecs, git status --porcelain first), independent review
+  before merge, then continue per plan (Elem()/Field() most-derived materialization).

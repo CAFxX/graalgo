@@ -5,6 +5,7 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.source.Source;
 import graalgo.frontend.FrontendException;
 import graalgo.frontend.NodeFactory;
+import graalgo.frontend.RunInstaller;
 import graalgo.frontend.WireKindRegistrar;
 import graalgo.values.GoKind;
 import java.io.IOException;
@@ -174,6 +175,17 @@ public final class Main {
                 registrar.registerAll(factory);
             }
             program = factory.buildProgram(json);
+            // Per-run backend state (interface method tables, unsafe handle
+            // table, reflect type table, linkname symbols) via the
+            // discovered RunInstaller providers (same ServiceLoader pattern
+            // as the wire-kind registrations above; interop provides
+            // P3RunInstaller). Installed on every build (even empty) so a
+            // previous program's tables can never leak into this run —
+            // without this, programs using real reflect fail with
+            // "no run installed".
+            for (RunInstaller installer : ServiceLoader.load(RunInstaller.class)) {
+                installer.install(factory, program);
+            }
         } catch (FrontendException e) {
             // M9 acceptance: scope errors (program uses constructs outside
             // frontend/v1 scope) are the program's fault → EXIT_BUILD_FAILURE.

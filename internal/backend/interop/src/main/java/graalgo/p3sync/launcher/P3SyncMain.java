@@ -14,8 +14,6 @@ import com.oracle.truffle.api.source.Source;
 import graalgo.frontend.FrontendException;
 import graalgo.frontend.NodeFactory;
 import graalgo.iface.IfaceDispatchBuilder;
-import graalgo.iface.IfaceMethodTable;
-import graalgo.iface.IfaceMethodTables;
 import graalgo.p3builtin.nodes.ClearNode;
 import graalgo.p3builtin.nodes.GoMaxProcsNode;
 import graalgo.p3builtin.nodes.GoschedNode;
@@ -449,26 +447,13 @@ public final class P3SyncMain {
             factory.registerStmtKind("gostmt",
                     (node, ctx) -> GoStatementNode.build(node, ctx, factory));
             program = factory.buildProgram(json);
-            // P3-M9: parse-once — the downstream installers reuse the parsed
-            // document instead of re-parsing the 200MB JSON text (was 5x).
-            graalgo.frontend.Json.Object doc = factory.document();
-            // P3-M3 (WS D, ADR-0003): install the interface method tables.
-            // Method objIDs resolve through Program.functions(); a missing
-            // objID fails fast here. Installed on every build (even empty)
-            // so a previous program's tables can never leak into this run.
-            IfaceMethodTable.install(IfaceMethodTables.resolve(doc, program.functions()));
-            // P3-M8 (wave 2, reflect): install the GoRType table (canonical
-            // per structural identity) and the unsafe handle table. Installed
-            // on every build (even empty) so a previous program's tables can
-            // never leak into this run.
-            graalgo.p3unsafe.UnsafeTable.install();
-            graalgo.p3reflect.ReflectTypes.install(doc, program.functions());
-            // P3-M4 (WS C, ADR-0004): linkname symbol table (both
-            // directions), itabFor provider, interface method lists, and
-            // Go function bindings for callGo. Installed on every build
-            // (even empty) so a previous program's bindings can never
-            // leak into this run (registries are static).
-            LinknameIntrinsics.install(doc, program);
+            // Per-run backend state (interface method tables, unsafe
+            // handle table, reflect type table, linkname symbols) via the
+            // shared installer — same as the basic graalgo-run launcher
+            // discovers through RunInstaller; installed on every build
+            // (even empty) so a previous program's tables can never leak
+            // into this run.
+            P3RunInstaller.installAll(factory, program);
         } catch (FrontendException e) {
             System.err.println("graalgo-sync-run: internal error building AST: " + e.getMessage());
             return EXIT_INPUT_ERROR;

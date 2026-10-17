@@ -1900,6 +1900,18 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 				if plan := e.classifyDiskIfaceMultiResultCall(selection); plan != nil {
 					return plan
 				}
+				// P4 (WS D, general interface MR): user-defined (or
+				// otherwise unlisted) interfaces with multi-result
+				// methods — mirrors the exportIfaceMethodCall
+				// expression path, which already falls back to
+				// classifyUserIfaceMultiResultCall. Without this, an
+				// N-result interface call in assign position (e.g.
+				// real fmt's r, size, err = s.rs.ReadRune()) emits
+				// assign{lhs:N, rhs:1} and the backend fails with
+				// "lhs/rhs length mismatch".
+				if plan := e.classifyUserIfaceMultiResultCall(selection); plan != nil {
+					return plan
+				}
 			}
 			// P3-M9 (WS H + WS D, graalgo-wsh-wsd-interaction):
 			// multi-result calls on type parameters (e.g.,
