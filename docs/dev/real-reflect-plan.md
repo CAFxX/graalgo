@@ -275,3 +275,10 @@ byte-identical with gc!
   "has no compiled body" if called.
 - Next: String() (name table/resolveNameOff), Elem()/Field() (derived
   descriptors), Value.Call (reflectcall), reflect package tests.
+
+2026-10-17 (real-reflect2 lane, cont.): String() stubbed (not implemented).
+- reflect.resolveNameOff calls now lower to reflectop{op:resolvenameoff};
+  backend throws "not yet implemented" (fail-fast, clear message).
+- Full name-table implementation (gc name format, rtype->name resolution)
+  is future work. t.String() fails fast; t.Kind() works byte-identical.
+- Committed: 43019ecd.
