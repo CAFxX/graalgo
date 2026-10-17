@@ -9430,7 +9430,15 @@ func (e *exporter) exportFuncCall(c *ast.CallExpr, funIdent *ast.Ident, fn *type
 	// reflectop{op:memadd} (see reflect_mem.go). Intercepted before the
 	// funcByObj lookup.
 	if isReflectAddFunc(fn) {
-		return e.exportReflectMemAdd(c)
+		return e.exportReflectMemAdd(c, "reflect.add")
+	}
+	// real-reflect (Phase 3): internal/abi.addChecked is the checked
+	// pointer-arithmetic primitive used by abi.Name.Data/DataChecked
+	// (Name.Name/Tag/ReadVarint); same D5 trap as reflect.add. Lower
+	// calls to reflectop{op:memadd}. Intercepted before the funcByObj
+	// lookup.
+	if isAbiAddCheckedFunc(fn) {
+		return e.exportReflectMemAdd(c, "internal/abi.addChecked")
 	}
 	// real-reflect (Phase 3): reflect.resolveNameOff is the //go:noescape
 	// name resolver (implemented in runtime). Lower calls to

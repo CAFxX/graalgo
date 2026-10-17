@@ -1024,6 +1024,21 @@ public final class ReflectOpNode extends GoExprNode {
      */
     private static long memAdd(long handle, long off) {
         Object ref = ReflectRefs.resolve(handle);
+        // real-reflect (Phase 3): byte-level arithmetic over name bytes
+        // (abi.Name.Data/DataChecked via internal/abi.addChecked) and
+        // similar UnsafeTable.ArrayRef views over byte[]: advance the view
+        // offset. This is the same (*byte)+off arithmetic gc performs on
+        // name bytes; the view stays bounds-checked.
+        if (ref instanceof graalgo.p3unsafe.UnsafeTable.ArrayRef ar
+                && ar.array() instanceof byte[] bytes) {
+            long newOff = (long) ar.offset() + off;
+            if (newOff < 0 || newOff > bytes.length) {
+                throw new FrontendException(
+                        "reflect: memadd byte offset out of range: " + off);
+            }
+            return graalgo.p3unsafe.UnsafeTable.current().internEqual(
+                    new graalgo.p3unsafe.UnsafeTable.ArrayRef(bytes, (int) newOff));
+        }
         if (!(ref instanceof ReflectData rd)) {
             throw new FrontendException(
                     "reflect: memadd through non-ReflectData referent " + ref);
@@ -1131,27 +1146,104 @@ public final class ReflectOpNode extends GoExprNode {
 
     /**
      * {@code resolveNameOff(ptr, off)}: resolves a name offset to the type's
-     * name bytes in gc name format (varint length + UTF-8 bytes).
+     * name bytes in gc name format (flags byte + varint length + UTF-8
+     * bytes, the internal/abi.NewName layout).
      *
-     * <p>{@code ptr} is an unsafe.Pointer to the {@code *rtype} GoStruct
-     * (or null). The rtype's {@code t} field holds the materialized
-     * abi.Type; the token is recovered via the materialized reverse map,
-     * and the name from the TypeInfo (basicName for basic types, e.g.
-     * "int"; the unqualified name for named types).
+     * <p>{@code ptr} is the {@code unsafe.Pointer(t)} handle for the
+     * {@code *rtype} (a long; {@link graalgo.p3unsafe.UnsafeFromPtrNode}
+     * interns the rtype GoStruct directly). The rtype's {@code t} field
+     * holds the materialized abi.Type; the token is recovered via the
+     * materialized reverse map, and the name via
+     * {@link ReflectTypes#typeString} (gc-exact, differential-verified).
      *
      * <p>{@code off} is ignored: each materialized type has exactly one
-     * name (gc's per-module name table is not modeled).
+     * name (gc's per-module name table is not modeled). A nil ptr (handle
+     * 0) or an unmaterialized descriptor yields handle 0, so
+     * {@code Name.Name()} returns "" just like gc's nil {@code Name}.
      *
-     * <p>Returns a GoPointer to the name bytes (interned in the UnsafeTable),
-     * or null if the type cannot be resolved.
+     * <p>Returns the UnsafeTable handle (long) of an ArrayRef view over the
+     * encoded name bytes, so the real reflect package's pure-Go
+     * {@code abi.Name} methods (Data/DataChecked/ReadVarint/Name/Tag,
+     * IsExported) work unmodified through the memadd/memload primitives
+     * and unsafe.String.
      */
     private static Object resolveNameOff(Object ptr, Object off) {
-        // NOT YET IMPLEMENTED: name table for String().
-        // The rtype->TypeInfo->name path needs verification of the
-        // unsafe.Pointer(t) unwrapping; currently fails in some cases.
-        // Fails fast with a clear message (not NPE).
-        throw new UnsupportedOperationException(
-                "reflect: resolveNameOff (String()) not yet implemented");
+        if (!(ptr instanceof Number n)) {
+            throw new FrontendException("reflect: resolveNameOff expected unsafe.Pointer handle, got "
+                    + (ptr == null ? "null" : ptr.getClass().getSimpleName()));
+        }
+        if (n.longValue() == 0) {
+            return 0L;
+        }
+        Object referent = graalgo.p3unsafe.UnsafeTable.current().resolve(n.longValue());
+        if (!(referent instanceof GoStruct rtype)) {
+            throw new FrontendException("reflect: resolveNameOff expected *rtype GoStruct, got "
+                    + (referent == null ? "null" : referent.getClass().getSimpleName()));
+        }
+        GoStruct abiType = rtypeFieldT(rtype);
+        Long tok = ReflectTypes.tokenOf(abiType);
+        if (tok == null) {
+            return 0L;
+        }
+        ReflectTypes.TypeInfo ti = ReflectTypes.table().info(tok);
+        String name = ReflectTypes.typeString(tok);
+        boolean exported = ti.isNamed() && nameExported(name);
+        // One name per type (gc's per-module name table is not modeled):
+        // cache the encoded bytes per token so repeated String() calls
+        // resolve to the same handle, like gc's static name tables.
+        byte[] encoded = NAME_BYTES_CACHE.computeIfAbsent(tok, t -> encodeName(name, exported));
+        return graalgo.p3unsafe.UnsafeTable.current()
+                .internEqual(new graalgo.p3unsafe.UnsafeTable.ArrayRef(encoded, 0));
+    }
+
+    /** Encoded name bytes per type token (gc name format; see encodeName). */
+    private static final java.util.concurrent.ConcurrentHashMap<Long, byte[]> NAME_BYTES_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Reads the "t" (abi.Type) field from an *rtype GoStruct. */
+    private static GoStruct rtypeFieldT(GoStruct rtype) {
+        for (graalgo.values.GoStructDescriptor.Field f : rtype.descriptor().fields()) {
+            if (f.name().equals("t") && !f.inLongs()) {
+                Object v = rtype.getObject(f.index());
+                if (v instanceof GoStruct gs) {
+                    return gs;
+                }
+                throw new FrontendException("reflect: *rtype.t is not a GoStruct");
+            }
+        }
+        throw new FrontendException("reflect: *rtype has no 't' field");
+    }
+
+    /** Whether the type name is exported (unqualified name starts uppercase). */
+    private static boolean nameExported(String name) {
+        int dot = name.lastIndexOf('.');
+        String simple = dot >= 0 ? name.substring(dot + 1) : name;
+        return !simple.isEmpty() && Character.isUpperCase(simple.charAt(0));
+    }
+
+    /**
+     * Encodes a type name in gc's name format: a flags byte (bit 0 =
+     * exported), the varint-encoded name length, then the UTF-8 name bytes
+     * (the internal/abi.NewName layout, without tag).
+     */
+    private static byte[] encodeName(String name, boolean exported) {
+        byte[] utf8 = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] varint = new byte[10];
+        int vn = 0;
+        int v = utf8.length;
+        do {
+            byte b = (byte) (v & 0x7f);
+            v >>>= 7;
+            if (v != 0) {
+                b |= (byte) 0x80;
+            }
+            varint[vn++] = b;
+        } while (v != 0);
+        byte[] out = new byte[1 + vn + utf8.length];
+        out[0] = (byte) (exported ? 1 : 0);
+        System.arraycopy(varint, 0, out, 1, vn);
+        System.arraycopy(utf8, 0, out, 1 + vn, utf8.length);
+        return out;
     }
 
     private static void setBytes(GoStruct v, Object bytesObj) {

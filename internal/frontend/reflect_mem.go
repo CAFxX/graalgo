@@ -201,6 +201,14 @@ func isReflectAddFunc(fn *types.Func) bool {
 	return fn.Pkg() != nil && fn.Pkg().Path() == "reflect" && fn.Name() == "add"
 }
 
+// isAbiAddCheckedFunc reports whether fn is internal/abi.addChecked — the
+// checked pointer-arithmetic primitive used by abi.Name.Data/DataChecked
+// (and hence Name.Name/Tag/ReadVarint). Same D5 trap as reflect.add
+// (body does uintptr(p)); calls lower to reflectop{op:memadd} instead.
+func isAbiAddCheckedFunc(fn *types.Func) bool {
+	return fn.Pkg() != nil && fn.Pkg().Path() == "internal/abi" && fn.Name() == "addChecked"
+}
+
 // isReflectToRTypeFunc reports whether fn is reflect.toRType — the
 // *abi.Type -> *rtype conversion. The body ((*rtype)(unsafe.Pointer(t)))
 // reinterprets the pointer, but the backend's GoStruct model needs an
@@ -260,13 +268,14 @@ func (e *exporter) exportAbiNoEscape(c *ast.CallExpr) (*Node, error) {
 // exportReflectMemAdd lowers add(ptr, offset, whySafe) to
 // reflectop{op:memadd}. The whySafe string is evaluated (gc argument
 // evaluation order) and discarded — it is documentation only.
-func (e *exporter) exportReflectMemAdd(c *ast.CallExpr) (*Node, error) {
+// name is the intercepted function (for error messages).
+func (e *exporter) exportReflectMemAdd(c *ast.CallExpr, name string) (*Node, error) {
 	args, err := e.exportCallArgs(c)
 	if err != nil {
 		return nil, err
 	}
 	if len(args) != 3 {
-		return nil, scopeErrorf("reflect.add takes 3 arguments")
+		return nil, scopeErrorf("%s takes 3 arguments", name)
 	}
 	typ, err := e.callType(c)
 	if err != nil {

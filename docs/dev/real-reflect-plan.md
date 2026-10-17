@@ -282,3 +282,26 @@ byte-identical with gc!
 - Full name-table implementation (gc name format, rtype->name resolution)
   is future work. t.String() fails fast; t.Kind() works byte-identical.
 - Committed: 43019ecd.
+
+2026-10-17 (real-reflect2 lane, respawn): String() IMPLEMENTED (name table).
+- Backend `resolveNameOff` no longer throws: rtype GoStruct -> "t" field ->
+  materialized abi.Type -> reverse token map (new ReflectTypes.tokenOf) ->
+  gc-exact name via typeString -> gc name-format bytes (flags + varint len
+  + UTF-8, internal/abi.NewName layout) interned as UnsafeTable.ArrayRef.
+- Frontend: internal/abi.addChecked now lowers to reflectop{op:memadd}
+  (same D5 trap as reflect.add); backend memAdd handles ArrayRef-over-
+  byte[] views (advances the view offset, bounds-checked). memLoad already
+  handled ArrayRef-over-byte[]; unsafe.String already handled it.
+- Result: real reflect's pure-Go abi.Name methods (Data/DataChecked/
+  ReadVarint/Name/IsExported) + unsafe.String work unmodified;
+  t.String() should now be gc-exact for all kinds.
+- Exported-bit rule: named types with uppercase unqualified name only.
+- Known gap: non-empty interfaces render "interface {}" (typeString
+  limitation — interface method names not retained in TypeInfo); gc says
+  "interface { M() }". Affects String() only for interface types with
+  methods.
+- Out of scope (fail fast, clear errors): PkgPath/uncommonType
+  (t.uncommon does memadd on the rtype struct -> clear FrontendException),
+  Value.Call/reflectcall (stubbed), Elem()/Field() derived descriptors.
+- Verification pending: backend rebuild + t.String() differential probe
+  vs gc 1.27.1 (blocked on box load; backoff active).

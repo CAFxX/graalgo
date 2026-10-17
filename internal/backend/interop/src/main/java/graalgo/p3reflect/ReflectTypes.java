@@ -2321,8 +2321,28 @@ public final class ReflectTypes {
     private static final java.util.concurrent.ConcurrentHashMap<Long, graalgo.values.GoStruct>
             MATERIALIZED = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /**
+     * Reverse map: materialized descriptor → token (identity semantics;
+     * descriptors are canonical per token, so identity is equality here).
+     * Used by resolveNameOff to recover the TypeInfo from an *rtype's
+     * materialized abi.Type.
+     */
+    private static final java.util.Map<graalgo.values.GoStruct, Long> MATERIALIZED_REV =
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+
     public static graalgo.values.GoStruct materialize(long tok) {
-        return MATERIALIZED.computeIfAbsent(tok, ReflectTypes::materializeUncached);
+        graalgo.values.GoStruct gs =
+                MATERIALIZED.computeIfAbsent(tok, ReflectTypes::materializeUncached);
+        MATERIALIZED_REV.putIfAbsent(gs, tok);
+        return gs;
+    }
+
+    /**
+     * Returns the token for a materialized descriptor, or {@code null} if
+     * the struct was not produced by {@link #materialize}.
+     */
+    public static Long tokenOf(graalgo.values.GoStruct gs) {
+        return MATERIALIZED_REV.get(gs);
     }
 
     private static graalgo.values.GoStruct materializeUncached(long tok) {
