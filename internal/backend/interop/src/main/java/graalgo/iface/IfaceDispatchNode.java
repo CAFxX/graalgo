@@ -115,6 +115,16 @@ public final class IfaceDispatchNode extends GoExprNode {
         IfaceItab itab = IfaceMethodTable.itabFor(descName, ifaceId, ifaceMethodNames);
         probe(itab);
         IfaceMethodTarget target = lookupPic(itab);
+        // real-reflect (Phase 3): a method whose body the frontend did
+        // not emit (e.g. a multi-result disk-package method — no GoFunc,
+        // not an embedded redispatch). The itab carries it as
+        // unsupported so OTHER methods on the type still dispatch;
+        // calling THIS method fails fast here with a clear message.
+        if (target.func() == null && !target.isEmbeddedRedispatch()) {
+            throw new FrontendException("interface dispatch: method \"" + methodName
+                    + "\" on dynamic type \"" + descName
+                    + "\" has no compiled body (not implemented)");
+        }
         // R2 P2-7: an unsupported promotion (pointer receiver via a
         // value-embedded field — wire "index" null) fails fast here, only
         // when the method is actually dispatched. The itab build carries
@@ -148,6 +158,12 @@ public final class IfaceDispatchNode extends GoExprNode {
                 throw new FrontendException("interface dispatch: method \"" + methodName
                         + "\" missing from itab for \"" + innerItab.descriptorName()
                         + "\" (internal error)");
+            }
+            // real-reflect (Phase 3): no-body method (see above).
+            if (inner.func() == null && !inner.isEmbeddedRedispatch()) {
+                throw new FrontendException("interface dispatch: method \"" + methodName
+                        + "\" on dynamic type \"" + innerDesc
+                        + "\" has no compiled body (not implemented)");
             }
             if (!inner.supported()) {
                 throw new FrontendException("interface dispatch: method \"" + methodName

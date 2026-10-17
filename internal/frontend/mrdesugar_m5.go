@@ -273,6 +273,18 @@ func hasStaticIfaceMREntry(method string) bool {
 // source's __-helper and pair struct exactly (e.g. base32's AppendDecode
 // desugars through base32DecodeStringPair{b, err} — there is no
 // base32AppendPair).
+//
+// m7HelperPkgOverride maps a package path to the synthetic package
+// holding its M7 __-helpers and pair types. Used when a package was
+// retired from synthetic (e.g. reflect now uses the disk importer)
+// but the M7 desugaring still needs the helpers. The override package
+// must be registered in syntheticSources.
+// (real-reflect2 lane: the reflect entries were removed — reflect's
+// multi-result methods go through the WS G disk interface path — so
+// this map is currently unpopulated on this branch. The mechanism is
+// kept for any future retired synthetic package with M7 entries.)
+var m7HelperPkgOverride = map[string]string{}
+
 var m7MultiResultFuncs = []m7MultiResultFunc{
 	// errors: AsType[E error] (P4 — was M7 fail-fast). The pair struct
 	// and helper are generic; the desugar instantiates both with the

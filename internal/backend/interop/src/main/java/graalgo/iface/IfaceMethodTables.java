@@ -101,14 +101,25 @@ public final class IfaceMethodTables {
                 } else {
                     f = functions.get(ref.objId);
                     if (f == null) {
-                        // Disk-MR stubs are skipped by the frontend (desugar
-                        // rewrites all calls to the __-helper); the method
-                        // table entry is vestigial. Skip instead of failing.
+                        // real-reflect (Phase 3): the frontend emits method
+                        // table entries for methods whose bodies it skipped
+                        // (e.g. multi-result disk-package methods — the
+                        // desugar rewrites direct calls, but the table
+                        // entry remains for interface assignability).
+                        // Install as UNSUPPORTED (null func, null recvPath)
+                        // instead of dropping: the itab build succeeds, so
+                        // dispatch of the type's OTHER methods through the
+                        // interface keeps working; dispatch of THIS method
+                        // fails fast at the dispatch node (R2 P2-7
+                        // narrowing). Dropping it here made the whole itab
+                        // unbuildable ("method X missing for dynamic type").
                         P3Log.warn(IfaceMethodTables.class,
                                 "ifacemethod: method \"" + m.getKey()
                                 + "\" on dynamic type \"" + e.getKey()
                                 + "\" refers to unknown function object id " + ref.objId
-                                + " (skipped; likely a disk-MR stub)");
+                                + " (installed as unsupported; likely a disk-MR stub)");
+                        funcs.put(m.getKey(), new IfaceMethodTarget(
+                                null, null, false, false, -1, List.of()));
                         continue;
                     }
                     embMethods = List.of();

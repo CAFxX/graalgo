@@ -232,3 +232,31 @@ IMPLEMENTED (frontend + backend, both compile):
   The *rtype methods may not be exported in the wire method tables.
   Also needed: name table for String() (resolveNameOff stub),
   derived descriptors (abi.StructType etc.) for Elem()/Field().
+
+2026-10-17 (real-reflect2 lane, respawn): root-caused the dispatch
+blocker + fixed a merge break.
+- Merge break (c88ca44f): the lane's mrdesugar_m5.go dropped master's
+  `m7HelperPkgOverride` definition but kept the two classifier usages
+  → frontend did not build. Fixed by restoring the definition as an
+  empty map (lane has no reflect M7 entries; mechanism kept for future
+  use). Note: the merge also brought master's m7_override_iface_test.go,
+  which assumes the synthetic reflect_m7 design the lane removed —
+  incompatible, needs lane-specific handling.
+- Root cause (verified by wire probe): the *reflect.rtype wire table
+  HAS all 46 methods including FieldByName (obj=1991). But doc.Funcs
+  lacks bodies for the 3 multi-result methods (FieldByName,
+  FieldByNameFunc, MethodByName) — exportFuncDecl skips multi-result
+  disk stubs, and the lane removed the M7 __-helpers. The backend's
+  IfaceMethodTables.resolve SKIPPED bodyless methods, so the installed
+  table lacked FieldByName → itab build failed.
+- Fix (backend, structural): IfaceMethodTables.resolve now installs
+  bodyless methods as UNSUPPORTED targets (null func, null recvPath)
+  instead of skipping; IfaceDispatchNode fails fast with "has no
+  compiled body (not implemented)" only if such a method is actually
+  dispatched. t.Kind() (has body) now dispatches; t.FieldByName()
+  fails fast with a clear message. Uses the existing R2 P2-7
+  unsupported-target mechanism.
+- Files: internal/backend/interop/src/main/java/graalgo/iface/
+  IfaceMethodTables.java, IfaceDispatchNode.java.
+- Verification pending: backend rebuild + end-to-end t.Kind() probe
+  (blocked on box load; backoff active).

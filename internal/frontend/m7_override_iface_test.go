@@ -1,21 +1,20 @@
 package main
 
-// P3-M8 (wave 2, reflect): the m7HelperPkgOverride gap in the interface
-// multi-result classifiers.
+// P3-M8 (wave 2, reflect): reflect.Type interface multi-result calls
+// (e.g. t.FieldByName("X")) must export as ifacemethod nodes, not panic
+// the exporter.
 //
-// classifyIfaceMultiResultCall and classifyIfaceFallbackMultiResultCall
-// must consult m7HelperPkgOverride when resolving the pair type's
-// package: reflect retired from synthetic to the disk importer, but its
-// M7 __-helpers and pair types still live in the synthetic reflect_m7
-// package. The other three classifiers (classifyM7MultiResultCall,
-// classifyIoMultiResultCall, classifyM7MultiResultCallIfaceFallback)
-// already did; the two interface classifiers did not, so any
-// reflect.Type interface multi-result call (e.g. t.FieldByName("X"))
-// panicked with "gofrontend: no synthetic source for reflect".
+// (real-reflect2 lane note: on master, this was fixed via the
+// m7HelperPkgOverride mechanism (reflect -> synthetic reflect_m7).
+// On this lane, reflect's M7 entries were removed — its multi-result
+// methods go through the WS G disk interface path
+// (classifyDiskIfaceMultiResultCall). The test below pins the BEHAVIOR
+// (ifacemethod nodes for FieldByName/MethodByName), which holds on both
+// designs. The m7HelperPkgOverride map is empty on this lane.)
 //
-// Red-green: before the fix, TestM7OverrideIfaceReflectMethod panics
-// with that message; after, it exports an ifacemethod node typed as the
-// reflect_m7 pair.
+// Red-green (master): before the fix, TestM7OverrideIfaceReflectMethod
+// panics with "gofrontend: no synthetic source for reflect"; after, it
+// exports ifacemethod nodes.
 
 import (
 	"strings"
@@ -27,9 +26,10 @@ import (
 // classifyIfaceMultiResultCall called getSyntheticPackage("reflect")
 // for the m8IfaceMultiResultMethods reflect entries, panicking with
 // "gofrontend: no synthetic source for reflect" (reflect retired from
-// synthetic to the disk importer). After the fix, the classifier
-// consults m7HelperPkgOverride ("reflect" -> "reflect_m7") and the
-// export completes with an ifacemethod desugar.
+// synthetic to the disk importer). After the fix, the export completes
+// with an ifacemethod desugar.
+// (real-reflect2 lane: the M7 reflect entries are gone; the disk
+// interface path serves these calls. Behavior pinned, not mechanism.)
 func TestM7OverrideIfaceReflectMethod(t *testing.T) {
 	const src = `package main
 
