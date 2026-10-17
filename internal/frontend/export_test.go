@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"go/token"
+	"go/types"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -65,17 +68,126 @@ func TestGolden(t *testing.T) {
 	}
 }
 
-// TestCrossExportIdempotent (PKG-067): ExportFile must be idempotent
-// within one process. Pair-type synthesis used to insert __wsd_pair_*
-// names into the process-shared cached synthetic package scopes
-// (importSyntheticPackage swaps e.pkg to the synthetic package while
-// the synthetic packages are cached per process), so a program exported
-// after another one in the same process got its pair types renamed with
-// a _1 suffix (in-suite TestGolden/pkgvar_mrarg failed with "first diff
-// at line 22050"). Every non-bad_ testdata program is exported twice in
-// one process; each export must be byte-identical to its golden, which
-// was recorded in a fresh process.
-func TestCrossExportIdempotent(t *testing.T) {
+// TestClaimPairTypeName (PKG-067): the single name-allocation mechanism
+// for all four pair-type synthesis sites. Claims are per-exporter: two
+// exporters sharing one *types.Package must allocate the same name (the
+// old Scope().Insert made the second exporter observe the first one's
+// insert and allocate a _1 suffix — the cross-export non-idempotency).
+// Within one exporter names stay unique (_1 suffix on re-claim); the
+// package scope is consulted read-only (a real member forces _1) and is
+// never mutated.
+func TestClaimPairTypeName(t *testing.T) {
+	newExporter := func(pkg *types.Package) *exporter {
+		return &exporter{pkg: pkg, pairTypeNames: make(map[pairClaim]bool)}
+	}
+
+	t.Run("sharedPackageStableAcrossExporters", func(t *testing.T) {
+		pkg := types.NewPackage("example.com/p", "p")
+		a, b := newExporter(pkg), newExporter(pkg)
+		if got := a.claimPairTypeName("__wsd_pair_X"); got != "__wsd_pair_X" {
+			t.Fatalf("first claim: got %q, want %q", got, "__wsd_pair_X")
+		}
+		if got := b.claimPairTypeName("__wsd_pair_X"); got != "__wsd_pair_X" {
+			t.Errorf("second exporter sharing the package: got %q, want %q (cross-export rename)",
+				got, "__wsd_pair_X")
+		}
+		if obj := pkg.Scope().Lookup("__wsd_pair_X"); obj != nil {
+			t.Errorf("package scope mutated by claim: found %v", obj)
+		}
+	})
+
+	t.Run("uniqueWithinExporter", func(t *testing.T) {
+		e := newExporter(types.NewPackage("example.com/p", "p"))
+		if got := e.claimPairTypeName("__wsd_pair_X"); got != "__wsd_pair_X" {
+			t.Fatalf("first claim: got %q, want %q", got, "__wsd_pair_X")
+		}
+		if got := e.claimPairTypeName("__wsd_pair_X"); got != "__wsd_pair_X_1" {
+			t.Errorf("second claim on same exporter: got %q, want %q", got, "__wsd_pair_X_1")
+		}
+	})
+
+	t.Run("realMemberForcesSuffix", func(t *testing.T) {
+		pkg := types.NewPackage("example.com/p", "p")
+		// A real package member: the claim must avoid it (scope is
+		// consulted read-only) without disturbing it.
+		obj := types.NewTypeName(token.NoPos, pkg, "__wsd_pair_X", nil)
+		pkg.Scope().Insert(obj)
+		e := newExporter(pkg)
+		if got := e.claimPairTypeName("__wsd_pair_X"); got != "__wsd_pair_X_1" {
+			t.Errorf("claim against a real member: got %q, want %q", got, "__wsd_pair_X_1")
+		}
+		if pkg.Scope().Lookup("__wsd_pair_X") != obj {
+			t.Errorf("package scope mutated by claim")
+		}
+	})
+
+	t.Run("independentAcrossPackages", func(t *testing.T) {
+		// Two packages may independently claim the same base name,
+		// mirroring the old per-scope bookkeeping.
+		a := newExporter(types.NewPackage("example.com/p", "p"))
+		b := newExporter(types.NewPackage("example.com/q", "q"))
+		ga, gb := a.claimPairTypeName("__wsd_pair_X"), b.claimPairTypeName("__wsd_pair_X")
+		if ga != "__wsd_pair_X" || gb != "__wsd_pair_X" {
+			t.Errorf("got %q, %q; want both %q", ga, gb, "__wsd_pair_X")
+		}
+	})
+}
+
+// TestIfacePairTypeNameStableAcrossExporters (PKG-067): the fourth
+// pair-type synthesis site (synthesizeIfacePairType — missed by the first
+// claim migration) obeys the same cross-export stability: two exporters
+// sharing one *types.Package synthesize the same pair-type name, and the
+// shared scope is never mutated.
+func TestIfacePairTypeNameStableAcrossExporters(t *testing.T) {
+	pkg := types.NewPackage("example.com/p", "p")
+	results := types.NewTuple(
+		types.NewParam(token.NoPos, pkg, "r0", types.Typ[types.Int]),
+		types.NewParam(token.NoPos, pkg, "r1", types.Typ[types.Bool]),
+	)
+	sig := types.NewSignatureType(nil, nil, nil, nil, results, false)
+
+	newExporter := func() *exporter {
+		return &exporter{pkg: pkg, pairTypeNames: make(map[pairClaim]bool)}
+	}
+	a, b := newExporter(), newExporter()
+	pa, fa, err := a.synthesizeIfacePairType(sig, "__wsd_ifacepair_Get", false)
+	if err != nil {
+		t.Fatalf("first synthesizeIfacePairType: %v", err)
+	}
+	pb, fb, err := b.synthesizeIfacePairType(sig, "__wsd_ifacepair_Get", false)
+	if err != nil {
+		t.Fatalf("second synthesizeIfacePairType: %v", err)
+	}
+	if pa.Obj().Name() != "__wsd_ifacepair_Get" || pb.Obj().Name() != "__wsd_ifacepair_Get" {
+		t.Errorf("unstable pair-type name across exporters sharing a package: %q vs %q",
+			pa.Obj().Name(), pb.Obj().Name())
+	}
+	if len(fa) != 2 || len(fb) != 2 || fa[0] != "f0" || fb[0] != "f0" {
+		t.Errorf("unexpected pair fields: %q vs %q", fa, fb)
+	}
+	if obj := pkg.Scope().Lookup("__wsd_ifacepair_Get"); obj != nil {
+		t.Errorf("package scope mutated by synthesizeIfacePairType: found %v", obj)
+	}
+}
+
+// TestExportLeavesSharedScopesPristine (PKG-067): ExportFile must never
+// mutate a process-shared package scope.
+//
+// The synthetic and disk-imported packages are cached per process
+// (getSyntheticPackage via synthCache, getDiskPackage via diskCache). The
+// pre-fix pair-type synthesis sites called Scope().Insert on the exporter's
+// current package scope, which — while importSyntheticPackage had e.pkg
+// swapped to a cached package — polluted every later ExportFile in the
+// process (pair types renamed with a _1 suffix: cross-export
+// non-idempotency).
+//
+// This test exports every non-bad_ testdata program twice and asserts the
+// second pass leaves every cached package scope exactly as the first pass
+// left it (the first pass absorbs one-time construction inserts). Any
+// synthesis site that inserts into a shared scope instead of claiming via
+// exporter.claimPairTypeName makes the second pass grow a scope and fails
+// this test, naming the offending package and the added members.
+func TestExportLeavesSharedScopesPristine(t *testing.T) {
 	files, err := filepath.Glob("testdata/*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -83,25 +195,61 @@ func TestCrossExportIdempotent(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no testdata programs found")
 	}
-	for pass := 0; pass < 2; pass++ {
+	exportAll := func(what string) {
+		t.Helper()
 		for _, f := range files {
 			base := strings.TrimSuffix(filepath.Base(f), ".go")
 			if strings.HasPrefix(base, "bad_") {
 				continue
 			}
-			out, err := ExportFile(f)
-			if err != nil {
-				t.Fatalf("pass %d: ExportFile(%s): %v", pass, f, err)
+			if _, err := ExportFile(f); err != nil {
+				t.Fatalf("%s pass: ExportFile(%s): %v", what, f, err)
 			}
-			golden, compressed := goldenFile(base)
-			want, err := readGolden(t, golden, compressed)
-			if err != nil {
-				t.Fatalf("pass %d: read golden %s: %v", pass, golden, err)
+		}
+	}
+	// Scope().Names() returns names in sorted order, so slices.Equal is a
+	// sound scope-equality check.
+	snapshotScopes := func() map[string][]string {
+		out := make(map[string][]string)
+		synthMu.Lock()
+		for path, sp := range synthCache {
+			out["synthetic/"+path] = sp.pkg.Scope().Names()
+		}
+		synthMu.Unlock()
+		diskMu.Lock()
+		for path, sp := range diskCache {
+			out["disk/"+path] = sp.pkg.Scope().Names()
+		}
+		diskMu.Unlock()
+		return out
+	}
+	exportAll("warmup")
+	before := snapshotScopes()
+	exportAll("second")
+	after := snapshotScopes()
+	for key, namesBefore := range before {
+		namesAfter, ok := after[key]
+		if !ok {
+			t.Errorf("cached package %q disappeared between export passes", key)
+			continue
+		}
+		if !slices.Equal(namesBefore, namesAfter) {
+			set := make(map[string]bool, len(namesBefore))
+			for _, n := range namesBefore {
+				set[n] = true
 			}
-			if got := out + "\n"; got != string(want) {
-				t.Errorf("pass %d: %s not idempotent across exports in one process: first diff at line %d",
-					pass, f, firstDiffLine(got, string(want)))
+			var added []string
+			for _, n := range namesAfter {
+				if !set[n] {
+					added = append(added, n)
+				}
 			}
+			t.Errorf("cached package %q scope mutated by export pass: added scope members %q", key, added)
+		}
+	}
+	for key := range after {
+		if _, ok := before[key]; !ok {
+			t.Errorf("cached package %q first constructed during second export pass; warmup incomplete", key)
 		}
 	}
 }

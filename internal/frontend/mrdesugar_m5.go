@@ -2787,7 +2787,9 @@ func (e *exporter) classifyUserIfaceMultiResultCall(selection *types.Selection) 
 // interface method's (substituted) signature, with field naming chosen
 // by oneBased (f1..fN for disk-world implementers, f0..fN-1 otherwise).
 // The name is unique per (method, signature); collisions get a numeric
-// suffix.
+// suffix. PKG-067: the name is claimed via claimPairTypeName — the
+// single name-allocation mechanism for all pair-type synthesis — so the
+// (possibly process-shared) package scope is never mutated.
 func (e *exporter) synthesizeIfacePairType(sig *types.Signature, nameHint string, oneBased bool) (*types.Named, []string, error) {
 	if sig == nil || sig.Results().Len() <= 1 {
 		return nil, nil, fmt.Errorf("gofrontend: synthesizeIfacePairType needs a multi-result signature")
@@ -2805,17 +2807,12 @@ func (e *exporter) synthesizeIfacePairType(sig *types.Signature, nameHint string
 		fields[i] = types.NewField(token.NoPos, e.pkg, fname, rt, false)
 	}
 	st := types.NewStruct(fields, nil)
-	base := nameHint
-	name := base
-	for i := 1; ; i++ {
-		if e.pkg.Scope().Lookup(name) == nil {
-			break
-		}
-		name = fmt.Sprintf("%s_%d", base, i)
-	}
+	// PKG-067: claim the name in the exporter's own set via the single
+	// name-allocation mechanism; never insert into the (possibly
+	// process-shared) package scope.
+	name := e.claimPairTypeName(nameHint)
 	tname := types.NewTypeName(token.NoPos, e.pkg, name, nil)
 	named := types.NewNamed(tname, st, nil)
-	e.pkg.Scope().Insert(tname)
 	return named, fieldNames, nil
 }
 

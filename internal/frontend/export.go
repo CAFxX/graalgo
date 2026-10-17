@@ -5885,8 +5885,8 @@ func (e *exporter) synthesizeUserPairType(fi *funcDeclInfo) (*types.Named, []str
 // claimPairTypeName returns a pair-type name unique to this export,
 // seeded by base. It is the single name-allocation mechanism for all
 // pair-type synthesis (synthesizePairTypeForSig, synthesizeInstPairType,
-// synthesizeFuncFieldPairType) — a general mechanism, never keyed on a
-// program, package, or symbol name.
+// synthesizeFuncFieldPairType, synthesizeIfacePairType) — a general
+// mechanism, never keyed on a program, package, or symbol name.
 //
 // The claim is recorded in the exporter's own set, never in a package
 // scope. The package scope is consulted read-only so a synthesized name
