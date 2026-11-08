@@ -9,7 +9,7 @@
 #   stderr line is compared (wave3 convention).
 #
 # Environment (set by caller or defaults):
-#   GR        repo root (default ~/workspace/graalgo)
+#   GR        repo root (default: the repo containing this script)
 #   GO        gc toolchain (default ~/tools/go/bin/go)
 #   JAVA      GraalVM java (default ~/tools/graalvm-jdk-25/bin/java)
 #   TMPDIR    scratch (default <probe-dir>/.tmp, created)
@@ -19,7 +19,7 @@ set -uo pipefail
 
 PROBE_DIR="${1:?usage: run_module.sh <probe-dir> [case...]}"
 shift
-GR="${GR:-$HOME/workspace/graalgo}"
+GR="${GR:-$(cd "$(dirname "$0")/../.." && pwd)}"
 GO="${GO:-$HOME/tools/go/bin/go}"
 JAVA="${JAVA:-$HOME/tools/graalvm-jdk-25/bin/java}"
 # The product launcher resolves its JVM from GRAALVM_HOME; JAVA still

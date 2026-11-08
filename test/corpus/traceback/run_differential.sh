@@ -8,7 +8,9 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-GR="${GR:-$HOME/workspace/graalgo}"
+# Repo root: the repository containing this script (resolved via
+# its own path — never hardcoded) but can be overridden with GR.
+GR="${GR:-$(cd "../../.." && pwd)}"
 BE="$GR/internal/backend"
 export PATH="$HOME/tools/go-1.27.1/bin:$PATH"
 

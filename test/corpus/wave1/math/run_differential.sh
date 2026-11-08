@@ -8,7 +8,9 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-GR="${GRAALGO_HOME:-$HOME/workspace/graalgo}"
+# Repo root: the repository containing this script (resolved via its own
+# path — never hardcoded); GRAALGO_HOME still overrides it.
+GR="${GRAALGO_HOME:-$(cd "../../../.." && pwd)}"
 BE="$GR/internal/backend"
 export PATH="$HOME/tools/go/bin:$PATH"
 export TMPDIR="${TMPDIR:-$HOME/workspace/.tmp-graalgo-m7-math}"

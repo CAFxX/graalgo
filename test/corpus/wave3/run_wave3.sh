@@ -34,12 +34,13 @@
 # package dir when omitted (nested dirs like testing/quick are included).
 # Underscore-prefixed dirs (_smoke, infra) run only when named explicitly.
 #
-# The repo root defaults to $HOME/workspace/graalgo but can be overridden:
-#   GR=~/workspace/graalgo-m9 run_wave3.sh strings
+# The repo root defaults to the repository containing this script
+# (resolved via its own path) but can be overridden:
+#   GR=<path-to-another-checkout> run_wave3.sh strings
 set -uo pipefail
 cd "$(dirname "$0")"
 
-GR="${GR:-$HOME/workspace/graalgo}"
+GR="${GR:-$(cd "../../.." && pwd)}"
 BE="$GR/internal/backend"
 export PATH="${GO_BIN_DIR:-$HOME/tools/go/bin}:$PATH"
 # The product launcher resolves its JVM from GRAALVM_HOME; JAVA_BIN still

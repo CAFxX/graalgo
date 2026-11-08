@@ -31,11 +31,13 @@
 #
 # The repo root defaults to the repository containing this script (resolved
 # via its own path — never hardcoded) but can be overridden:
-#   GR=~/workspace/graalgo-m8-pipe run_wave.sh strings
+#   GR=<path-to-another-checkout> run_wave.sh strings
 set -uo pipefail
 cd "$(dirname "$0")"
 
-GR="${GR:-$(cd "$(dirname "$0")/../../../.." && pwd)}"
+# (The old default resolved one level too high: from this script's dir,
+# ../../.. is the repo root, not ../../../.. .)
+GR="${GR:-$(cd "../../.." && pwd)}"
 BE="$GR/internal/backend"
 export PATH="${GO_BIN_DIR:-$HOME/tools/go/bin}:$PATH"
 # The product launcher resolves its JVM from GRAALVM_HOME; JAVA_BIN still
