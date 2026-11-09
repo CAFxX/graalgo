@@ -233,17 +233,19 @@ public final class ReflectRefs {
      */
     public static GoStruct packCounted(GoStructDescriptor desc, long typ, Object referent, long flag) {
         UnsafeTable t = UnsafeTable.current();
-        long handle = referent instanceof Ref
-                ? t.internEqualCounted(referent)
-                : t.internCounted(referent);
-        GoStruct v = ReflectValues.pack(desc, typ, handle, flag);
-        if (handle != 0) {
-            long[] closure = t.countedClosure(handle);
-            for (long h : closure) {
-                t.addCountedOwner(h);
-            }
-            t.registerCountedRelease(v, closure);
+        // RV-P1-23 veto fix: intern → closure → addOwner is one atomic
+        // step under the table monitor (see UnsafeTable.CountedPack) —
+        // never three separate calls. A concurrent packer of the same
+        // referent could otherwise release the last owner between our
+        // intern and addOwner, removing the entry under us.
+        UnsafeTable.CountedPack pack = referent instanceof Ref
+                ? t.internEqualCountedOwned(referent)
+                : t.internCountedOwned(referent);
+        if (pack.handle() == 0) {
+            return ReflectValues.pack(desc, typ, 0, flag);
         }
+        GoStruct v = ReflectValues.pack(desc, typ, pack.handle(), flag);
+        t.registerCountedRelease(v, pack.closure());
         return v;
     }
 

@@ -272,6 +272,67 @@ public final class UnsafeTableLeakTest {
     }
 
     /**
+     * T9 — veto TOCTOU (RV-P1-23 independent-review veto, 2026-11-07): the
+     * pre-fix packCounted ran intern → countedClosure → addCountedOwner as
+     * separate synchronized steps. A concurrent packer of the SAME referent
+     * could add the last owner and have it released between the first
+     * packer's intern and addCountedOwner, removing the entry — the first
+     * packer then failed with a spurious "unknown handle" from
+     * countedClosure/addCountedOwner. T7 never caught it: every iteration
+     * interned a distinct referent, so no two threads ever shared an entry.
+     * This test hammers the shared-referent path with synchronous releases
+     * (the release side of the race, driven immediately instead of via
+     * Cleaner/GC latency) and requires zero spurious throws plus
+     * quiescence to zero. Pre-fix this test FAILS; post-fix (atomic
+     * intern→closure→addOwner) it passes. Raw table API only: no GoStruct,
+     * no Cleaner action, so the synchronous release cannot double-release.
+     */
+    public void testConcurrentSameReferentPackNoSpuriousThrow() throws Exception {
+        UnsafeTable.install();
+        final UnsafeTable t = UnsafeTable.current();
+        final Object shared = new Object();
+        final int threads = 8;
+        final int perThread = 20000;
+        final AtomicInteger errors = new AtomicInteger();
+        final CountDownLatch start = new CountDownLatch(1);
+        final CountDownLatch done = new CountDownLatch(threads);
+        for (int ti = 0; ti < threads; ti++) {
+            new Thread(() -> {
+                try {
+                    start.await();
+                    for (int i = 0; i < perThread; i++) {
+                        long h = packCountedSteps(t, shared);
+                        if (t.resolve(h) != shared) {
+                            errors.incrementAndGet();
+                        }
+                        // Synchronous release of this pack's owner.
+                        t.releaseCounted(h);
+                    }
+                } catch (Throwable th) {
+                    errors.incrementAndGet();
+                } finally {
+                    done.countDown();
+                }
+            }).start();
+        }
+        start.countDown();
+        if (!done.await(120, TimeUnit.SECONDS)) {
+            throw new AssertionError("T9: worker threads did not finish (deadlock?)");
+        }
+        awaitCounted(t, 0, "T9");
+        assertTrue(errors.get() == 0, "T9: errors=" + errors.get());
+    }
+
+    /**
+     * T9's pack step: the atomic counted-pack (RV-P1-23 veto fix) — intern
+     * → closure → addOwner under one table-monitor hold, so no concurrent
+     * release can remove the entry mid-pack. Returns the handle.
+     */
+    private static long packCountedSteps(UnsafeTable t, Object referent) {
+        return t.internCountedOwned(referent).handle();
+    }
+
+    /**
      * Copy hook: a deep-copied Value is a new counted owner — dropping the
      * original must not release the entry while the copy lives.
      */

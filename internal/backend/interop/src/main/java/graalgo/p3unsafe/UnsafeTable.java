@@ -228,6 +228,34 @@ public final class UnsafeTable {
     public record ResolvedView(Object root, long byteOffset) {}
 
 
+    /**
+     * The result of atomically interning a referent in the counted domain
+     * and registering one owner for its counted closure (RV-P1-23 veto fix,
+     * 2026-11-07): the handle plus the closure the caller must register a
+     * {@link Cleaner} release for. Handle 0 (null referent) carries an
+     * empty closure.
+     */
+    public static final class CountedPack {
+        private final long handle;
+        private final long[] closure;
+
+        CountedPack(long handle, long[] closure) {
+            this.handle = handle;
+            this.closure = closure;
+        }
+
+        /** The counted-domain handle (0 for a null referent). */
+        public long handle() {
+            return handle;
+        }
+
+        /** The handle's counted closure (empty for handle 0). */
+        public long[] closure() {
+            return closure;
+        }
+    }
+
+    /**
      * A map with weak keys compared by identity (like
      * {@link IdentityHashMap}, but entries evaporate when the key is no
      * longer strongly reachable). {@link WeakHashMap} compares by
@@ -431,6 +459,46 @@ public final class UnsafeTable {
             countedInternedEqual.put(key, h);
         }
         return h;
+    }
+
+    /**
+     * Atomically interns {@code referent} in the counted domain (identity)
+     * and registers one owner for every handle in its counted closure
+     * (RV-P1-23 veto fix, 2026-11-07). The intern → closure → addOwner
+     * sequence must be atomic under the table monitor: as separate
+     * synchronized steps, a concurrent packer of the same referent could
+     * add the last owner and have it released (Cleaner) between the first
+     * packer's intern and addOwner, removing the entry — the first packer
+     * then failed with a spurious "unknown handle" from
+     * {@code countedClosure}/{@code addCountedOwner}. Holding the monitor
+     * across all three steps makes that interleaving impossible: a
+     * concurrent release can only land before this call (then a fresh
+     * handle is minted) or after it (then our owner keeps the entry
+     * alive). {@code null} → handle 0, empty closure.
+     */
+    public synchronized CountedPack internCountedOwned(Object referent) {
+        long handle = internCounted(referent);
+        long[] closure = countedClosure(handle);
+        for (long h : closure) {
+            addCountedOwner(h);
+        }
+        return new CountedPack(handle, closure);
+    }
+
+    /**
+     * Atomically interns {@code key} in the counted domain
+     * (value-equality) and registers one owner for every handle in its
+     * counted closure — the {@code internEqualCounted} analogue of
+     * {@link #internCountedOwned} (same veto fix). {@code null} → handle 0,
+     * empty closure.
+     */
+    public synchronized CountedPack internEqualCountedOwned(Object key) {
+        long handle = internEqualCounted(key);
+        long[] closure = countedClosure(handle);
+        for (long h : closure) {
+            addCountedOwner(h);
+        }
+        return new CountedPack(handle, closure);
     }
 
     /**
