@@ -425,6 +425,7 @@ public final class UnsafeTable {
         return current().intern(gp.referent());
     }
 
+    /**
      * Identity interning in the counted domain (RV-P1-23): the same
      * referent object yields the same handle while its entry lives, but
      * the entry is removed once its last owner is released (see
