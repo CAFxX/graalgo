@@ -48,7 +48,14 @@ func runSynthDriver(t *testing.T, dir string, verbose bool) (string, int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(tests) > 0 {
+		// A file declaring TestMain is always included, even with
+		// no tests of its own: TestMain is the driver entry point
+		// (A-P1-1), not a test.
+		hasMain, err := discoverTestMain(tf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tests) > 0 || hasMain {
 			ftList = append(ftList, fileTests{file: tf, tests: tests})
 		}
 	}

@@ -248,10 +248,19 @@ func (r *testRunner) runPackage(dir string) bool {
 	}
 
 	// Discover the selected tests of every file, applying the -run
-	// filter (regex, like `go test`).
+	// filter (regex, like `go test`). A file declaring TestMain is
+	// always included, even when -run selects none of its tests:
+	// TestMain still runs (its setup must execute), driving zero
+	// tests through m.Run() (A-P1-1).
 	var ftList []fileTests
+	totalSelected := 0
 	for _, tf := range runnableTests {
 		tests, err := discoverTests(tf)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "graalgo test: %s: %v\n", tf, err)
+			return false
+		}
+		hasMain, err := discoverTestMain(tf)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "graalgo test: %s: %v\n", tf, err)
 			return false
@@ -262,7 +271,8 @@ func (r *testRunner) runPackage(dir string) bool {
 				selected = append(selected, t)
 			}
 		}
-		if len(selected) > 0 {
+		totalSelected += len(selected)
+		if len(selected) > 0 || hasMain {
 			ftList = append(ftList, fileTests{file: tf, tests: selected})
 		}
 	}
@@ -316,7 +326,7 @@ func (r *testRunner) runPackage(dir string) bool {
 	}
 	elapsed := time.Since(t0).Seconds()
 	okSuffix := ""
-	if len(ftList) == 0 {
+	if totalSelected == 0 {
 		okSuffix = " [no tests to run]"
 	}
 	if ok {

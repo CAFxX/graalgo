@@ -17,6 +17,10 @@ import (
 )
 
 // discoverTests returns the names of TestXxx functions in a _test.go file.
+//
+// TestMain is NOT a test: it is the package's test entry point (handled
+// by the graalgoM shim, A-P1-1), so it is excluded here even though its
+// name starts with "Test".
 func discoverTests(path string) ([]string, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, 0)
@@ -33,6 +37,10 @@ func discoverTests(path string) ([]string, error) {
 		if !strings.HasPrefix(name, "Test") {
 			continue
 		}
+		// TestMain is the entry point, not a test (A-P1-1).
+		if name == "TestMain" {
+			continue
+		}
 		// Must take *testing.T (or be a simple TestXxx with one param).
 		if fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
 			continue
@@ -40,6 +48,55 @@ func discoverTests(path string) ([]string, error) {
 		tests = append(tests, name)
 	}
 	return tests, nil
+}
+
+// isTestMainDecl reports whether fn is a package-level TestMain
+// declaration: func TestMain(m *testing.M).
+func isTestMainDecl(fn *ast.FuncDecl) bool {
+	return fn.Recv == nil && fn.Name.Name == "TestMain"
+}
+
+// testMainSigOK reports whether a TestMain declaration has the signature
+// `go test` requires: exactly one parameter of type *testing.M.
+func testMainSigOK(fn *ast.FuncDecl) bool {
+	if fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
+		return false
+	}
+	field := fn.Type.Params.List[0]
+	if len(field.Names) > 1 {
+		return false
+	}
+	star, ok := field.Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	ident, ok := sel.X.(*ast.Ident)
+	return ok && ident.Name == "testing" && sel.Sel.Name == "M"
+}
+
+// discoverTestMain reports whether a _test.go file declares TestMain.
+// A TestMain with the wrong signature is a loud error, like `go test`.
+func discoverTestMain(path string) (bool, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		return false, fmt.Errorf("parse: %w", err)
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !isTestMainDecl(fn) {
+			continue
+		}
+		if !testMainSigOK(fn) {
+			return false, fmt.Errorf("%s: TestMain must have signature func TestMain(m *testing.M)", filepath.Base(path))
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // testShimTemplate is a minimal testing.T replacement, inlined into every
@@ -602,6 +659,41 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 		sibUnits = append(sibUnits, srcUnit{sib, sibAST, sibSet})
 	}
 
+	// TestMain detection (A-P1-1): a package has at most one TestMain,
+	// in any of its test files; it becomes the driver entry point (the
+	// graalgoM shim) instead of an ordinary test. Two TestMains are a
+	// loud error, like `go test`; a TestMain with the wrong signature
+	// is likewise rejected here rather than producing a driver that
+	// fails with a cryptic "undefined: testing".
+	var testMainDecl *ast.FuncDecl
+	var testMainFile string
+	collectTestMain := func(f *ast.File, path string) error {
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || !isTestMainDecl(fn) {
+				continue
+			}
+			if !testMainSigOK(fn) {
+				return fmt.Errorf("%s: TestMain must have signature func TestMain(m *testing.M)", filepath.Base(path))
+			}
+			if testMainDecl != nil {
+				return fmt.Errorf("multiple definitions of TestMain (%s, %s)", filepath.Base(testMainFile), filepath.Base(path))
+			}
+			testMainDecl, testMainFile = fn, path
+		}
+		return nil
+	}
+	for _, tu := range testUnits {
+		if err := collectTestMain(tu.f, tu.path); err != nil {
+			return "", err
+		}
+	}
+	for _, u := range sibUnits {
+		if err := collectTestMain(u.f, u.path); err != nil {
+			return "", err
+		}
+	}
+
 	// The package's own sources are inlined only when some test file
 	// needs white-box access — i.e. is declared in the package itself.
 	// Otherwise the tests exercise the real imported package: nothing
@@ -644,11 +736,16 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 		}
 	}
 
-	// The generated main uses time and os directly.
+	// The generated runner uses time directly, and os only when
+	// there is no TestMain: with TestMain, main just calls it and
+	// never references os, so forcing the import would make the
+	// driver fail with "os imported and not used" (A-P1-1).
 	addImport("", "time")
-	addImport("", "os")
 	usedImports[importSpec{"", "time"}] = true
-	usedImports[importSpec{"", "os"}] = true
+	if testMainDecl == nil {
+		addImport("", "os")
+		usedImports[importSpec{"", "os"}] = true
+	}
 
 	// declNames returns the identifiers a top-level declaration binds
 	// in the package block: plain function names (methods live in their
@@ -751,6 +848,16 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 			case *ast.FuncDecl:
 				n := d.Name.Name
 				isTest := tu.tests[n]
+				// TestMain is the entry point, not a test (A-P1-1):
+				// inline it with its *testing.M parameter rewritten
+				// to *graalgoM; the generated main calls it.
+				if d == testMainDecl {
+					rewriteParam(d)
+					rewriteTestingM(d)
+					rewriteTestCalls(d, tu.fset)
+					gatherDecl(tu.f, tu.fset, d)
+					continue
+				}
 				// Skip other entry points (Test/Benchmark/Fuzz/Example).
 				// Methods (Recv != nil) are always inlined — tests use
 				// them (e.g. badRand.Read implementing io.Reader).
@@ -777,6 +884,16 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 		for _, decl := range u.f.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
+				// A TestMain in a sibling file is still the package's
+				// entry point (A-P1-1): inline it like a selected
+				// file's TestMain.
+				if d == testMainDecl {
+					rewriteParam(d)
+					rewriteTestingM(d)
+					rewriteTestCalls(d, u.fset)
+					gatherDecl(u.f, u.fset, d)
+					continue
+				}
 				if d.Recv == nil {
 					n := d.Name.Name
 					if strings.HasPrefix(n, "Test") || strings.HasPrefix(n, "Benchmark") ||
@@ -847,7 +964,7 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 			driverDeclNames[n] = true
 		}
 	}
-	for _, n := range []string{"main", "graalgoVerbose", "graalgoT", "joinArgs", "sprintf", "toString", "itoa", "fmtDur2", "twoDigits"} {
+	for _, n := range []string{"main", "graalgoVerbose", "graalgoT", "graalgoM", "graalgoRunTests", "joinArgs", "sprintf", "toString", "itoa", "fmtDur2", "twoDigits"} {
 		driverDeclNames[n] = true
 	}
 	var sb strings.Builder
@@ -956,7 +1073,7 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 	for n := range whiteNames {
 		protected[n] = true
 	}
-	for _, n := range []string{"main", "graalgoVerbose", "graalgoT", "joinArgs", "sprintf", "toString", "itoa", "fmtDur2", "twoDigits"} {
+	for _, n := range []string{"main", "graalgoVerbose", "graalgoT", "graalgoM", "graalgoRunTests", "joinArgs", "sprintf", "toString", "itoa", "fmtDur2", "twoDigits"} {
 		protected[n] = true
 	}
 	takenNames := make(map[string]bool)
@@ -1400,11 +1517,16 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 		body.WriteString("\n")
 	}
 
-	// Shim + main runner. Per-test output mirrors `go test -v`:
+	// Shim + runner. Per-test output mirrors `go test -v`:
 	// === RUN / --- PASS/FAIL/SKIP with (0.00s) timings, a single
 	// PASS/FAIL summary, and exit code 1 (no panic trace) on failure.
+	// The outcome line (--- PASS/FAIL/SKIP) prints in both modes: the
+	// driver always reports each test's result (A-P1-1); only the
+	// === RUN lines and the buffered detail lines are verbose-only.
+	// The selected tests run through graalgoRunTests so both entry
+	// points share one runner: plain main, and TestMain's m.Run().
 	body.WriteString(testShimSource(verbose))
-	body.WriteString("\nfunc main() {\n")
+	body.WriteString("\nfunc graalgoRunTests() int {\n")
 	body.WriteString("\tfailed := 0\n")
 	for _, tu := range testUnits {
 		for _, t := range tu.ordered {
@@ -1477,6 +1599,10 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 				body.WriteString("\t\t\t\tprintln(l)\n")
 				body.WriteString("\t\t\t}\n")
 				body.WriteString("\t\t\tfailed++\n")
+				body.WriteString("\t\t} else if outcome == \"skip\" {\n")
+				body.WriteString(fmt.Sprintf("\t\t\tprintln(\"--- SKIP: %s \" + dur)\n", t))
+				body.WriteString("\t\t} else {\n")
+				body.WriteString(fmt.Sprintf("\t\t\tprintln(\"--- PASS: %s \" + dur)\n", t))
 				body.WriteString("\t\t}\n")
 			}
 			body.WriteString("\t}\n")
@@ -1484,12 +1610,29 @@ func synthesizeTestDriver(dir string, ftList []fileTests, srcFiles []string, ver
 	}
 	body.WriteString("\tif failed > 0 {\n")
 	body.WriteString("\t\tprintln(\"FAIL\")\n")
-	body.WriteString("\t\tos.Exit(1)\n")
+	body.WriteString("\t\treturn 1\n")
 	body.WriteString("\t}\n")
 	if verbose {
 		body.WriteString("\tprintln(\"PASS\")\n")
 	}
+	body.WriteString("\treturn 0\n")
 	body.WriteString("}\n")
+	if testMainDecl != nil {
+		// Minimal M replacement (A-P1-1): TestMain drives the
+		// selected tests through m.Run(), exactly like `go test`.
+		// A TestMain that never calls m.Run() runs no tests, and
+		// the driver exits 0 when TestMain returns.
+		body.WriteString("\ntype graalgoM struct{}\n\n")
+		body.WriteString("func (m *graalgoM) Run() int {\n\treturn graalgoRunTests()\n}\n")
+		body.WriteString("\nfunc main() {\n")
+		body.WriteString("\tm := &graalgoM{}\n")
+		body.WriteString("\tTestMain(m)\n")
+		body.WriteString("}\n")
+	} else {
+		body.WriteString("\nfunc main() {\n")
+		body.WriteString("\tos.Exit(graalgoRunTests())\n")
+		body.WriteString("}\n")
+	}
 
 	sb.WriteString(body.String())
 
@@ -1834,6 +1977,56 @@ func rewriteFieldList(fl *ast.FieldList) {
 		if sel, ok := f.Type.(*ast.SelectorExpr); ok {
 			if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "testing" && sel.Sel.Name == "T" {
 				f.Type = &ast.Ident{Name: "graalgoT"}
+			}
+		}
+	}
+}
+
+// rewriteTestingM rewrites *testing.M to *graalgoM everywhere in a
+// FuncDecl: the parameter list AND any nested function literals.
+// Mirrors rewriteParam (which handles *testing.T); TestMain's
+// parameter is the only *testing.M a test file may declare.
+func rewriteTestingM(fn *ast.FuncDecl) {
+	ast.Inspect(fn, func(n ast.Node) bool {
+		if t, ok := n.(*ast.StarExpr); ok {
+			if sel, ok := t.X.(*ast.SelectorExpr); ok {
+				if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "testing" && sel.Sel.Name == "M" {
+					t.X = &ast.Ident{Name: "graalgoM"}
+				}
+			}
+		}
+		return true
+	})
+	// Second pass: replace bare testing.M selector expressions
+	// (non-pointer type references) which ast.Inspect cannot swap
+	// in place.
+	rewriteBareTestingM(fn.Type)
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if fl, ok := n.(*ast.FuncLit); ok {
+			rewriteBareTestingM(fl.Type)
+		}
+		return true
+	})
+}
+
+// rewriteBareTestingM replaces testing.M (non-pointer) with graalgoM in
+// a function type's params and results.
+func rewriteBareTestingM(ft *ast.FuncType) {
+	if ft == nil {
+		return
+	}
+	rewriteFieldListM(ft.Params)
+	rewriteFieldListM(ft.Results)
+}
+
+func rewriteFieldListM(fl *ast.FieldList) {
+	if fl == nil {
+		return
+	}
+	for _, f := range fl.List {
+		if sel, ok := f.Type.(*ast.SelectorExpr); ok {
+			if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "testing" && sel.Sel.Name == "M" {
+				f.Type = &ast.Ident{Name: "graalgoM"}
 			}
 		}
 	}
