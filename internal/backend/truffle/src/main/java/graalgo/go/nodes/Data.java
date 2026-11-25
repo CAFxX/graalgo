@@ -258,8 +258,10 @@ public final class Data {
                 bad.enter();
                 throw boundsPanic(this, max != null, l, h, m, sl.cap(), true, unsigned);
             }
-            return new Slice(sl.base(), sl.prim() + (int) l * np, sl.ref() + (int) l * nr, sl.byt() + (int) l * nb,
-                    (int) (h - l), (int) (m - l));
+            // gc: a result of capacity 0 keeps the operand's base (never a past-the-end pointer).
+            int k = m == l ? 0 : (int) l;
+            return new Slice(sl.base(), sl.prim() + k * np, sl.ref() + k * nr, sl.byt() + k * nb, (int) (h - l),
+                    (int) (m - l));
         }
     }
 
@@ -342,10 +344,12 @@ public final class Data {
             if (o == null) {
                 // An array behind a view pointer: a slice shares storage, so its elements must
                 // be the referent's own leaves (GG-0062), else gc's checkptr fatal error.
-                return Unsafe.sliceOver(this, Unsafe.pointer(viewObj, viewOff + l * elem.gcSize()), h - l, m - l, elem,
-                        Unsafe.STRADDLES);
+                return Unsafe.sliceOver(this, Unsafe.pointer(viewObj, viewOff + (m == l ? 0 : l) * elem.gcSize()), h - l,
+                        m - l, elem, Unsafe.STRADDLES);
             }
-            return new Slice(o, bp + (int) l * np, br + (int) l * nr, bb + (int) l * nb, (int) (h - l), (int) (m - l));
+            // gc: a result of capacity 0 keeps the array's address (never a past-the-end pointer).
+            int k = m == l ? 0 : (int) l;
+            return new Slice(o, bp + k * np, br + k * nr, bb + k * nb, (int) (h - l), (int) (m - l));
         }
     }
 

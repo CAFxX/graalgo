@@ -800,9 +800,10 @@ public final class Unsafe {
         }
         Flat f = s.flat;
         if (f == null) {
-            // One wrapper per string object: its storage as a backing store of bytes.
-            GoType bytes = GoProcess.get(n).types.basic(GoType.UINT8).backing();
-            f = new Flat(bytes, Flat.NO_PRIMS, Flat.NO_REFS, s.b);
+            // One wrapper per storage array (shared by its substrings): a backing store of bytes.
+            GoProcess process = GoProcess.get(n);
+            GoType bytes = process.types.basic(GoType.UINT8).backing();
+            f = process.strWrapper(s.b, b -> new Flat(bytes, Flat.NO_PRIMS, Flat.NO_REFS, b));
             s.flat = f;
         }
         return Ptr.make(f, 0, 0, s.off);

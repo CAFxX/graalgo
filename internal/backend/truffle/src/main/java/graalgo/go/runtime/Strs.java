@@ -123,6 +123,12 @@ public final class Strs {
 
     /** {@code s[lo:hi]} (bounds already checked): shares the bytes, as gc does. */
     public static Str slice(Str s, int lo, int hi) {
-        return lo == 0 && hi == s.len ? s : lo == hi ? Str.EMPTY : new Str(s.b, s.off + lo, hi - lo);
+        if (lo == 0 && hi == s.len) {
+            return s;
+        }
+        // gc: an empty result keeps the operand's data pointer (never a past-the-end pointer).
+        Str r = lo == hi ? new Str(s.b, s.off, 0) : new Str(s.b, s.off + lo, hi - lo);
+        r.flat = s.flat;
+        return r;
     }
 }
