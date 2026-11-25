@@ -91,11 +91,16 @@ in gc's `checkptr` wording (exit status 2) — never a wrong result:
   [RECOVERY.md](RECOVERY.md)), so `sort.Slice` works on every element type
   and `errors.As` to an unnamed interface type with an unexported method
   works ([reflectlite_views.go](../../test/m1r/programs/reflectlite_views.go)).
-- **gc's checkptr conditions always apply**, not only in instrumented
-  builds: a converted pointer whose pointee reaches past the object, a
-  misaligned pointer to a type with pointers, arithmetic that leaves the
-  object (its end is allowed; a load through the end pointer is not), an
-  integer that names no live object.
+- **gc's checkptr conditions on conversions always apply**, not only in
+  instrumented builds: a converted pointer whose pointee reaches past the
+  object, a misaligned pointer to a type with pointers, a load through an
+  object's end pointer. An address in no object is not one of them (m3-plan
+  G4): an integer that names no live object, or arithmetic that leaves its
+  object, is a raw address (`graalgo.go.values.Addr`) that compares, hashes
+  and converts back to its integer as gc's pointer does, and lands in
+  whatever object holds it; dereferencing it is the checkptr fatal error
+  (where gc faults, also fatally, on unmapped memory). `unsafe.Slice`/`unsafe.String` over one with a length that
+  does not overflow the address space is still the fatal error (BUG-0064).
 - **Padding has no storage**: a load reads 0, a store is dropped (gc leaves
   padding undefined — a stack variable's trailing padding holds whatever
   the stack held).

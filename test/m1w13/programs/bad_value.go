@@ -1,4 +1,5 @@
-// Pointer arithmetic that leaves an integer below the first legal address.
+// Pointer arithmetic that leaves an integer below the first legal address:
+// gc without -d=checkptr builds the pointer (it faults only when used).
 package main
 
 import "unsafe"
