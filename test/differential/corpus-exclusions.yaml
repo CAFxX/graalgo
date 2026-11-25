@@ -23,12 +23,11 @@
 #     diverges (re-pinned); 47_reflect_funcof_structof is new (BUG-0059).
 #     v1's register lives on as corpus-exclusions-v1.yaml for the v1
 #     mutation oracle (tools/mutation) until m3-plan G6/D3 retire it.
+#   (2026-11-25, m3-plan G4, lane m3-g4): 27_panic_trace matches gc (a frame
+#     gc cannot inline prints f() for a function without arguments,
+#     BUG-0011 on the new path; pruned).
 version: 3
 exclusions:
-- file: 27_panic_trace
-  reason: deferred-parity
-  detail: BUG-0011: the last frame of the panic trace prints as 'main.main(...)' (gc 'main.main()': no elided-arguments marker on a function without arguments); every other frame matches - traceback rendering (m3-plan G4)
-  signature: ebc676b257cc69bd
 - file: 47_reflect_funcof_structof
   reason: deferred-parity
   detail: BUG-0059: reflect.StructOf of a struct with methods dies with 'fatal error: reflect: method code pointers are not available (graalgo: reflect call path)' (gc builds the type and exits 0) - the W9b reflect call path (m3-plan G4)

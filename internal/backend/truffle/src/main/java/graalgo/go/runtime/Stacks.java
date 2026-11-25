@@ -43,8 +43,11 @@ public final class Stacks {
         }
     }
 
-    /** A Go frame: the function and the position it is at. */
-    public record Frame(Fn fn, int pos) {
+    /**
+     * A Go frame: the function and the position it is at; {@code deferring}: it is running a
+     * deferred call at its exit (the call is its root's own, not a call node's).
+     */
+    public record Frame(Fn fn, int pos, boolean deferring) {
         public String file() {
             return fn.positions.file(pos);
         }
@@ -104,7 +107,7 @@ public final class Stacks {
             return null;
         }
         int pos = pc >= BASE && pc < Handles.FIRST ? (int) (((pc - BASE) & ((1L << SHIFT) - 1)) >>> 2) : 0;
-        return new Frame(f, f.positions.valid(pos) ? pos : 0);
+        return new Frame(f, f.positions.valid(pos) ? pos : 0, false);
     }
 
     /** The Go frame of {@code root} at {@code location} (a node of root's tree, or null), or null. */
@@ -117,11 +120,12 @@ public final class Stacks {
             return null;
         }
         int pos = posAt(location);
-        if (pos == 0 && location != null) {
+        boolean deferring = pos == 0 && location != null;
+        if (deferring) {
             // A call (or panic) by the root itself: a deferred call at the function's exit.
             pos = pr.exitPos();
         }
-        return new Frame(fn(root.getName(), ps), pos);
+        return new Frame(fn(root.getName(), ps), pos, deferring);
     }
 
     /** The position of {@code n}: its own, else its nearest positioned ancestor's in the same root. */
@@ -179,20 +183,31 @@ public final class Stacks {
     }
 
     /**
-     * gc's traceback of one goroutine's frames: {@code pkg.f(...)} then a tab, the file, the
-     * line and a pc offset. Argument words are not recorded ({@code ...}, gc's inlined-frame
-     * form); the offset is the position's, in gc's {@code +0x} form. Frames of package
-     * {@code runtime} are elided, as gc elides them.
+     * gc's traceback of the first {@code n} of a goroutine's frames (innermost first; {@code
+     * frames} may hold more, the callers of the last rendered one): {@code pkg.f(...)} then a
+     * tab, the file, the line and a pc offset. Argument words are not recorded ({@code ...},
+     * gc's inlined-frame form), except that a frame of a function without argument words prints
+     * {@code pkg.f()} when gc cannot have inlined it: the goroutine's entry (no Go caller), a
+     * function the runtime calls through a func value ({@code main.main}, init functions, a
+     * caller frame of package {@code runtime}), a deferred call and a function with a {@code
+     * defer}, {@code go} or {@code select} statement. The offset is the
+     * position's, in gc's {@code +0x} form. Frames of package {@code runtime} are elided, as gc
+     * elides them.
      */
     @TruffleBoundary
-    public static void render(StringBuilder sb, List<Frame> frames) {
-        for (Frame f : frames) {
+    public static void render(StringBuilder sb, List<Frame> frames, int n) {
+        for (int i = 0; i < n; i++) {
+            Frame f = frames.get(i);
             String name = f.fn.name;
             if (name.startsWith("runtime.")) {
                 continue;
             }
-            sb.append(name).append("(...)\n\t").append(f.file()).append(':').append(f.line()).append(" +0x")
-                    .append(Long.toHexString(f.pc() - f.fn.entry())).append('\n');
+            Frame caller = i + 1 < frames.size() ? frames.get(i + 1) : null;
+            boolean physical = caller == null || caller.deferring || caller.fn.name.startsWith("runtime.")
+                    || f.fn.positions.neverInlined;
+            sb.append(name).append(physical && f.fn.positions.noArgs ? "()\n\t" : "(...)\n\t").append(f.file())
+                    .append(':').append(f.line()).append(" +0x").append(Long.toHexString(f.pc() - f.fn.entry()))
+                    .append('\n');
         }
     }
 }

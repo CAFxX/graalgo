@@ -228,10 +228,10 @@ public final class GoProcess {
      */
     private static void traceback(StringBuilder sb, List<Stacks.Frame> frames) {
         if (frames.size() > MAX_FRAMES) {
-            Stacks.render(sb, frames.subList(0, MAX_FRAMES));
+            Stacks.render(sb, frames, MAX_FRAMES);
             sb.append("...additional frames elided...\n");
         } else {
-            Stacks.render(sb, frames);
+            Stacks.render(sb, frames, frames.size());
         }
     }
 

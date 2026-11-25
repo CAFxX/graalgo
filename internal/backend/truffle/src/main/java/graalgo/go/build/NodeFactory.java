@@ -341,7 +341,8 @@ public final class NodeFactory {
         Gir.FuncBody b = p.gir.body(u.index);
         String file = p.str(u.func.file());
         int line = (int) u.func.line();
-        Positions ps = new Positions(u.traceName(), false, () -> decode(p, b, p.source(file), line));
+        Positions ps = new Positions(u.traceName(), false, b.recv() < 0 && b.params().length == 0,
+                neverInlined(b), () -> decode(p, b, p.source(file), line));
         return new NodeFactory(inst, b, ps).buildRoot(0).getCallTarget();
     }
 
@@ -791,6 +792,14 @@ public final class NodeFactory {
             case Gir.Expr.Convert x -> fresh(x.x());
             default -> true;
         };
+    }
+
+    /** gc's inliner never inlines a function with a {@code defer}, {@code go} or {@code select} statement. */
+    private static boolean neverInlined(Gir.FuncBody b) {
+        boolean[] hairy = {false};
+        walk(b.body(), s -> hairy[0] |= s instanceof Gir.Stmt.Defer || s instanceof Gir.Stmt.Go
+                || s instanceof Gir.Stmt.Select);
+        return hairy[0];
     }
 
     private static void walk(Gir.Stmt[] ss, Consumer<Gir.Stmt> f) {
@@ -2206,7 +2215,8 @@ public final class NodeFactory {
         int at = fl.pos();
         Gir.FuncBody lb = fl.body();
         PackageUnit p = pkg;
-        Positions litPositions = new Positions(litName, fl.wrapper(), () -> {
+        Positions litPositions = new Positions(litName, fl.wrapper(), lb.recv() < 0 && lb.params().length == 0,
+                neverInlined(lb), () -> {
             Positions.Table t = outer.table();
             boolean ok = outer.valid(at);
             return decode(p, lb, ok ? t.sources()[at - 1] : null, ok ? t.lines()[at - 1] : 0);

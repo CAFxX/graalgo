@@ -25,7 +25,7 @@ public final class EntryPollTest {
     }
 
     private static Calls.FuncRoot root(Stmt body, Expr result) {
-        return new Calls.FuncRoot(null, FD, new Positions("f", false, () -> null), new Stmt[0], body, result);
+        return new Calls.FuncRoot(null, FD, new Positions("f", false, false, false, () -> null), new Stmt[0], body, result);
     }
 
     private static Stmt assign() {

@@ -37,7 +37,7 @@ public final class SourcesTest {
 
     /** Three positions: main.go:10:2, main.go:12:5 (4 long), gen.go:3:1; declared at main.go:9. */
     private static Positions positions(String name, boolean wrapper) {
-        return new Positions(name, wrapper, () -> new Positions.Table(FILE, 9, new Source[] {FILE, FILE, OTHER},
+        return new Positions(name, wrapper, false, false, () -> new Positions.Table(FILE, 9, new Source[] {FILE, FILE, OTHER},
                 new int[] {10, 12, 3}, new int[] {2, 5, 1}, new int[] {1, 4, 1}));
     }
 
