@@ -2434,8 +2434,9 @@ public final class NodeFactory {
             case Gir.Builtin.UNSAFE_OFFSETOF:
                 return new N.ConstI64(offsetOf(a[0]));
             case Gir.Builtin.RECOVER:
-                // `defer recover()` does not recover: recover is not called by a deferred function.
-                // Nor does recover() in a range-over-func body: the body runs inside yield.
+                // A thunk's recover() (a deferred builtin other than recover: never reached) does
+                // not recover; nor does recover() in a range-over-func body: the body runs inside
+                // yield. `defer recover()` is Calls.RecoverThunkRoot.
                 return inThunk || rangeFuncDepth > 0 ? new N.ConstRef(null) : new Calls.Recover();
             default: {
                 Stmt s = builtinStmt(c, given);
@@ -3110,10 +3111,15 @@ public final class NodeFactory {
                             : value(a[i]);
                     later[i] = typed(t, new N.Arg(i + 1));
                 }
-                boolean saved = inThunk;
-                inThunk = true;
-                RootCallTarget t = thunk("defer", builtin(bc, later));
-                inThunk = saved;
+                RootCallTarget t;
+                if (bc.builtin() == Gir.Builtin.RECOVER) {
+                    t = new Calls.RecoverThunkRoot(lang, name + "-defer").getCallTarget();
+                } else {
+                    boolean saved = inThunk;
+                    inThunk = true;
+                    t = thunk("defer", builtin(bc, later));
+                    inThunk = saved;
+                }
                 return new Calls.PrepStatic(targetSlot, () -> t, now);
             }
             default:

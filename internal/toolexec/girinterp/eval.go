@@ -725,9 +725,17 @@ func (in *Interp) applyBuiltin(fr *frame, x *ir.BuiltinCallExpr, args []Value, d
 		}
 		in.panicValue(v)
 	case ir.BuiltinRecover:
-		if deferred || fr.rangeBody > 0 {
-			// recover() deferred directly, or in a range-over-func body (which
-			// runs inside yield), is not called by a deferred function
+		if deferred {
+			// defer recover(): run by a panic it is not called by a deferred
+			// function; run at its function's normal exit it acts as called by
+			// that function (gc), which recovers when that function is itself
+			// a panic's deferred call.
+			if in.deferPanic != nil {
+				return Iface{}
+			}
+		} else if fr.rangeBody > 0 {
+			// recover() in a range-over-func body (which runs inside yield) is
+			// not called by a deferred function
 			return Iface{}
 		}
 		p := fr.deferOf

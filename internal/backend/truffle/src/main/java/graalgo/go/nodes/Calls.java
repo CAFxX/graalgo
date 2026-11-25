@@ -292,10 +292,12 @@ public final class Calls {
          * by the call (chained to the one it ran for), or a Goexit called by it (gc: it aborts
          * the panic in flight).
          */
-        final RuntimeException callDeferred(Dispatch site, Object target, Object[] args, RuntimeException cur) {
+        final RuntimeException callDeferred(Dispatch site, Object target, Object[] args, RuntimeException cur,
+                Object[] own) {
+            boolean recoverThunk = target instanceof RootCallTarget t && t.getRootNode() instanceof RecoverThunkRoot;
             if (cur == null) {
                 try {
-                    invoke(site, target, args);
+                    invoke(site, target, recoverThunk ? deferredRecoverArgs(args, own) : args);
                     return null;
                 } catch (GoPanic p) {
                     panicked.enter();
@@ -310,7 +312,9 @@ public final class Calls {
             GoPanic running = cur instanceof GoPanic p ? p : null;
             g.panic = running;
             try {
-                invoke(site, target, running == null ? args : withRecoverToken(args, running));
+                // A deferred recover() that this unwinding runs is not called by a deferred
+                // function: it never gets the token (gc: "defer recover()" during a panic is a no-op).
+                invoke(site, target, running == null || recoverThunk ? args : withRecoverToken(args, running));
                 if (running != null && running.recovered) {
                     return running.resumeExit;
                 }
@@ -322,6 +326,16 @@ public final class Calls {
             } finally {
                 g.panic = outer;
             }
+        }
+
+        /**
+         * The arguments of a deferred {@code recover()} that runs at this function's normal exit:
+         * it acts as called by this function (gc), so it recovers when this function is itself
+         * the deferred call a panic runs (its own arguments carry that panic's token).
+         */
+        private Object[] deferredRecoverArgs(Object[] args, Object[] own) {
+            GoPanic p = G.current(this).panic;
+            return p != null && hasRecoverToken(own, p) ? withRecoverToken(args, p) : args;
         }
 
         private void invoke(Dispatch site, Object target, Object[] args) {
@@ -393,10 +407,10 @@ public final class Calls {
                     while (r.list != null) {
                         G.Defer x = r.list;
                         r.list = x.next;
-                        cur = callDeferred(site, x.target, x.args, cur);
+                        cur = callDeferred(site, x.target, x.args, cur, frame.getArguments());
                     }
                 } else {
-                    cur = callDeferred(site, d.target, d.args, cur);
+                    cur = callDeferred(site, d.target, d.args, cur, frame.getArguments());
                 }
             }
             if (cur != null) {
@@ -460,7 +474,7 @@ public final class Calls {
                     frame.setIntStatic(bitsSlot, bits & ~(1 << i));
                     Object target = frame.getObjectStatic(targetSlots[i]);
                     Object[] args = (Object[]) frame.getObjectStatic(argsSlots[i]);
-                    cur = callDeferred(sites[i], target, args, cur);
+                    cur = callDeferred(sites[i], target, args, cur, frame.getArguments());
                 }
             }
             return cur;
@@ -486,6 +500,37 @@ public final class Calls {
         @Override
         public Object execute(VirtualFrame frame) {
             return body.executeGeneric(frame);
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public boolean isInternal() {
+            return true;
+        }
+    }
+
+    /**
+     * The function of {@code defer recover()} (and {@code go recover()}): {@code recover()}
+     * itself, effective only when its argument array carries the running panic's token, which
+     * {@link DeferringRoot#callDeferred} hands it only at its deferring function's normal exit,
+     * and only when that function is itself a panic's deferred call (gc).
+     */
+    public static final class RecoverThunkRoot extends RootNode {
+        private final String name;
+        @Child private Recover recover = new Recover();
+
+        public RecoverThunkRoot(GoLanguage language, String name) {
+            super(language);
+            this.name = name;
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            return recover.executeGeneric(frame);
         }
 
         @Override
