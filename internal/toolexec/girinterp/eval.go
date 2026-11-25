@@ -733,7 +733,11 @@ func (in *Interp) applyBuiltin(fr *frame, x *ir.BuiltinCallExpr, args []Value, d
 		return in.lenCap(args[0], ts[0], x.Builtin == ir.BuiltinCap)
 	case ir.BuiltinNew:
 		c := new(Value)
-		*c = in.zero(fr.pkg.typ(x.Targ, fr.env))
+		if len(args) == 1 { // new(expr)
+			*c = copyVal(args[0])
+		} else {
+			*c = in.zero(fr.pkg.typ(x.Targ, fr.env))
+		}
 		return c
 	case ir.BuiltinMake:
 		return in.makeBuiltin(fr.pkg.typ(x.Targ, fr.env), args)

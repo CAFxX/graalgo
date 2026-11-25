@@ -638,7 +638,19 @@ func (fs *fnState) builtinCall(x *ast.CallExpr, typ ir.TypeID) ir.Expr {
 	call := &ir.BuiltinCallExpr{Type: typ, Pos: fs.opPos(x, x.Lparen), Builtin: bi, Spread: x.Ellipsis.IsValid()}
 	args := x.Args
 	switch bi {
-	case ir.BuiltinMake, ir.BuiltinNew:
+	case ir.BuiltinNew:
+		if !info.Types[args[0]].IsType() {
+			// new(expr) (go1.26): a new variable of expr's type, initialized to its value.
+			// The operand's recorded type is the variable's (an untyped constant's default
+			// type); the conversion makes an untyped operand that type.
+			elem := info.Types[x].Type.Underlying().(*types.Pointer).Elem()
+			call.Targ = e.typeID(elem)
+			call.Args = []ir.Expr{fs.convExpr(args[0], elem)}
+			return call
+		}
+		call.Targ = e.typeID(info.Types[args[0]].Type)
+		args = args[1:]
+	case ir.BuiltinMake:
 		call.Targ = e.typeID(info.Types[args[0]].Type)
 		args = args[1:]
 	}
