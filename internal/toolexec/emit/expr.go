@@ -33,6 +33,30 @@ var builtins = map[string]ir.Builtin{
 
 func unparen(x ast.Expr) ast.Expr { return ast.Unparen(x) }
 
+// representAs returns constant v in the kind of its basic type t: go/types records an untyped
+// constant converted to a numeric type with its original kind when the value is exact in t
+// ((1+0i)<<x has type uint and the value 1+0i; 1.0 as an int is the Float 1), and GIR carries
+// a constant in its type's kind. Other types (and kinds already narrow enough) keep v.
+func representAs(v constant.Value, t types.Type) constant.Value {
+	b, ok := t.Underlying().(*types.Basic)
+	if !ok {
+		return v
+	}
+	var w constant.Value
+	switch {
+	case b.Info()&types.IsInteger != 0 && (v.Kind() == constant.Float || v.Kind() == constant.Complex):
+		w = constant.ToInt(v)
+	case b.Info()&types.IsFloat != 0 && v.Kind() == constant.Complex:
+		w = constant.ToFloat(v)
+	default:
+		return v
+	}
+	if w.Kind() == constant.Unknown {
+		return v
+	}
+	return w
+}
+
 func (fs *fnState) expr(x ast.Expr) ir.Expr {
 	fs.enter()
 	defer fs.leave()
@@ -40,7 +64,8 @@ func (fs *fnState) expr(x ast.Expr) ir.Expr {
 	info := e.cfg.Info
 	tv, hasTV := info.Types[x]
 	if hasTV && tv.Value != nil {
-		return &ir.ConstExpr{Type: e.typeID(concrete(tv.Type)), Pos: fs.pos(x), Value: *constValueOf(tv.Value)}
+		t := concrete(tv.Type)
+		return &ir.ConstExpr{Type: e.typeID(t), Pos: fs.pos(x), Value: *constValueOf(representAs(tv.Value, t))}
 	}
 	typ := func() ir.TypeID { return e.typeID(concrete(tv.Type)) }
 	switch x := x.(type) {
@@ -153,7 +178,9 @@ func concrete(t types.Type) types.Type {
 // untyped constant representable by a value of type uint").
 func (fs *fnState) shiftCount(y ast.Expr, r ir.Expr) ir.Expr {
 	if c, ok := r.(*ir.ConstExpr); ok && isUntyped(fs.e.cfg.Info.Types[y].Type) {
-		c.Type = fs.e.typeID(types.Typ[types.Uint])
+		u := types.Typ[types.Uint]
+		c.Type = fs.e.typeID(u)
+		c.Value = *constValueOf(representAs(fs.e.cfg.Info.Types[y].Value, u)) // 1.0, 1+0i: the uint 1
 	}
 	return r
 }
