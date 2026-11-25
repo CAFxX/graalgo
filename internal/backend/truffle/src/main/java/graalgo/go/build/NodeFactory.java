@@ -2315,9 +2315,9 @@ public final class NodeFactory {
                     case GoType.CHAN:
                         return new Chans.ChanLen(a0.get(), cap);
                     case GoType.ARRAY:
-                        return new N.ConstI64(xt.len);
+                        return new N.EffectThenI64(a0.get(), xt.len);
                     default:
-                        return new N.ConstI64(xt.elem.u().len);
+                        return new N.EffectThenI64(a0.get(), xt.elem.u().len);
                 }
             }
             case Gir.Builtin.APPEND: {

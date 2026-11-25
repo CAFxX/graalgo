@@ -313,6 +313,27 @@ public final class N {
         }
     }
 
+    /**
+     * A constant that needs an operand evaluated first, for its effects only: {@code len}/{@code cap}
+     * of an array or array pointer whose operand go/types did not fold (it has a call or a receive;
+     * gc evaluates it and does not dereference the pointer).
+     */
+    public static final class EffectThenI64 extends I64 {
+        @Child private Expr x;
+        private final long v;
+
+        public EffectThenI64(Expr x, long v) {
+            this.x = x;
+            this.v = v;
+        }
+
+        @Override
+        public long executeLong(VirtualFrame frame) {
+            x.executeGeneric(frame);
+            return v;
+        }
+    }
+
     public static final class ConstF64 extends F64 {
         private final double v;
 
