@@ -50,8 +50,8 @@ of [SyncIntrinsics.java](../../internal/backend/truffle/src/main/java/graalgo/go
 ## `time` and the syscall executor (`-toolexec` path)
 
 - A timer channel (`Timer.C`, `Ticker.C`) holds a fired value in its
-  one-slot buffer until it is received, so `len(t.C)` can be 1; gc reports
-  0 for timer channels and sends only when a receiver arrives. `Stop` and
+  one-slot buffer until it is received (gc sends only when a receiver
+  arrives); `len` and `cap` of it are 0 as under gc, and `Stop` and
   `Reset` behave as gc's (no stale value afterwards; an unreceived value
   counts as pending).
 - `syscall.runtime_envs` reads `/proc/self/environ`: the JVM's environment,
