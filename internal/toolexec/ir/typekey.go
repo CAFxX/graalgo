@@ -179,12 +179,14 @@ func (k *TypeKeyer) write(b *strings.Builder, t types.Type) {
 			}
 			b.WriteString(obj.Pkg().Path() + "." + name)
 		}
+		// A type declared in a generic function is generic in the function's type
+		// parameters first, then in its own (the emitter's NamedType targs).
 		var targs []types.Type
+		if k.LocalTargs != nil && obj.Pkg() != nil {
+			targs = append(targs, k.LocalTargs(t.Origin().Obj())...)
+		}
 		for i := range t.TypeArgs().Len() {
 			targs = append(targs, t.TypeArgs().At(i))
-		}
-		if len(targs) == 0 && k.LocalTargs != nil && obj.Pkg() != nil {
-			targs = k.LocalTargs(t.Origin().Obj())
 		}
 		if len(targs) > 0 {
 			b.WriteByte('[')

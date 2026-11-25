@@ -393,14 +393,26 @@ func (e *emitter) typeStructure(t types.Type) ir.Type {
 		return &ir.TupleType{Elems: e.tupleIDs(t)}
 	case *types.Named:
 		obj := t.Origin().Obj()
-		if obj.Pkg() == e.cfg.Pkg && t.Origin() == t {
+		if obj.Pkg() == e.cfg.Pkg {
+			// The origin's definition: a generic type declared in a function body is reached
+			// only through its instances (a package-level one is also noted from the scope).
 			e.noteTypedef(obj)
 		}
 		if t.Origin() == t && t.TypeParams().Len() > 0 {
-			e.registerTypeParams(t.TypeParams(), pkgPath(obj.Pkg())+"."+obj.Name())
+			name := obj.Name()
+			if l := e.localTypes[obj]; l != "" {
+				name = l // two local T's type parameters are distinct
+			}
+			e.registerTypeParams(t.TypeParams(), pkgPath(obj.Pkg())+"."+name)
 		}
-		if lt := e.localTargs[obj]; len(lt) > 0 && t.TypeArgs().Len() == 0 {
-			return &ir.NamedType{Sym: e.objSym(obj), Targs: e.typeIDs_(lt)}
+		if lt := e.localTargs[obj]; len(lt) > 0 {
+			// A type declared in a generic function is generic in the function's type
+			// parameters first, then in its own: T[int] in F[int] and in F[string] differ (gc).
+			targs := slices.Clone(lt)
+			for i := range t.TypeArgs().Len() {
+				targs = append(targs, t.TypeArgs().At(i))
+			}
+			return &ir.NamedType{Sym: e.objSym(obj), Targs: e.typeIDs_(targs)}
 		}
 		return &ir.NamedType{Sym: e.objSym(obj), Targs: e.typeListIDs(t.TypeArgs())}
 	case *types.TypeParam:
@@ -719,7 +731,7 @@ func (e *emitter) emitNamedTypedef(tn *types.TypeName) {
 	if lt := e.localTargs[tn]; len(lt) > 0 {
 		// A local type of a generic function: generic in the function's
 		// type parameters (one type per instantiation, as in gc).
-		td.Tparams = e.typeIDs_(lt)
+		td.Tparams = append(e.typeIDs_(lt), td.Tparams...)
 	}
 	for j := range named.NumMethods() {
 		m := named.Method(j)

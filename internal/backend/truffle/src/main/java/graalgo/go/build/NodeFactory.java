@@ -2175,6 +2175,14 @@ public final class NodeFactory {
         GoType it = ty(me.iface());
         GoType ft = ty(me.type()).u();
         String key = methodKey(pkg.str(me.name()), pkg.str(me.pkg()));
+        if (!it.isInterface()) {
+            // T.M of a type parameter T (the emitter sees an interface): this instance's T is
+            // concrete, so the method expression is its method's, as for a method value.
+            Method m = methodOf(it, key);
+            RootCallTarget t = thunk("me", new Calls.Call(m::target,
+                    withRecv(new Calls.Adapt(m, new N.Arg(1)), argNodes(2, ft.params.length - 1)), true));
+            return new N.ConstRef(new graalgo.go.values.Closure(t, null));
+        }
         RootCallTarget t = thunk("me",
                 new Calls.IfaceCall(new N.Arg(1), it, methodIndex(it, key), argNodes(2, ft.params.length - 1),
                         true));

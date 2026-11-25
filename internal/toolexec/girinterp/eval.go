@@ -325,6 +325,13 @@ func (in *Interp) eval(fr *frame, x ir.Expr) Value {
 		return cl
 	case *ir.IfaceMethodExprExpr:
 		name, pkg := x.Name, x.Pkg
+		if rt := fr.pkg.typ(x.Iface, fr.env); rt.Under().Kind != KInterface {
+			// T.M of a type parameter T: this instance's T is concrete.
+			m := in.lookupMethod(rt, name, pkg)
+			return &Closure{name: "method expression", native: func(in *Interp, args []Value) []Value {
+				return in.callMethod(m, args[0], rt, args[1:])
+			}}
+		}
 		return &Closure{name: "method expression", native: func(in *Interp, args []Value) []Value {
 			v := args[0].(Iface)
 			if v.T == nil {

@@ -244,4 +244,9 @@ public final class TypeTable {
     public void setPackageName(GoType named, String pkgName) {
         named.pkgName = pkgName;
     }
+
+    /** Records that the first {@code n} type arguments of {@code named} are its declaring function's. */
+    public void setOuterTargs(GoType named, int n) {
+        named.outerTargs = n;
+    }
 }
