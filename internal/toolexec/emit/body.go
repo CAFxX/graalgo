@@ -777,6 +777,13 @@ func (fs *fnState) switchStmt(s *ast.SwitchStmt) ir.Stmt {
 				cl.Exprs = append(cl.Exprs, &ir.BinaryExpr{Type: boolT, Pos: fs.pos(x), Op: ir.BinOpEql, X: l, Y: r})
 			case tagType != nil:
 				cl.Exprs = append(cl.Exprs, fs.compareOperand(x, tagType))
+			case types.IsInterface(info.Types[x].Type):
+				// A tagless switch compares each case with true: an interface-typed case
+				// is the comparison x == interface(true), not a condition.
+				xt := info.Types[x].Type
+				t := &ir.ConstExpr{Type: boolT, Pos: fs.pos(x), Value: *constValueOf(constant.MakeBool(true))}
+				cl.Exprs = append(cl.Exprs, &ir.BinaryExpr{Type: boolT, Pos: fs.pos(x), Op: ir.BinOpEql, X: fs.expr(x),
+					Y: &ir.ConvertExpr{Type: fs.e.typeID(xt), Pos: fs.pos(x), X: t, Implicit: true}})
 			default:
 				cl.Exprs = append(cl.Exprs, fs.expr(x))
 			}
