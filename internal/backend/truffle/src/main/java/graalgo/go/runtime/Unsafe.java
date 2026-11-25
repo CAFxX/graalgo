@@ -761,6 +761,10 @@ public final class Unsafe {
             return Values.load(t, ptr.obj(), ptr.prim(), ptr.ref(), ptr.byt());
         } else if (q instanceof View v) {
             return loadValue(n, v.obj(), v.off(), t);
+        } else if (q instanceof Closure c && t.gcSize() == 8 && t.nRef() + t.nPrim() == 1) {
+            // A func value points at gc's closure block, whose first word is the code pointer
+            // (reflect.Value.Pointer, fmt's %p): here the function's call target.
+            return t.nRef() == 1 ? c.target() : (Object) toInt(n, c.target());
         }
         throw Panics.fatal(n, INVALID);
     }
