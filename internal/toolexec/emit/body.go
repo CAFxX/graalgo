@@ -842,14 +842,18 @@ func (fs *fnState) rangeStmt(s *ast.RangeStmt) ir.Stmt {
 		st.PerIter = fs.perIteration(s.Pos())
 	}
 	// for k, v = range x where an iteration value needs an implicit
-	// conversion to its target (interface, channel direction): the IR range
-	// assigns iteration values as they are, so this is lowered to
-	// for k', v' := range x { k, v = T(k'), T(v'); body } — the spec's
-	// per-iteration assignment, with the conversions explicit.
+	// conversion to its target (interface, channel direction), or where the
+	// two targets are not both variables (for i, x[i] = range y: the spec's
+	// assignment evaluates x[i]'s operands before it assigns i): the IR range
+	// assigns iteration values as they are, one after the other, so this is
+	// lowered to for k', v' := range x { k, v = T(k'), T(v'); body } — the
+	// spec's per-iteration assignment, with the conversions explicit.
 	var pre ir.Stmt
 	if !st.Define && s.Tok == token.ASSIGN {
 		kt, vt := rangeTypes(info.Types[s.X].Type)
-		conv := false
+		_, kIdent := unparen(s.Key).(*ast.Ident)
+		_, vIdent := unparen(s.Value).(*ast.Ident)
+		conv := s.Key != nil && s.Value != nil && (!kIdent || !vIdent)
 		for i, x := range []ast.Expr{s.Key, s.Value} {
 			from := []types.Type{kt, vt}[i]
 			if x != nil && from != nil && needsConversion(from, fs.lhsType(x)) {
