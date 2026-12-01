@@ -166,6 +166,10 @@ func syntheticTimePackage() *types.Package {
 		{"Local", nil, []*types.Var{newParam("", timeType)}},
 		{"UnixMilli", nil, []*types.Var{newParam("", int64T)}},
 		{"UnixMicro", nil, []*types.Var{newParam("", int64T)}},
+		{"MarshalBinary", nil, []*types.Var{newParam("", types.NewSlice(byteT)), newParam("", errorT)}},
+		{"MarshalJSON", nil, []*types.Var{newParam("", types.NewSlice(byteT)), newParam("", errorT)}},
+		{"MarshalText", nil, []*types.Var{newParam("", types.NewSlice(byteT)), newParam("", errorT)}},
+		{"GobEncode", nil, []*types.Var{newParam("", types.NewSlice(byteT)), newParam("", errorT)}},
 	}
 	for _, m := range timeMethods {
 		sig := types.NewSignatureType(
@@ -174,6 +178,26 @@ func syntheticTimePackage() *types.Package {
 			types.NewTuple(m.params...), types.NewTuple(m.results...), false)
 		timeType.AddMethod(types.NewFunc(token.NoPos, pkg, m.name, sig))
 	}
+	// Pointer-receiver Time marshal methods (gc: Unmarshal*/GobDecode
+	// mutate the receiver). Declared separately from the timeMethods
+	// table, which only holds value-receiver methods.
+	timePtr := types.NewPointer(timeType)
+	for _, m := range []struct {
+		name   string
+		params []*types.Var
+	}{
+		{"UnmarshalBinary", []*types.Var{newParam("data", types.NewSlice(byteT))}},
+		{"UnmarshalJSON", []*types.Var{newParam("data", types.NewSlice(byteT))}},
+		{"UnmarshalText", []*types.Var{newParam("data", types.NewSlice(byteT))}},
+		{"GobDecode", []*types.Var{newParam("data", types.NewSlice(byteT))}},
+	} {
+		sig := types.NewSignatureType(
+			types.NewParam(token.NoPos, pkg, "", timePtr),
+			nil, nil,
+			types.NewTuple(m.params...), types.NewTuple(newParam("", errorT)), false)
+		timeType.AddMethod(types.NewFunc(token.NoPos, pkg, m.name, sig))
+	}
+
 	// (Multi-result Date/Clock/Zone methods are added after Month is
 	// defined below.)
 
@@ -384,6 +408,17 @@ func syntheticTimePackage() *types.Package {
 	insertFunc("Parse", []*types.Var{
 		newParam("layout", stringT),
 		newParam("value", stringT),
+	}, []*types.Var{newParam("", timeType), newParam("", errorT)})
+	insertFunc("LoadLocation", []*types.Var{newParam("name", stringT)},
+		[]*types.Var{newParam("", locationPtr), newParam("", errorT)})
+	insertFunc("FixedZone", []*types.Var{
+		newParam("name", stringT),
+		newParam("offset", intT),
+	}, []*types.Var{newParam("", locationPtr)})
+	insertFunc("ParseInLocation", []*types.Var{
+		newParam("layout", stringT),
+		newParam("value", stringT),
+		newParam("loc", locationPtr),
 	}, []*types.Var{newParam("", timeType), newParam("", errorT)})
 	insertFunc("Unix", []*types.Var{
 		newParam("sec", int64T),

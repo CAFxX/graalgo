@@ -905,6 +905,44 @@ func (t Time) Zone() (string, int) {
 func (t Time) UnixMilli() int64 { return t.unixnano / 1e6 }
 func (t Time) UnixMicro() int64 { return t.unixnano / 1e3 }
 
+// The eight Time marshal methods (gc time/time.go). Out of scope in M5:
+// gc's binary/text/JSON/Gob wire formats encode the wall/ext
+// representation, which the synthetic Time (unixnano + isSet) does not
+// have — emitting a divergent wire format would be worse than failing
+// fast, so these keep exact gc signatures with panic bodies, like the
+// other out-of-scope Time methods above.
+func (t Time) MarshalBinary() ([]byte, error) {
+	panic("time.Time.MarshalBinary: not in M5 scope")
+}
+
+func (t *Time) UnmarshalBinary(data []byte) error {
+	panic("time.Time.UnmarshalBinary: not in M5 scope")
+}
+
+func (t Time) MarshalJSON() ([]byte, error) {
+	panic("time.Time.MarshalJSON: not in M5 scope")
+}
+
+func (t *Time) UnmarshalJSON(data []byte) error {
+	panic("time.Time.UnmarshalJSON: not in M5 scope")
+}
+
+func (t Time) MarshalText() ([]byte, error) {
+	panic("time.Time.MarshalText: not in M5 scope")
+}
+
+func (t *Time) UnmarshalText(data []byte) error {
+	panic("time.Time.UnmarshalText: not in M5 scope")
+}
+
+func (t Time) GobEncode() ([]byte, error) {
+	panic("time.Time.GobEncode: not in M5 scope")
+}
+
+func (t *Time) GobDecode(data []byte) error {
+	panic("time.Time.GobDecode: not in M5 scope")
+}
+
 // Location exists so *Location-typed signatures type-check. Local is
 // accepted as UTC (ADR-0005: documented divergence until P3-M7).
 type Location struct {
@@ -923,6 +961,41 @@ func (l *Location) String() string {
 
 func Parse(layout, value string) (Time, error) {
 	panic("time.Parse: not in M5 scope")
+}
+
+// zoneError is a minimal error value for LoadLocation failures. The
+// synthetic time package imports nothing (the drift test pins that),
+// so errors.New is unavailable here.
+type zoneError string
+
+func (e zoneError) Error() string { return string(e) }
+
+// LoadLocation returns the named Location. Only UTC and Local exist in
+// the synthetic world (no zoneinfo database is bundled): any other name
+// is an error, matching gc's contract that unknown zones fail via the
+// returned error rather than a panic.
+func LoadLocation(name string) (*Location, error) {
+	if name == "UTC" {
+		return UTC, nil
+	}
+	if name == "Local" {
+		return Local, nil
+	}
+	return nil, zoneError("time: unknown time zone " + name)
+}
+
+// FixedZone returns a Location with the given name. The offset is NOT
+// retained: the synthetic Time carries no zone/offset state (same
+// documented limitation as Date rejecting non-UTC locations), so the
+// offset is unobservable except through Zone(), which is out of scope.
+func FixedZone(name string, offset int) *Location {
+	return &Location{name: name}
+}
+
+// ParseInLocation is out of scope like Parse (no layout parser in the
+// synthetic package): exact gc signature, fail fast.
+func ParseInLocation(layout, value string, loc *Location) (Time, error) {
+	panic("time.ParseInLocation: not in M5 scope")
 }
 
 func Date(year int, month Month, day, hour, min, sec, nsec int, loc *Location) Time {

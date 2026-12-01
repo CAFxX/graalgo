@@ -88,7 +88,9 @@ func TestTimeSyntheticSignatures(t *testing.T) {
 		"Date", "Clock", "Zone", "Round", "Truncate", "AppendFormat",
 		"GoString", "AddDate", "Year", "Month", "Day", "Weekday",
 		"Hour", "Minute", "Second", "Nanosecond", "YearDay",
-		"UTC", "Local", "In", "Location", "UnixMilli", "UnixMicro"} {
+		"UTC", "Local", "In", "Location", "UnixMilli", "UnixMicro",
+		"MarshalBinary", "UnmarshalBinary", "MarshalJSON", "UnmarshalJSON",
+		"MarshalText", "UnmarshalText", "GobEncode", "GobDecode"} {
 		found := false
 		for i := 0; i < timeNamed.NumMethods(); i++ {
 			if timeNamed.Method(i).Name() == name {
@@ -154,7 +156,8 @@ func TestTimeSyntheticSignatures(t *testing.T) {
 	// Package-level functions.
 	for _, name := range []string{"Now", "Sleep", "After", "Tick", "NewTimer",
 		"NewTicker", "AfterFunc", "Since", "Until", "ParseDuration",
-		"Date", "Parse", "Unix"} {
+		"Date", "Parse", "Unix", "LoadLocation", "FixedZone",
+		"ParseInLocation"} {
 		obj := pkg.Scope().Lookup(name)
 		if obj == nil {
 			t.Fatalf("time.%s missing", name)
@@ -442,5 +445,164 @@ func compareNamedMethodSets(t *testing.T, label string, mirror, phase1 *types.Pa
 		if sigOf(phase1Named, m.Name()) == "" && !allowExtra[name+"."+m.Name()] {
 			t.Errorf("%s: mirror has extra method %s (not in phase-1 source)", label, m.Name())
 		}
+	}
+}
+
+// TestTimeKPI14GcOracleCoverage is the gc-oracle API-coverage test for
+// K-P1-4 (REVIEW-2026-11-21-23): the three location funcs and the eight
+// Time marshal methods must exist in gc's real time package (go1.27.1,
+// via the source importer), in the mirror, and in the phase-1 source,
+// with identical rendered signatures AND identical receiver kinds; and
+// a program calling all eleven must type-check against the synthetic
+// time package (the regression test: legal Go rejected before the fix).
+func TestTimeKPI14GcOracleCoverage(t *testing.T) {
+	gcTime, err := gorootSourceImporter().Import("time")
+	if err != nil {
+		t.Fatalf("importing gc time package: %v", err)
+	}
+	mirror := syntheticTimePackage()
+	phase1 := phase1SyntheticPackageForTest(t,
+		"../synth_time_context.go", "syntheticTimeSource", "time", rejectImports{})
+	qual := func(p *types.Package) string {
+		if p == nil {
+			return ""
+		}
+		return p.Name()
+	}
+	// Package-level funcs: same rendered signature in gc, mirror, phase-1.
+	for _, name := range []string{"LoadLocation", "FixedZone", "ParseInLocation"} {
+		gcObj := gcTime.Scope().Lookup(name)
+		if gcObj == nil {
+			t.Fatalf("gc time.%s missing (oracle)", name)
+		}
+		want := types.TypeString(gcObj.Type(), qual)
+		for _, pkg := range []struct {
+			label string
+			p     *types.Package
+		}{{"mirror", mirror}, {"phase-1", phase1}} {
+			got := pkg.p.Scope().Lookup(name)
+			if got == nil {
+				t.Fatalf("%s time.%s missing", pkg.label, name)
+			}
+			if gotS := types.TypeString(got.Type(), qual); gotS != want {
+				t.Fatalf("%s time.%s signature drift:\n gc: %s\n %s: %s",
+					pkg.label, name, want, pkg.label, gotS)
+			}
+		}
+	}
+	// Time methods: same rendered signature AND same receiver kind
+	// (value vs pointer) in gc, mirror, phase-1.
+	methods := []struct {
+		name string
+		ptr  bool
+	}{
+		{"MarshalBinary", false}, {"UnmarshalBinary", true},
+		{"MarshalJSON", false}, {"UnmarshalJSON", true},
+		{"MarshalText", false}, {"UnmarshalText", true},
+		{"GobEncode", false}, {"GobDecode", true},
+	}
+	namedOf := func(pkg *types.Package) *types.Named {
+		obj := pkg.Scope().Lookup("Time")
+		if obj == nil {
+			t.Fatalf("time.Time missing in %s", pkg.Path())
+		}
+		named, ok := obj.Type().(*types.Named)
+		if !ok {
+			t.Fatalf("time.Time is %T in %s, want *types.Named", obj.Type(), pkg.Path())
+		}
+		return named
+	}
+	recvKind := func(named *types.Named, name string) string {
+		if types.NewMethodSet(named).Lookup(nil, name) != nil {
+			return "value"
+		}
+		if types.NewMethodSet(types.NewPointer(named)).Lookup(nil, name) != nil {
+			return "pointer"
+		}
+		return ""
+	}
+	for _, m := range methods {
+		wantKind := "value"
+		if m.ptr {
+			wantKind = "pointer"
+		}
+		gcNamed := namedOf(gcTime)
+		if got := recvKind(gcNamed, m.name); got != wantKind {
+			t.Fatalf("gc Time.%s receiver = %q, want %q (oracle)", m.name, got, wantKind)
+		}
+		var wantSig string
+		for i := 0; i < gcNamed.NumMethods(); i++ {
+			if gcNamed.Method(i).Name() == m.name {
+				wantSig = types.TypeString(gcNamed.Method(i).Type(), qual)
+			}
+		}
+		for _, pkg := range []struct {
+			label string
+			p     *types.Package
+		}{{"mirror", mirror}, {"phase-1", phase1}} {
+			named := namedOf(pkg.p)
+			if got := recvKind(named, m.name); got != wantKind {
+				t.Fatalf("%s Time.%s receiver = %q, want %q",
+					pkg.label, m.name, got, wantKind)
+			}
+			var gotSig string
+			for i := 0; i < named.NumMethods(); i++ {
+				if named.Method(i).Name() == m.name {
+					gotSig = types.TypeString(named.Method(i).Type(), qual)
+				}
+			}
+			if gotSig != wantSig {
+				t.Fatalf("%s Time.%s signature drift:\n gc: %s\n %s: %s",
+					pkg.label, m.name, wantSig, pkg.label, gotSig)
+			}
+		}
+	}
+	// Regression type-check: a program calling all eleven APIs must
+	// type-check against the synthetic time package.
+	src := `package main
+
+import "time"
+
+func main() {
+	loc, err := time.LoadLocation("UTC")
+	_ = loc
+	_ = err
+	_ = time.FixedZone("EST", -18000)
+	_, _ = time.ParseInLocation(time.RFC3339, "2026-01-02T15:04:05Z", time.UTC)
+	var t time.Time
+	_, _ = t.MarshalBinary()
+	_ = t.UnmarshalBinary(nil)
+	_, _ = t.MarshalJSON()
+	_ = t.UnmarshalJSON(nil)
+	_, _ = t.MarshalText()
+	_ = t.UnmarshalText(nil)
+	_, _ = t.GobEncode()
+	_ = t.GobDecode(nil)
+	// Receiver pins: marshal methods are value-receiver (callable on a
+	// non-addressable value), unmarshal methods are pointer-receiver
+	// (method value only via *Time).
+	var _ func() ([]byte, error) = time.Time{}.MarshalBinary
+	var _ func() ([]byte, error) = time.Time{}.MarshalJSON
+	var _ func() ([]byte, error) = time.Time{}.MarshalText
+	var _ func() ([]byte, error) = time.Time{}.GobEncode
+	var _ func([]byte) error = (*time.Time)(nil).UnmarshalBinary
+	var _ func([]byte) error = (*time.Time)(nil).UnmarshalJSON
+	var _ func([]byte) error = (*time.Time)(nil).UnmarshalText
+	var _ func([]byte) error = (*time.Time)(nil).GobDecode
+}
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "k-p1-4.go", src, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parsing regression program: %v", err)
+	}
+	conf := types.Config{Importer: importerFunc(func(path string) (*types.Package, error) {
+		if path == "time" {
+			return mirror, nil
+		}
+		return nil, fmt.Errorf("unexpected import %q", path)
+	})}
+	if _, err := conf.Check("main", fset, []*ast.File{f}, nil); err != nil {
+		t.Fatalf("regression program must type-check against synthetic time: %v", err)
 	}
 }
