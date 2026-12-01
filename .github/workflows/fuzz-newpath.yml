@@ -25,6 +25,7 @@ on:
         description: 'generated programs'
         default: '500'
   push:
+    branches: [master]
     paths:
       - 'test/fuzz/**'
       - '.github/workflows/fuzz-newpath.yml'

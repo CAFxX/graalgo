@@ -12,6 +12,7 @@ name: conformance
 
 on:
   push:
+    branches: [master]
     paths:
       - 'internal/frontend/**'
       - 'internal/backend/**'
@@ -24,6 +25,7 @@ on:
       - 'Makefile'
       - '.github/workflows/conformance.yml'
   pull_request:
+    branches: [master]
     paths:
       - 'internal/frontend/**'
       - 'internal/backend/**'
