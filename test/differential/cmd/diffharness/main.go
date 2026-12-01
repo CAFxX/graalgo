@@ -88,7 +88,7 @@ func usage() {
   mutate   -corpus DIR -class CLASS -target PROG [-out FILE]
   validate -config PATH -corpus DIR -mutations FILE -workdir DIR [-out PATH] [-timeout SEC]
   typeparam scan -dir DIR -exclusions FILE -out PATH
-  typeparam run  -dir DIR -exclusions FILE -out PATH [-jobs N] [-ref NAME] [-alt NAME] [-config PATH]
+  typeparam run  -dir DIR -exclusions FILE -out PATH [-files a.go,b.go] [-jobs N] [-ref NAME] [-alt NAME] [-config PATH] [-timeout SEC]
   snapshot record -config PATH -corpus DIR -backend gc-a -out FILE [-toolchain V] [-runs N] [-jobs N]
   snapshot check  -config PATH -corpus DIR -backend graalgo -snapshot FILE [-expected FILE] [-programs a,b] [-verify-ref gc-a] [-jobs N]
   srctest scan -dir DIR -exclusions FILE -out PATH
@@ -325,7 +325,7 @@ func cmdValidate(args []string) error {
 		return fmt.Errorf("validate needs at least 2 backends (reference + alternate)")
 	}
 	// Only the reference and the alternate are compared: running a third
-	// configured backend (backends-p3.json's graalgo: two JVMs a program)
+	// configured backend (the graalgo backend: a JVM per program)
 	// would cost minutes for outcomes nothing reads.
 	cfg.Backends = cfg.Backends[:2]
 	progs, _, err := loadCorpus(rf, cfg)
@@ -542,14 +542,24 @@ func cmdTypeparamScan(args []string) error {
 }
 
 func cmdTypeparamRun(args []string) error {
-	fs := flag.NewFlagSet("typeparam run", flag.ExitOnError)
-	dir := fs.String("dir", "", "test/typeparam directory")
+	return differentialRun("typeparam", "test/typeparam", args, typeparam.Scan)
+}
+
+// differentialRun is `typeparam run` and `srctest run`: scan the directory,
+// check the register against the scan, compare every included file gc vs
+// graalgo (typeparam.Run) and judge the verdicts against the register:
+// listed files run (G4), EXPECTED while they diverge as pinned, STALE once
+// they match gc; INFRA is never a pass.
+func differentialRun(mode, what string, args []string, scan func(string, map[string]typeparam.Exclusion) ([]typeparam.TFile, error)) error {
+	fs := flag.NewFlagSet(mode+" run", flag.ExitOnError)
+	dir := fs.String("dir", "", what+" directory")
 	exclusions := fs.String("exclusions", "", "versioned exclusion YAML (GG-0033)")
 	out := fs.String("out", "", "report JSON output path")
-	jobs := fs.Int("jobs", 4, "parallel programs")
+	jobs := fs.Int("jobs", 4, "parallel programs (and batch JVMs)")
 	refName := fs.String("ref", "gc-a", "reference backend name")
 	altName := fs.String("alt", "graalgo", "alternate backend name")
-	config := fs.String("config", "", "backend config JSON (default: backends.json next to the exclusions file)")
+	config := fs.String("config", "", "backend config JSON (default: backends-newpath.json next to the exclusions file: the new path, run through newpath.sh)")
+	timeout := fs.Int("timeout", 0, "per-program timeout seconds (0 = config default)")
 	only := fs.String("files", "", "comma-separated file names: compare only these (a partial run for triage/pinning; stale entries are only judged for the files compared)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -558,7 +568,6 @@ func cmdTypeparamRun(args []string) error {
 		return fmt.Errorf("-dir, -exclusions and -out are required")
 	}
 	if *jobs < 1 {
-		// P2-9: -jobs 0 deadlocks Run (unbuffered semaphore + wg.Wait).
 		return fmt.Errorf("-jobs must be >= 1, got %d", *jobs)
 	}
 	_, excl, err := typeparam.LoadExclusions(*exclusions)
@@ -567,28 +576,32 @@ func cmdTypeparamRun(args []string) error {
 	}
 	cfgPath := *config
 	if cfgPath == "" {
-		cfgPath = filepath.Join(filepath.Dir(*exclusions), "backends.json")
+		cfgPath = filepath.Join(filepath.Dir(*exclusions), "backends-newpath.json")
 	}
 	cfg, err := harness.LoadConfig(cfgPath)
 	if err != nil {
 		return err
 	}
-	files, err := typeparam.Scan(*dir, excl)
+	if *timeout > 0 {
+		cfg.TimeoutSec = *timeout
+	}
+	files, err := scan(*dir, excl)
 	if err != nil {
 		return err
 	}
+	var problems []string
 	if *only != "" {
 		files, err = srctest.Select(files, strings.Split(*only, ","))
 		if err != nil {
 			return err
 		}
+	} else {
+		problems = typeparam.RegisterCoverage(files, excl, filepath.Base(*exclusions))
 	}
 	comps, err := typeparam.Run(cfg, files, *refName, *altName, *jobs)
 	if err != nil {
 		return err
 	}
-	// Same verdicts as srctest: listed files run (G4), EXPECTED while they
-	// diverge as pinned, STALE once they match gc; INFRA is never a pass.
 	counts := map[string]int{}
 	for _, c := range comps {
 		v := srctestVerdict(c)
@@ -611,6 +624,9 @@ func cmdTypeparamRun(args []string) error {
 		}
 		fmt.Println()
 	}
+	for _, p := range problems {
+		fmt.Printf("REGISTER  %s\n", p)
+	}
 	notrun := 0
 	for _, f := range files {
 		if strings.HasPrefix(f.Class, typeparam.ClassNotRun) {
@@ -620,10 +636,10 @@ func cmdTypeparamRun(args []string) error {
 	if err := typeparam.WriteReportJSON(*out, comps, notrun); err != nil {
 		return err
 	}
-	fmt.Printf("typeparam run: %d comparisons: match=%d expected=%d diverge=%d stale=%d infra=%d timing-pass=%d; %d not programs; report %s\n",
-		len(comps), counts["MATCH"], counts["EXPECTED"], counts["DIVERGE"], counts["STALE"], counts["INFRA"], counts["TIMING"], notrun, *out)
-	if bad := counts["DIVERGE"] + counts["STALE"]; bad > 0 {
-		return fmt.Errorf("%d divergences (unlisted divergences / stale entries)", bad)
+	fmt.Printf("%s run: %d compared: match=%d expected=%d diverge=%d stale=%d infra=%d timing-pass=%d; %d not programs; report %s\n",
+		mode, len(comps), counts["MATCH"], counts["EXPECTED"], counts["DIVERGE"], counts["STALE"], counts["INFRA"], counts["TIMING"], notrun, *out)
+	if bad := counts["DIVERGE"] + counts["STALE"] + len(problems); bad > 0 {
+		return fmt.Errorf("%d unexpected results (unlisted divergences / stale entries / register problems)", bad)
 	}
 	if counts["INFRA"] > 0 {
 		return fmt.Errorf("%w: %d files could not be compared", errInfra, counts["INFRA"])
@@ -682,94 +698,7 @@ func cmdSrctestScan(args []string) error {
 }
 
 func cmdSrctestRun(args []string) error {
-	fs := flag.NewFlagSet("srctest run", flag.ExitOnError)
-	dir := fs.String("dir", "", "GOROOT/test directory")
-	exclusions := fs.String("exclusions", "", "versioned exclusion YAML (GG-0033)")
-	out := fs.String("out", "", "report JSON output path")
-	jobs := fs.Int("jobs", 4, "parallel programs")
-	refName := fs.String("ref", "gc-a", "reference backend name")
-	altName := fs.String("alt", "graalgo", "alternate backend name")
-	config := fs.String("config", "", "backend config JSON (default: backends.json next to the exclusions file)")
-	timeout := fs.Int("timeout", 0, "per-program timeout seconds (0 = config default)")
-	only := fs.String("files", "", "comma-separated file names: compare only these (a partial run for batching/triage; stale entries are only judged for the files compared)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *dir == "" || *exclusions == "" || *out == "" {
-		return fmt.Errorf("-dir, -exclusions and -out are required")
-	}
-	if *jobs < 1 {
-		return fmt.Errorf("-jobs must be >= 1, got %d", *jobs)
-	}
-	_, excl, err := typeparam.LoadExclusions(*exclusions)
-	if err != nil {
-		return err
-	}
-	cfgPath := *config
-	if cfgPath == "" {
-		cfgPath = filepath.Join(filepath.Dir(*exclusions), "backends.json")
-	}
-	cfg, err := harness.LoadConfig(cfgPath)
-	if err != nil {
-		return err
-	}
-	if *timeout > 0 {
-		cfg.TimeoutSec = *timeout
-	}
-	files, err := srctest.Scan(*dir, excl)
-	if err != nil {
-		return err
-	}
-	if *only != "" {
-		files, err = srctest.Select(files, strings.Split(*only, ","))
-		if err != nil {
-			return err
-		}
-	}
-	comps, err := typeparam.Run(cfg, files, *refName, *altName, *jobs)
-	if err != nil {
-		return err
-	}
-	counts := map[string]int{}
-	for _, c := range comps {
-		v := srctestVerdict(c)
-		counts[v]++
-		if v == "MATCH" {
-			continue
-		}
-		fmt.Printf("%-9s %s", v, c.Program)
-		if v == "STALE" {
-			fmt.Printf("\n           - listed in %s (%s) but matches gc: prune the entry", filepath.Base(*exclusions), c.Expected)
-		}
-		if v == "TIMING" {
-			fmt.Printf("\n           - passes (timing-dependent): listed `timing: true` in %s (%s), matches gc on this host", filepath.Base(*exclusions), c.Expected)
-		}
-		for _, r := range c.Reasons {
-			fmt.Printf("\n           - %s", r)
-		}
-		if v != "STALE" && v != "INFRA" && v != "TIMING" {
-			fmt.Printf("\n           = signature %s", harness.DiffSignature(strings.Join(c.Reasons, "\n")))
-		}
-		fmt.Println()
-	}
-	notrun := 0
-	for _, f := range files {
-		if strings.HasPrefix(f.Class, typeparam.ClassNotRun) {
-			notrun++
-		}
-	}
-	if err := typeparam.WriteReportJSON(*out, comps, notrun); err != nil {
-		return err
-	}
-	fmt.Printf("srctest run: %d compared: match=%d expected=%d diverge=%d stale=%d infra=%d timing-pass=%d; %d not programs; report %s\n",
-		len(comps), counts["MATCH"], counts["EXPECTED"], counts["DIVERGE"], counts["STALE"], counts["INFRA"], counts["TIMING"], notrun, *out)
-	if bad := counts["DIVERGE"] + counts["STALE"]; bad > 0 {
-		return fmt.Errorf("%d unexpected results (unlisted divergences / stale entries)", bad)
-	}
-	if counts["INFRA"] > 0 {
-		return fmt.Errorf("%w: %d files could not be compared", errInfra, counts["INFRA"])
-	}
-	return nil
+	return differentialRun("srctest", "GOROOT/test", args, srctest.Scan)
 }
 
 // srctestVerdict classifies one srctest/typeparam comparison: MATCH,

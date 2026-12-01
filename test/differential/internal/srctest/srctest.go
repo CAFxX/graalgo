@@ -10,7 +10,7 @@
 // Classification:
 //
 //	run                 package main + func main: build+run parity under
-//	                    the product launcher (P3SyncMain, backends-p3.json).
+//	                    the new path (backends-newpath.json, m3-plan D2).
 //	errorcheck          negative tests (gc itself rejects them — detected
 //	                    by a gc build probe at scan time — plus negative
 //	                    syntax tests): build-failure parity — both backends

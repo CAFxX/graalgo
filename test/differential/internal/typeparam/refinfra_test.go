@@ -28,9 +28,12 @@ func runPerFileOne(t *testing.T, ref, alt *harness.Backend) Comparison {
 		t.Fatal(err)
 	}
 	// One 100ms unit per second of timeout: a "sleep 5" program times out.
-	cfg := &harness.Config{TimeoutSec: 1, TimeoutUnit: 100 * time.Millisecond}
+	cfg := &harness.Config{TimeoutSec: 1, TimeoutUnit: 100 * time.Millisecond, Backends: []harness.Backend{*ref, *alt}}
 	files := []TFile{{Name: "p.go", Class: ClassRun, Srcs: []string{src}}}
-	comps := runPerFile(cfg, ref, alt, files, []int{0}, t.TempDir(), 0)
+	comps, err := Run(cfg, files, ref.Name, alt.Name, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return comps[0]
 }
 

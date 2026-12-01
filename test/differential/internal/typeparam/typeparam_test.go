@@ -4,13 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
-// TestLoadExclusionsEdgeCases pins LoadExclusions' edge-case semantics.
-// The Java readExclusions parser (TypeparamDifferentialTest) runs the same
-// fixture (testdata/exclusions-edge.yaml) and must produce the same file
-// set — P2-8 conformance. If either parser's behavior changes, update both.
+// TestLoadExclusionsEdgeCases pins LoadExclusions' edge-case semantics on
+// testdata/exclusions-edge.yaml (P2-8; tools/stdlib-excl's reader keeps
+// the same semantics).
 func TestLoadExclusionsEdgeCases(t *testing.T) {
 	_, thisFile, _, _ := runtime.Caller(0)
 	fixture := filepath.Join(filepath.Dir(thisFile), "..", "..", "testdata", "exclusions-edge.yaml")
@@ -71,5 +71,26 @@ func TestScanCarriesTimingMarker(t *testing.T) {
 	}
 	if !got["slow.go"] || got["plain.go"] {
 		t.Fatalf("timing marker not carried per file: %v", got)
+	}
+}
+
+// Planted register/tree mismatches: an entry for a file the tree does not
+// have, and a scanner-excluded file the register does not list.
+func TestRegisterCoverage(t *testing.T) {
+	files := []TFile{
+		{Name: "ok.go", Class: ClassRun},
+		{Name: "listed.go", Class: ClassRun, Expected: "deferred-parity"},
+		{Name: "cgo.go", Class: "exclude:deferred-parity", Detail: "cgo"},
+		{Name: "cgo2.go", Class: "exclude:deferred-parity", Expected: "deferred-parity"},
+	}
+	excl := map[string]Exclusion{"listed.go": {}, "cgo2.go": {}, "gone.go": {}}
+	got := RegisterCoverage(files, excl, "r.yaml")
+	if len(got) != 2 || !strings.HasPrefix(got[0], "cgo.go: the scanner excludes it") || !strings.HasPrefix(got[1], "gone.go: listed in r.yaml but not in the scanned tree") {
+		t.Fatalf("problems: %q", got)
+	}
+	delete(excl, "gone.go")
+	files[2].Expected = "deferred-parity"
+	if got := RegisterCoverage(files, excl, "r.yaml"); len(got) != 0 {
+		t.Fatalf("clean register: %q", got)
 	}
 }

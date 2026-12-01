@@ -3,7 +3,6 @@ package typeparam
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"diffharness/internal/harness"
@@ -31,44 +30,66 @@ func TestCheckErrorcheck(t *testing.T) {
 	}
 }
 
-// G3: a batch JVM that returns the check result but no run result must
-// make the comparison INFRA — not a zero Outcome (exit 0, no output) that
-// "matches" a silent program.
-func TestBatchMissingRunResultIsInfra(t *testing.T) {
-	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "tools/go/bin/go")); err != nil {
-		t.Skip("no reference toolchain at ~/tools/go")
-	}
-	dir := t.TempDir()
-	src := filepath.Join(dir, "silent.go")
-	if err := os.WriteFile(src, []byte("// run\n\npackage main\n\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Fake batch launcher: answers only the first ("check") line.
-	fake := filepath.Join(dir, "fake-run")
-	script := `#!/bin/sh
-f=${1#--batch=}
-src=$(head -1 "$f" | cut -d: -f2-)
-printf '[{"file":"%s","exit":0,"stdout":"","stderr":""}]' "$src"
+// fakeBatch speaks test/lib/batchrun.sh's protocol (harness.RunBatch):
+// one manifest line per program, START/END lines in the results file;
+// FAKE_DIE_AFTER=N dies after N programs (a crashed batch JVM).
+const fakeBatch = `#!/bin/sh
+n=0
+while IFS='	' read -r id cwd argv0 stdin out err to rest; do
+  [ -n "$FAKE_DIE_AFTER" ] && [ "$n" -ge "$FAKE_DIE_AFTER" ] && exit 137
+  echo "START $id" >> "$2"
+  (cd "$cwd" && BATCHED=1 "$argv0" $rest < "$stdin" > "$out" 2> "$err"); st=$?
+  echo "END $id $st" >> "$2"
+  n=$((n + 1))
+done < "$1"
 `
-	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+
+// The batched alternate (the new path: built programs run in one batch
+// process) must give the per-process verdicts: a planted divergence is
+// caught, a match is a match, and programs a dead batch did not finish
+// still get their own run, never a silent zero outcome.
+func TestBatchedAltVerdicts(t *testing.T) {
+	dir := t.TempDir()
+	runner := filepath.Join(dir, "fake-batch")
+	if err := os.WriteFile(runner, []byte(fakeBatch), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	goRoot := filepath.Join(os.Getenv("HOME"), "tools/go")
-	cfg := &harness.Config{TimeoutSec: 60, Backends: []harness.Backend{
-		{Name: "gc-a", Vars: map[string]string{"GO": goRoot}, Build: []string{"{GO}/bin/go", "build", "-o", "{BIN}", "{SRC}"}, Run: []string{"{BIN}"},
-			Env: map[string]string{"GOTOOLCHAIN": "local", "GO111MODULE": "off"}},
-		{Name: "graalgo", Vars: map[string]string{"GRAALGO_RUN": fake}, Build: []string{"{GRAALGO_RUN}", "--check", "{SRC}"}, Run: []string{"{GRAALGO_RUN}", "{SRC}"}, Batch: true},
-	}}
-	files := []TFile{{Name: "silent.go", Class: ClassRun, Srcs: []string{src}}}
-	comps, err := Run(cfg, files, "gc-a", "graalgo", 1)
-	if err != nil {
-		t.Fatal(err)
+	// "build": the binary is the shell after the source's `//sh ` line;
+	// the alternate prints an extra line for diverge.go (the planted bug).
+	build := func(extra string) []string {
+		return []string{"/bin/sh", "-c", `{ echo '#!/bin/sh'; sed -n 's,^//sh ,,p' "$0"; ` + extra + ` } > "$1" && chmod +x "$1"`, "{SRC}", "{BIN}"}
 	}
-	if len(comps) != 1 || !comps[0].Infra || comps[0].Same {
-		t.Fatalf("missing run result must be Infra, got %+v", comps)
+	ref := harness.Backend{Name: "gc", Build: build(""), Run: []string{"{BIN}"}}
+	alt := harness.Backend{Name: "gg", Build: build(`case "$0" in *diverge.go*) echo 'echo planted';; esac;`),
+		Run: []string{"{BIN}"}, BatchRun: []string{runner, "{MANIFEST}", "{RESULTS}"}}
+	var files []TFile
+	for _, name := range []string{"a.go", "diverge.go", "z.go"} {
+		src := filepath.Join(dir, name)
+		if err := os.WriteFile(src, []byte("//sh echo "+name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, TFile{Name: name, Class: ClassRun, Srcs: []string{src}})
 	}
-	if !strings.Contains(strings.Join(comps[0].Reasons, " "), "no graalgo batch run result") {
-		t.Errorf("reason: %v", comps[0].Reasons)
+	for _, die := range []string{"", "1"} {
+		t.Setenv("FAKE_DIE_AFTER", die)
+		cfg := &harness.Config{TimeoutSec: 10, Backends: []harness.Backend{ref, alt}}
+		if !cfg.Backends[1].Batched() {
+			t.Fatal("alternate is not batched")
+		}
+		comps, err := Run(cfg, files, "gc", "gg", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, c := range comps {
+			if c.Infra {
+				t.Fatalf("die=%q %s: INFRA %v", die, c.Program, c.Reasons)
+			}
+			got[c.Program] = c.Same
+		}
+		if !got["a.go"] || got["diverge.go"] || !got["z.go"] {
+			t.Fatalf("die=%q: verdicts %v, want a.go/z.go match, diverge.go diverges", die, got)
+		}
 	}
 }
 

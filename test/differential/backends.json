@@ -41,7 +41,6 @@
       }
     },
     {
-      "batch": true,
       "build": [
         "{GRAALGO_RUN}",
         "--check",

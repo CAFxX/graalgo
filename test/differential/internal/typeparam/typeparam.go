@@ -1,42 +1,37 @@
 // Package typeparam implements the test/typeparam differential adapter
-// (M6/D2 acceptance, GG-0033/GG-0014).
+// (GG-0033/GG-0014), and the runner srctest's GOROOT/test adapter shares.
 //
-// Go's test/typeparam tree (266 files at GOROOT/test/typeparam) is the
-// pathological-generics corpus the D2 monomorphization design must survive.
-// The adapter has two modes, driven by the Java acceptance test
-// (TypeparamDifferentialTest):
+// Go's test/typeparam tree (GOROOT/test/typeparam) is the
+// pathological-generics corpus. `make test-typeparam` (weekly, in `make
+// test`) drives it on the new path (newpath.sh, backends-newpath.json):
 //
-//	scan  classify every file (run | compile | errorcheck | exclude:<reason>)
-//	      and emit the scan JSON the exclusion-coverage test consumes.
+//	scan  classify every file (run | compile | errorcheck | notrun |
+//	      exclude:<reason>) and emit the scan JSON.
 //	run   differential gc-a vs graalgo over the included files:
 //	      - run class:        full build+run parity (harness.Compare)
 //	      - compile class:     build parity (both must build)
 //	      - errorcheck class:  build-failure parity (both must fail;
 //	                           messages are NOT compared — different compilers)
-//	      and emit the report JSON the zero-divergence test consumes.
+//	      and emit the report JSON.
 //
-// Exclusions are authoritative in the versioned, reason-coded YAML file
-// (typeparam-exclusions.yaml, GG-0033). The scanner additionally detects
-// structural exclusions (multi-file .dir programs, cgo build constraints)
-// and reports them as exclude:<reason>; any such file missing from the
-// YAML is surfaced so the list can be completed — the coverage test then
-// enforces scan/YAML consistency, valid reason codes, and no stale entries.
+// Expected divergences are the versioned, reason-coded register
+// (typeparam-exclusions.yaml, GG-0033): a listed file still runs, EXPECTED
+// while it diverges as pinned, STALE once it matches gc. The scanner also
+// detects structural exclusions (multi-file .dir programs, cgo build
+// constraints) as exclude:<reason>; RegisterCoverage requires every such
+// file to be listed and every entry to name a file of the tree.
 package typeparam
 
 import (
 	"bufio"
-	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"diffharness/internal/harness"
 )
@@ -267,14 +262,15 @@ func writeJSON(path string, v any) error {
 	return os.WriteFile(path, append(data, '\n'), 0o644)
 }
 
-// Run executes the differential over included files with a worker pool.
+// Run executes the differential over the included files, jobs at a time.
 // refName/altName select backends from cfg (e.g. "gc-a", "graalgo").
 //
-// SPEEDUP (2026-10-14): the graalgo backend runs in a JVM (~17-25s startup
-// per invocation). Instead of one JVM per file, each worker writes a batch
-// file with all its graalgo invocations and runs them in a single JVM via
-// `graalgo-run --batch`. Coverage is identical — the same files run through
-// the same code paths, only the JVM startup is amortized.
+// The reference leg (gc) builds and runs each file in its own process. An
+// alternate backend with a batch command (backends-newpath.json's graalgo:
+// harness.RunBatch) builds every file first and then runs the built
+// programs in at most jobs JVMs, a fresh context each — the same programs
+// through the same code paths, with the JVM start amortized; GRAALGO_BATCH=off
+// (or a backend without batchRun) runs each in its own process.
 func Run(cfg *harness.Config, files []TFile, refName, altName string, jobs int) ([]Comparison, error) {
 	var ref, alt *harness.Backend
 	for i := range cfg.Backends {
@@ -302,239 +298,125 @@ func Run(cfg *harness.Config, files []TFile, refName, altName string, jobs int) 
 		}
 	}
 
-	// Partition files among jobs; each job processes its share with one
-	// graalgo JVM via batch mode.
-	comps := make([]Comparison, len(included))
-	var wg sync.WaitGroup
-	for j := 0; j < jobs; j++ {
-		wg.Add(1)
-		go func(job int) {
-			defer wg.Done()
-			// Collect this job's files (stride partitioning for balance).
-			var mine []int
-			for i := job; i < len(included); i += jobs {
-				mine = append(mine, i)
-			}
-			if len(mine) == 0 {
-				return
-			}
-			var results []Comparison
-			if alt.Batch {
-				results = runBatched(cfg, ref, alt, included, mine, workRoot, job)
-			} else {
-				results = runPerFile(cfg, ref, alt, included, mine, workRoot, job)
-			}
-			for k, idx := range mine {
-				results[k].Reasons = scrubReasons(results[k].Reasons, workRoot, ref, alt)
-				results[k].Expected = included[idx].Expected
-				results[k].ExpectedSig = included[idx].ExpectedSig
-				results[k].Timing = included[idx].Timing
-				comps[idx] = results[k]
-			}
-		}(j)
+	// Reference leg (and the build-only classes, both legs), jobs at a time.
+	legs := make([]refLeg, len(included))
+	forEach(len(included), jobs, func(i int) { legs[i] = runRefLeg(cfg, ref, alt, included[i], workRoot) })
+
+	// Alternate runs of the files whose reference leg ran.
+	var pending []int
+	for i := range legs {
+		if legs[i].needAlt {
+			pending = append(pending, i)
+		}
 	}
-	wg.Wait()
+	alts := make([]harness.Outcome, len(pending))
+	if alt.Batched() {
+		progs := make([]harness.Program, len(pending))
+		for k, i := range pending {
+			progs[k] = legs[i].prog
+		}
+		alts = harness.RunBatch(cfg, alt, progs, workRoot, jobs, os.Stdout)
+	} else {
+		forEach(len(pending), jobs, func(k int) {
+			alts[k] = harness.RunProgram(cfg, alt, legs[pending[k]].prog, workRoot)
+		})
+	}
+	for k, i := range pending {
+		hc := harness.Compare(scrubOutcome(legs[i].oRef, workRoot, ref, alt), scrubOutcome(alts[k], workRoot, ref, alt))
+		legs[i].c.Same, legs[i].c.Reasons = hc.Same, hc.Reasons
+	}
+
+	comps := make([]Comparison, len(included))
+	for i, l := range legs {
+		c := l.c
+		c.Reasons = scrubReasons(c.Reasons, workRoot, ref, alt)
+		c.Expected = included[i].Expected
+		c.ExpectedSig = included[i].ExpectedSig
+		c.Timing = included[i].Timing
+		comps[i] = c
+	}
 	return comps, nil
 }
 
-// batchEntry is one graalgo invocation in a batch file.
-type batchEntry struct {
-	idx  int    // index into the job's file list
-	mode string // "check" or "run"
-	src  string // source file path
+// refLeg is one file's state after its reference leg: a complete verdict
+// (build-only classes, INFRA), or the reference outcome and the program
+// the alternate still has to run (needAlt).
+type refLeg struct {
+	c       Comparison
+	prog    harness.Program
+	oRef    harness.Outcome
+	needAlt bool
 }
 
-// runBatched processes one job's files: gc backend runs normally (fast),
-// graalgo backend runs via a single --batch JVM invocation.
-func runBatched(cfg *harness.Config, ref, alt *harness.Backend, included []TFile, mine []int, workRoot string, job int) []Comparison {
-	n := len(mine)
-	comps := make([]Comparison, n)
-	// Stage all files first.
-	srcs := make([]string, n)
-	dirs := make([]string, n)
-	for k, idx := range mine {
-		tf := included[idx]
-		comps[k] = Comparison{Program: tf.Name, Same: true}
-		dir := filepath.Join(workRoot, "src", tf.Name)
-		src, err := stageFile(tf, dir)
-		if err != nil {
-			comps[k].Same, comps[k].Infra = false, true
-			comps[k].Reasons = append(comps[k].Reasons, fmt.Sprintf("infra: stage: %v", err))
-			continue
-		}
-		srcs[k] = src
-		dirs[k] = dir
+// runRefLeg stages tf, settles the build-only classes (both backends build;
+// compile: both must build, errorcheck: both must reject) and runs the
+// reference of a run-class file.
+func runRefLeg(cfg *harness.Config, ref, alt *harness.Backend, tf TFile, workRoot string) refLeg {
+	l := refLeg{c: Comparison{Program: tf.Name, Same: true}}
+	c := &l.c
+	fail := func(format string, args ...any) {
+		c.Same = false
+		c.Reasons = append(c.Reasons, fmt.Sprintf(format, args...))
 	}
-
-	// Build the batch file for graalgo invocations.
-	// Each file needs: check (for build parity) and optionally run.
-	var entries []batchEntry
-	for k, idx := range mine {
-		if srcs[k] == "" {
-			continue // stage failed
-		}
-		tf := included[idx]
-		// All classes need the build check.
-		entries = append(entries, batchEntry{idx: k, mode: "check", src: srcs[k]})
-		// Run class also needs execution.
-		if tf.Class == ClassRun {
-			entries = append(entries, batchEntry{idx: k, mode: "run", src: srcs[k]})
-		}
+	dir := filepath.Join(workRoot, "src", tf.Name)
+	src, err := stageFile(tf, dir)
+	if err != nil {
+		c.Same, c.Infra = false, true
+		fail("infra: stage: %v", err)
+		return l
 	}
-
-	// Write batch file.
-	batchPath := filepath.Join(workRoot, fmt.Sprintf("job%d-batch.txt", job))
-	var batchLines []string
-	for _, e := range entries {
-		batchLines = append(batchLines, e.mode+":"+e.src)
-	}
-	if err := os.WriteFile(batchPath, []byte(strings.Join(batchLines, "\n")+"\n"), 0o644); err != nil {
-		for k := range comps {
-			comps[k].Same = false
-			comps[k].Reasons = append(comps[k].Reasons, fmt.Sprintf("batch write: %v", err))
-		}
-		return comps
-	}
-
-	// Run the batch: one JVM for all graalgo invocations in this job.
-	batchOut, batchErr := runGraalgoBatch(cfg, alt, batchPath, workRoot)
-
-	// Now do the gc backend work and combine with batch results.
-	for k, idx := range mine {
-		if srcs[k] == "" {
-			continue
-		}
-		tf := included[idx]
-		prog := harness.Program{Name: tf.Name, Dir: dirs[k], Main: srcs[k], Args: tf.Args, RunDir: tf.RunDir, TimeoutScale: tf.TimeoutScale}
-		c := &comps[k]
-		fail := func(format string, args ...any) {
-			c.Same = false
-			c.Reasons = append(c.Reasons, fmt.Sprintf(format, args...))
-		}
-
-		// gc backend (fast, per-case).
+	prog := harness.Program{Name: tf.Name, Dir: dir, Main: src, Args: tf.Args, RunDir: tf.RunDir, TimeoutScale: tf.TimeoutScale}
+	switch tf.Class {
+	case ClassCompile, ClassErrorCheck:
 		bRef := scrubOutcome(harness.BuildOnly(cfg, ref, prog, workRoot), workRoot, ref, alt)
 		if refInfra(c, ref, bRef) {
-			continue
+			return l
 		}
-
-		// graalgo build result from batch.
-		bAlt, ok := batchOut[batchKey("check", srcs[k])]
-		bAlt = scrubOutcome(bAlt, workRoot, ref, alt)
-		if !ok {
-			c.Same, c.Infra = false, true
-			c.Reasons = append(c.Reasons, "infra: no graalgo batch result (batch JVM failed or output unparsable): "+batchErr)
-			continue
-		}
-
-		switch tf.Class {
-		case ClassCompile:
+		bAlt := scrubOutcome(harness.BuildOnly(cfg, alt, prog, workRoot), workRoot, ref, alt)
+		if tf.Class == ClassCompile {
 			if !bRef.BuildOK {
 				fail("build: ref failed: %s", firstLines(bRef.BuildLog, 4))
 			}
 			if !bAlt.BuildOK {
 				fail("build: alt failed: %s", firstLines(bAlt.BuildLog, 4))
 			}
-			continue
-		case ClassErrorCheck:
+		} else {
 			checkErrorcheck(bRef, bAlt, fail)
-			continue
 		}
-
-		// ClassRun: full build+run parity.
-		if !bRef.BuildOK || !bAlt.BuildOK {
-			if !bRef.BuildOK {
-				fail("build: ref failed: %s", firstLines(bRef.BuildLog, 4))
-			}
-			if !bAlt.BuildOK {
-				fail("build: alt failed: %s", firstLines(bAlt.BuildLog, 4))
-			}
-			continue
-		}
-		oAlt, ok := batchOut[batchKey("run", srcs[k])]
-		if !ok {
-			// G3: a missing run result used to read as a zero Outcome
-			// (exit 0, empty output), which "matched" silent programs.
-			c.Same, c.Infra = false, true
-			c.Reasons = append(c.Reasons, "infra: no graalgo batch run result (batch JVM failed or output unparsable)")
-			continue
-		}
-		oRef := harness.RunReference(cfg, ref, prog, workRoot)
-		if refInfra(c, ref, oRef) {
-			continue
-		}
-		// RunReference does BuildOnly first; our batch already did the build.
-		// For the run outcome, use the batch's run result directly.
-		// But we need to construct an Outcome for Compare.
-		oAltFull := harness.Outcome{
-			Program:  tf.Name,
-			Backend:  alt.Name,
-			BuildOK:  bAlt.BuildOK,
-			BuildLog: bAlt.BuildLog,
-			Stdout:   oAlt.Stdout,
-			Stderr:   oAlt.Stderr,
-			ExitCode: oAlt.ExitCode,
-			TimedOut: oAlt.TimedOut,
-			Duration: oAlt.Duration,
-		}
-		hc := harness.Compare(scrubOutcome(oRef, workRoot, ref, alt), scrubOutcome(oAltFull, workRoot, ref, alt))
-		c.Same = hc.Same
-		c.Reasons = hc.Reasons
+		return l
 	}
-	return comps
+	l.oRef = harness.RunReference(cfg, ref, prog, workRoot)
+	if refInfra(c, ref, l.oRef) {
+		return l
+	}
+	if l.oRef.RetriedTimeout {
+		prog = prog.Extended() // same timeout footing for the alternate
+	}
+	l.prog, l.needAlt = prog, true
+	return l
 }
 
-// runPerFile is runBatched for backends without --batch support (the
-// product launcher): one graalgo JVM per build and per run.
-func runPerFile(cfg *harness.Config, ref, alt *harness.Backend, included []TFile, mine []int, workRoot string, job int) []Comparison {
-	comps := make([]Comparison, len(mine))
-	for k, idx := range mine {
-		tf := included[idx]
-		c := &comps[k]
-		*c = Comparison{Program: tf.Name, Same: true}
-		fail := func(format string, args ...any) {
-			c.Same = false
-			c.Reasons = append(c.Reasons, fmt.Sprintf(format, args...))
-		}
-		dir := filepath.Join(workRoot, "src", tf.Name)
-		src, err := stageFile(tf, dir)
-		if err != nil {
-			c.Same, c.Infra = false, true
-			fail("infra: stage: %v", err)
-			continue
-		}
-		prog := harness.Program{Name: tf.Name, Dir: dir, Main: src, Args: tf.Args, RunDir: tf.RunDir, TimeoutScale: tf.TimeoutScale}
-		switch tf.Class {
-		case ClassCompile, ClassErrorCheck:
-			bRef := scrubOutcome(harness.BuildOnly(cfg, ref, prog, workRoot), workRoot, ref, alt)
-			if refInfra(c, ref, bRef) {
-				continue
-			}
-			bAlt := scrubOutcome(harness.BuildOnly(cfg, alt, prog, workRoot), workRoot, ref, alt)
-			if tf.Class == ClassCompile {
-				if !bRef.BuildOK {
-					fail("build: ref failed: %s", firstLines(bRef.BuildLog, 4))
-				}
-				if !bAlt.BuildOK {
-					fail("build: alt failed: %s", firstLines(bAlt.BuildLog, 4))
-				}
-			} else {
-				checkErrorcheck(bRef, bAlt, fail)
-			}
-			continue
-		}
-		oRef := harness.RunReference(cfg, ref, prog, workRoot)
-		if refInfra(c, ref, oRef) {
-			continue
-		}
-		if oRef.RetriedTimeout {
-			prog = prog.Extended() // same timeout footing for the alternate
-		}
-		hc := harness.Compare(scrubOutcome(oRef, workRoot, ref, alt),
-			scrubOutcome(harness.RunProgram(cfg, alt, prog, workRoot), workRoot, ref, alt))
-		c.Same, c.Reasons = hc.Same, hc.Reasons
+// forEach calls f(0..n-1), at most jobs at a time.
+func forEach(n, jobs int, f func(int)) {
+	if jobs < 1 {
+		jobs = 1
 	}
-	return comps
+	var wg sync.WaitGroup
+	next := make(chan int)
+	for w := 0; w < min(jobs, n); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				f(i)
+			}
+		}()
+	}
+	for i := 0; i < n; i++ {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
 }
 
 // refInfra marks c INFRA when the reference (gc) outcome oc is unusable as
@@ -601,147 +483,6 @@ func overrideEnv(base []string, overrides map[string]string) []string {
 	return out
 }
 
-// batchKey identifies a batch entry's result.
-func batchKey(mode, src string) string {
-	return mode + "\x00" + src
-}
-
-// batchResult is one entry's outcome from a --batch run.
-type batchResult struct {
-	Exit   int    `json:"exit"`
-	Stdout string `json:"stdout"`
-	Stderr string `json:"stderr"`
-}
-
-// runGraalgoBatch invokes graalgo-run --batch and returns outcomes keyed by
-// batchKey(mode, src). The graalgo backend's build command is
-// {GRAALGO_RUN} --check {SRC}; we replace it with --batch for the whole job.
-//
-// failure describes why the batch produced no (or partial) results, for the
-// INFRA reasons ("" on success).
-func runGraalgoBatch(cfg *harness.Config, alt *harness.Backend, batchPath, workRoot string) (out map[string]harness.Outcome, failure string) {
-	out = make(map[string]harness.Outcome)
-	// Render the batch command from the backend's build template, replacing
-	// the per-file invocation with --batch.
-	// The build template is [{GRAALGO_RUN} --check {SRC}]; for batch we want
-	// [{GRAALGO_RUN} --batch <batchfile>].
-	var graalgoRun string
-	for _, b := range cfg.Backends {
-		if b.Name == alt.Name {
-			// Extract the launcher path from vars.
-			if v, ok := b.Vars["GRAALGO_RUN"]; ok {
-				graalgoRun = v
-			}
-			break
-		}
-	}
-	if graalgoRun == "" {
-		// Fallback: try to derive from the build command template.
-		cmd := alt.RenderBuild("SRC_PLACEHOLDER", "BIN_PLACEHOLDER")
-		if len(cmd) > 0 {
-			graalgoRun = cmd[0]
-		}
-	}
-	// Expand vars in graalgoRun (it may contain ${GRAALGO_BACKEND_DIR} etc.).
-	// For now, use the rendered build command's first token and replace
-	// --check {SRC} with --batch <file>.
-	buildCmd := alt.RenderBuild("/tmp/placeholder-src", "/tmp/placeholder-bin")
-	if len(buildCmd) == 0 {
-		return out, "backend has no build command"
-	}
-	// Replace the args: [launcher --check src] -> [launcher --batch=batchfile]
-	batchCmd := []string{buildCmd[0], "--batch=" + batchPath}
-	// Copy env from backend.
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
-	defer cancel()
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, batchCmd[0], batchCmd[1:]...)
-	cmd.Env = overrideEnv(os.Environ(), alt.Env)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		// Batch failed entirely: every entry is an infrastructure failure
-		// (absent from the map -> runBatched marks it Infra).
-		return out, fmt.Sprintf("%v; stderr: %s", err, lastLines(stderr.String(), 3))
-	}
-	// Parse JSON array. Results are in the same order as the batch file
-	// lines (the Java batch processor outputs sequentially).
-	var results []struct {
-		File   string `json:"file"`
-		Exit   int    `json:"exit"`
-		Stdout string `json:"stdout"`
-		Stderr string `json:"stderr"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
-		return out, fmt.Sprintf("unparsable batch output (%v); stdout ends: %s", err, lastLines(stdout.String(), 2))
-	}
-	// Map results by (mode, src) using positional matching: the Nth
-	// non-empty batch line corresponds to the Nth result.
-	data, _ := os.ReadFile(batchPath)
-	resultIdx := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if resultIdx >= len(results) {
-			break
-		}
-		colon := strings.Index(line, ":")
-		if colon < 0 {
-			resultIdx++
-			continue
-		}
-		mode := line[:colon]
-		src := line[colon+1:]
-		r := results[resultIdx]
-		resultIdx++
-		// Sanity: the result's file should match the batch line's src.
-		// If not, the batch processor reordered output; fall back to
-		// file-path matching (may conflate check/run for the same file).
-		if r.File != src {
-			for _, rr := range results {
-				if rr.File == src {
-					r = rr
-					break
-				}
-			}
-		}
-		oc := harness.Outcome{
-			Program:  filepath.Base(filepath.Dir(src)),
-			Backend:  alt.Name,
-			Stdout:   r.Stdout, // exact: stdout normalization is per-program opt-in only
-			Stderr:   alt.FilterStderr(harness.Normalize(r.Stderr)),
-			ExitCode: r.Exit,
-		}
-		if mode == "check" {
-			oc.BuildOK = r.Exit == 0
-			// For build, stdout+stderr combined is the build log.
-			// The single-file path puts build errors on stderr.
-			oc.BuildLog = oc.Stderr
-			if oc.BuildLog == "" {
-				oc.BuildLog = oc.Stdout
-			}
-		}
-		out[batchKey(mode, src)] = oc
-	}
-	return out, ""
-}
-
-// lastLines returns the last n non-empty lines of s, joined by " | ".
-func lastLines(s string, n int) string {
-	var keep []string
-	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			keep = append(keep, l)
-		}
-	}
-	if len(keep) > n {
-		keep = keep[len(keep)-n:]
-	}
-	return strings.Join(keep, " | ")
-}
-
 // scrubOutcome replaces the run's temporary work root with "{WORK}" and
 // the backends' resolved toolchain/launcher paths with their {VAR}
 // placeholders in an outcome's texts, before comparison and before any
@@ -800,4 +541,31 @@ func firstLines(s string, n int) string {
 		out = out[:400] + "…"
 	}
 	return out
+}
+
+// RegisterCoverage checks a register against a full scan of its tree: an
+// entry must name a file of the tree (a file the tree no longer has is a
+// stale entry), and a file the scanner classifies exclude:<reason> (it can
+// never run, so no verdict would ever flag it) must be listed with a
+// reason. registerName names the register in the messages.
+func RegisterCoverage(files []TFile, excl map[string]Exclusion, registerName string) []string {
+	var problems []string
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		seen[f.Name] = true
+		if strings.HasPrefix(f.Class, "exclude") && f.Expected == "" {
+			problems = append(problems, fmt.Sprintf("%s: the scanner excludes it (%s: %s) but %s does not list it", f.Name, f.Class, f.Detail, registerName))
+		}
+	}
+	var stale []string
+	for name := range excl {
+		if !seen[name] {
+			stale = append(stale, name)
+		}
+	}
+	sort.Strings(stale)
+	for _, name := range stale {
+		problems = append(problems, fmt.Sprintf("%s: listed in %s but not in the scanned tree: prune the entry", name, registerName))
+	}
+	return problems
 }

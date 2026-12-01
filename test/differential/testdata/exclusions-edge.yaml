@@ -1,8 +1,6 @@
-# exclusions-edge.yaml — conformance fixture for the two hand-rolled
-# exclusion-list parsers (P2-8): Go LoadExclusions
-# (test/differential/internal/typeparam/typeparam.go) and Java
-# readExclusions (TypeparamDifferentialTest.java). Both must produce the
-# same file set from this input. Edge cases: fields out of order, missing
+# exclusions-edge.yaml — edge-case fixture of the exclusion-list parser
+# LoadExclusions (test/differential/internal/typeparam/typeparam.go,
+# TestLoadExclusionsEdgeCases; P2-8). Edge cases: fields out of order, missing
 # detail, comments, blank lines, quoted values.
 version: 99
 exclusions:

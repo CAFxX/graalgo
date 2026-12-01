@@ -43,10 +43,6 @@ type Backend struct {
 	// declares "jvm" and gets the same, single definition of JVM noise,
 	// instead of each config copying (and forgetting) regexes.
 	NoiseSets []string `json:"noiseSets,omitempty"`
-	// Batch: the launcher accepts --batch=<file> (the phase-1 graalgo-run
-	// does; the product launcher does not), letting the typeparam/srctest
-	// adapters amortize one JVM over many files.
-	Batch bool `json:"batch,omitempty"`
 	// ArgsPrefix is inserted between the run command and a program's
 	// arguments when it has any (Program.Args): a launcher that takes the
 	// source file as an operand needs a separator ("--") so the program's

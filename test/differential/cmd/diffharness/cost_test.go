@@ -92,7 +92,7 @@ func TestLazyBuildFlakeFailsTheRetryBudget(t *testing.T) {
 }
 
 // validate compares the reference and the alternate only: a third
-// configured backend (backends-p3.json's graalgo) must never run.
+// configured backend (the graalgo backend) must never run.
 func TestValidateRunsOnlyTwoBackends(t *testing.T) {
 	dir := t.TempDir()
 	pd := filepath.Join(dir, "corpus", "p")
