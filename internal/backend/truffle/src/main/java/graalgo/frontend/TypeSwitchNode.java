@@ -91,9 +91,14 @@ public final class TypeSwitchNode extends GoStmtNode {
                 continue;
             }
             boolean hit = false;
-            if (c.nilCase && data == null) {
+            // B-P1-2: `case nil` matches only the nil interface (no
+            // dynamic type). A typed nil (descriptor non-null, data null)
+            // must not hit `case nil`; it enters the type loop below and
+            // matches its own type clause, per Go semantics. The loop is
+            // therefore gated on the descriptor, not the data pointer.
+            if (c.nilCase && dyn == null) {
                 hit = true;
-            } else if (data != null) {
+            } else if (dyn != null) {
                 for (int i = 0; i < c.types.size(); i++) {
                     GoTypeDescriptor t = c.types.get(i);
                     if (t == dyn) {
