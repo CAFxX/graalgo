@@ -1088,6 +1088,15 @@ public final class NodeFactoryV2 {
             case "make": {
                 // make(T), make(T, len), make(T, len, cap).
                 GoKind k = goKindForTypeId(scope.types, fields.get("type"), where);
+                if (k == GoKind.CHAN) {
+                    // REV-1123-21 M-P1-6: channels have no v2 lowering
+                    // (Phase 2). The old fall-through built a slice
+                    // (MakeNode slice form) for a chan type, silently
+                    // miscompiling make(chan T, n) into make([]any, n).
+                    // Fail loudly, mirroring v1's make-of-chan rejection.
+                    throw new FrontendException(where
+                        + ": make(chan ...) is not supported in frontend/v2 scope (Phase 2: channels)");
+                }
                 GoExprNode lenArg = args.size() > 0 ? args.get(0) : null;
                 GoExprNode capArg = args.size() > 1 ? args.get(1) : null;
                 if (k == GoKind.MAP) {
