@@ -314,6 +314,7 @@ check-repo:
 	python3 .github/scripts/check_tracked_files.py
 	python3 .github/scripts/check_doc_paths.py
 	python3 .github/scripts/check_gg_ids.py
+	python3 .github/scripts/check_bug_ids.py
 	python3 .github/scripts/check_makefile.py
 	python3 .github/scripts/check_ratchets.py
 	python3 .github/scripts/check_layering.py

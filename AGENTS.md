@@ -79,7 +79,9 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   debug-leftover, v1-netpoller, off-heap/NIO (only `graalgo.syscall` may use
   `MemorySegment`/`Arena`/`java.nio.channels`) and pin-surface grep gates;
   duplicate-FQN; dead-path; MR-table subset; repo gates (tracked-file
-  size/binary gate, doc-path existence, GG-id existence, Makefile
+  size/binary gate, doc-path existence, GG-id existence, BUG-id uniqueness and existence
+  (`check_bug_ids.py`: one `docs/dev/bugs.md` row per id, every cited id has
+  its row), Makefile
   `.PHONY`/header consistency, generated-files list, placeholder/TODO and
   stub ratchets (`unimplemented`, new-path `Unsupported`/`unsupportedf`),
   the new-path/v1 layering gate, the no-bridges gate — each with its own
