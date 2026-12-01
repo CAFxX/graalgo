@@ -20,6 +20,7 @@ on:
     - cron: '30 2 * * *'
   workflow_dispatch:
   push:
+    branches: [master]
     paths:
       - 'tools/mutation/**'
       - '.github/workflows/mutation.yml'

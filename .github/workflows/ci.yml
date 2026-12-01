@@ -38,7 +38,9 @@ name: ci
 
 on:
   push:
+    branches: [master]
   pull_request:
+    branches: [master]
   schedule:
     # Weekly full-suite run: the long differentials excluded from per-push CI.
     - cron: '0 4 * * 1'

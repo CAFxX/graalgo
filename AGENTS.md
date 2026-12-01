@@ -184,6 +184,10 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   `~/dev/graalgo-wt/<lane>` (moved with `git worktree move`).
   Work only in your worktree; the coordinator fast-forwards `master`. A
   non-fast-forward means you rebase in your worktree and re-verify.
+- CI runs only for `master` (and PRs into it): every workflow's `push` /
+  `pull_request` trigger is `branches: [master]`
+  ([check_workflow_triggers.py](.github/scripts/check_workflow_triggers.py),
+  in `make check`). Pushing other branches costs nothing and proves nothing.
 - Commit with **explicit pathspecs**; never `git add -A` or a bare
   `git commit -a`. Never `git stash` in a tree someone else may be using.
 - Push only when the coordinator asks; watch CI to a verdict before calling
