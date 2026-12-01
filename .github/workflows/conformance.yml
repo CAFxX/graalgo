@@ -1,11 +1,14 @@
 # Layer 2 — conformance (SPEC §5.2, GG-0029/GG-0032): GOROOT/test language
-# suite (356 files), per-commit on any change that can alter lowering or
-# runtime behavior (frontend, backend, driver, harness).
+# suite (356 files), per push to master on any change that can alter the
+# new path's lowering or runtime behavior (backend, -toolexec, stdlib fork,
+# harness).
 #
 # The srctest adapter (test/differential/internal/srctest) classifies every
 # file (run / errorcheck / notrun) and runs every runnable one differential
-# gc vs graalgo under the PRODUCT launcher (P3SyncMain). Expected
-# divergences are explicit, reason-coded entries in
+# gc vs graalgo on the NEW path (m3-plan D2): built by `go build -toolexec
+# graalgo-tool` with the stdlib fork, run in batch JVMs, a fresh context
+# per program (test/differential/backends-newpath.json, newpath.sh).
+# Expected divergences are explicit, reason-coded entries in
 # test/differential/srctest-exclusions.yaml (SPEC §5.6); a listed file that
 # now matches gc fails the run (stale entry).
 name: conformance
@@ -14,10 +17,7 @@ on:
   push:
     branches: [master]
     paths:
-      - 'internal/frontend/**'
       - 'internal/backend/**'
-      - 'internal/driver/**'
-      - 'cmd/graalgo/**'
       - 'internal/toolexec/**'
       - 'stdlib/**'
       - 'test/differential/**'
@@ -27,10 +27,7 @@ on:
   pull_request:
     branches: [master]
     paths:
-      - 'internal/frontend/**'
       - 'internal/backend/**'
-      - 'internal/driver/**'
-      - 'cmd/graalgo/**'
       - 'internal/toolexec/**'
       - 'stdlib/**'
       - 'test/differential/**'
@@ -64,13 +61,13 @@ jobs:
       - name: Export GO for the Makefiles
         run: echo "GO=$(which go)" >> "$GITHUB_ENV"
 
-      - name: Build frontend + backend (product launcher graalgo-sync-run)
+      - name: Build the backend (graalgo-bundle-run)
         run: make generate build
 
       - name: Conformance differential (GOROOT/test vs gc)
         # actions/setup-go ships a full GOROOT including test/.
-        # The JVM heap is pinned by run_conformance.sh itself (-Xms2g -Xmx2g,
-        # the same on every host): heap-sensitive programs (init1.go reads
+        # The runner JVM heap is pinned by run_conformance.sh itself (-Xms2g
+        # -Xmx2g, the same on every host): heap-sensitive programs (init1.go reads
         # runtime.MemStats.Sys; graalgo's heap growth follows the JVM's
         # sizing, not GOGC — BUG-0025) otherwise diverge by host.
         env:

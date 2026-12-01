@@ -78,7 +78,7 @@ echo "== checksums (measurement honesty: harness sources archived with logs) =="
 {
   echo "# sha256 of harness sources at validation time: $(date -u +%FT%TZ)"
   find . -name '*.go' -not -path './testdata/_broken/*' -not -path './.tmp/*' | sort | xargs sha256sum
-  sha256sum backends.json backends-p3.json backends-newpath.json mutations.txt run.sh newpath.sh newpath_build.sh
+  sha256sum backends.json backends-newpath.json mutations.txt run.sh newpath.sh newpath_build.sh
 } | tee "$OUTDIR/checksums.txt"
 
 echo

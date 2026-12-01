@@ -96,15 +96,18 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   lint` rule (f)); `req seal` is one-shot.
 - `make test-java-slow` — the slow Java classes (the weekly CI
   `full-suite` job, Mondays; it caps every JVM heap via `JAVA_TEST_OPTS` /
-  `GRAALGO_JAVA_OPTS` and runs the typeparam differential with 2 jobs,
-  because 4 uncapped JVMs starved the 16 GB runner; it streams a `[watch]`
+  `GRAALGO_JAVA_OPTS` and runs `make test-typeparam` with 2 batch JVMs
+  (`TYPEPARAM_JOBS`), because 4 uncapped JVMs starved the 16 GB runner; it streams a `[watch]`
   memory sampler and uploads its logs even on failure). Known
   failures are listed in [test/java/quarantine.txt](test/java/quarantine.txt)
   (class, reason, owner — a RECOVERY.md track/work-package id or
   `lane:<name>` —, expiry — a future date or a RECOVERY.md milestone —;
   validated by `make java-test-lists-check`); the target fails on any failure
   outside the quarantine **and** on a quarantined class that now passes.
-- `make test` — the full suite, `test-java-fast` + `test-java-slow` (every
+- `make test` — the full suite, `test-java-fast` + `test-java-slow` +
+  `test-typeparam` (GOROOT/test/typeparam vs gc on the new path, judged
+  against [typeparam-exclusions.yaml](test/differential/typeparam-exclusions.yaml);
+  the Java classes: every
   class the module runners register, each on its module's classpath, judged
   against the quarantine): never per-push, never on a shared host without
   asking; the weekly CI `full-suite` job runs it. (Nightly: `mutation.yml`

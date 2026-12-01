@@ -4,10 +4,9 @@ P3-M6 workstreams 4+5: the stdlib exclusion-list validator and the
 coupled-package re-measurement tool (GG-0009, GG-0033 machinery).
 
 No external dependencies. The YAML reader is a minimal line parser with the
-same semantics as `test/differential` `LoadExclusions` and the Java
-`readExclusions` in `TypeparamDifferentialTest` — those readers parse this
+same semantics as `test/differential` `LoadExclusions` — that reader parses this
 tool's `exclusions.yaml` files unchanged (the `reason_codes:` vocabulary
-section is invisible to them: `reason_codes:` does not carry the `reason:`
+section is invisible to it: `reason_codes:` does not carry the `reason:`
 prefix and `- code:` does not carry the `- file:` prefix).
 
 ## validate

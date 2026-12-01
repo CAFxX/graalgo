@@ -4,9 +4,8 @@
 #
 # GG-0033 machinery applies: flat "- file:" entries, "reason:" mandatory per
 # entry, "detail:" carries the evidence, "version:" line present. Parsed with
-# the same line-based semantics as test/differential LoadExclusions and the
-# Java readExclusions in TypeparamDifferentialTest: the "reason_codes:"
-# section below is invisible to those readers ("reason_codes:" does not
+# the same line-based semantics as test/differential LoadExclusions: the
+# "reason_codes:" section below is invisible to that reader ("reason_codes:" does not
 # carry the "reason:" prefix; "- code:" does not carry the "- file:"
 # prefix), so this file stays readable by the existing GG-0033 tooling.
 #

@@ -16,7 +16,9 @@ G1–G3 added is pinned by [finalizers.go](programs/finalizers.go)
 (coroutines), [std_kernels.go](programs/std_kernels.go) (crypto, `hash/crc32`,
 `math/big`, `chacha8rand`, `hash/maphash`) and
 [runtime_facade.go](programs/runtime_facade.go) (memory statistics, the
-`runtime/debug` knobs, linknames, GOROOT and build info).
+`runtime/debug` knobs, linknames, GOROOT and build info). The `regress_*.go`
+programs are the fixed-bug repros converted from `test/regression` packages
+(m3-plan decision 3).
 
 **Goroutine mode:** every program runs in the default carrier mode
 (goroutines as continuations on carrier threads, GG-0074,

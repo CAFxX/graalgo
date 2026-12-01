@@ -57,9 +57,9 @@
 #               test-java-slow (weekly; quarantine in test/java/quarantine.txt)
 #     test-regression
 #               regression tests for fixed PKGs
-#               ([test/regression/](test/regression/)): each
-#               test/regression/<pkg>/ dir runs through the graalgo driver
-#               + backend. Per-push: a re-break fails the gate.
+#               ([test/regression/](test/regression/)) that need
+#               `go test` (the rest are test/m1r/programs/regress_*.go):
+#               each dir runs through the v1 driver + backend. Per-push.
 #     test-m1a  the new path's differential gate (~2.5 min): import-free
 #               corpus programs, test/m1a/programs, multi-package modules
 #               and girinterp's programs built through graalgo-tool and run
@@ -107,8 +107,10 @@
 # EXCLUDED from per-push CI (documented here and in ci.yml, not forgotten):
 #   `make test` — the full suite: test-java-fast + test-java-slow (every
 #   class of graalgo.test.Runner, SchedTestRunner, IfaceTestRunner, on
-#   the right classpaths, judged against test/java/quarantine.txt). LONG;
-#   the weekly CI full-suite job, not per-push.
+#   the right classpaths, judged against test/java/quarantine.txt) +
+#   test-typeparam (GOROOT/test/typeparam vs gc on the new path, against
+#   test/differential/typeparam-exclusions.yaml). LONG; the weekly CI
+#   full-suite job, not per-push.
 #   `make check-links-external`, `make test-diffharness` — per-push CI
 #   (markdown-links.yml, ci.yml's harness self-test) outside `make all`;
 #   `make pre-land` runs `all`, both, and CI's drift check.
@@ -232,7 +234,7 @@ GENERATED_EXTERNAL := internal/frontend/p3frontend/zz_asm_inventory_gen.go \
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-java-timing java-test-classes java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
+.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
 
 all: generate build snapshot-check check test-pin-smoke test-v2 test-toolexec test-gir test-p3frontend test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-goroutine-modes
 
@@ -428,7 +430,9 @@ bench: bench-suite
 # Regression tests for fixed PKGs ([test/regression/](test/regression/)):
 # each test/regression/<pkg>/ directory is a Go test package run through
 # the graalgo driver + backend (`graalgo test`). In `all` (hence per-push
-# CI): a re-break of a fixed bug fails the gate loudly.
+# CI): a re-break of a fixed bug fails the gate loudly. Only packages that
+# need `go test` live here (m3-plan decision 3); self-contained repros are
+# test/m1r/programs/regress_*.go on the new path.
 # /tmp is a 512M tmpfs shared with other work and routinely full: keep the
 # JVM and driver temp files on the persistent disk (same pattern as the
 # snapshot targets). test/regression/.tmp is gitignored.
@@ -715,7 +719,22 @@ gate1: build
 # classpath WITHOUT interop's ServiceLoader registrations, no quarantine):
 # every fmt-using corpus program failed there with "unsupported expression
 # kind ifacemethod" while passing under test-java-slow.
-test: test-java-fast test-java-slow
+test: test-java-fast test-java-slow test-typeparam
+
+# The typeparam differential (m3-plan D2; weekly, in `make test`):
+# GOROOT/test/typeparam built by gc and by the new path
+# (test/differential/newpath.sh, backends-newpath.json: the built programs
+# run in TYPEPARAM_JOBS batch JVMs, a fresh context each), judged against
+# test/differential/typeparam-exclusions.yaml (EXPECTED as pinned, STALE
+# once a listed file matches gc, every entry naming a file of the tree).
+# Shared hosts: TYPEPARAM_JOBS=1 GRAALGO_JAVA_OPTS="-Xmx2g -XX:ActiveProcessorCount=4".
+TYPEPARAM_JOBS ?= $(SNAPSHOT_JOBS)
+test-typeparam: build
+	mkdir -p $(SNAPSHOT_TMP) && cd $(DH) && $(SNAPSHOT_ENV) GO="$(GO)" \
+	  bash newpath.sh typeparam run \
+	  -dir "$(SNAPSHOT_GOROOT)/test/typeparam" \
+	  -exclusions typeparam-exclusions.yaml -config backends-newpath.json \
+	  -jobs $(TYPEPARAM_JOBS) -timeout 90 -out $(SNAPSHOT_TMP)/typeparam-report.json
 
 # Backend Java unit tests, split by measured cost (SPEC §5.10: fast→slow).
 # The module runners (graalgo.test.Runner, SchedTestRunner, IfaceTestRunner)
@@ -767,7 +786,7 @@ define run_java_tests
 endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
 JAVA_FAST_TRUFFLE := graalgo.frontend.SectionClampTest graalgo.values.ValuesTest graalgo.values.CallSiteProbesTest graalgo.values.CellIdentityTest graalgo.runtime.FreezeSignatureTest graalgo.frontend.WrapInterfaceTest graalgo.frontend.BoxingArrayStorageTest graalgo.frontend.ArrayValueSemanticsTest graalgo.frontend.AtomicCellFieldAddrTest graalgo.frontend.CommaOkLvalueTest graalgo.frontend.v2.BinaryDecoderTest graalgo.frontend.ComplexBinaryOpTest graalgo.runtime.SliceGrowthTest graalgo.frontend.FrontendRobustnessTest graalgo.frontend.StraightLineCorpusTest graalgo.frontend.ArithmeticCorpusTest graalgo.frontend.ControlFlowCorpusTest graalgo.frontend.CompositeCorpusTest graalgo.go.types.LeafTableTest graalgo.go.runtime.HandlesTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.conventions.NodeConventionsTest
-JAVA_SLOW_TRUFFLE := graalgo.launcher.MainTest graalgo.frontend.PanicCorpusTest graalgo.frontend.GenericsCorpusTest graalgo.frontend.VarsCorpusTest graalgo.runtime.BuiltinsCorpusTest graalgo.frontend.TypeparamDifferentialTest
+JAVA_SLOW_TRUFFLE := graalgo.launcher.MainTest graalgo.frontend.PanicCorpusTest graalgo.frontend.GenericsCorpusTest graalgo.frontend.VarsCorpusTest graalgo.runtime.BuiltinsCorpusTest
 JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectSelfClaimTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.sched.TimerDifferentialTest graalgo.runtime.FreezeGapTest graalgo.runtime.ZeroSizeSliceTest graalgo.runtime.StructSizeNestedTest graalgo.runtime.GcInteropTest graalgo.runtime.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.runtime.sync.SyncStressTest graalgo.runtime.sync.GoPoolTest graalgo.sched.WakeupModelTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.syscall.BlockingCallTest graalgo.sched.JfrParkCostTest
 JAVA_SLOW_RUNTIME := graalgo.sched.launcher.GoDebugTest graalgo.launcher.LauncherOsArgsTest graalgo.runtime.TimerTest graalgo.runtime.GcDifferentialTest graalgo.runtime.GcTortureTest
 JAVA_FAST_INTEROP := graalgo.p3sync.launcher.PolyglotEmbeddingTest graalgo.iface.IfaceDispatchNodeTest graalgo.frontend.DescriptorNamesTest graalgo.iface.LinknameTest graalgo.iface.SyncMapTest graalgo.iface.ItabForIntrinsicTest graalgo.iface.AtomicContentionTest graalgo.p3time.TimeChanLenCapTest graalgo.p3reflect.ReflectTypesTest graalgo.p3link.CondIsolationTest graalgo.rtmemstats.RtMemStatsTest graalgo.frontend.RtMemStatsBuilderTest graalgo.p3unsafe.UnsafeDeriveTest graalgo.p3unsafe.HeaderViewTest graalgo.p3unsafe.PrefixViewTest graalgo.p3unsafe.PrefixParentTest graalgo.p3reflect.AbiNameEncodingTest graalgo.p3reflect.GcMaskTest graalgo.p3reflect.MapKeyHashTest graalgo.iface.IfaceMethodTablesTest graalgo.frontend.ChanBuilderTest graalgo.p3os.GoOsErrnoTest graalgo.p3sync.launcher.StackDepthLimitTest graalgo.p3sync.launcher.CallPathWarmupTest

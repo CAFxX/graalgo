@@ -37,7 +37,7 @@ The owner: "it's always difficult to know where things are". Measured on
 5. **§9.1 misses v1-driven pieces outside the deleted directories** (found
    by grepping for `graalgo-sync-run`, `graalgo-run`, `P3SyncMain`,
    `SchedMain`, `gofrontend` outside them): `make snapshot-check`'s
-   [backends-p3.json](../../../test/differential/backends-p3.json) and the
+   `backends-p3.json` (deleted at m3-plan D2) and the
    diffharness `srctest`/`typeparam` modes; [test/jit/](../../../test/jit/)
    (`test-jit` re-pointed to the new path, `pe-check` deleted for
    `pe-check-m1a`: m3-plan D3); `test/bench/run.sh` (deleted at D3, `make

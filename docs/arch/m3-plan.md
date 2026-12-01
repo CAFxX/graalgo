@@ -32,7 +32,7 @@ Every v1-only corpus ran through the **new** path against gc, with the
 existing harnesses and only the backend changed:
 
 - **diffharness** (snapshot and `srctest`/`typeparam` modes): a backend
-  config identical to [backends-p3.json](../../test/differential/backends-p3.json)
+  config identical to `backends-p3.json` (deleted at D2)
   except the `graalgo` backend, whose `build` is `go build -overlay <fork>
   -toolexec graalgo-tool -o {BIN} {SRC}` (the `toolexec_build` of
   [test/lib/toolexec.sh](../../test/lib/toolexec.sh), as a 4-line wrapper)

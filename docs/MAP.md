@@ -89,8 +89,10 @@ the measured readiness, gaps and ordered deletion steps: [m3-plan.md](arch/m3-pl
   [bridge-inventory.md](arch/bridge-inventory.md) (the frozen list)
 
 Still **v1-driven** today but not in §9.1 (they must be re-pointed at M3,
-see ADR-0017): [test/differential/](../test/differential/README.md)'s conformance and typeparam oracles (`make snapshot-check` runs the new path since m3-plan D1),
-[test/regression/](../test/regression/), [test/e2e/](../test/e2e/).
+see ADR-0017): [test/regression/](../test/regression/) (only
+`tls-wrap-hang` is left: it needs `go test`, M2), [test/e2e/](../test/e2e/).
+Re-pointed to the new path at m3-plan D1/D2: [test/differential/](../test/differential/README.md)'s
+snapshot, conformance (`run_conformance.sh`) and typeparam (`make test-typeparam`) oracles.
 Re-pointed to the new path at m3-plan D3: [test/jit/](../test/jit/) (`make
 test-jit`), [tools/mutation/](../tools/mutation/) (`make mutation`),
 [tools/godebug-diff/](../tools/godebug-diff/), the stdlib gate (`make
