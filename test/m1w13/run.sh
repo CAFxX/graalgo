@@ -26,7 +26,7 @@
 # Compared per program: stdout (bytes), stderr (normalized by
 # test/lib/normalize.py) and the exit status.
 #
-# Usage: test/m1w13/run.sh [-v] [PROGRAM.go]...   (a path under programs/,
+# Usage: test/m1w13/run.sh [PROGRAM.go]...   (a path under programs/,
 #        checkptr/ or restricted/; without arguments: everything)
 # Env:   GO, GRAALVM_HOME, GRAALGO_TMP (see test/lib/infra.sh),
 #        GRAALGO_JAVA_OPTS, M1W13_TIMEOUT (seconds per run, default 120)
@@ -38,15 +38,6 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/toolexec.sh
 . "$HERE/../lib/toolexec.sh"
 ROOT="$GRAALGO_ROOT"
-
-verbose=0
-while getopts v opt; do
-    case "$opt" in
-        v) verbose=1 ;;
-        *) echo "usage: $0 [-v] [PROGRAM.go]..." >&2; exit "$USAGE_EXIT" ;;
-    esac
-done
-shift $((OPTIND - 1))
 
 infra_setup_go
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
@@ -166,10 +157,7 @@ PY
         pass=$((pass + 1))
     else
         failed "$name" "$reason"
-        if [ "$verbose" -eq 1 ] && [ -f "$w/gg.nerr" ]; then
-            diff "$w/gc.out" "$w/gg.out" | head -10 | sed 's/^/    out | /'
-            diff "$w/gc.nerr" "$w/gg.nerr" | head -14 | sed 's/^/    err | /'
-        fi
+        infra_show_diff "$w"
     fi
     rm -rf "$w"
 }

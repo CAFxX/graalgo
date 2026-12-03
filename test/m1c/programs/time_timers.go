@@ -12,21 +12,38 @@ import (
 	"time"
 )
 
-func main() {
+// sleepOrder starts four sleepers, of 4, 1, 3 and 2 units in that order, and
+// returns them (as multiples of 10) in the order they woke.
+func sleepOrder(unit time.Duration) (order [4]int) {
 	var mu sync.Mutex
-	var order []int
 	var wg sync.WaitGroup
-	for _, ms := range []int{40, 10, 30, 20} {
+	n := 0
+	for _, k := range []int{4, 1, 3, 2} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			time.Sleep(time.Duration(ms) * time.Millisecond)
+			time.Sleep(time.Duration(k) * unit)
 			mu.Lock()
-			order = append(order, ms)
+			order[n] = 10 * k
+			n++
 			mu.Unlock()
 		}()
 	}
 	wg.Wait()
+	return order
+}
+
+func main() {
+	// Sleepers wake in the order of their durations, not of their start. gc
+	// promises each only "at least d": one that starts or resumes later than
+	// the gap to the next deadline is overtaken, as on a loaded host
+	// (BUG-0101). So, as upstream's TestAfterQueuing, an attempt out of order
+	// is repeated with the gaps doubled; timers that wake in a wrong order
+	// fail every attempt.
+	var order [4]int
+	for unit := 10 * time.Millisecond; order != [4]int{10, 20, 30, 40} && unit <= 320*time.Millisecond; unit *= 2 {
+		order = sleepOrder(unit)
+	}
 	println("sleep order", order[0], order[1], order[2], order[3])
 
 	start := time.Now()

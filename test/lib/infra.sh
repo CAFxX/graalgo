@@ -107,3 +107,14 @@ infra_check_run() {
         exit "$INFRA_EXIT"
     fi
 }
+
+# infra_show_diff <workdir>: how a failing differential program differs from
+# gc, from <workdir>/{gc,gg}.{out,nerr} (the heads of the two diffs). Every
+# m1* runner prints it for every failure: a divergence seen only in a CI log
+# must be diagnosable from that log.
+infra_show_diff() {
+    local w="$1"
+    [ -f "$w/gg.nerr" ] || return 0
+    diff -a "$w/gc.out" "$w/gg.out" | head -20 | sed 's/^/    out | /'
+    diff -a "$w/gc.nerr" "$w/gg.nerr" | head -40 | sed 's/^/    err | /'
+}

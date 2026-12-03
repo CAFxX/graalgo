@@ -130,6 +130,8 @@ st=0
 GRAALGO_BATCH=on "$HERE/run.sh" "$TMP/wrong.go" >"$TMP/wrong.log" 2>&1 || st=$?
 check "a divergent program fails m1r/run.sh in batch mode (exit $st)" [ "$st" -eq "$DIVERGENCE_EXIT" ]
 check "  ... as a stderr difference" grep -q 'FAIL .*wrong.go: stderr differs' "$TMP/wrong.log"
+check "  ... with both sides of it in the log (gc's side)" grep -q '^    err | < running ' "$TMP/wrong.log"
+check "  ... (graalgo's side)" grep -q '^    err | > running ' "$TMP/wrong.log"
 check "  ... from the batch JVM" grep -q '^batch: 1 programs in one JVM' "$TMP/wrong.log"
 
 if [ "$fail" -ne 0 ]; then
