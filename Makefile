@@ -736,7 +736,7 @@ gate1: build
 # kind ifacemethod" while passing under test-java-slow.
 test: test-java-fast test-java-slow test-typeparam test-gotest-std
 
-# M2's std oracle (weekly, in `make test`; ~5 min): the standard library's
+# M2's std oracle (weekly, in `make test`; ~3 min): the standard library's
 # own tests, `go test -short` through graalgo-tool, over the packages of
 # test/gotest/std.txt less its reasoned exclusions, each of which must
 # still fail. GOTEST_STD_PKGS narrows the run. See test/gotest/std.sh.

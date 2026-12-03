@@ -12,6 +12,7 @@
   "test-diffharness": 34.4,
   "test-gir": 8.3,
   "test-goroutine-modes": 102.0,
+  "test-gotest": 38.0,
   "test-imgcheck": 21.2,
   "test-java-fast": 38.8,
   "test-m1a": 60.9,
@@ -28,7 +29,8 @@
  "reason": {
   "test-goroutine-modes": "2026-11-25 test-speed3: + test/m1r/batch.sh (the batch runner planted hazards, ~7 s / ~10 CPU s); its m1* legs batched; measured at load ~12",
   "test-m1r": "test-m1r 26 -> 40 programs since the last record (+8 earlier lanes, +6 from m3-d2: test/regression packages moved here as regress_*.go, about +7 CPU s); the same move takes test-regression from 169 to 59 CPU s (m3-plan D2)",
-  "test-pin-smoke": "2026-11-25 test-speed2: split out of check (same command): 181 CPU s, check 280 -> 74 (and ~19 on an unchanged frontend: go test cached)"
+  "test-pin-smoke": "2026-11-25 test-speed2: split out of check (same command): 181 CPU s, check 280 -> 74 (and ~19 on an unchanged frontend: go test cached)",
+  "test-gotest": "2026-12-03 m2-gotest: new gate (M2, go test through toolexec vs gc): 5 go test command legs and one batch JVM of 14 test-binary runs; warm gc oracle and GOCACHE, load ~11"
  },
  "wall": {
   "build": 35.9,
@@ -43,6 +45,7 @@
   "test-diffharness": 30.4,
   "test-gir": 2.6,
   "test-goroutine-modes": 41.8,
+  "test-gotest": 19.0,
   "test-imgcheck": 9.6,
   "test-java-fast": 40.5,
   "test-m1a": 55.2,
