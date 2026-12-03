@@ -8,9 +8,9 @@
 # SCOPE (see [Makefile](../../Makefile) header): per-push CI runs `make all`
 # (generate/build/snapshot-check/check/module tests/test-ci/test-java-fast/
 # test-regression/test-m1a/pe-check-m1a/test-m1w13/test-imgcheck/test-m1r/
-# test-m1c/test-m1d/test-goroutine-modes — the new -toolexec path's gc
-# differential, PE, pointer-model, descriptor-image, std-library, M1c/M1d and
-# goroutine-mode gates) plus the testing-strategy layers at their
+# test-m1c/test-m1d/test-gotest/test-goroutine-modes — the new -toolexec
+# path's gc differential, PE, pointer-model, descriptor-image, std-library,
+# M1c/M1d, `go test` and goroutine-mode gates) plus the testing-strategy layers at their
 # cadence (SPEC §5):
 #   layer 1 (smoke):            per-commit  — `make all` -> snapshot-check:
 #                               the differential corpus under graalgo vs

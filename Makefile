@@ -18,7 +18,8 @@
 #   `make all` = generate build snapshot-check check test-pin-smoke test-v2
 #                test-toolexec test-gir test-p3frontend test-ci test-java-fast
 #                test-regression test-m1a pe-check-m1a test-m1w13
-#                test-imgcheck test-m1r test-m1c test-m1d test-goroutine-modes:
+#                test-imgcheck test-m1r test-m1c test-m1d test-gotest
+#                test-goroutine-modes:
 #     generate  rebuilds the gofrontend binary + overlay.json, the 18
 #               generated synth_*.go, and the GIR Go/Java codecs
 #     build     compiles both backend modules (javac, -Werror)
@@ -96,6 +97,12 @@
 #               table, the reflect probe, encoding/json, regexp,
 #               text/template and friends, the same way
 #               ([test/m1d/](test/m1d/))
+#     test-gotest
+#               the M2 gate (~40 s): `go test` through graalgo-tool against
+#               gc on a small module (-json, panics, -timeout's dump, result
+#               caching, many -test.* flag sets of the test binaries in one
+#               JVM) with a planted divergence it must report
+#               ([test/gotest/](test/gotest/run.sh))
 #     test-goroutine-modes
 #               the goroutine-mode matrix (~45 s; GG-0074: carrier mode is
 #               the default): a few m1a/m1r/m1c goroutine programs in the
@@ -234,9 +241,9 @@ GENERATED_EXTERNAL := internal/frontend/p3frontend/zz_asm_inventory_gen.go \
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
+.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
 
-all: generate build snapshot-check check test-pin-smoke test-v2 test-toolexec test-gir test-p3frontend test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-goroutine-modes
+all: generate build snapshot-check check test-pin-smoke test-v2 test-toolexec test-gir test-p3frontend test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
 # Regenerate the synthetic stdlib sources (internal/frontend/synth_*.go) from
 # gc 1.27.1 (P1-R1-2/P1-R7-7 wiring). The driver version-pins go1.27.1 and
@@ -641,6 +648,14 @@ test-m1d: build
 	GO="$(GO)" test/m1d/run.sh $(M1D_PROGRAMS)
 M1D_PROGRAMS ?=
 
+# The M2 gate (per-push in `make all`): `go test` through graalgo-tool on
+# the node package against gc, over the module test/gotest/mod (testing,
+# flag, testdeps and their closure from upstream's source): the cmd/go
+# protocol and the test binaries' flags, with a planted divergence the gate
+# must report. See test/gotest/run.sh.
+test-gotest: build
+	GO="$(GO)" test/gotest/run.sh
+
 # The differential fuzzer of the new path (not per-push; nightly
 # fuzz-newpath.yml): test/fuzz/run.py builds every program of the
 # hand-written corpus (test/fuzz/corpus/, test/fuzz/repro/) and N programs
@@ -719,7 +734,15 @@ gate1: build
 # classpath WITHOUT interop's ServiceLoader registrations, no quarantine):
 # every fmt-using corpus program failed there with "unsupported expression
 # kind ifacemethod" while passing under test-java-slow.
-test: test-java-fast test-java-slow test-typeparam
+test: test-java-fast test-java-slow test-typeparam test-gotest-std
+
+# M2's std oracle (weekly, in `make test`; ~5 min): the standard library's
+# own tests, `go test -short` through graalgo-tool, over the packages of
+# test/gotest/std.txt less its reasoned exclusions, each of which must
+# still fail. GOTEST_STD_PKGS narrows the run. See test/gotest/std.sh.
+test-gotest-std: build
+	GO="$(GO)" test/gotest/std.sh $(GOTEST_STD_PKGS)
+GOTEST_STD_PKGS ?=
 
 # The typeparam differential (m3-plan D2; weekly, in `make test`):
 # GOROOT/test/typeparam built by gc and by the new path

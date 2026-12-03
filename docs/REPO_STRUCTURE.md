@@ -401,6 +401,16 @@ directory's README repeats its status.
     its mutants are the `M1D-*` entries of
     [tools/mutation/mutants.json](../tools/mutation/mutants.json) (nightly
     `make mutation`; `test/m1d/mutants.sh` was deleted at m3-plan D3).
+  - [gotest/](../test/gotest/) — the M2 gate (`make test-gotest`, per-push in
+    `make all`): `go test` through graalgo-tool against gc on the module
+    [mod/](../test/gotest/mod/) — `-json`, a panic and a `-timeout` dump,
+    result caching, many `-test.*` flag sets of the test binaries in one JVM,
+    and a planted divergence the gate must report;
+    [run.sh](../test/gotest/run.sh), normalized by
+    [norm.py](../test/gotest/norm.py) ([its tests](../test/gotest/test_norm.py)).
+    [std.sh](../test/gotest/std.sh) runs std's own tests the same way over
+    [std.txt](../test/gotest/std.txt) (`make test-gotest-std`, weekly with
+    `make test`).
   - [fuzz/](../test/fuzz/) — the differential fuzzer of the new path
     (`make fuzz-newpath N= SEED=`, nightly
     [fuzz-newpath.yml](../.github/workflows/fuzz-newpath.yml), not per-push):
@@ -432,8 +442,8 @@ directory's README repeats its status.
     package-level bugs that need `go test`: only
     [tls-wrap-hang/](../test/regression/tls-wrap-hang/) (a TCP listener,
     v1's SSLEngine error text; BUG-0053) is left, run through the v1
-    driver via `make test-regression` (per push) until M2's `go test`
-    launcher (m3-plan G5). The six self-contained repros became
+    driver via `make test-regression` (per push): M2's `go test` runs on
+    the new path, but this package needs `net` (m3-plan G5). The six self-contained repros became
     `test/m1r/programs/regress_*.go` (m3-plan decision 3, `make test-m1r`).
   - [jit/](../test/jit/) — JIT regression guard:
     [run_pe_guard.sh](../test/jit/run_pe_guard.sh) builds

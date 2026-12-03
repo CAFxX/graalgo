@@ -1,0 +1,53 @@
+# The standard library packages whose own tests (`go test -short`) pass
+# through graalgo-tool, and the tests excluded from them (M2's std oracle:
+# std.sh, `make test-gotest-std`). One line per package, then one per
+# excluded test: <package> <test> <reason>. An excluded test must still
+# fail: a passing one is a stale line.
+#
+# Not listed yet: os, testing (their tests start processes, BUG-0111), sync
+# (does not link: no hook to wait for the cleanup queue), reflect (does not
+# link: gc's GC bitmaps), time (timing-sensitive stress tests, signals).
+
+bytes
+bytes TestIndexByteNearPageBoundary mmap is not in the syscall role table
+bytes TestIndexNearPageBoundary mmap is not in the syscall role table
+bytes TestEqualNearPageBoundary mmap is not in the syscall role table
+bytes TestCountNearPageBoundary mmap is not in the syscall role table
+cmp
+container/heap
+container/list
+errors
+flag
+flag TestExitCode starts a process (BUG-0111)
+fmt
+internal/bytealg
+internal/fmtsort
+internal/sync
+io
+io TestMultiWriter_WriteStringSingleAlloc allocation count: the JVM counts no objects
+io/fs
+iter
+iter TestPull coroutine goroutine still counted (BUG-0113)
+iter TestPull2 coroutine goroutine still counted (BUG-0113)
+math
+math/bits
+path
+runtime/debug
+runtime/debug TestFreeOSMemory the heap is the JVM's
+runtime/debug TestWriteHeapDumpNonempty no heap dump is written
+runtime/debug TestPanicOnFault mmap is not in the syscall role table
+runtime/debug TestStack starts a process (BUG-0111)
+runtime/debug TestSetCrashOutput starts a process (BUG-0111)
+slices
+slices TestGrow allocation count: the JVM counts no objects
+slices TestConcat_too_large huge zero-size slices (BUG-0112)
+slices TestRepeat huge zero-size slices (BUG-0112)
+sort
+strconv
+strings
+strings TestBuilderAllocs allocation count: the JVM counts no objects
+strings TestBuilderGrow allocation count: the JVM counts no objects
+sync/atomic
+testing/slogtest
+unicode
+unicode/utf8

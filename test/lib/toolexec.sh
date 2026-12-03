@@ -18,7 +18,10 @@
 #                    the same for the named files (a command-line-arguments
 #                    package: what `go build file.go` builds for gc, so
 #                    file paths in tracebacks are the sources' own).
-#                    Both build with `-tags=purego`, as the product launcher
+#   toolexec_test <runner> <go test args...>
+#                    `go test` in the current directory through graalgo-tool
+#                    with the fork applied; test binaries run on <runner>.
+#                    All build with `-tags=purego`, as the product launcher
 #                    does (ADR-0010 DV3): the gates test the files the
 #                    product compiles (std crypto's pure-Go code, not its
 #                    assembly). A caller's own -tags must include purego
@@ -57,4 +60,9 @@ toolexec_build() {
 toolexec_build_files() {
     GRAALGO_STUB="$TOOLEXEC_STUB" GRAALGO_RUNNER="$2" \
         "$GO" build -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego -o "$1" "${@:3}"
+}
+
+toolexec_test() {
+    GRAALGO_STUB="$TOOLEXEC_STUB" GRAALGO_RUNNER="$1" \
+        timeout "${TOOLEXEC_TEST_TIMEOUT:-600}" "$GO" test -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego "${@:2}"
 }

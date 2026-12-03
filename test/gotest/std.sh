@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# test/gotest/std.sh — M2's std oracle (`make test-gotest-std`, weekly with
+# `make test`; docs/arch/toolexec-design.md §13): the standard library's own
+# tests, from upstream's source, through `go test -toolexec graalgo-tool`.
+# gc passes them by definition, so a failure is graalgo's. The list of
+# packages, and of the tests excluded from them with their reasons, is
+# std.txt; an excluded test that passes is a stale line and fails too.
+#
+# Usage: test/gotest/std.sh [PACKAGE...]   (default: every package listed)
+# Env:   GO, GRAALVM_HOME, GRAALGO_TMP, GRAALGO_JAVA_OPTS,
+#        GOTEST_TIMEOUT (seconds per go test, default 600)
+# Exit:  the infra.sh contract (0 pass, 1 failure, 2 usage, 3 infra).
+set -uo pipefail
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/infra.sh
+. "$HERE/../lib/infra.sh"
+# shellcheck source=../lib/toolexec.sh
+. "$HERE/../lib/toolexec.sh"
+ROOT="$GRAALGO_ROOT"
+LIST="$HERE/std.txt"
+
+infra_setup_go
+GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
+export GRAALVM_HOME
+RUNNER="$ROOT/internal/backend/graalgo-bundle-run"
+[ -f "$ROOT/internal/backend/truffle/out/classes/graalgo/launcher/BundleMain.class" ] \
+    || infra_die "backend not built (BundleMain missing) — run \`make build\` at the repo root"
+infra_mktemp gotest-std
+export TOOLEXEC_TEST_TIMEOUT="${GOTEST_TIMEOUT:-600}"
+toolexec_setup
+
+if [ $# -eq 0 ]; then
+    mapfile -t packages < <(awk '!/^#/ && NF == 1 { print $1 }' "$LIST")
+else
+    packages=("$@")
+fi
+[ "${#packages[@]}" -gt 0 ] || infra_die "no packages in $LIST"
+
+excluded() { awk -v p="$1" '!/^#/ && NF > 1 && $1 == p { print $2 }' "$LIST"; }
+
+pass=0
+fail=0
+for pkg in "${packages[@]}"; do
+    awk -v p="$pkg" '!/^#/ && NF == 1 && $1 == p { found = 1 } END { exit !found }' "$LIST" \
+        || infra_die "$pkg is not listed in $LIST"
+    mapfile -t skips < <(excluded "$pkg")
+    flags=(-short -count=1)
+    [ "${#skips[@]}" -eq 0 ] || flags+=("-skip=^($(IFS='|'; echo "${skips[*]}"))\$")
+    log="$TMP/test.log"
+    if ( cd "$TMP" && toolexec_test "$RUNNER" "${flags[@]}" "$pkg" ) >"$log" 2>&1; then
+        pass=$((pass + 1))
+        echo "ok   $pkg"
+    else
+        fail=$((fail + 1))
+        echo "FAIL $pkg"
+        grep -v '^=== ' "$log" | head -30 | sed 's/^/    /'
+    fi
+    for t in "${skips[@]}"; do
+        if ( cd "$TMP" && toolexec_test "$RUNNER" -short -count=1 -v "-run=^$t\$" "$pkg" ) >"$log" 2>&1; then
+            if grep -q -- "^--- PASS: $t " "$log"; then
+                fail=$((fail + 1))
+                echo "STALE $pkg $t: passes now, remove its line from std.txt"
+            else
+                fail=$((fail + 1))
+                echo "STALE $pkg $t: no such test ran"
+            fi
+        fi
+    done
+done
+
+echo "gotest-std: $pass of ${#packages[@]} packages passed, $fail failures"
+[ "$fail" -eq 0 ]

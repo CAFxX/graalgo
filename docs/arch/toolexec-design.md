@@ -886,7 +886,7 @@ estimate; ranges reflect the uncertainty named in §12.
 | **M1b** | Verbatim leaf std through the path: `errors`, `internal/bytealg`, `unicode/utf8`, `unicode`, `math`, `math/bits`, `cmp`, `slices`, `sort`, `strconv`, `strings`, `bytes`, `sync/atomic`, `internal/sync`, `sync` (verbatim, P1), `iter`, `time` | new corpus of programs that use these packages and report with `println`; per-package exported-function sweeps generated from gc outputs; `sync.Map` (`internal/sync.HashTrieMap` reads the map type's hasher from its descriptor) std tests (P5) | 8–11 (registry moved to M1r) |
 | **M1c** (as built 2026-11-20: `os` runs, `make test-m1d`; §13) | `syscall` role table for the remaining numbers `os` reaches (write/fstat/fcntl/getpid first) and the table-vs-source gate (R15), `internal/poll`, `os` (files, args, env, exit), `io`, `io/fs`, `path` | file and stdout/stderr programs; `os.Args`, env, exit codes; the syscall table-vs-source check green | 5–9 (W8's M1c share: 2–4; executor moved to M1r) |
 | **M1d** (as built 2026-11-20: hello world with `fmt` runs, `make test-m1d`; reflect probe 125/126, BUG-0047; the corpus leg is open; §13) | `reflect` with the 4-function patch (P1) + `internal/fmtsort` + `fmt` → **hello world with `fmt` from the real stdlib** | every corpus program that imports only `fmt`, `os`, `strings`, `strconv`, `errors`, `sort`, `time`, `sync`; `fmt` verb matrix differential; reflectprobe 126/126 | 8–13 (W9b 6–9, + `fmtsort`/`fmt` 2–4; W13 and descriptor images moved to M1r) |
-| **M2** | `testing`, `flag`, `runtime/debug`, `internal/testlog`, `testdeps`; `go test` on user packages incl. `-run`, `-v`, `-json`, `-count`, caching, `-timeout` | cmd/go test-protocol scripts from the txtar suite; then **std's own tests** become the oracle: `go test` green for the M1 packages with a versioned exclusion list (GG-0009's verification plan) | 10–15 |
+| **M2** (as built 2026-12-03: `go test` runs, `make test-gotest`; §13; the txtar scripts are open) | `testing`, `flag`, `runtime/debug`, `internal/testlog`, `testdeps`; `go test` on user packages incl. `-run`, `-v`, `-json`, `-count`, caching, `-timeout` | cmd/go test-protocol scripts from the txtar suite; then **std's own tests** become the oracle: `go test` green for the M1 packages with a versioned exclusion list (GG-0009's verification plan) | 10–15 |
 | **M3 — cutover** (readiness measured 2026-11-25, steps D0–D7: [m3-plan.md](m3-plan.md)) | the full differential corpus (591 programs) and snapshots pass through the new path at ≥ v1's pass rate; `cmd/graalgo` becomes the §1 launcher; **delete** `internal/frontend` v1, all 140 `synth_*.go`, the generators, the import overlay, JSON `NodeFactory`, `NodeFactoryV2`, **v1's ~110 node classes and nested-`GoStruct` value classes** (D11/D12), `p3reflect`/`p3unsafe`/`p3net`, the bridge inventory entries | zero regressions vs the v1 baseline per program, each remaining failure triaged; `check_no_bridges.py` grandfather list empty | 10–20 (dominated by triage) |
 | **M4** | `encoding/*`, `bufio`, `regexp`, `text/template`, `os/exec` (spawn helper, GG-0064), `os/signal`, `net` (runtime epoll poller, GG-0063), `net/http`, `crypto/*` (purego), `context`, `log/slog` | std tests per package with exclusion list; `net/http` client/server differential; fd-blocked goroutines at cap = GOMAXPROCS never starve a runnable one (the `CapExhaustion` falsifier, ported to the poller) | 20–35 (incl. W8's remaining 5–8) |
 | **M5** | `-cover`; build modes; the 929-script txtar matrix through the launcher as the GG-0001/0002 conformance gate; the linkname-diff and intrinsic-coverage audits (GG-0020/0021) wired into the upgrade runbook | txtar pass list with explained exclusions | 15–25 |
@@ -1700,6 +1700,33 @@ role-table entries.
   assembly and indicators). `net`, `net/url`, `os/exec`, `archive/tar`
   and `math/rand` link. BUG-0046 (the runtime's error types as facade
   source) fixed 2026-11-25. Not started: the fuzzer's generator on `fmt`.
+
+### M2 slice: `go test` (as built 2026-12-03, lane `m2-gotest`)
+
+`testing`, `flag`, `runtime/debug`, `internal/testlog`,
+`testing/internal/testdeps` and their closure (`internal/fuzz`,
+`runtime/pprof`, `os/signal`, `os/exec`, `regexp`, `encoding/json`, `go/ast`,
+...) are upstream's source through the path. All that was missing was what
+the facade runtime owes them by `//go:linkname`
+([pprof.go](../../stdlib/fork/runtime/pprof.go): empty, well-formed
+profiles; [sigqueue.go](../../stdlib/fork/runtime/sigqueue.go): signal
+delivery panics, the fork hooks do nothing) and a dump of every goroutine
+for the `-timeout` panic: `debug.SetTraceback` and `GOTRACEBACK` reach the
+backend, which lists the other goroutines with gc's headers and wait reasons
+(`GoProcess.stackText`, `SchedulerCore.otherGoroutines`). cmd/go does the
+rest unchanged: `_testmain.go`, `go vet`, test2json (`-json`), result
+caching (the linked executable's build ID, the test log of the files and
+variables a test read), `-timeout`, exit statuses. `-cover` (M5) and
+`-fuzz` fail at compile; `-race` needs cgo, as for gc.
+
+Gate: [test/gotest/](../../test/gotest/run.sh) (`make test-gotest`,
+per-push). Std's own tests as the oracle:
+[std.sh](../../test/gotest/std.sh) over the list
+[std.txt](../../test/gotest/std.txt) (`make test-gotest-std`, weekly with
+`make test`): each excluded test names its reason and must still fail.
+Open: frames and `created by` lines of the other goroutines in a dump;
+cmd/go's test-protocol txtar scripts; benchmarks' `allocs/op` (the JVM
+counts no objects); starting processes (BUG-0111, M4).
 
 ## 14. Amendments (2026-11-18)
 
