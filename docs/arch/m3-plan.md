@@ -269,6 +269,18 @@ above; typeparam's 5 are the 4 harness classifications of §2.1 and
 of §3.1 plus `gzip/00_roundtrip_levels` (address) and
 `ch12_select_poison_ready` (gc picks a ready case at random).
 
+**Register follow-up** (2026-12-03, after the D3 merge). Seven corpus
+programs could flip the stdlib gate from run to run and are now
+deterministic, so they are compared rather than listed: `gc01`, `gc05`
+and `gc06` (gc's tiny allocator decided whether the finalizer ran), `gc07`
+(the same, and it dropped its object before the allocation pressure that
+must not finalize it),
+`lc09_goexit_main` (two unordered prints), `ch12_select_poison_ready`
+(a random select case), `tm14_ticker_reset_buffered` (its clock was read
+after `Reset`) and `ecdsa/01_curves` (signature lengths follow
+`randutil.MaybeReadByte`). The gate then reads 449 / 486, 37 listed; one of
+its runs saw an unreproduced exit status (BUG-0066).
+
 Test-duration impact: +15 programs in existing batched runners (one JVM
 each): `test-m1a` +8, `test-m1r` +3, `test-m1w13` +4 (−3 restricted/
 checkptr programs moved, net +1); measured gate times in the lane's

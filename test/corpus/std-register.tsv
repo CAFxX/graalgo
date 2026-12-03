@@ -1,15 +1,11 @@
 # The reviewed divergences of `make stdlib-gate` (test/corpus/std_gate.py; m3-plan D3):
 # <program>\t<reason-code>\t<BUG-NNNN>\t<signature: test/m1r/run.sh's FAIL reason>\t<detail>
-# Re-recorded 2026-11-25 after G1-G3 (master 1430c2af; dev host, one job): 443 of 486 match gc.
+# Re-recorded 2026-12-03 after G4 and the D3 merge (dev host, one job): 449 of 486 match gc.
 # deferred-parity entries are BUG-0033's triage list (m3-plan §3 G1/G2/G4/G7 name
 # most root causes: link floor of crypto/*, hash/crc32, math/big, maphash, iter;
 # runtime/internal/cpu surface); corpus-bug entries test v1, not Go (deleted at D6).
 # A program fixed by a gap's lane matches gc and fails as STALE: delete its line.
 test/corpus/lifecycle/lc20_gomaxprocs.go	deferred-parity	BUG-0033	stdout differs	GOMAXPROCS default follows -XX:ActiveProcessorCount (m3-plan G9)
-test/corpus/phase2/gc/gc05_finalizer_replace.go	deferred-parity	BUG-0033	stdout differs	finalizer behavior diverges (m3-plan G3 follow-up)
-test/corpus/phase2/gc/gc07_finalizer_gated.go	deferred-parity	BUG-0033	stdout differs	finalizers do not run / a finalizer panic is not fatal (m3-plan G3)
-test/corpus/phase2/timers/tm15_timer_chan_len_cap.go	deferred-parity	BUG-0033	stdout differs	timer channel len/cap must be 0 (m3-plan G4)
-test/corpus/timectx/tc07_timer_chan_len_cap.go	deferred-parity	BUG-0033	stderr differs	timer channel len/cap must be 0 (m3-plan G4)
 test/corpus/wave1/encoding/csv/00_basic.go	corpus-bug	BUG-0033	gc rejects the program (corpus bug)	tests v1 (gc rejects it or it prints nothing)
 test/corpus/wave1/encoding/gob/00_basic.go	corpus-bug	BUG-0033	gc rejects the program (corpus bug)	tests v1 (gc rejects it or it prints nothing)
 test/corpus/wave1/encoding/xml/00_token_basic.go	corpus-bug	BUG-0033	gc rejects the program (corpus bug)	tests v1 (gc rejects it or it prints nothing)
@@ -26,11 +22,10 @@ test/corpus/wave2/syscall/08_rawsyscall6_trap.go	deferred-parity	BUG-0033	exit s
 test/corpus/wave2/syscall/09_open_failfast.go	corpus-bug	BUG-0033	the program prints nothing (corpus bug: nothing was compared)	tests v1 (gc rejects it or it prints nothing)
 test/corpus/wave2/syscall/10_mmap_failfast.go	deferred-parity	BUG-0033	exit status 2, gc 0	syscall role table (m3-plan G7, M4)
 test/corpus/wave2/unsafe/03a_add_trap.go	corpus-bug	BUG-0033	the program prints nothing (corpus bug: nothing was compared)	tests v1 (gc rejects it or it prints nothing)
-test/corpus/wave2/unsafe/03c_uintptr2ptr_trap.go	deferred-parity	BUG-0033	exit status 2, gc 0	false checkptr trap (m3-plan G4)
-test/corpus/wave3/compress/gzip/00_roundtrip_levels.go	deferred-parity	BUG-0033	exit status 2, gc 0	links since G1; behavior diverges from gc: untriaged
+test/corpus/wave2/unsafe/03c_uintptr2ptr_trap.go	corpus-bug	BUG-0033	the program prints nothing (corpus bug: nothing was compared)	tests v1 (gc rejects it or it prints nothing)
+test/corpus/wave3/compress/gzip/00_roundtrip_levels.go	backend-specific	BUG-0033	stdout differs	line 13 prints the method value r.Multistream: a code address
 test/corpus/wave3/crypto/ecdh/main.go	deferred-parity	BUG-0033	stdout differs	links since G1; behavior diverges from gc: untriaged
 test/corpus/wave3/crypto/ecdsa/00_sign_verify.go	deferred-parity	BUG-0033	stdout differs	links since G1; behavior diverges from gc: untriaged
-test/corpus/wave3/crypto/ecdsa/01_curves.go	deferred-parity	BUG-0033	stdout differs	links since G1; behavior diverges from gc: untriaged
 test/corpus/wave3/crypto/ecdsa/02_generate.go	deferred-parity	BUG-0033	stdout differs	links since G1; behavior diverges from gc: untriaged
 test/corpus/wave3/crypto/tls/01_handshake.go	deferred-parity	BUG-0033	exit status 2, gc 0	links since G1; sockets/loopback diverge (m3-plan G7, M4)
 test/corpus/wave3/embed/00_embed.go	corpus-bug	BUG-0033	gc rejects the program (corpus bug)	tests v1 (gc rejects it or it prints nothing)
@@ -46,5 +41,4 @@ test/corpus/wave3/net/http/04_timeouts.go	deferred-parity	BUG-0033	exit status 2
 test/corpus/wave3/net/http/06_adversarial_loopback.go	deferred-parity	BUG-0033	exit status 2, gc 0	links since G1; sockets/loopback diverge (m3-plan G7, M4)
 test/corpus/wave3/testing/05_subtests.go	deferred-parity	BUG-0033	stdout differs	links since G1; behavior diverges from gc: untriaged
 test/corpus/wave3/testing/iotest/00_iotest.go	deferred-parity	BUG-0033	stderr differs	unnormalized log timestamps (m3-plan G9)
-test/corpus/wave3/testing/quick/00_quick.go	deferred-parity	BUG-0033	exit status 1, gc 0	Iface/RawIface ClassCastException (m3-plan G4)
 test/corpus/wave3/testing/quick/01_config.go	corpus-bug	BUG-0033	gc rejects the program (corpus bug)	tests v1 (gc rejects it or it prints nothing)

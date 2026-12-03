@@ -13,10 +13,11 @@ import (
 
 var fired = ""
 
-type T struct{ v int }
+// T is past gc's tiny allocator: see gc01.
+type T struct{ v [4]int }
 
 func main() {
-	x := &T{v: 42}
+	x := &T{v: [4]int{42}}
 	runtime.SetFinalizer(x, func(o *T) { fired = "first" })
 	runtime.SetFinalizer(x, nil)
 	runtime.SetFinalizer(x, func(o *T) { fired = "second" })
@@ -25,6 +26,7 @@ func main() {
 	x = nil
 	for i := 0; i < 200 && fired == ""; i++ {
 		runtime.GC()
+		runtime.Gosched() // see gc01
 	}
 	if fired == "" {
 		fmt.Println("none fired")
