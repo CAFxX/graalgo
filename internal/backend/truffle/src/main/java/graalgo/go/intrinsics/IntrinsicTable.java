@@ -17,7 +17,7 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "85d0c99429853ae1";
+    public static final String HASH = "a5aee433175d8be1";
 
     /** The root node implementing {@code symbol}, or null if it is not registered. */
     public static RootNode root(GoLanguage language, String symbol) {
@@ -380,6 +380,8 @@ public final class IntrinsicTable {
                 return new R_runtime_readMemStats(language);
             case "runtime.runtimeError":
                 return new R_runtime_runtimeError(language);
+            case "runtime.setTracebackLevel":
+                return new R_runtime_setTracebackLevel(language);
             case "runtime.stopCleanup":
                 return new R_runtime_stopCleanup(language);
             case "runtime.typePkgPath":
@@ -2913,6 +2915,20 @@ public final class IntrinsicTable {
         public Object execute(VirtualFrame frame) {
             Object[] a = frame.getArguments();
             return RuntimeIntrinsics.runtime_runtimeError(this, (long) a[1]);
+        }
+    }
+
+    /** {@code runtime.setTracebackLevel}: {@code func(string)}. */
+    static final class R_runtime_setTracebackLevel extends Root {
+        R_runtime_setTracebackLevel(GoLanguage language) {
+            super(language, "runtime.setTracebackLevel");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            RuntimeIntrinsics.runtime_setTracebackLevel(this, (Str) a[1]);
+            return null;
         }
     }
 

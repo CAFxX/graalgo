@@ -421,6 +421,7 @@ intrinsic crypto/rand.fatal                        RuntimeIntrinsics func(string
 intrinsic crypto/subtle.setDITEnabled              RuntimeIntrinsics func() bool
 intrinsic crypto/subtle.setDITDisabled             RuntimeIntrinsics func()
 intrinsic crypto/internal/fips140deps/time.monoTime TimeIntrinsics func() int64
+intrinsic runtime.setTracebackLevel          RuntimeIntrinsics func(string)
 intrinsic runtime/debug.setPanicOnFault            RuntimeIntrinsics func(bool) bool
 intrinsic syscall.runtimeClearenv                  GodebugIntrinsics func(map[string]int)
 intrinsic runtime.vgetrandom                       SyscallIntrinsics func([]uint8, uint32) (int, bool)

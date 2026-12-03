@@ -21,7 +21,6 @@ var (
 	debugMaxStack            = 1000000000
 	debugMaxThreads          = 10000
 	debugCrashFD     uintptr = ^uintptr(0)
-	debugTraceback   string
 )
 
 //go:linkname debug_setGCPercent runtime/debug.setGCPercent
@@ -92,13 +91,16 @@ func readGCStats(pauses *[]uint64) {
 	*pauses = p[:n+n+3]
 }
 
-// setTraceback records the level; graalgo's crash reports print the
-// failing goroutine whatever it is.
+// setTraceback sets which goroutines a fatal panic's report lists
+// (testing sets "all" before the -timeout panic).
 //
 //go:linkname setTraceback runtime/debug.SetTraceback
 func setTraceback(level string) {
-	debugTraceback = level
+	setTracebackLevel(level)
 }
+
+// setTracebackLevel is an intrinsic: the report is the backend's.
+func setTracebackLevel(level string)
 
 // runtime_debug_WriteHeapDump writes nothing: gc's heap dump format
 // describes gc's heap, which graalgo does not have.

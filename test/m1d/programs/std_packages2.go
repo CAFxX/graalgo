@@ -15,6 +15,7 @@ import (
 	"log"
 	"math/rand"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"text/template"
@@ -29,7 +30,32 @@ type T struct {
 
 func (t T) Upper() string { return strings.ToUpper(t.Name) }
 
+// level is a flag.TextVar value: printing its default reads the zero value
+// of flag's wrapper struct, which holds an interface, out of reflect.Zero.
+type level struct{ n int }
+
+func (l level) MarshalText() ([]byte, error) { return []byte(strings.Repeat("v", l.n)), nil }
+
+func (l *level) UnmarshalText(b []byte) error { l.n = len(b); return nil }
+
+type holder struct {
+	m interface{ MarshalText() ([]byte, error) }
+	n int
+}
+
+func textVar() {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	fs.SetOutput(os.Stdout)
+	var l level
+	fs.TextVar(&l, "level", level{3}, "verbosity")
+	fs.PrintDefaults()
+	fmt.Println(fs.Parse([]string{"-level", "vvvvv"}), l.n)
+	z := reflect.Zero(reflect.TypeOf(holder{})).Interface().(holder)
+	fmt.Println(z.m == nil, z.n)
+}
+
 func main() {
+	textVar()
 	fs := flag.NewFlagSet("x", flag.ContinueOnError)
 	n := fs.Int("n", 1, "count")
 	v := fs.Bool("v", false, "verbose")

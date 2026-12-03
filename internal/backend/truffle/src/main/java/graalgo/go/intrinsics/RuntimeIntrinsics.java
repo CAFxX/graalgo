@@ -237,6 +237,11 @@ final class RuntimeIntrinsics {
         graalgo.go.runtime.G.current(node).fipsIndicator = (byte) indicator;
     }
 
+    /** The traceback level of {@code runtime/debug.SetTraceback} (stdlib/fork/runtime/debug.go). */
+    static void runtime_setTracebackLevel(Node node, Str level) {
+        GoProcess.get(node).setTraceback(level.toString());
+    }
+
     /** {@code runtime/debug.setPanicOnFault(bool) bool}: the goroutine's flag, the previous value returned. */
     static boolean runtime_debug_setPanicOnFault(Node node, boolean enabled) {
         graalgo.go.runtime.G g = graalgo.go.runtime.G.current(node);
@@ -365,7 +370,7 @@ final class RuntimeIntrinsics {
     @TruffleBoundary
     static long runtime_Stack(Node node, Object buf, boolean all) {
         Slice s = (Slice) buf;
-        byte[] text = GoProcess.get(node).currentStack().getBytes(StandardCharsets.UTF_8);
+        byte[] text = GoProcess.get(node).stackText(all).getBytes(StandardCharsets.UTF_8);
         int n = Math.min(text.length, s.len());
         if (n > 0) {
             System.arraycopy(text, 0, s.base().bytes, s.byt(), n);

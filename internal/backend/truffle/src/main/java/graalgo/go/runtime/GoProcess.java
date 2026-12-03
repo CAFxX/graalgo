@@ -99,6 +99,12 @@ public final class GoProcess {
     /** gc's {@code debug.panicnil}: 1 makes {@code panic(nil)} panic with a nil value. */
     private volatile int panicNil;
 
+    /** Whether {@code GOTRACEBACK} asks for every goroutine in fatal reports. */
+    private final boolean envAllTraces = allTraces(System.getenv("GOTRACEBACK"));
+
+    /** Whether a fatal panic's report lists every goroutine ({@link #setTraceback}). */
+    private volatile boolean allTraces = envAllTraces;
+
     public GoProcess(Flat[] globals, SchedulerCore sched, OutputStream err, TypeTable types, String godebugDefault) {
         this.globals = globals;
         this.sched = sched;
@@ -207,16 +213,50 @@ public final class GoProcess {
         }
         sb.append("\ngoroutine ").append(sched.currentGoroutine().id).append(" [running]:\n");
         traceback(sb, stacks.of(top));
+        if (allTraces) {
+            otherGoroutines(sb);
+        }
         writeErr(sb.toString().getBytes(StandardCharsets.UTF_8));
         sched.requestExit(2);
     }
 
-    /** {@code runtime.Stack}'s text: the calling goroutine's header and frames, gc's format. */
+    /**
+     * {@code runtime.Stack}'s text: the calling goroutine's header and frames, gc's format, and
+     * with {@code all} the other goroutines.
+     */
     @TruffleBoundary
-    public String currentStack() {
+    public String stackText(boolean all) {
         StringBuilder sb = new StringBuilder("goroutine ").append(sched.currentGoroutine().id).append(" [running]:\n");
         traceback(sb, stacks.current(0, MAX_FRAMES + 1));
+        if (all) {
+            otherGoroutines(sb);
+        }
         return sb.toString();
+    }
+
+    /**
+     * The other goroutines of a traceback of all of them (gc {@code tracebackothers}): header and
+     * wait reason. Their frames are on stacks only they can walk ({@link Stacks}), which gc's own
+     * line for such a goroutine says.
+     */
+    private void otherGoroutines(StringBuilder sb) {
+        for (SchedulerCore.GoroutineStatus g : sched.otherGoroutines()) {
+            sb.append("\ngoroutine ").append(g.id()).append(" [").append(g.status())
+                    .append("]:\n\tgoroutine not running; stack unavailable\n");
+        }
+    }
+
+    /**
+     * {@code runtime/debug.SetTraceback(level)}: whether a fatal panic lists every goroutine. As
+     * in gc, the level cannot go below the {@code GOTRACEBACK} environment variable's.
+     */
+    public void setTraceback(String level) {
+        allTraces = envAllTraces || allTraces(level);
+    }
+
+    /** gc {@code setTraceback}: every level but none and single traces all goroutines. */
+    static boolean allTraces(String level) {
+        return level != null && !(level.isEmpty() || level.equals("none") || level.equals("single") || level.equals("0"));
     }
 
     /** gc's traceback frame limit ({@code tracebackInnerFrames + tracebackOuterFrames}). */

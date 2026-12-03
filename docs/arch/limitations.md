@@ -172,8 +172,12 @@ a semantic divergence: no program produces a wrong result, it fails fast.
   deferred call run by a panic), and a deferred call run at a normal return
   sees its deferring frame at the function's declaration line, where gc
   reports the closing brace or `return`. Standard-library file names keep
-  gc's object-file form `$GOROOT/src/...`; `runtime.Stack(buf, true)`
-  reports only the calling goroutine; tracebacks print no argument words
+  gc's object-file form `$GOROOT/src/...`; `runtime.Stack(buf, true)` and a
+  fatal panic under `GOTRACEBACK=all` or `debug.SetTraceback("all")` (the
+  `go test -timeout` panic) list the other goroutines with gc's header and
+  wait reason but without frames (a stack is walkable only from its own
+  goroutine) or `created by` lines, and only in the default carrier mode;
+  tracebacks print no argument words
   (`f(...)`) and no `created by` line. A literal nested in a literal is
   named `outer.funcN.funcM` — gc's name when its compiler inlined the outer
   literal (an immediately called one); otherwise gc says `outer.funcN.M`.
@@ -204,18 +208,21 @@ a semantic divergence: no program produces a wrong result, it fails fast.
 - **Profiles and the tracer:** `runtime.MemProfile`, `BlockProfile`,
   `MutexProfile` and `ThreadCreateProfile` return no records,
   `GoroutineProfile` records without stacks, `SetCPUProfileRate` has no
-  effect and `runtime.StartTrace` returns an error; `runtime/pprof` does
-  not link yet. The `runtime/debug` knobs (`SetGCPercent`,
-  `SetMemoryLimit`, `SetMaxStack`, `SetMaxThreads`, `SetTraceback`,
-  `SetCrashOutput`) record and report their settings but steer nothing
-  (the JVM's heap flags size the heap); `WriteHeapDump` writes nothing and
-  `debug.ReadBuildInfo` reports no build information.
+  effect and `runtime.StartTrace` returns an error; `runtime/pprof` (so
+  `go test -cpuprofile`, `-memprofile`, ...) writes well-formed profiles
+  without samples: profile a graalgo program with the JVM's tools. The
+  `runtime/debug` knobs (`SetGCPercent`, `SetMemoryLimit`, `SetMaxStack`,
+  `SetMaxThreads`, `SetCrashOutput`) record and report their settings but
+  steer nothing (the JVM's heap flags size the heap); `WriteHeapDump`
+  writes nothing.
+- **Signals:** none is delivered to Go code (the JVM's default handling
+  applies): `signal.Notify` panics; undoing a registration does nothing.
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses
   ([table.txt](../../internal/toolexec/syscalls/table.txt)): sockets,
-  `writev`, `sendmsg`, `ioctl`, the `fcntl` lock commands, `mmap`. `os/exec` and `os.StartProcess` return `ENOSYS` (`function not
-  implemented`) until the spawn helper of GG-0064.
+  `writev`, `sendmsg`, `ioctl`, the `fcntl` lock commands, `mmap`. Starting a process (`os/exec`, `os.StartProcess`) is such an error
+  (`pidfd_open`, BUG-0111) until the spawn helper of GG-0064.
 - **SIGPIPE:** a write to a broken stdout/stderr pipe ends the process with
   exit status 141, the status a shell reports for death by SIGPIPE; the
   process does not die of the signal.

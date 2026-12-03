@@ -728,3 +728,14 @@
  }
  
  // funcName returns the name of f, for use in error messages.
+@@ -3177,7 +2775,9 @@
+ 	fl := flag(t.Kind())
+ 	if !t.IsDirectIface() {
+ 		var p unsafe.Pointer
+-		if t.Size() <= abi.ZeroValSize {
++		// graalgo: memory is typed, so a value cannot be read out of the
++		// shared zero bytes of zeroVal: it gets memory of its own type.
++		if t.Size() == 0 {
+ 			p = unsafe.Pointer(&zeroVal[0])
+ 		} else {
+ 			p = unsafe_New(t)

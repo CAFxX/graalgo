@@ -643,6 +643,7 @@ public final class SchedulerCore {
             wake(next, true);
         }
         awaitAck(h, t, true, next != null);
+        h.waitReason = null;
         h.externalWake = false;
         Runnable action = h.wakeAction.getAndSet(null);
         if (action != null) {
@@ -1767,6 +1768,32 @@ public final class SchedulerCore {
         System.err.flush();
         requestExit(2);
         return true;
+    }
+
+    /**
+     * A user goroutine as a traceback of all goroutines lists it (gc {@code tracebackothers}):
+     * {@code status} is the wait reason of a parked goroutine, else {@code runnable}.
+     */
+    public record GoroutineStatus(long id, String status) {}
+
+    /**
+     * The user goroutines other than the caller's, by id: what {@code runtime.Stack(buf, true)}
+     * and a fatal panic under {@code GOTRACEBACK=all} list after the caller. A snapshot taken
+     * while they run. Carrier mode only: thread mode keeps no goroutine list and returns none.
+     */
+    public java.util.List<GoroutineStatus> otherGoroutines() {
+        GoroutineHandle self = currentHandle.get();
+        java.util.List<GoroutineStatus> others = new java.util.ArrayList<>();
+        synchronized (quiescenceLock) {
+            for (GoroutineHandle h = liveList; h != null; h = h.liveNext) {
+                if (h != self && !h.system) {
+                    String reason = h.waitReason;
+                    others.add(new GoroutineStatus(h.id, reason != null ? reason : "runnable"));
+                }
+            }
+        }
+        others.sort(java.util.Comparator.comparingLong(GoroutineStatus::id));
+        return others;
     }
 
     /** gc's {@code created by F in goroutine N} trailer (empty for main). */
