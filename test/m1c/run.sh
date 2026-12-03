@@ -35,8 +35,7 @@
 #     //m1c:env NAME=VALUE
 # in a program's first lines is set for both legs' runs (TZ=Europe/Rome).
 #
-# Usage: test/m1c/run.sh [-v] [PROGRAM.go]...
-#   -v   print the diff of every failing program
+# Usage: test/m1c/run.sh [PROGRAM.go]...
 # Env:   GO, GRAALVM_HOME, GRAALGO_TMP (see test/lib/infra.sh),
 #        GRAALGO_JAVA_OPTS (JVM flags of the graalgo leg),
 #        M1C_TIMEOUT (seconds per run, default 120),
@@ -50,15 +49,6 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/toolexec.sh
 . "$HERE/../lib/toolexec.sh"
 ROOT="$GRAALGO_ROOT"
-
-verbose=0
-while getopts v opt; do
-    case "$opt" in
-        v) verbose=1 ;;
-        *) echo "usage: $0 [-v] [PROGRAM.go]..." >&2; exit "$USAGE_EXIT" ;;
-    esac
-done
-shift $((OPTIND - 1))
 
 infra_setup_go
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
@@ -226,10 +216,7 @@ for prog in "${programs[@]}"; do
         fail=$((fail + 1))
         echo "FAIL $prog: $reason"
         [ -n "$report" ] && echo "FAIL $prog: $reason" >> "$report"
-        if [ "$verbose" -eq 1 ] && [ -f "$w/gg.nerr" ]; then
-            diff "$w/gc.out" "$w/gg.out" | head -10 | sed 's/^/    out | /'
-            diff "$w/gc.nerr" "$w/gg.nerr" | head -14 | sed 's/^/    err | /'
-        fi
+        infra_show_diff "$w"
     fi
     rm -rf "$w"
 done
