@@ -216,7 +216,8 @@ a semantic divergence: no program produces a wrong result, it fails fast.
   steer nothing (the JVM's heap flags size the heap); `WriteHeapDump`
   writes nothing.
 - **Signals:** none is delivered to Go code (the JVM's default handling
-  applies): `signal.Notify` panics; undoing a registration does nothing.
+  applies): `signal.Notify` and `signal.Ignore` panic; undoing a
+  registration does nothing.
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses

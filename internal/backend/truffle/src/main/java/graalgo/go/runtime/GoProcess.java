@@ -250,8 +250,9 @@ public final class GoProcess {
      * {@code runtime/debug.SetTraceback(level)}: whether a fatal panic lists every goroutine. As
      * in gc, the level cannot go below the {@code GOTRACEBACK} environment variable's.
      */
-    public void setTraceback(String level) {
-        allTraces = envAllTraces || allTraces(level);
+    @TruffleBoundary
+    public void setTraceback(Str level) {
+        allTraces = envAllTraces || allTraces(level.toString());
     }
 
     /** gc {@code setTraceback}: every level but none and single traces all goroutines. */

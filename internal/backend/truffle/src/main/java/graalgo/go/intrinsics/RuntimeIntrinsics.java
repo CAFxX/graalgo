@@ -239,7 +239,7 @@ final class RuntimeIntrinsics {
 
     /** The traceback level of {@code runtime/debug.SetTraceback} (stdlib/fork/runtime/debug.go). */
     static void runtime_setTracebackLevel(Node node, Str level) {
-        GoProcess.get(node).setTraceback(level.toString());
+        GoProcess.get(node).setTraceback(level);
     }
 
     /** {@code runtime/debug.setPanicOnFault(bool) bool}: the goroutine's flag, the previous value returned. */
