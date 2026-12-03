@@ -123,12 +123,11 @@ func classify(tpDir, name string) TFile {
 	tf := TFile{Name: name}
 	base := strings.TrimSuffix(name, ".go")
 
-	// Structural exclusion: multi-file .dir programs. frontend/v1 is
-	// single-file by design (package loading is WS G); neither backend
-	// invocation in this adapter stages GOPATH packages.
+	// Structural exclusion: multi-file .dir programs. Neither backend
+	// invocation in this adapter stages more than one file (BUG-0091).
 	if st, err := os.Stat(filepath.Join(tpDir, base+".dir")); err == nil && st.IsDir() {
 		tf.Class = "exclude:deferred-parity"
-		tf.Detail = "multi-file program (" + base + ".dir): frontend/v1 is single-file; package loading is WS G"
+		tf.Detail = "multi-file program (" + base + ".dir): the adapter stages one file per program (BUG-0091)"
 		return tf
 	}
 

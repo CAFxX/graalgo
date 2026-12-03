@@ -57,12 +57,14 @@ if [ ! -d "$GOROOT_TEST" ]; then
   exit 2
 fi
 
-# A fixed JVM heap (initial = max) on every host. graalgo's heap growth
-# follows the JVM's sizing, not GOGC (BUG-0025), and runtime.MemStats.Sys
-# reports committed memory: with only -Xmx pinned the initial heap is still
-# 1/64 of RAM, so how far the heap grows (init1.go asserts Sys grows by
-# less than the 1000 MB of garbage it makes) depended on the host's RAM.
-export GRAALGO_JAVA_OPTS="${GRAALGO_JAVA_OPTS:-} -Xms2g -Xmx2g"
+# A fixed JVM heap (initial = max) and young generation on every host.
+# graalgo's heap growth follows the JVM's sizing, not GOGC (BUG-0025), and
+# init1.go asserts both that runtime.MemStats.Sys (committed memory) grows
+# by less than the 1000 MB of garbage it makes and that a collection ran
+# meanwhile. With only -Xmx pinned the initial heap is 1/64 of RAM, so the
+# growth depended on the host; with an adaptive young generation, grown past
+# 1000 MB by the earlier programs of the batch JVM, no collection ran.
+export GRAALGO_JAVA_OPTS="${GRAALGO_JAVA_OPTS:-} -Xms2g -Xmx2g -Xmn512m"
 JOBS="${JOBS:-4}"
 OUTDIR="${OUTDIR:-$HERE/.tmp/conformance}"
 mkdir -p "$OUTDIR"

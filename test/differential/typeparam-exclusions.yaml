@@ -1,9 +1,9 @@
 # typeparam-exclusions.yaml — versioned exclusion list for the
-# test/typeparam differential adapter (M6/D2 acceptance).
+# test/typeparam differential (`make test-typeparam`, weekly).
 #
 # GG-0033: every excluded test/typeparam file carries a reason code; the
-# list is versioned and the acceptance test enforces coverage, freshness,
-# and code validity.
+# list is versioned and the gate enforces coverage, freshness, and code
+# validity.
 #
 # Reason codes:
 #   backend-specific     — tests gc-specific behavior (cgo, compiler
@@ -11,131 +11,55 @@
 #                          portability observable.
 #   unspecified-behavior — the program's output is nondeterministic or
 #                          implementation-defined (map order, timing).
-#   deferred-parity      — needs a feature from a later milestone/
-#                          workstream (multi-file packages = WS G import
-#                          overlay; unimplemented stdlib imports).
+#   deferred-parity      — a graalgo gap with a docs/dev/bugs.md id.
 #
-# Groups (version 5, 2026-11-18): the 208 v1 scope-limit entries are
-# collapsed into one group per cause; every group expires at M3, when the
-# v1 frontend is deleted (toolexec-design D11) and the typeparam suite runs
-# through the toolexec path. Per-file details of the old entries are in git
-# history (version 4). Entries that are not v1 scope limits stay individual.
-#
-# version 6 (2026-11-18, ci-green2 lane): the adapter's batch JVM no longer
-# dies on one entry's unchecked exception (graalgo-run --batch records it
-# per entry), so the 196 comparisons produce results again (they were all
-# INFRA). Full local run (-jobs 2, -Xmx2g): 42 match, 88 expected, 66 stale;
-# the 66 stale files are pruned (individual entries and group members).
-# Every deferred-parity entry now cites a docs/dev/bugs.md id and every
-# individual one pins its signature (diffharness registers gate); the cgo
-# entry is deferred-parity (BUG-0034: cgo is a graalgo gap, GG-0022).
-version: 6
+# version history: versions 1-6 (v1 pipeline: 11 individual entries and 7
+#   groups at version 6) are in git history.
+#   7 (2026-12-03, m3-d2): re-triaged on the new path (m3-plan D2; local
+#       full run, TYPEPARAM_JOBS=1, -Xmx2g): 191 of 196 compared match gc;
+#       the v1 groups are gone except the 69 never-staged multi-package
+#       programs (BUG-0091).
+version: 7
 exclusions:
 - file: issue54765.go
   reason: deferred-parity
   detail: BUG-0034 (no cgo: CGO_ENABLED=0 per ADR-0010 DV4; cgo via Panama is WP-CGO1/2, GG-0022): the //go:build cgo file is classified exclude and never runs
   signature: unpinned (never run: //go:build cgo)
-- file: append.go
+- file: chans.go
   reason: deferred-parity
-  detail: BUG-0014 (v1 node factory rejects valid IR); observed: makechan.fields: makechan type/elem mismatch
-  signature: e3dc0f809e6ef21c
-- file: interfacearg.go
-  reason: deferred-parity
-  detail: BUG-0001 (v1 frontend type error); observed: gofrontend: identifier "T" denotes *types.TypeName
-  signature: 8bcebaf82f99b99d
-- file: issue50833.go
-  reason: deferred-parity
-  detail: BUG-0001 (v1 frontend type error); observed: gofrontend: variable "f" used before declaration (gc accepts the program)
-  signature: 293dcd0fd358b351
-- file: issue51303.go
-  reason: deferred-parity
-  detail: BUG-0014 (v1 node factory rejects valid IR); observed: java.lang.IllegalArgumentException: illegal conversion: SLICE -> STRUCT
-  signature: f9b9b4ca550ea703
-- file: issue58513.go
-  reason: deferred-parity
-  detail: BUG-0001 (v1 frontend scope gap); observed: runtime.Caller is multi-result ... in frontend/v1 scope (WS D)
-  signature: b914a14f4dde2f69
+  detail: 'BUG-0016 (a finalizer gc runs after runtime.GC() does not run: the dropped receiver of _Ranger is never reported collected, so Send times out); observed: stderr differs at line 1: ref="" alt="panic: _Ranger Send should have failed, but timed out"'
+  signature: f57c469205ab156c
+- file: issue47896.go
+  reason: backend-specific
+  detail: 'compile-only file (package main without func main): gc itself cannot build it as a program, so there is nothing to compare; observed: build: ref failed: function main is undeclared in the main package'
+  signature: e9e8f414588af14e
+- file: issue50177.go
+  reason: backend-specific
+  detail: 'compile-only file (package main without func main): gc itself cannot build it as a program, so there is nothing to compare; observed: build: ref failed: function main is undeclared in the main package'
+  signature: 90a68eac3497bdd3
+- file: issue54497.go
+  reason: backend-specific
+  detail: 'errorcheck file (tests gc compiler diagnostics); observed: errorcheck: alt built ok, expected failure (gc rejects this program)'
+  signature: 04aca080ac74b99f
 - file: pragma.go
   reason: backend-specific
-  detail: "tests gc -m inliner diagnostics (\"can inline\" output for //go:noinline stenciling); gc compiler-diagnostic text is not a portability observable"
-- file: typeswitch2.go
-  reason: deferred-parity
-  detail: BUG-0036 (v1 type switch matches type-parameter cases by descriptor identity); observed: stdout differs at line 8: ref="T 10" alt="int 10"
-  signature: 3aedc266ff5610d0
-- file: typeswitch6.go
-  reason: deferred-parity
-  detail: BUG-0036 (v1 type switch matches type-parameter cases by descriptor identity); observed: stderr differs at line 2: ref="T" alt="int"
-  signature: 03bd1c94fdc12ec5
-- file: typeswitch7.go
-  reason: deferred-parity
-  detail: BUG-0036 (v1 type switch matches type-parameter cases by descriptor identity); observed: stderr differs at line 2: ref="barT" alt="myint"
-  signature: f98aa174dd621a41
-- file: typeswitch1.go
-  reason: deferred-parity
-  detail: BUG-0036 (v1 type switch matches type-parameter cases by descriptor identity); observed: stderr differs at line 8: ref="T" alt="int"
-  signature: 19843ecf43a57553
+  detail: 'errorcheck file: gc -m inliner diagnostics ("can inline" output for //go:noinline stenciling) are not a portability observable; observed: errorcheck: alt built ok, expected failure (gc rejects this program)'
+  signature: 04aca080ac74b99f
 groups:
-- group: v1-multi-file
+- group: multi-file
   reason: deferred-parity
-  expires: M3
-  detail: BUG-0001: multi-file program (<name>.dir): frontend/v1 is single-file; real package loading is the toolexec path (69 files)
+  expires: M4
+  detail: 'BUG-0091: multi-package program (<name>.dir): the adapter stages one file per program, so it never runs (69 files)'
   files: absdiffimp.go absdiffimp2.go aliasimp.go chansimp.go dedup.go factimp.go
   files: gencrawler.go geninline.go issue46461b.go issue47514c.go issue47775.go issue47892.go
-  files: issue47892b.go issue48094.go issue48094b.go issue48185a.go issue48185b.go issue48280.go
-  files: issue48306.go issue48337a.go issue48337b.go issue48454.go issue48462.go issue48716.go
-  files: issue48962.go issue49027.go issue49241.go issue49246.go issue49497.go issue49524.go
-  files: issue49536.go issue49659.go issue49667.go issue49893.go issue50121.go issue50121b.go
-  files: issue50437.go issue50481b.go issue50481c.go issue50485.go issue50486.go issue50552.go
-  files: issue50561.go issue50598.go issue50841.go issue51219.go issue51219b.go issue51250a.go
-  files: issue51367.go issue51423.go issue51836.go issue52117.go issue54302.go listimp.go
-  files: listimp2.go mapimp.go mapsimp.go mincheck.go minimp.go mutualimp.go
-  files: orderedmapsimp.go pairimp.go recoverimp.go select.go setsimp.go sliceimp.go
-  files: stringerimp.go structinit.go valimp.go
-- group: v1-package-decls
-  reason: deferred-parity
-  expires: M3
-  detail: BUG-0001: package-level declarations outside the frontend/v1 WS G scope (13 files)
-  files: dictionaryCapture-noinline.go dictionaryCapture.go issue45547.go issue47775b.go
-  files: issue47924.go issue47925d.go issue47929.go issue48198.go issue50259.go issue50642.go
-  files: issue51765.go issue52124.go
-  files: smoketest.go
-- group: v1-no-main
-  reason: deferred-parity
-  expires: M3
-  detail: BUG-0001: no func main: the v1 program model requires func main (16 files)
-  files: builtins.go issue39755.go issue46461.go issue47631.go issue47710.go issue47896.go
-  files: issue47966.go issue48056.go issue48538.go issue48609.go issue49611.go issue49875.go
-  files: issue50147.go issue50177.go issue54497.go issue55101.go
-- group: v1-import-overlay
-  reason: deferred-parity
-  expires: M3
-  detail: BUG-0001: imports outside the v1 D4 import overlay (reflect, math, unsafe, strconv, sync, sort, errors, ...) (23 files)
-  files: absdiff2.go boundmethod.go chans.go double.go
-  files: graph.go importtest.go issue45722.go issue47713.go issue47716.go
-  files: issue48042.go
-  files: issue48317.go issue48318.go issue49295.go issue51521.go
-  files: issue53390.go issue54456.go map.go
-  files: metrics.go nested.go ordered.go orderedmap.go
-  files: slices.go stringer.go
-- group: v1-frontend-scope
-  reason: deferred-parity
-  expires: M3
-  detail: BUG-0001: constructs outside the frontend/v1 scope (& on identifiers, non-identifier call targets, *ast.StarExpr, array types, ...) (15 files)
-  files: combine.go dottype.go eface.go
-  files: issue47514b.go issue47878.go issue47901.go
-  files: issue48604.go issue49516.go issue49538.go issue49659b.go
-  files: issue50193.go issue51840.go
-  files: issue51925.go
-  files: typelist.go typeswitch5.go
-- group: v1-backend-build-error
-  reason: deferred-parity
-  expires: M3
-  detail: BUG-0014: v1 NodeFactory build errors (interface conversion fields, binary-op kind combinations) (6 files)
-  files: issue47925b.go issue47925c.go issue48602.go issue50002.go
-  files: issue53477.go issue53762.go
-- group: v1-method-resolution
-  reason: deferred-parity
-  expires: M3
-  detail: BUG-0001: v1 method resolution fails on generic receivers (5 files)
-  files: issue44688.go issue47797.go
-  files: issue48598.go issue48645b.go issue49049.go
+  files: issue47892b.go issue48094.go issue48094b.go issue48185a.go issue48185b.go
+  files: issue48280.go issue48306.go issue48337a.go issue48337b.go issue48454.go
+  files: issue48462.go issue48716.go issue48962.go issue49027.go issue49241.go issue49246.go
+  files: issue49497.go issue49524.go issue49536.go issue49659.go issue49667.go issue49893.go
+  files: issue50121.go issue50121b.go issue50437.go issue50481b.go issue50481c.go
+  files: issue50485.go issue50486.go issue50552.go issue50561.go issue50598.go issue50841.go
+  files: issue51219.go issue51219b.go issue51250a.go issue51367.go issue51423.go
+  files: issue51836.go issue52117.go issue54302.go listimp.go listimp2.go mapimp.go
+  files: mapsimp.go mincheck.go minimp.go mutualimp.go orderedmapsimp.go pairimp.go
+  files: recoverimp.go select.go setsimp.go sliceimp.go stringerimp.go structinit.go
+  files: valimp.go

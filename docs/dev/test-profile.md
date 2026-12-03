@@ -380,3 +380,21 @@ anchors (`compare-signed`, `index-misses-last-position`).
 - **stdlib-gate** (manual): `make stdlib-gate`, 486 programs, 415 s wall /
   362 s CPU at one job (`test/m1r/run.sh`, one batch JVM).
 - **fuzz-soak 4a** stays deadline-bound (≤ 4 h) on the new path's generator.
+
+## m3-plan D2 (2026-12-03, lane m3-d2)
+
+- **test-regression -> test-m1r**: six `test/regression` packages are now
+  batched programs (`test/m1r/programs/regress_*.go`). Recorded baselines:
+  `test-regression` 126 -> 25 s wall / 169 -> 59 CPU s; `test-m1r` 12.5 ->
+  31 s wall / 26 -> 40 CPU s; net about -96 CPU s per push.
+- **What the `test-m1r` rise is**: the previous record had 26 programs,
+  master had 34, this lane 40. Same tree, warm caches, load 11-13, two runs
+  each: 40 programs 33.5 / 39.4 CPU s and 21 / 31 s wall; without the six
+  new ones 28.5 / 30.4 CPU s and 17 / 19 s wall (the six cost ~3-11 CPU
+  s). Wall follows the host's load (79 s in one run at load ~25).
+- **conformance** (path-filtered job): GOROOT/test on the new path, 201
+  compared, 179 s wall at `JOBS=1` (558 s at load ~32); v1 on CI took
+  ~8m16s at 4 jobs.
+- **test-typeparam** (weekly): 196 compared, 140-159 s wall / 70-78 CPU s
+  at `TYPEPARAM_JOBS=1`; it replaces `TypeparamDifferentialTest`, one of
+  the two v1 classes of the weekly job.
