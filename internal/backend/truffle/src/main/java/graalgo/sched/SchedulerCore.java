@@ -1652,6 +1652,10 @@ public final class SchedulerCore {
      * {@link #terminate} in carrier mode: every live goroutine is unparked and unwinds at its
      * park; then the carriers stop. Returns the carriers still alive at {@code deadline} (one
      * blocked under a goroutine in a system call).
+     *
+     * <p>A cancellation or hard exit can end every carrier before they have unwound the
+     * goroutines (ADR-0019). Nothing can run those then, and a closing context starts no thread:
+     * the wait ends with the last carrier and the unmounted continuations are dropped (BUG-0100).
      */
     private java.util.List<Thread> terminateCarriers(long deadline) throws InterruptedException {
         java.util.List<GoroutineHandle> live = new java.util.ArrayList<>();
@@ -1665,7 +1669,8 @@ public final class SchedulerCore {
         }
         synchronized (quiescenceLock) {
             long left;
-            while (liveGoroutines.get() != 0 && (left = (deadline - System.nanoTime()) / 1_000_000L) > 0) {
+            while (liveGoroutines.get() != 0 && !carriers.gone()
+                    && (left = (deadline - System.nanoTime()) / 1_000_000L) > 0) {
                 quiescenceLock.wait(left);
             }
         }
@@ -1679,6 +1684,13 @@ public final class SchedulerCore {
             }
         }
         return stuck;
+    }
+
+    /** The stopped carrier pool's last carrier left: ends {@link #terminateCarriers}'s wait. */
+    void carriersGone() {
+        synchronized (quiescenceLock) {
+            quiescenceLock.notifyAll();
+        }
     }
 
     /**

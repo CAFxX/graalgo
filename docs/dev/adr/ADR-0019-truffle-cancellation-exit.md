@@ -39,7 +39,14 @@ implemented.
    a parked goroutine is reached when it next runs, or unwound by the
    scheduler teardown; a goroutine spawned once the teardown has begun is
    refused with the same unwind (BUG-0056). A cancellation or hard exit that reaches a carrier
-   outside a goroutine ends the carrier and stops the pool.
+   outside a goroutine ends the carrier and stops the pool. The cancellation
+   may end every carrier before the teardown has unwound the goroutines, and a
+   closing context starts no thread, so the teardown waits only while a carrier
+   is left: once the stopped pool's last one has gone, the goroutines still
+   parked are unmounted continuations that nothing can run, and they are
+   dropped (BUG-0100). They need no unwinding: teardown runs no defers, a
+   continuation cannot yield holding a monitor or the pin lock, and a goroutine
+   in a system call holds its carrier.
 2. **Cancellable system calls.** A may-block call owns its native buffers:
    one `malloc` block freed by whichever side finishes last (the goroutine
    after copying results out, or the off-pool thread after the kernel

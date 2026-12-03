@@ -329,7 +329,7 @@ final class Carriers {
             try {
                 t.start();
             } catch (RuntimeException | Error e) {
-                threads.remove(t);
+                leave(t);
                 alive.decrementAndGet();
                 throw e;
             }
@@ -386,8 +386,24 @@ final class Carriers {
             }
         } finally {
             CURRENT.remove();
-            threads.remove(self);
+            leave(self);
         }
+    }
+
+    /** Removes a carrier that runs no more; the stopped pool's last one tells the scheduler. */
+    private void leave(Thread t) {
+        threads.remove(t);
+        if (gone()) {
+            sched.carriersGone();
+        }
+    }
+
+    /**
+     * The pool is stopped and its last carrier has left: no goroutine runs any more (and no
+     * carrier starts after a stop). Final once true.
+     */
+    boolean gone() {
+        return stopped && threads.isEmpty();
     }
 
     /**
@@ -412,7 +428,9 @@ final class Carriers {
      * any more — a closing context refuses new threads, and the pool's work is over.
      */
     private void stopFromTeardown() {
-        stopped = true;
+        synchronized (lifecycle) {
+            stopped = true; // under the lock: a start in progress joins threads first (gone)
+        }
         alive.decrementAndGet();
     }
 
