@@ -1,9 +1,11 @@
 package graalgo.runtime;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import graalgo.sched.GoroutineHandle;
 import graalgo.sched.SchedulerCore;
@@ -12,41 +14,42 @@ import graalgo.jfr.JfrEvents;
 import graalgo.jfr.ParkReason;
 
 /**
- * A single {@code select} operation (P2-M2, WS B; GG-0074 chan slice).
+ * A single {@code select} operation (P2-M2, WS B; GG-0074 chan slice), after gc's
+ * {@code selectgo}.
  *
- * <p>Go select semantics:
  * <ol>
- *   <li>Poll every case under each channel's monitor: a send case is
- *       ready if a receiver waits or the buffer has space (send on a
- *       closed channel is poison, never ready); a recv case is ready if
- *       a sender waits, the buffer is non-empty, or the channel is
- *       closed.
- *   <li>If any case is ready, complete one chosen uniformly at random
- *       (Go fairness: no case starves under contention) and return its
+ *   <li>Lock every channel of the select, in {@link GoChan#channelId} order (selects take
+ *       several monitors only here and always in that order, so they cannot deadlock).
+ *   <li>With all of them held, try the cases in a uniformly random order; the first that
+ *       completes wins (a send on a closed channel is poison: it panics when nothing
+ *       completes).
+ *   <li>If none completes and a {@code default} case is present (a {@code SelectCase} with
+ *       {@code chan == null} — documented convention for the future exporter), return its
  *       index.
- *   <li>If none is ready and a {@code default} case is present (a
- *       {@code SelectCase} with {@code chan == null} — documented
- *       convention for the future exporter), return its index.
- *   <li>Otherwise block: enqueue one {@link SelectCaseWaiter} per
- *       (channel, case) — re-checking under each monitor so no wakeup is
- *       missed — and park scheduler-aware. Exactly one waker wins the
- *       shared CAS claim; the resumed goroutine removes itself from all
- *       other channels (one monitor at a time: no lock-ordering issue).
+ *   <li>Otherwise enqueue one {@link SelectCaseWaiter} per case, release the locks and park
+ *       scheduler-aware. The first waker to claim the select completes its case; the resumed
+ *       goroutine removes its other waiters.
  * </ol>
+ *
+ * <p>The locks of step 2 are held until the waiters of step 4 are enqueued: no value can
+ * arrive, and no space can free, on a channel the select has already looked at before it is
+ * there to be woken (BUG-0102), and the select never meets its own waiters (BUG-0103).
  *
  * <p>The chosen case completes atomically under the winning channel's
  * monitor. A received value/ok is stashed here and read via
  * {@link ChanOps#selectRecvValue} / {@link ChanOps#selectRecvOk}.
  */
 public final class SelectOp {
-    /** Unclaimed sentinel for the shared claim. */
-    private static final Object UNCLAIMED = new Object();
-    /** Self-claim sentinel: the selecting goroutine won in its sweep. */
-    private static final Object SELF_CLAIM = new Object();
+    /** {@link #lockedPass}: the waiters are enqueued; park. */
+    private static final int BLOCKED = -1;
+    /** {@link #lockedPass}: nothing completes and a send case's channel is closed: panic. */
+    private static final int POISONED = -2;
+
+    private static final Comparator<GoChan> LOCK_ORDER = Comparator.comparingLong(c -> c.channelId);
 
     private final ChanOps.SelectCase[] cases;
-    /** Shared claim: UNCLAIMED, or the winning SelectCaseWaiter. */
-    private final AtomicReference<Object> claim = new AtomicReference<>(UNCLAIMED);
+    /** Taken by the one waker that completes the parked select. */
+    private final AtomicBoolean claimed = new AtomicBoolean();
 
     private volatile int resultIndex = -1;
     private volatile Object resultValue;
@@ -75,81 +78,17 @@ public final class SelectOp {
             this.sendValue = sendValue;
         }
 
-        /**
-         * Tries to claim this select operation for the waking channel
-         * (caller holds this waiter's channel monitor). Exactly one waker
-         * across all channels wins. The outcome comes from the claim value
-         * the failed CAS actually raced with, never from an earlier peek
-         * (BUG-0038): UNCLAIMED → retry the CAS; SELF_CLAIM →
-         * {@link GoChan#CLAIM_BUSY} (the selector is mid-sweep on another
-         * channel and holds no wake-up: keep the waiter); a waiter →
-         * {@link GoChan#CLAIM_LOST} (terminal: that waker's unpark is in
-         * flight).
-         */
         @Override
-        int tryClaim() {
-            for (;;) {
-                Object c = op.claim.get();
-                if (c == UNCLAIMED) {
-                    Runnable hook = claimRaceHookForTest;
-                    if (hook != null) {
-                        hook.run();
-                    }
-                    if (op.claim.compareAndSet(UNCLAIMED, this)) {
-                        return GoChan.CLAIM_WON;
-                    }
-                    continue; // raced with a claim: classify what won
-                }
-                return c == SELF_CLAIM ? GoChan.CLAIM_BUSY : GoChan.CLAIM_LOST;
-            }
-        }
-
-        /** Non-mutating check: has another channel already claimed us? */
-        boolean isClaimed() {
-            return op.claim.get() != UNCLAIMED;
-        }
-
-        /**
-         * Non-mutating check: has a waker on another channel won the
-         * claim? Only then is a wakeup in flight and the waiter safe
-         * for a waker to drop. (A waker claim is terminal, so this peek
-         * cannot go stale; there is deliberately no "is it self-claimed?"
-         * peek — a self-claim is transient and is only ever classified by
-         * {@link #tryClaim}'s CAS, BUG-0038.)
-         */
-        boolean isClaimedByWaker() {
-            return op.claim.get() instanceof SelectCaseWaiter;
+        boolean claim() {
+            return op.claimed.compareAndSet(false, true);
         }
     }
-
-    /**
-     * Test-only (SelectSelfClaimTest): runs inside a waker's
-     * {@link SelectCaseWaiter#tryClaim} between reading UNCLAIMED and the
-     * claiming CAS — the window in which the selector may self-claim on
-     * another channel. Set and cleared by the test on the waker's own thread;
-     * null in production (one plain static load on the waiter-handoff path).
-     */
-    static Runnable claimRaceHookForTest;
 
     /** Called by the winning waker under the channel monitor, pre-unpark. */
     void setResult(int caseIndex, Object value, boolean ok) {
         this.resultIndex = caseIndex;
         this.resultValue = value;
         this.resultOk = ok;
-    }
-
-    /**
-     * Tries to claim the SelectOp for the selecting goroutine itself
-     * (block-phase sweep). Returns true if the claim was won; the caller
-     * must then complete under the monitor or release.
-     */
-    private boolean tryClaimSelf() {
-        return claim.compareAndSet(UNCLAIMED, SELF_CLAIM);
-    }
-
-    /** Releases a self-claim after a failed immediate completion. */
-    private void releaseSelfClaim() {
-        claim.compareAndSet(SELF_CLAIM, UNCLAIMED);
     }
 
     /** Called by close() when it poisons a blocked select send case. */
@@ -166,270 +105,119 @@ public final class SelectOp {
     public int execute() {
         SchedulerCore sched = SchedulerCore.current();
         GoroutineHandle self = sched.currentGoroutine();
-
-        for (;;) {
-            // ---- Phase 1: poll ----
-            List<Integer> ready = new ArrayList<>();
-            int defaultIndex = -1;
-            boolean poison = false;
-            for (int i = 0; i < cases.length; i++) {
-                ChanOps.SelectCase c = cases[i];
-                if (c.chan() == null) {
-                    defaultIndex = i;
-                    continue;
-                }
-                GoChan ch = requireGoChan(c.chan());
-                synchronized (ch) {
-                    if (c.send()) {
-                        if (ch.isClosed()) {
-                            poison = true;
-                        } else if (ch.canSend()) {
-                            ready.add(i);
-                        }
-                    } else if (ch.canRecv()) {
-                        ready.add(i);
-                    }
-                }
-            }
-            if (!ready.isEmpty()) {
-                int chosen = ready.get(ThreadLocalRandom.current().nextInt(ready.size()));
-                Integer done = tryCompleteReady(chosen, sched);
-                if (done != null) {
-                    return done;
-                }
-                // Lost the race between poll and completion: re-poll.
-                // Each retry consumes a genuine contention event.
-                continue;
-            }
-            // Poison (send on closed) panics BEFORE default: gc panics for
-            // `select { case closedCh <- v: default: }` (verified p1/p4).
-            // A ready case above already won, so poison is only reached
-            // when nothing is ready.
-            if (poison) {
+        GoChan[] locks = channelsInLockOrder();
+        List<SelectCaseWaiter> mine = new ArrayList<>(0);
+        int done = lockedPass(locks, 0, sched, self, mine);
+        if (done >= 0) {
+            return done;
+        }
+        if (done == POISONED) {
+            Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
+        }
+        if (mine.isEmpty()) {
+            // Zero cases: `select {}` blocks forever (gc deadlock).
+            // Park indefinitely; the deadlock detector (P2-M10) owns it.
+            // P2-M6: it genuinely blocks — record with channelId -1
+            // (multi-channel select has no single channel).
+            JfrEvents.channelBlock(self, -1, ChannelOp.SELECT);
+            sched.parkCurrent(null, ParkReason.SELECT, "select (no cases)");
+            throw new IllegalStateException("unreachable: empty select woke");
+        }
+        // Scheduler-aware park. A waker that claimed us before we park
+        // has its UNPARK stashed by the drainer — no wakeup lost.
+        // P2-M6: the select genuinely blocks — record it before parking
+        // (channelId -1: multi-channel select has no single channel).
+        JfrEvents.channelBlock(self, -1, ChannelOp.SELECT);
+        sched.parkCurrent(null, ParkReason.SELECT);
+        try {
+            if (resultPoison) {
                 Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
             }
-            if (defaultIndex >= 0) {
-                return defaultIndex;
-            }
-
-            // ---- Phase 2: block ----
-            // Sweep in random order (P2-4: fairness — no systematic
-            // low-index preference in the poll→block gap).
-            List<SelectCaseWaiter> mine = new ArrayList<>();
-            Integer immediate = null;
-            boolean claimedByOther = false;
-            int[] order = new int[cases.length];
-            for (int i = 0; i < order.length; i++) {
-                order[i] = i;
-            }
-            ThreadLocalRandom rng = ThreadLocalRandom.current();
-            for (int i = order.length - 1; i > 0; i--) {
-                int j = rng.nextInt(i + 1);
-                int t = order[i];
-                order[i] = order[j];
-                order[j] = t;
-            }
-            for (int oi = 0; oi < order.length && immediate == null && !claimedByOther; oi++) {
-                int i = order[oi];
-                ChanOps.SelectCase c = cases[i];
-                if (c.chan() == null) {
-                    continue;
-                }
-                GoChan ch = requireGoChan(c.chan());
-                // Per-channel retry: a RETRY means another select holds
-                // its transient self-claim on this channel's queue.
-                // Release our own self-claim and re-attempt the channel
-                // (yielding outside the monitor). NEVER wait while
-                // holding SELF: a ring of selects each waiting on the
-                // next one's self-claim would deadlock. Releasing lets
-                // the other select finish (claiming our waiter, or
-                // completing elsewhere and cleaning up), after which
-                // this channel re-resolves.
-                for (;;) {
-                    boolean retry = false;
-                    synchronized (ch) {
-                        // Re-check under the monitor: a case that became
-                        // ready between poll and enqueue completes
-                        // immediately. (Never enqueue on a poisoned
-                        // channel.)
-                        if (c.send() && ch.isClosed()) {
-                            poison = true;
-                        } else if (tryClaimSelf()) {
-                            // P0-1: claim the SelectOp BEFORE completing.
-                            // A concurrent waker on another channel may
-                            // have already won the shared claim;
-                            // completing without it causes a lost claim
-                            // (stale unpark → spurious wakeup, or a
-                            // resultIndex overwrite).
-                            CompOutcome doneNow = completeUnderLock(ch, i, sched);
-                            if (doneNow.retry()) {
-                                releaseSelfClaim();
-                                retry = true;
-                            } else if (doneNow.index() >= 0) {
-                                immediate = doneNow.index();
-                            } else {
-                                // Lost the race under the monitor:
-                                // release so a waker can win, then
-                                // enqueue normally.
-                                releaseSelfClaim();
-                                SelectCaseWaiter w = new SelectCaseWaiter(this, i, ch,
-                                        c.send(), c.sendValue(), self);
-                                ch.enqueueSelectWaiter(w, c.send());
-                                mine.add(w);
-                            }
-                        } else {
-                            // A waker won the claim; its unpark is in
-                            // flight. Do not complete — park and read
-                            // its result.
-                            claimedByOther = true;
-                        }
-                    }
-                    if (!retry) {
-                        break;
-                    }
-                    Thread.yield();
-                }
-            }
-            if (immediate != null) {
-                cleanup(mine);
-                return immediate;
-            }
-            if (claimedByOther) {
-                // Winner's unpark is in flight: this park returns
-                // immediately. (mine holds earlier enqueues; cleaned up.)
-                // P2-M6: no ChannelBlock — the select did not block; the
-                // result is already decided. The park is still
-                // reason-tagged but filtered by duration on resume.
-                sched.parkCurrent(null, ParkReason.SELECT);
-                try {
-                    if (resultPoison) {
-                        Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
-                    }
-                    return resultIndex;
-                } finally {
-                    cleanup(mine);
-                }
-            }
-            if (mine.isEmpty()) {
-                if (poison) {
-                    // Every case was a send on a closed channel.
-                    Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
-                }
-                // Zero cases: `select {}` blocks forever (gc deadlock).
-                // Park indefinitely; the deadlock detector (P2-M10) owns it.
-                // P2-M6: it genuinely blocks — record with channelId -1
-                // (multi-channel select has no single channel).
-                JfrEvents.channelBlock(sched.currentGoroutine(), -1, ChannelOp.SELECT);
-                sched.parkCurrent(null, ParkReason.SELECT, "select (no cases)");
-                throw new IllegalStateException("unreachable: empty select woke");
-            }
-            // Scheduler-aware park. A waker that claimed us before we park
-            // has its UNPARK stashed by the drainer — no wakeup lost.
-            // P2-M6: the select genuinely blocks — record it before parking
-            // (channelId -1: multi-channel select has no single channel).
-            JfrEvents.channelBlock(sched.currentGoroutine(), -1, ChannelOp.SELECT);
-            sched.parkCurrent(null, ParkReason.SELECT);
-            try {
-                if (resultPoison) {
-                    Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
-                }
-                return resultIndex;
-            } finally {
-                cleanup(mine);
+            return resultIndex;
+        } finally {
+            // One monitor at a time: no lock-ordering issue.
+            for (SelectCaseWaiter w : mine) {
+                w.chan.removeSelectWaiter(w, w.isSend);
             }
         }
+    }
+
+    private GoChan[] channelsInLockOrder() {
+        int n = 0;
+        GoChan[] chans = new GoChan[cases.length];
+        for (ChanOps.SelectCase c : cases) {
+            if (c.chan() != null) {
+                chans[n++] = requireGoChan(c.chan());
+            }
+        }
+        if (n < chans.length) {
+            chans = Arrays.copyOf(chans, n);
+        }
+        Arrays.sort(chans, LOCK_ORDER);
+        return chans;
     }
 
     /**
-     * Tries to complete a poll-ready case atomically. Returns the case
-     * index on success, null if the race was lost (caller re-polls).
-     * A RETRY from the channel (another select's transient self-claim
-     * on its queue) is retried outside the monitor until it resolves;
-     * this thread holds no self-claim here, so the retry cannot
-     * deadlock a ring of completing selects.
+     * Takes the monitors of {@code locks[k..]} (one stack frame each: Java has no other way to
+     * hold a variable number of monitors; a channel listed twice is re-entered), then, with all
+     * held, completes a case, picks the default, or enqueues the waiters into {@code mine}.
+     * Returns the completed case's index, {@link #POISONED} or {@link #BLOCKED}.
      */
-    private Integer tryCompleteReady(int chosen, SchedulerCore sched) {
-        ChanOps.SelectCase c = cases[chosen];
-        GoChan ch = requireGoChan(c.chan());
-        for (;;) {
-            boolean retry = false;
-            synchronized (ch) {
-                if (c.send()) {
-                    if (ch.isClosed()) {
-                        return null;
-                    }
-                    GoChan.SendAttempt sa = ch.trySend(c.sendValue(), sched);
-                    if (sa == GoChan.SendAttempt.SENT) {
-                        resultIndex = chosen;
-                        resultOk = true;
-                        return chosen;
-                    }
-                    retry = sa == GoChan.SendAttempt.RETRY;
-                } else {
-                    GoChan.RecvAttempt a = ch.tryRecv(sched);
-                    if (a.retry()) {
-                        retry = true;
-                    } else if (a.result() != null) {
-                        resultIndex = chosen;
-                        resultValue = a.result().value();
-                        resultOk = a.result().ok();
-                        return chosen;
-                    }
+    private int lockedPass(GoChan[] locks, int k, SchedulerCore sched, GoroutineHandle self,
+            List<SelectCaseWaiter> mine) {
+        if (k < locks.length) {
+            synchronized (locks[k]) {
+                return lockedPass(locks, k + 1, sched, self, mine);
+            }
+        }
+        // Random order (P2-4, Go fairness: no case starves under contention).
+        int[] order = new int[cases.length];
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        for (int i = 0; i < order.length; i++) {
+            int j = rng.nextInt(i + 1);
+            order[i] = order[j];
+            order[j] = i;
+        }
+        int defaultIndex = -1;
+        boolean poison = false;
+        for (int i : order) {
+            ChanOps.SelectCase c = cases[i];
+            if (c.chan() == null) {
+                defaultIndex = i;
+                continue;
+            }
+            GoChan ch = requireGoChan(c.chan());
+            if (!c.send()) {
+                GoChan.RecvResult r = ch.tryRecv(sched);
+                if (r != null) {
+                    setResult(i, r.value(), r.ok());
+                    return i;
                 }
+            } else if (ch.isClosed()) {
+                poison = true;
+            } else if (ch.trySend(c.sendValue(), sched)) {
+                setResult(i, null, true);
+                return i;
             }
-            if (!retry) {
-                return null;
-            }
-            Thread.yield();
         }
-    }
-
-    /** Outcome of {@link #completeUnderLock}: a won case index, a block, or a retry. */
-    private record CompOutcome(int index, boolean retry) {}
-
-    private static final CompOutcome COMP_BLOCK = new CompOutcome(-1, false);
-    private static final CompOutcome COMP_RETRY = new CompOutcome(-1, true);
-
-    /**
-     * Caller holds ch's monitor and the self-claim. Completes the case
-     * if still possible (won index); COMP_BLOCK if the race was lost;
-     * COMP_RETRY if another select's transient self-claim blocks this
-     * channel's queue. COMP_RETRY must NOT be waited on while holding
-     * the self-claim (see the sweep's retry loop): the caller releases
-     * the claim, yields, and re-attempts.
-     */
-    private CompOutcome completeUnderLock(GoChan ch, int chosen, SchedulerCore sched) {
-        ChanOps.SelectCase c = cases[chosen];
-        if (c.send()) {
-            if (ch.isClosed()) {
-                return COMP_BLOCK;
-            }
-            GoChan.SendAttempt sa = ch.trySend(c.sendValue(), sched);
-            if (sa == GoChan.SendAttempt.SENT) {
-                resultIndex = chosen;
-                resultOk = true;
-                return new CompOutcome(chosen, false);
-            }
-            return sa == GoChan.SendAttempt.RETRY ? COMP_RETRY : COMP_BLOCK;
+        // Poison (send on closed) panics BEFORE default: gc panics for
+        // `select { case closedCh <- v: default: }` (verified p1/p4).
+        // A ready case above already won, so poison is only reached
+        // when nothing is ready.
+        if (poison) {
+            return POISONED;
         }
-        GoChan.RecvAttempt a = ch.tryRecv(sched);
-        if (a.retry()) {
-            return COMP_RETRY;
+        if (defaultIndex >= 0) {
+            return defaultIndex;
         }
-        if (a.result() == null) {
-            return COMP_BLOCK;
+        for (int i : order) {
+            ChanOps.SelectCase c = cases[i];
+            GoChan ch = requireGoChan(c.chan());
+            SelectCaseWaiter w = new SelectCaseWaiter(this, i, ch, c.send(), c.sendValue(), self);
+            ch.enqueueSelectWaiter(w, c.send());
+            mine.add(w);
         }
-        resultIndex = chosen;
-        resultValue = a.result().value();
-        resultOk = a.result().ok();
-        return new CompOutcome(chosen, false);
-    }
-
-    /** Removes our waiter entries from all channels (post-resume). */
-    private void cleanup(List<SelectCaseWaiter> mine) {
-        for (SelectCaseWaiter w : mine) {
-            w.chan.removeSelectWaiter(w, w.isSend);
-        }
+        return BLOCKED;
     }
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary

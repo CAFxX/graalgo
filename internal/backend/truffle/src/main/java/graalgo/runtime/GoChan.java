@@ -1,10 +1,7 @@
 package graalgo.runtime;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Deque;
-import java.util.Iterator;
-import java.util.List;
 
 import graalgo.sched.GoroutineHandle;
 import graalgo.sched.SchedulerCore;
@@ -39,10 +36,8 @@ import graalgo.jfr.ParkReason;
  * {@link #recv} and {@link SelectOp} all build on them, so the three
  * agree exactly. There is no check-then-act split: trySend/tryRecv
  * either complete or report "would block" atomically under one monitor
- * hold (a select waiter claimed by another channel between the readiness
- * peek and the handoff just makes trySend report WOULD_BLOCK; a waiter
- * whose selector transiently self-claimed it makes trySend report RETRY
- * instead of dropping the waiter).
+ * hold, and a caller that then waits enqueues under the same hold (a
+ * select holds the monitors of all its channels while it does both).
  *
  * <p>Subclassing (P3-M2a): the class is intentionally non-final for the
  * single dedicated {@link TimerChan} flavor. The masking contract is:
@@ -130,20 +125,6 @@ public class GoChan implements ChanOps.Chan {
 
     // ================= waiter records =================
 
-    /** {@link ChanWaiter#tryClaim}: the waker owns the waiter; complete and wake it. */
-    static final int CLAIM_WON = 0;
-    /**
-     * {@link ChanWaiter#tryClaim}: the waiter's selector holds its transient
-     * self-claim (mid-sweep on another channel, or completing there): keep the
-     * waiter enqueued and retry — no wake-up is in flight for it.
-     */
-    static final int CLAIM_BUSY = 1;
-    /**
-     * {@link ChanWaiter#tryClaim}: a waker on another channel owns the select
-     * (its wake-up is in flight): the waiter is dead and may be dropped.
-     */
-    static final int CLAIM_LOST = 2;
-
     /** A goroutine parked on this channel (plain or select case). */
     abstract static class ChanWaiter {
         final GoroutineHandle handle;
@@ -153,16 +134,11 @@ public class GoChan implements ChanOps.Chan {
         }
 
         /**
-         * Called under the channel monitor by a waker that wants to complete
-         * this waiter: {@link #CLAIM_WON}, {@link #CLAIM_BUSY} or
-         * {@link #CLAIM_LOST}. The outcome is decided by ONE atomic step on
-         * the claim (BUG-0038): a separate "is it self-claimed?" check before
-         * the claiming CAS lets the selector self-claim in between (it does so
-         * under ANOTHER channel's monitor), and the failed CAS then looks like
-         * "claimed by a waker" — the waiter is dropped with no wake-up in
-         * flight and the select parks forever.
+         * Called under the channel monitor by a waker that dequeued this waiter, before it
+         * completes it. False when another channel's waker has completed the waiter's select:
+         * the waiter is dead.
          */
-        abstract int tryClaim();
+        abstract boolean claim();
     }
 
     /** Plain blocking send: carries the value; may be told to panic. */
@@ -177,8 +153,8 @@ public class GoChan implements ChanOps.Chan {
         }
 
         @Override
-        int tryClaim() {
-            return CLAIM_WON;
+        boolean claim() {
+            return true;
         }
     }
 
@@ -192,8 +168,8 @@ public class GoChan implements ChanOps.Chan {
         }
 
         @Override
-        int tryClaim() {
-            return CLAIM_WON;
+        boolean claim() {
+            return true;
         }
     }
 
@@ -204,175 +180,50 @@ public class GoChan implements ChanOps.Chan {
     // (Caller must hold the monitor.)
 
     /**
-     * Non-mutating readiness for select polling: would {@link #trySend}
-     * succeed? Purges claimed select waiters from the queue heads so the
-     * answer reflects reality.
+     * Sends without waiting: true if the value was handed to a receiver or buffered, false if
+     * the send would block. Never parks; the channel is open.
      */
-    boolean canSend() {
-        purgeClaimed(recvWaiters);
-        return hasAcceptingWaiter(recvWaiters) || count < buf.length;
-    }
-
-    /**
-     * Non-mutating readiness for select polling: would {@link #tryRecv}
-     * succeed (non-null)?
-     */
-    boolean canRecv() {
-        purgeClaimed(sendWaiters);
-        return hasAcceptingWaiter(sendWaiters) || count > 0 || closed;
-    }
-
-    /**
-     * Drops select waiters already claimed by a waker from a queue
-     * head. A SELF_CLAIMed waiter is NOT dropped: its selector is
-     * mid-sweep, no wakeup is in flight for it, and purging it strands
-     * the selector (CI run 41943236460 lost wakeup).
-     */
-    private void purgeClaimed(Deque<ChanWaiter> q) {
-        while (!q.isEmpty()) {
-            ChanWaiter w = q.peekFirst();
-            if (w instanceof SelectOp.SelectCaseWaiter sw && sw.isClaimedByWaker()) {
-                q.pollFirst();
-            } else {
-                break;
-            }
-        }
-    }
-
-    /**
-     * Would trySend/tryRecv actually accept a waiter from this queue
-     * right now? A plain waiter, or a select waiter whose claim is
-     * still free. Self-claimed waiters (selector mid-sweep) and
-     * waker-claimed waiters (wake in flight) are not accepting. This
-     * mirrors pollAccepting exactly, so Phase-1 readiness never
-     * promises a completion trySend/tryRecv cannot keep.
-     */
-    private static boolean hasAcceptingWaiter(Deque<ChanWaiter> q) {
-        for (ChanWaiter w : q) {
-            if (w instanceof SelectOp.SelectCaseWaiter sw) {
-                if (!sw.isClaimed()) {
-                    return true;
-                }
-            } else {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Outcome of a non-blocking send attempt (monitor-held). */
-    enum SendAttempt {
-        /** Sent (direct handoff or buffered). */
-        SENT,
-        /** Would block: no receiver and no buffer space. */
-        WOULD_BLOCK,
-        /**
-         * Blocked only by a self-claimed select waiter: another select
-         * holds its transient self-claim on this channel's queue. The
-         * caller must retry (outside the monitor / without holding a
-         * self-claim) once that claim resolves — never drop the waiter
-         * and never treat this as "would block" and park: the waiter
-         * carries no wakeup for the blocked party, and parking on a
-         * RETRY strands the caller (CI run 41943236460 lost wakeup).
-         */
-        RETRY
-    }
-
-    /** Outcome of a non-blocking receive attempt (monitor-held). */
-    record RecvAttempt(RecvResult result, boolean retry) {}
-
-    /**
-     * Attempts a non-blocking send under the monitor. SENT if the send
-     * completed (direct handoff or buffered); WOULD_BLOCK if it would
-     * block; RETRY if the only waiter is a self-claimed select waiter
-     * (see {@link SendAttempt#RETRY}). A buffered completion is taken
-     * even past a self-claimed waiter: the waiter belongs to a select
-     * completing elsewhere, and the value is genuinely stored. Never
-     * parks.
-     */
-    SendAttempt trySend(Object v, SchedulerCore sched) {
-        ChanWaiter r = pollAccepting(recvWaiters);
-        if (r != null && r != RETRY_WAIT) {
+    boolean trySend(Object v, SchedulerCore sched) {
+        ChanWaiter r = dequeue(recvWaiters);
+        if (r != null) {
             deliverToReceiver(r, v, true, sched);
-            return SendAttempt.SENT;
+            return true;
         }
         if (count < buf.length) {
             buf[tail] = v;
             tail = (tail + 1) % buf.length;
             count++;
-            return SendAttempt.SENT;
+            return true;
         }
-        return r == RETRY_WAIT ? SendAttempt.RETRY : SendAttempt.WOULD_BLOCK;
+        return false;
     }
 
-    /**
-     * Attempts a non-blocking receive under the monitor. Returns the
-     * result (or null result when it would block), plus a retry flag:
-     * retry is true only when the buffer is empty, the channel is open,
-     * and the only sender waiter is a self-claimed select waiter (see
-     * {@link SendAttempt#RETRY} — same contract, receive side). A
-     * buffered value, or the closed-channel zero, is returned even past
-     * a self-claimed waiter: the waiter belongs to a select completing
-     * elsewhere. Never parks.
-     */
-    RecvAttempt tryRecv(SchedulerCore sched) {
-        ChanWaiter s = pollAccepting(sendWaiters);
-        if (s != null && s != RETRY_WAIT) {
-            return new RecvAttempt(new RecvResult(takeFromSender(s, sched), true), false);
+    /** Receives without waiting: null if the receive would block. Never parks. */
+    RecvResult tryRecv(SchedulerCore sched) {
+        ChanWaiter s = dequeue(sendWaiters);
+        if (s != null) {
+            return new RecvResult(takeFromSender(s, sched), true);
         }
         if (count > 0) {
             Object v = buf[head];
             buf[head] = null;
             head = (head + 1) % buf.length;
             count--;
-            return new RecvAttempt(new RecvResult(v, true), false);
+            return new RecvResult(v, true);
         }
-        if (closed) {
-            return new RecvAttempt(new RecvResult(zeroValue, false), false);
-        }
-        return new RecvAttempt(null, s == RETRY_WAIT);
+        return closed ? new RecvResult(zeroValue, false) : null;
     }
 
     /**
-     * Sentinel waiter returned by {@link #pollAccepting} when the queue
-     * holds no accepting waiter but a self-claimed select waiter blocks
-     * it. Never accepted, never delivered to: callers must retry (see
-     * {@link SendAttempt#RETRY}). The sentinel's null handle is never
-     * dereferenced — it is filtered out before any deliver/take.
+     * Dequeues the first waiter this waker claims ({@link ChanWaiter#claim}), dropping the
+     * dead ones before it; null if there is none.
      */
-    private static final ChanWaiter RETRY_WAIT = new ChanWaiter(null) {
-        @Override
-        int tryClaim() {
-            throw new AssertionError("RETRY sentinel must never be claimed");
-        }
-    };
-
-    /**
-     * Dequeues the first waiter this waker claims ({@link ChanWaiter#tryClaim}),
-     * dropping select waiters already claimed by another channel (their wakeup
-     * is in flight). A self-claimed select waiter is SKIPPED (left enqueued)
-     * and, if no claimable waiter is found behind it, reported via
-     * {@link #RETRY_WAIT}: the caller must retry once the transient self-claim
-     * resolves. Dropping it, or treating the queue as empty and parking,
-     * strands its selector (CI run 41943236460, BUG-0038). Returns null if the
-     * queue is empty (or holds only waker-claimed waiters, which are dropped).
-     */
-    private ChanWaiter pollAccepting(Deque<ChanWaiter> q) {
-        boolean sawSelfClaimed = false;
-        Iterator<ChanWaiter> it = q.iterator();
-        while (it.hasNext()) {
-            ChanWaiter w = it.next();
-            int c = w.tryClaim();
-            if (c == CLAIM_BUSY) {
-                sawSelfClaimed = true;
-                continue;
-            }
-            it.remove();
-            if (c == CLAIM_WON) {
-                return w;
-            }
-        }
-        return sawSelfClaimed ? RETRY_WAIT : null;
+    private static ChanWaiter dequeue(Deque<ChanWaiter> q) {
+        ChanWaiter w;
+        do {
+            w = q.pollFirst();
+        } while (w != null && !w.claim());
+        return w;
     }
 
     /** Hands value v to a dequeued receiver waiter (plain or select). */
@@ -425,33 +276,16 @@ public class GoChan implements ChanOps.Chan {
      */
     public void send(Object v) {
         SchedulerCore sched = SchedulerCore.current();
-        SendWaiter w = null;
-        boolean enqueued = false;
-        // RETRY loop: a self-claimed select waiter blocks the queue
-        // only transiently (its selector releases the self-claim as
-        // soon as its sweep step finishes). Retry outside the monitor
-        // so the selector can proceed; never enqueue-and-park on a
-        // RETRY — the waiter carries no wakeup for us.
-        while (!enqueued) {
-            synchronized (this) {
-                if (closed) {
-                    Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
-                }
-                SendAttempt a = trySend(v, sched);
-                if (a == SendAttempt.SENT) {
-                    return;
-                }
-                if (a == SendAttempt.RETRY) {
-                    // Fall through to the yield below.
-                } else {
-                    w = new SendWaiter(sched.currentGoroutine(), v);
-                    sendWaiters.addLast(w);
-                    enqueued = true;
-                }
+        SendWaiter w;
+        synchronized (this) {
+            if (closed) {
+                Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
             }
-            if (!enqueued) {
-                Thread.yield();
+            if (trySend(v, sched)) {
+                return;
             }
+            w = new SendWaiter(sched.currentGoroutine(), v);
+            sendWaiters.addLast(w);
         }
         // Outside the monitor: scheduler-aware park (P2-D4: never blocks
         // the carrier). A waker that dequeued us before we park has its
@@ -473,28 +307,14 @@ public class GoChan implements ChanOps.Chan {
      */
     public RecvResult recv() {
         SchedulerCore sched = SchedulerCore.current();
-        RecvWaiter w = null;
-        boolean enqueued = false;
-        // RETRY loop: same contract as send() — a self-claimed select
-        // waiter blocks the queue only transiently; retry outside the
-        // monitor, never enqueue-and-park on a RETRY.
-        while (!enqueued) {
-            synchronized (this) {
-                RecvAttempt a = tryRecv(sched);
-                if (!a.retry() && a.result() != null) {
-                    return a.result();
-                }
-                if (a.retry()) {
-                    // Fall through to the yield below.
-                } else {
-                    w = new RecvWaiter(sched.currentGoroutine());
-                    recvWaiters.addLast(w);
-                    enqueued = true;
-                }
+        RecvWaiter w;
+        synchronized (this) {
+            RecvResult r = tryRecv(sched);
+            if (r != null) {
+                return r;
             }
-            if (!enqueued) {
-                Thread.yield();
-            }
+            w = new RecvWaiter(sched.currentGoroutine());
+            recvWaiters.addLast(w);
         }
         // P2-M6: the receive genuinely blocks — record it before parking.
         JfrEvents.channelBlock(w.handle, channelId, ChannelOp.RECV);
@@ -511,104 +331,33 @@ public class GoChan implements ChanOps.Chan {
      */
     public void close() {
         SchedulerCore sched = SchedulerCore.current();
-        // Self-claimed select waiters are DEFERRED, not dropped and not
-        // cleared: their selector is mid-sweep, no wakeup is in flight
-        // for them, and dropping them strands the selector (CI run
-        // 41943236460 lost wakeup). The retry pass below claims each
-        // deferred waiter as soon as its transient self-claim resolves
-        // (or stops when the selector decides elsewhere and cleans up).
-        // Retry runs OUTSIDE the monitor so the selector can proceed.
-        List<ChanWaiter> deferred = new ArrayList<>();
         synchronized (this) {
             if (closed) {
                 Panic.throwPanic(graalgo.runtime.GoErrors.plain("close of closed channel"));
             }
             closed = true;
-            Iterator<ChanWaiter> rit = recvWaiters.iterator();
-            while (rit.hasNext()) {
-                ChanWaiter r = rit.next();
+            for (ChanWaiter r; (r = dequeue(recvWaiters)) != null;) {
                 if (r instanceof RecvWaiter rw) {
                     rw.value = zeroValue;
                     rw.ok = false;
-                    sched.unpark(rw.handle);
-                    rit.remove();
-                    continue;
-                }
-                SelectOp.SelectCaseWaiter sw = (SelectOp.SelectCaseWaiter) r;
-                int c = sw.tryClaim();
-                if (c == CLAIM_BUSY) {
-                    deferred.add(sw);
-                } else if (c == CLAIM_WON) {
-                    // Select recv case: closed is always ready.
-                    sw.op.setResult(sw.caseIndex, zeroValue, false);
-                    sched.unpark(sw.handle);
-                    rit.remove();
                 } else {
-                    // Already claimed by another case: wake in flight, drop.
-                    rit.remove();
+                    // Select recv case: closed is always ready.
+                    SelectOp.SelectCaseWaiter sw = (SelectOp.SelectCaseWaiter) r;
+                    sw.op.setResult(sw.caseIndex, zeroValue, false);
                 }
+                sched.unpark(r.handle);
             }
-            Iterator<ChanWaiter> sit = sendWaiters.iterator();
-            while (sit.hasNext()) {
-                ChanWaiter s = sit.next();
+            for (ChanWaiter s; (s = dequeue(sendWaiters)) != null;) {
                 if (s instanceof SendWaiter pw) {
                     pw.panicOnWake = true;
-                    sched.unpark(pw.handle);
-                    sit.remove();
-                    continue;
-                }
-                SelectOp.SelectCaseWaiter sw = (SelectOp.SelectCaseWaiter) s;
-                int c = sw.tryClaim();
-                if (c == CLAIM_BUSY) {
-                    deferred.add(sw);
-                } else if (c == CLAIM_WON) {
+                } else {
                     // Select send case on a channel being closed: poison.
                     // The select panics on resume ("send on closed
-                    // channel"); see SelectOp. A select that already
-                    // completed via another case is CLAIM_LOST and is
-                    // simply dropped here.
+                    // channel"); see SelectOp.
+                    SelectOp.SelectCaseWaiter sw = (SelectOp.SelectCaseWaiter) s;
                     sw.op.setPoison(sw.caseIndex);
-                    sched.unpark(sw.handle);
-                    sit.remove();
-                } else {
-                    // Already claimed by another case: wake in flight, drop.
-                    sit.remove();
                 }
-            }
-            // No clear(): every waiter was removed or deferred. A closed
-            // channel admits no new waiters (send panics, recv and
-            // select-recv complete immediately), so the queues now hold
-            // only deferred entries, resolved by the retry pass.
-        }
-        for (ChanWaiter d : deferred) {
-            SelectOp.SelectCaseWaiter sw = (SelectOp.SelectCaseWaiter) d;
-            for (;;) {
-                boolean retry = false;
-                synchronized (this) {
-                    Deque<ChanWaiter> q = sw.isSend ? sendWaiters : recvWaiters;
-                    if (!q.contains(sw)) {
-                        break; // Selector decided elsewhere and cleaned up.
-                    }
-                    int c = sw.tryClaim();
-                    if (c == CLAIM_BUSY) {
-                        retry = true;
-                    } else if (c == CLAIM_WON) {
-                        if (sw.isSend) {
-                            sw.op.setPoison(sw.caseIndex);
-                        } else {
-                            sw.op.setResult(sw.caseIndex, zeroValue, false);
-                        }
-                        sched.unpark(sw.handle);
-                        q.remove(sw);
-                        break;
-                    } else {
-                        q.remove(sw); // Claimed by a waker elsewhere; decided.
-                        break;
-                    }
-                }
-                if (retry) {
-                    Thread.yield();
-                }
+                sched.unpark(s.handle);
             }
         }
     }

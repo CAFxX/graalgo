@@ -357,17 +357,13 @@ public final class WakeupRaceStressTest {
 
     /**
      * BUG-0038 (torture leg F6): a {@code select} receiving on {@code ping}
-     * and {@code quit} races a plain {@code ping} send on every round. While
-     * the selector sweeps {@code quit} it holds its transient self-claim; a
-     * sender claiming the selector's {@code ping} waiter in that window must
-     * keep the waiter (and retry), never drop it as "claimed by a waker" —
-     * that strands both goroutines parked with no wake-up in flight. Half the
-     * pairs end with a send on {@code quit}, half with a close (the close path
-     * classifies select waiters the same way). On the pre-fix code a single
+     * and {@code quit} races a plain {@code ping} send on every round: a
+     * sender must wake the selector however far it is into the select.
+     * Half the pairs end with a send on {@code quit}, half with a close.
+     * With the protocol that locked one channel at a time, a single
      * repetition (32 pairs x 300 rounds) hung in 2 of 3 runs; four fresh
      * schedulers make a miss unlikely (the quiescence timeout reports it).
-     * The deterministic form of the race is SelectSelfClaimTest's
-     * {@code *SelfClaimedInClaimWindow} tests.
+     * The forced interleavings are SelectAtomicityTest's.
      */
     public void testSelectRecvRacesSend() throws Exception {
         for (int rep = 0; rep < 4; rep++) {
