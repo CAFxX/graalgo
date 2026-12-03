@@ -324,7 +324,25 @@ public final class PackageUnit {
         if (td != null && td.size() >= 0 && td.tparams().length == 0) {
             t.expectLayout(td.size(), td.align(), td.offsets());
         }
+        if (td != null && targs.length > 0) {
+            table.setOuterTargs(t, decl.outerTparams(td, typeName));
+        }
         return t;
+    }
+
+    /**
+     * How many of {@code td}'s type parameters belong to an enclosing generic function (a type
+     * declared in its body), not to the type {@code typeName} itself: they come first.
+     */
+    private int outerTparams(Gir.TypeDef td, String typeName) {
+        String own = path + "." + typeName;
+        int n = 0;
+        for (int id : td.tparams()) {
+            if (s.types[id - 1].type() instanceof Gir.Type.TypeParam tp && !str(s.symRefs[tp.owner()].name()).equals(own)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private Gir.TypeDef typeDef(String typeName) {

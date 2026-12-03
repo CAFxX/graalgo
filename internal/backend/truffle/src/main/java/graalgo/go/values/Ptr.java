@@ -30,6 +30,9 @@ public record Ptr(Flat obj, int prim, int ref, int byt) {
         if (a instanceof Ptr p && b instanceof Ptr q) {
             return p.obj == q.obj && p.prim == q.prim && p.ref == q.ref && p.byt == q.byt;
         }
+        if (a instanceof Addr x && b instanceof Addr y) {
+            return x.v() == y.v();
+        }
         // A view names its location by gc byte offset: compare locations, not shapes.
         return (a instanceof View || b instanceof View) && graalgo.go.runtime.Unsafe.sameLocation(a, b);
     }

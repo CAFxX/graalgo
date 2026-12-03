@@ -9,6 +9,7 @@ import graalgo.go.values.Closure;
 import graalgo.go.values.Flat;
 import graalgo.jfr.ParkReason;
 import graalgo.runtime.ChanOps;
+import graalgo.runtime.GoChan;
 import graalgo.runtime.TimerHeap;
 import graalgo.sched.SchedulerCore;
 import java.time.Instant;
@@ -29,9 +30,9 @@ import java.time.Instant;
  *
  * <p>Go 1.23 timer channels: a stale value never survives {@code Stop}/{@code Reset} (their
  * drain and the sequence number, under the timer's lock, as gc's {@code sendLock}), and
- * {@code Stop}/{@code Reset} report a fired but unreceived value as pending. Not reproduced:
- * gc reports {@code len}/{@code cap} 0 for a timer channel and sends lazily when a receiver
- * arrives; here the buffered value is visible to {@code len} (docs/arch/limitations.md).
+ * {@code Stop}/{@code Reset} report a fired but unreceived value as pending; {@code len} and
+ * {@code cap} of a timer channel are 0, as gc's ({@link GoChan#markTimer}). Not reproduced: gc
+ * sends lazily when a receiver arrives; here the value is buffered when the timer fires.
  */
 final class TimeIntrinsics {
     private TimeIntrinsics() {}
@@ -200,6 +201,9 @@ final class TimeIntrinsics {
         Flat t = timerType.zeroFlat();
         // initTimer: the field after C (gc offset 8).
         Unsafe.storeScalar(node, t, 8, process.types.basic(GoType.BOOL), 1);
+        if (cp instanceof GoChan c) {
+            c.markTimer();
+        }
         State s = new State(process, SchedulerCore.current(), (Closure) f, arg, cp);
         process.timers.put(t, s);
         synchronized (s) {

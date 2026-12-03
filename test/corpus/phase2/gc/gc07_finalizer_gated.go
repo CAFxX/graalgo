@@ -1,12 +1,11 @@
 package main
 
-// DIV-M4-10: finalizers are gated on an explicit runtime.GC().
-// The registration pins the object in GcInterop's PINNED set; only
-// runtime.GC() (or SetFinalizer(x, nil)) releases it. Without the
-// explicit call the finalizer never runs, even under allocation
-// pressure — the pin is a strong root, so this is deterministic, not
-// timing-dependent. In gc this program would print "released" in the
-// first loop; here the gating is graalgo-specific behavior.
+// A finalizer never runs while its object is reachable, whatever the
+// allocation pressure, and runs after the object is dropped and runtime.GC()
+// is called. (Under v1, DIV-M4-10, SetFinalizer also pins the object until an
+// explicit runtime.GC(); the output is the same.) The object is kept reachable
+// across the pressure loop: without that, gc is free to finalize it there, and
+// gc is the oracle of this program.
 
 import (
 	"fmt"
@@ -15,15 +14,13 @@ import (
 
 var finalized = false
 
-type T struct{ v int }
+// T is past gc's tiny allocator: see gc01.
+type T struct{ v [4]int }
 
 func main() {
-	x := &T{v: 42}
+	x := &T{v: [4]int{42}}
 	runtime.SetFinalizer(x, func(o *T) { finalized = true })
-	x = nil
-	// Allocation pressure WITHOUT runtime.GC(): the finalizer must NOT
-	// run. Deterministic: PINNED keeps the object strongly reachable, so
-	// no JVM collection can clear the phantom.
+	// Allocation pressure while x is reachable: the finalizer must not run.
 	for i := 0; i < 100; i++ {
 		_ = make([]byte, 1<<20)
 	}
@@ -32,9 +29,12 @@ func main() {
 	} else {
 		fmt.Println("gated")
 	}
-	// Explicit GC releases the pin; the finalizer must run.
+	runtime.KeepAlive(x)
+	// Drop x: the finalizer must run.
+	x = nil
 	for i := 0; i < 200 && !finalized; i++ {
 		runtime.GC()
+		runtime.Gosched() // see gc01
 	}
 	if finalized {
 		fmt.Println("released")

@@ -11,8 +11,10 @@ import graalgo.go.nodes.N.Expr;
 import graalgo.go.nodes.N.GoNode;
 import graalgo.go.nodes.N.Ref;
 import graalgo.go.runtime.Panics;
+import graalgo.go.types.Descriptors;
 import graalgo.go.types.GoType;
 import graalgo.go.values.Iface;
+import graalgo.go.values.RawIface;
 
 /**
  * Interface conversion, type assertion and the tests a type switch is lowered to
@@ -61,6 +63,28 @@ public final class Ifaces {
         boolean lookup(GoType dyn) {
             return dyn.itabFast(iface, ifaceId) != null;
         }
+    }
+
+    /**
+     * The dynamic type of interface slot content {@code o} (null: the nil interface). A type
+     * test reads only the type word, so it also takes a {@link RawIface} whose type word is a
+     * type: Go 1.27's {@code reflect.TypeAssert} asserts on {@code {type, nil}} and stores the
+     * data word afterwards. An interface-typed result of such a test is the same slot content.
+     */
+    static GoType dynType(Object o) {
+        if (o instanceof Iface i) {
+            return i.type;
+        }
+        return o == null ? null : rawType((RawIface) o);
+    }
+
+    @TruffleBoundary
+    private static GoType rawType(RawIface r) {
+        GoType t = Descriptors.typeOf(r.typ());
+        if (t == null) {
+            throw new IllegalStateException("type test of an interface whose type word is not a type");
+        }
+        return t;
     }
 
     /** {@code x.(T)}, T concrete: the data word, boxed in T's carrier. */
@@ -129,10 +153,11 @@ public final class Ifaces {
 
         @Override
         public Object executeGeneric(VirtualFrame frame) {
-            Iface i = (Iface) x.executeGeneric(frame);
-            if (i == null || !impl.execute(i.type)) {
+            Object i = x.executeGeneric(frame);
+            GoType t = dynType(i);
+            if (t == null || !impl.execute(t)) {
                 fail.enter();
-                throw Panics.typeAssert(this, from, i == null ? null : i.type, target);
+                throw Panics.typeAssert(this, from, t, target);
             }
             return i;
         }
@@ -149,8 +174,9 @@ public final class Ifaces {
 
         @Override
         public Object executeGeneric(VirtualFrame frame) {
-            Iface i = (Iface) x.executeGeneric(frame);
-            boolean ok = i != null && impl.execute(i.type);
+            Object i = x.executeGeneric(frame);
+            GoType t = dynType(i);
+            boolean ok = t != null && impl.execute(t);
             return new Object[] {ok ? i : null, ok};
         }
     }
@@ -167,8 +193,7 @@ public final class Ifaces {
 
         @Override
         public boolean executeBoolean(VirtualFrame frame) {
-            Iface i = (Iface) x.executeGeneric(frame);
-            return i != null && i.type == type;
+            return dynType(x.executeGeneric(frame)) == type;
         }
     }
 
@@ -184,8 +209,8 @@ public final class Ifaces {
 
         @Override
         public boolean executeBoolean(VirtualFrame frame) {
-            Iface i = (Iface) x.executeGeneric(frame);
-            return i != null && impl.execute(i.type);
+            GoType t = dynType(x.executeGeneric(frame));
+            return t != null && impl.execute(t);
         }
     }
 

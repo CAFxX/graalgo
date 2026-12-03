@@ -87,14 +87,26 @@ public class GoChan implements ChanOps.Chan {
         this.zeroValue = zeroValue;
     }
 
-    /** Buffer capacity. */
-    public synchronized int capacity() {
-        return buf.length;
+    /**
+     * A timer's channel (gc's {@code c.timer != nil}, set once before any channel operation):
+     * since Go 1.27 (asynctimerchan removed) {@code len} and {@code cap} report 0 for it, as for
+     * an unbuffered channel, though its buffer holds the fired value.
+     */
+    private boolean timer;
+
+    /** Marks this channel as a timer's ({@code time.newTimer}). */
+    public synchronized void markTimer() {
+        timer = true;
     }
 
-    /** Buffered element count (Go's {@code len(ch)}: waiters excluded). */
+    /** Buffer capacity (Go's {@code cap(ch)}: 0 for a timer's channel). */
+    public synchronized int capacity() {
+        return timer ? 0 : buf.length;
+    }
+
+    /** Buffered element count (Go's {@code len(ch)}: waiters excluded; 0 for a timer's channel). */
     public synchronized int buffered() {
-        return count;
+        return timer ? 0 : count;
     }
 
     public synchronized boolean isClosed() {

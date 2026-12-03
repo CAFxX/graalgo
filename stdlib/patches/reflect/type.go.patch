@@ -150,7 +150,7 @@
 -		hash = fnv1(hash, byte(t.t.Hash>>24), byte(t.t.Hash>>16), byte(t.t.Hash>>8), byte(t.t.Hash))
 +	ins := make([]*abi.Type, len(in))
 +	for i, t := range in {
-+		ins[i] = t.common()
++		ins[i] = t.(*rtype).common()
  	}
 -	if variadic {
 -		hash = fnv1(hash, 'v')
@@ -207,7 +207,7 @@
 -		}
 +	outs := make([]*abi.Type, len(out))
 +	for i, t := range out {
-+		outs[i] = t.common()
++		outs[i] = t.(*rtype).common()
  	}
 -
 -	// Populate the remaining fields of ft and store in cache.

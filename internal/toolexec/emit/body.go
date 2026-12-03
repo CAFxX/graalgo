@@ -777,6 +777,13 @@ func (fs *fnState) switchStmt(s *ast.SwitchStmt) ir.Stmt {
 				cl.Exprs = append(cl.Exprs, &ir.BinaryExpr{Type: boolT, Pos: fs.pos(x), Op: ir.BinOpEql, X: l, Y: r})
 			case tagType != nil:
 				cl.Exprs = append(cl.Exprs, fs.compareOperand(x, tagType))
+			case types.IsInterface(info.Types[x].Type):
+				// A tagless switch compares each case with true: an interface-typed case
+				// is the comparison x == interface(true), not a condition.
+				xt := info.Types[x].Type
+				t := &ir.ConstExpr{Type: boolT, Pos: fs.pos(x), Value: *constValueOf(constant.MakeBool(true))}
+				cl.Exprs = append(cl.Exprs, &ir.BinaryExpr{Type: boolT, Pos: fs.pos(x), Op: ir.BinOpEql, X: fs.expr(x),
+					Y: &ir.ConvertExpr{Type: fs.e.typeID(xt), Pos: fs.pos(x), X: t, Implicit: true}})
 			default:
 				cl.Exprs = append(cl.Exprs, fs.expr(x))
 			}
@@ -835,14 +842,18 @@ func (fs *fnState) rangeStmt(s *ast.RangeStmt) ir.Stmt {
 		st.PerIter = fs.perIteration(s.Pos())
 	}
 	// for k, v = range x where an iteration value needs an implicit
-	// conversion to its target (interface, channel direction): the IR range
-	// assigns iteration values as they are, so this is lowered to
-	// for k', v' := range x { k, v = T(k'), T(v'); body } — the spec's
-	// per-iteration assignment, with the conversions explicit.
+	// conversion to its target (interface, channel direction), or where the
+	// two targets are not both variables (for i, x[i] = range y: the spec's
+	// assignment evaluates x[i]'s operands before it assigns i): the IR range
+	// assigns iteration values as they are, one after the other, so this is
+	// lowered to for k', v' := range x { k, v = T(k'), T(v'); body } — the
+	// spec's per-iteration assignment, with the conversions explicit.
 	var pre ir.Stmt
 	if !st.Define && s.Tok == token.ASSIGN {
 		kt, vt := rangeTypes(info.Types[s.X].Type)
-		conv := false
+		_, kIdent := unparen(s.Key).(*ast.Ident)
+		_, vIdent := unparen(s.Value).(*ast.Ident)
+		conv := s.Key != nil && s.Value != nil && (!kIdent || !vIdent)
 		for i, x := range []ast.Expr{s.Key, s.Value} {
 			from := []types.Type{kt, vt}[i]
 			if x != nil && from != nil && needsConversion(from, fs.lhsType(x)) {

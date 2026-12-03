@@ -20,6 +20,13 @@ public final class Positions {
     public final String function;
     /** A generated wrapper (gc's {@code WRAPPER}): internal to tools, elided from tracebacks. */
     public final boolean wrapper;
+    /**
+     * The function has no argument words (no receiver, no parameter): a traceback frame of it
+     * that gc does not inline prints {@code f()} where an inlined one prints {@code f(...)}.
+     */
+    public final boolean noArgs;
+    /** gc never inlines the function (it has a {@code defer}, {@code go} or {@code select}). */
+    public final boolean neverInlined;
     private final Supplier<Table> decoder;
     private volatile Table table;
 
@@ -30,9 +37,11 @@ public final class Positions {
      */
     public record Table(Source declSource, int declLine, Source[] sources, int[] lines, int[] cols, int[] lens) {}
 
-    public Positions(String function, boolean wrapper, Supplier<Table> decoder) {
+    public Positions(String function, boolean wrapper, boolean noArgs, boolean neverInlined, Supplier<Table> decoder) {
         this.function = function;
         this.wrapper = wrapper;
+        this.noArgs = noArgs;
+        this.neverInlined = neverInlined;
         this.decoder = decoder;
     }
 

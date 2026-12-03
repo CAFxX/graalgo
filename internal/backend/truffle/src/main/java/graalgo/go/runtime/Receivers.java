@@ -49,14 +49,18 @@ public final class Receivers {
         } else {
             obj = (Flat) data;
         }
-        for (int index : m.path) {
+        int[] path = m.path;
+        for (int i = 0; i < path.length; i++) {
             GoType u = cur.u();
             u.nPrim();
-            Field f = u.fields[index];
+            Field f = u.fields[path[i]];
             GoType ft = f.type.u();
             if (ft.kind == GoType.POINTER) {
                 Object ptr = obj.refs[r + f.refOff];
                 if (ptr == null) {
+                    if (i == path.length - 1 && m.ptrRecv) {
+                        return null; // the embedded pointer is the receiver itself: not dereferenced (gc)
+                    }
                     throw Panics.nilDeref(node);
                 } else if (ptr instanceof Ptr q) {
                     obj = q.obj();

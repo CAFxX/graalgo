@@ -1,7 +1,6 @@
-// unsafe.Add far past the end of the object: gc's checkptr reports it only
-// when the result happens to land in another heap object; graalgo always
-// does — a pointer never leaves its referent (GG-0062). One past the end is
-// a pointer; it cannot be dereferenced.
+// unsafe.Add past the end of the object and back: the end pointer is the
+// object's, a pointer far past it is a raw address that converts back to its
+// integer (gc computes it freely; only -d=checkptr would trap, m3-plan G4).
 package main
 
 import "unsafe"

@@ -51,6 +51,27 @@ class FuzzTest(unittest.TestCase):
         self.assertNotEqual(gen.generate(7), gen.generate(8))
         self.assertIn('package main', gen.generate(1))
 
+    def test_one_panic_per_statement(self):
+        """Which of two panics of one statement comes first is unspecified, and gc's choice
+        follows its compiler passes (the nightly divergences of 2026-11-28..30: gc's
+        "slice bounds out of range [2:1]" against graalgo's "integer divide by zero" in one
+        composite literal): no generated statement holds two operations that may panic. The
+        seeds are those nights' programs and a range; the planted budget proves the
+        accounting sees statements with more."""
+        seeds = [20786280, 20786295, 520785000423, 520786000115, 520787000097] + list(range(60))
+
+        def most(budget):
+            worst = 0
+            for s in seeds:
+                g = gen.Gen(s)
+                g.RISKS_PER_STMT = budget
+                g.program()
+                worst = max(worst, g.max_stmt_risks)
+            return worst
+
+        self.assertEqual(most(1), 1)
+        self.assertGreater(most(99), 1)
+
     def test_minimize_keeps_failure(self):
         src = '\n'.join(['package main', '', 'func a() {', '\tx := 1', '\t_ = x', '}', '',
                          'func main() {', '\tfor i := 0; i < 3; i++ {', '\t\tprintln(i)', '\t}',

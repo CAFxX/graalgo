@@ -44,8 +44,11 @@ func main() {
 			fmt.Printf("%s asn1-err=%v\n", c.Params().Name, err)
 			continue
 		}
-		fmt.Printf("%s asn1-len=%d verify=%v\n",
-			c.Params().Name, len(sig), ecdsa.VerifyASN1(&priv.PublicKey, hash, sig))
+		// The signature (and its length) is not printed: SignASN1 reads one
+		// byte of its reader or not, at random (randutil.MaybeReadByte), and gc
+		// is the oracle of this program and must be deterministic.
+		fmt.Printf("%s verify=%v\n",
+			c.Params().Name, ecdsa.VerifyASN1(&priv.PublicKey, hash, sig))
 		fmt.Printf("%s pub-x=%x\n", c.Params().Name, x)
 	}
 }

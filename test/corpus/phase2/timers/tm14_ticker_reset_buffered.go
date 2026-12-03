@@ -11,9 +11,12 @@ import (
 func main() {
 	tk := time.NewTicker(20 * time.Millisecond)
 	time.Sleep(300 * time.Millisecond) // 1 tick buffered
+	// t0 is read before Reset, so a fresh tick is never early however long the
+	// host stalls this goroutine around Reset (read after it, a stall of more
+	// than 75ms made a fresh tick look stale).
+	t0 := time.Now()
 	tk.Reset(150 * time.Millisecond)
 	fmt.Println("reset")
-	t0 := time.Now()
 	<-tk.C
 	dt := time.Since(t0)
 	// Fresh tick arrives ~150ms after reset; a stale tick would arrive

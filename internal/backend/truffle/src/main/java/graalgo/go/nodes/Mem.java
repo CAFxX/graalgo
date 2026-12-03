@@ -13,6 +13,7 @@ import graalgo.go.runtime.Panics;
 import graalgo.go.runtime.Unsafe;
 import graalgo.go.runtime.Values;
 import graalgo.go.types.GoType;
+import graalgo.go.values.Closure;
 import graalgo.go.values.Flat;
 import graalgo.go.values.GoMap;
 import graalgo.go.values.Ptr;
@@ -255,8 +256,28 @@ public final class Mem {
                 interior.enter();
                 set(frame, q.prim() + p, q.ref() + r, q.byt() + b);
                 return q.obj();
+            } else if (o instanceof Closure c) {
+                viewed.enter();
+                set(frame, 0, 0, 0);
+                return closureBlock(c);
             }
             return resolveView(frame, o);
+        }
+
+        /**
+         * A func value points at gc's closure block, whose first word is the code pointer
+         * ({@code reflect.Value.Pointer}, fmt's {@code %p}): read as one word, it is the
+         * function's call target (its {@code uintptr} is the handle {@code FuncForPC} resolves,
+         * as {@code abi.FuncPCABI0}'s). A copy: a store to it changes nothing, as gc's
+         * read-only code pointer. Any other access is gc's checkptr fatal error.
+         */
+        @TruffleBoundary
+        private Flat closureBlock(Closure c) {
+            if (p + r + b != 0 || pointee.gcSize() != 8 || pointee.nRef() + pointee.nPrim() != 1) {
+                throw Panics.fatal(this, Unsafe.INVALID);
+            }
+            return pointee.nRef() == 1 ? new Flat(pointee, Flat.NO_PRIMS, new Object[] {c.target()}, Flat.NO_BYTES)
+                    : new Flat(pointee, new long[] {Unsafe.toInt(this, c.target())}, Flat.NO_REFS, Flat.NO_BYTES);
         }
 
         @Override

@@ -136,6 +136,11 @@ public final class GoType {
     private volatile PairMemo coincidesMemo;
     /** Display string override for package-name qualification; see {@link #str()}. */
     String pkgName;
+    /**
+     * Of a type declared in a generic function: how many leading {@link #targs} are the
+     * function's type arguments (gc writes them before its own, {@code T[int;string]}).
+     */
+    int outerTargs;
     /** The descriptor image of this type, once built ({@link Descriptors}); null before. */
     volatile Flat image;
     /**
@@ -997,7 +1002,7 @@ public final class GoType {
                 if (targs.length > 0) {
                     sb.append('[');
                     for (int i = 0; i < targs.length; i++) {
-                        sb.append(i > 0 ? "," : "").append(targs[i].str());
+                        sb.append(i == 0 ? "" : i == outerTargs ? ";" : ",").append(targs[i].str());
                     }
                     sb.append(']');
                 }

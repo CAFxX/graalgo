@@ -319,6 +319,77 @@ public final class CarriersTest {
     }
 
     /**
+     * BUG-0100: a cancellation or hard exit ends the carriers (polyglot threads) before the
+     * context's teardown does; with the stopped pool gone no parked goroutine can ever run again,
+     * so terminate must not wait for them (weekly CI: {@code close(true)} with 10k parked
+     * goroutines took the whole 10 s teardown deadline). Mutation: terminate waits for the live
+     * count alone — red (checked).
+     */
+    public void testTerminateAfterThePoolStoppedDoesNotWait() throws Exception {
+        terminateWithStoppedPool(false);
+    }
+
+    /**
+     * BUG-0100: the same when the last carrier leaves only after terminate began to wait: here
+     * it is still under a goroutine, and finds its stop request queued ahead of the goroutines
+     * terminate unparks. Mutation: a leaving carrier does not wake terminate — red (checked).
+     */
+    public void testLastCarrierLeavingEndsTerminatesWait() throws Exception {
+        terminateWithStoppedPool(true);
+    }
+
+    private static void terminateWithStoppedPool(boolean carrierBusy) throws Exception {
+        SchedulerCore s = carrierScheduler(2);
+        SchedulerCore prev = SchedulerCore.install(s);
+        CountDownLatch release = new CountDownLatch(carrierBusy ? 1 : 0);
+        try {
+            int parked = 100;
+            CountDownLatch started = new CountDownLatch(parked + 1);
+            for (int i = 0; i < parked; i++) {
+                s.spawn(() -> {
+                    started.countDown();
+                    s.parkCurrent(null);
+                });
+            }
+            s.spawn(() -> {
+                started.countDown();
+                try {
+                    release.await(); // outside the scheduler: its carrier stays under it
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            assertTrue(started.await(20, TimeUnit.SECONDS), "all goroutines started");
+            List<Thread> carriers = s.carriersForTest().stop();
+            if (!carrierBusy) {
+                for (Thread t : carriers) {
+                    assertTrue(t.join(java.time.Duration.ofSeconds(10)), "carrier left: " + t);
+                }
+            }
+            List<List<Thread>> stuck = java.util.Collections.synchronizedList(new ArrayList<>());
+            long t0 = System.nanoTime();
+            Thread term = Thread.ofPlatform().start(() -> {
+                try {
+                    stuck.add(s.terminate(10_000));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            if (carrierBusy) {
+                awaitTrue(() -> term.getState() == Thread.State.TIMED_WAITING, "terminate waits");
+                release.countDown();
+            }
+            assertTrue(term.join(java.time.Duration.ofSeconds(20)), "terminate returned");
+            long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            assertTrue(ms < 2_000, "terminate took " + ms + " ms (waited for goroutines no carrier can run)");
+            assertTrue(stuck.size() == 1 && stuck.get(0).isEmpty(), "no carrier stuck: " + stuck);
+        } finally {
+            release.countDown();
+            SchedulerCore.install(prev);
+        }
+    }
+
+    /**
      * BUG-0050: a Truffle-blocked goroutine park ({@link Carriers#PARK_INTERRUPTIBLY}: thread
      * mode, and a pinned park) whose wake and a thread-local action's interrupt (CPU sampler,
      * debugger) arrived together threw for the interrupt and lost the wake: Truffle runs the

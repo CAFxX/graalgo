@@ -341,7 +341,8 @@ public final class NodeFactory {
         Gir.FuncBody b = p.gir.body(u.index);
         String file = p.str(u.func.file());
         int line = (int) u.func.line();
-        Positions ps = new Positions(u.traceName(), false, () -> decode(p, b, p.source(file), line));
+        Positions ps = new Positions(u.traceName(), false, b.recv() < 0 && b.params().length == 0,
+                neverInlined(b), () -> decode(p, b, p.source(file), line));
         return new NodeFactory(inst, b, ps).buildRoot(0).getCallTarget();
     }
 
@@ -791,6 +792,14 @@ public final class NodeFactory {
             case Gir.Expr.Convert x -> fresh(x.x());
             default -> true;
         };
+    }
+
+    /** gc's inliner never inlines a function with a {@code defer}, {@code go} or {@code select} statement. */
+    private static boolean neverInlined(Gir.FuncBody b) {
+        boolean[] hairy = {false};
+        walk(b.body(), s -> hairy[0] |= s instanceof Gir.Stmt.Defer || s instanceof Gir.Stmt.Go
+                || s instanceof Gir.Stmt.Select);
+        return hairy[0];
     }
 
     private static void walk(Gir.Stmt[] ss, Consumer<Gir.Stmt> f) {
@@ -2175,6 +2184,14 @@ public final class NodeFactory {
         GoType it = ty(me.iface());
         GoType ft = ty(me.type()).u();
         String key = methodKey(pkg.str(me.name()), pkg.str(me.pkg()));
+        if (!it.isInterface()) {
+            // T.M of a type parameter T (the emitter sees an interface): this instance's T is
+            // concrete, so the method expression is its method's, as for a method value.
+            Method m = methodOf(it, key);
+            RootCallTarget t = thunk("me", new Calls.Call(m::target,
+                    withRecv(new Calls.Adapt(m, new N.Arg(1)), argNodes(2, ft.params.length - 1)), true));
+            return new N.ConstRef(new graalgo.go.values.Closure(t, null));
+        }
         RootCallTarget t = thunk("me",
                 new Calls.IfaceCall(new N.Arg(1), it, methodIndex(it, key), argNodes(2, ft.params.length - 1),
                         true));
@@ -2198,7 +2215,8 @@ public final class NodeFactory {
         int at = fl.pos();
         Gir.FuncBody lb = fl.body();
         PackageUnit p = pkg;
-        Positions litPositions = new Positions(litName, fl.wrapper(), () -> {
+        Positions litPositions = new Positions(litName, fl.wrapper(), lb.recv() < 0 && lb.params().length == 0,
+                neverInlined(lb), () -> {
             Positions.Table t = outer.table();
             boolean ok = outer.valid(at);
             return decode(p, lb, ok ? t.sources()[at - 1] : null, ok ? t.lines()[at - 1] : 0);
@@ -2315,9 +2333,9 @@ public final class NodeFactory {
                     case GoType.CHAN:
                         return new Chans.ChanLen(a0.get(), cap);
                     case GoType.ARRAY:
-                        return new N.ConstI64(xt.len);
+                        return new N.EffectThenI64(a0.get(), xt.len);
                     default:
-                        return new N.ConstI64(xt.elem.u().len);
+                        return new N.EffectThenI64(a0.get(), xt.elem.u().len);
                 }
             }
             case Gir.Builtin.APPEND: {
@@ -2426,8 +2444,9 @@ public final class NodeFactory {
             case Gir.Builtin.UNSAFE_OFFSETOF:
                 return new N.ConstI64(offsetOf(a[0]));
             case Gir.Builtin.RECOVER:
-                // `defer recover()` does not recover: recover is not called by a deferred function.
-                // Nor does recover() in a range-over-func body: the body runs inside yield.
+                // A thunk's recover() (a deferred builtin other than recover: never reached) does
+                // not recover; nor does recover() in a range-over-func body: the body runs inside
+                // yield. `defer recover()` is Calls.RecoverThunkRoot.
                 return inThunk || rangeFuncDepth > 0 ? new N.ConstRef(null) : new Calls.Recover();
             default: {
                 Stmt s = builtinStmt(c, given);
@@ -3102,10 +3121,15 @@ public final class NodeFactory {
                             : value(a[i]);
                     later[i] = typed(t, new N.Arg(i + 1));
                 }
-                boolean saved = inThunk;
-                inThunk = true;
-                RootCallTarget t = thunk("defer", builtin(bc, later));
-                inThunk = saved;
+                RootCallTarget t;
+                if (bc.builtin() == Gir.Builtin.RECOVER) {
+                    t = new Calls.RecoverThunkRoot(lang, name + "-defer").getCallTarget();
+                } else {
+                    boolean saved = inThunk;
+                    inThunk = true;
+                    t = thunk("defer", builtin(bc, later));
+                    inThunk = saved;
+                }
                 return new Calls.PrepStatic(targetSlot, () -> t, now);
             }
             default:

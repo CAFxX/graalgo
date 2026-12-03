@@ -325,6 +325,13 @@ func (in *Interp) eval(fr *frame, x ir.Expr) Value {
 		return cl
 	case *ir.IfaceMethodExprExpr:
 		name, pkg := x.Name, x.Pkg
+		if rt := fr.pkg.typ(x.Iface, fr.env); rt.Under().Kind != KInterface {
+			// T.M of a type parameter T: this instance's T is concrete.
+			m := in.lookupMethod(rt, name, pkg)
+			return &Closure{name: "method expression", native: func(in *Interp, args []Value) []Value {
+				return in.callMethod(m, args[0], rt, args[1:])
+			}}
+		}
 		return &Closure{name: "method expression", native: func(in *Interp, args []Value) []Value {
 			v := args[0].(Iface)
 			if v.T == nil {
@@ -718,9 +725,17 @@ func (in *Interp) applyBuiltin(fr *frame, x *ir.BuiltinCallExpr, args []Value, d
 		}
 		in.panicValue(v)
 	case ir.BuiltinRecover:
-		if deferred || fr.rangeBody > 0 {
-			// recover() deferred directly, or in a range-over-func body (which
-			// runs inside yield), is not called by a deferred function
+		if deferred {
+			// defer recover(): run by a panic it is not called by a deferred
+			// function; run at its function's normal exit it acts as called by
+			// that function (gc), which recovers when that function is itself
+			// a panic's deferred call.
+			if in.deferPanic != nil {
+				return Iface{}
+			}
+		} else if fr.rangeBody > 0 {
+			// recover() in a range-over-func body (which runs inside yield) is
+			// not called by a deferred function
 			return Iface{}
 		}
 		p := fr.deferOf
@@ -733,7 +748,11 @@ func (in *Interp) applyBuiltin(fr *frame, x *ir.BuiltinCallExpr, args []Value, d
 		return in.lenCap(args[0], ts[0], x.Builtin == ir.BuiltinCap)
 	case ir.BuiltinNew:
 		c := new(Value)
-		*c = in.zero(fr.pkg.typ(x.Targ, fr.env))
+		if len(args) == 1 { // new(expr)
+			*c = copyVal(args[0])
+		} else {
+			*c = in.zero(fr.pkg.typ(x.Targ, fr.env))
+		}
 		return c
 	case ir.BuiltinMake:
 		return in.makeBuiltin(fr.pkg.typ(x.Targ, fr.env), args)

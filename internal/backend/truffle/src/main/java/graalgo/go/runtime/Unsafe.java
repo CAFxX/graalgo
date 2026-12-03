@@ -5,6 +5,8 @@ import com.oracle.truffle.api.nodes.Node;
 import graalgo.go.types.Descriptors;
 import graalgo.go.types.GoType;
 import graalgo.go.types.GoType.Leaf;
+import graalgo.go.values.Addr;
+import graalgo.go.values.Closure;
 import graalgo.go.values.Complex;
 import graalgo.go.values.Flat;
 import graalgo.go.values.Iface;
@@ -112,6 +114,8 @@ public final class Unsafe {
     public static int hashPointer(Object p) {
         if (p == null) {
             return 0;
+        } else if (p instanceof Addr a) {
+            return Long.hashCode(a.v());
         } else if (!(p instanceof Ptr) && !(p instanceof View)) {
             return System.identityHashCode(p);
         }
@@ -260,6 +264,8 @@ public final class Unsafe {
     public static long toInt(Node n, Object p) {
         if (p == null) {
             return 0;
+        } else if (p instanceof Addr a) {
+            return a.v();
         }
         Handles h = GoProcess.get(n).handles;
         if (!isFlatPointer(p)) {
@@ -269,7 +275,11 @@ public final class Unsafe {
         return h.base(obj, extent(obj)) + offset(p);
     }
 
-    /** {@code unsafe.Pointer(u)}: a floor lookup in the handle table; an integer inside no live range is fatal. */
+    /**
+     * {@code unsafe.Pointer(u)}: a floor lookup in the handle table; an integer inside no live
+     * object (or inside a non-flat one, past its start) is a raw {@link Addr}, as gc converts
+     * any integer (its checkptr, which would trap, is not on by default).
+     */
     @TruffleBoundary
     public static Object fromInt(Node n, long v) {
         if (v == 0) {
@@ -277,34 +287,35 @@ public final class Unsafe {
         }
         Object[] hit = GoProcess.get(n).handles.resolve(v);
         if (hit == null) {
-            throw Panics.fatal(n, Long.compareUnsigned(v, 4096) < 0 ? BAD_VALUE : INVALID);
+            return new Addr(v);
         }
         long off = (long) hit[1];
         if (hit[0] instanceof Flat obj) {
             return pointer(obj, off);
         } else if (off != 0) {
-            throw Panics.fatal(n, INVALID);
+            return new Addr(v);
         }
         return hit[0];
     }
 
-    /** {@code unsafe.Add(p, delta)}: stays inside the referent (its end included) or is fatal. */
+    /**
+     * {@code unsafe.Add(p, delta)}: inside the referent (its end included) a pointer into it;
+     * elsewhere the address {@code uintptr(p)+delta} (gc computes it freely), which names
+     * whatever object holds it, or none ({@link Addr}).
+     */
     @TruffleBoundary
     public static Object add(Node n, Object p, long delta) {
-        if (p == null) {
-            return fromInt(n, delta);
-        } else if (!isFlatPointer(p)) {
-            if (delta != 0) {
-                throw Panics.fatal(n, INVALID);
-            }
-            return p;
+        if (p == null || p instanceof Addr) {
+            return fromInt(n, toInt(n, p) + delta);
         } else if (delta == 0) {
             return p;
+        } else if (!isFlatPointer(p)) {
+            return fromInt(n, toInt(n, p) + delta);
         }
         Flat obj = referent(p);
         long off = offset(p) + delta;
         if (off < 0 || off > extent(obj)) {
-            throw Panics.fatal(n, INVALID);
+            return fromInt(n, toInt(n, p) + delta);
         }
         return pointer(obj, off);
     }
@@ -750,6 +761,10 @@ public final class Unsafe {
             return Values.load(t, ptr.obj(), ptr.prim(), ptr.ref(), ptr.byt());
         } else if (q instanceof View v) {
             return loadValue(n, v.obj(), v.off(), t);
+        } else if (q instanceof Closure c && t.gcSize() == 8 && t.nRef() + t.nPrim() == 1) {
+            // A func value points at gc's closure block, whose first word is the code pointer
+            // (reflect.Value.Pointer, fmt's %p): here the function's call target.
+            return t.nRef() == 1 ? c.target() : (Object) toInt(n, c.target());
         }
         throw Panics.fatal(n, INVALID);
     }
@@ -800,9 +815,10 @@ public final class Unsafe {
         }
         Flat f = s.flat;
         if (f == null) {
-            // One wrapper per string object: its storage as a backing store of bytes.
-            GoType bytes = GoProcess.get(n).types.basic(GoType.UINT8).backing();
-            f = new Flat(bytes, Flat.NO_PRIMS, Flat.NO_REFS, s.b);
+            // One wrapper per storage array (shared by its substrings): a backing store of bytes.
+            GoProcess process = GoProcess.get(n);
+            GoType bytes = process.types.basic(GoType.UINT8).backing();
+            f = process.strWrapper(s.b, b -> new Flat(bytes, Flat.NO_PRIMS, Flat.NO_REFS, b));
             s.flat = f;
         }
         return Ptr.make(f, 0, 0, s.off);

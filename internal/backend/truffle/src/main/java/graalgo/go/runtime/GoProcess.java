@@ -46,6 +46,29 @@ public final class GoProcess {
     /** The pc table and stack walks of this process (runtime.Callers, tracebacks). */
     public final Stacks stacks = new Stacks();
     /**
+     * The addressable wrapper of each string storage array ({@link Unsafe#strData}), keyed
+     * weakly by the array (arrays hash by identity): every string over the same bytes, a
+     * substring made before or after the first {@code unsafe.StringData}, has its data pointer
+     * in the same object, so pointer differences are byte offsets as in gc. The wrapper is held
+     * weakly too (it holds the array): while a pointer to it lives, it is the one returned.
+     */
+    private final java.util.WeakHashMap<byte[], java.lang.ref.WeakReference<Flat>> strWrappers =
+            new java.util.WeakHashMap<>();
+
+    /** The wrapper of string storage {@code b} ({@link #strWrappers}), made by {@code make} on first use. */
+    @TruffleBoundary
+    public Flat strWrapper(byte[] b, java.util.function.Function<byte[], Flat> make) {
+        synchronized (strWrappers) {
+            java.lang.ref.WeakReference<Flat> r = strWrappers.get(b);
+            Flat f = r == null ? null : r.get();
+            if (f == null) {
+                f = make.apply(b);
+                strWrappers.put(b, new java.lang.ref.WeakReference<>(f));
+            }
+            return f;
+        }
+    }
+    /**
      * The runtime state of this process's timers ({@code time.newTimer}), keyed weakly by the
      * {@code *Timer} object (graalgo.go.intrinsics.TimeIntrinsics owns the values). Per process,
      * never static: a static map's values (which reach the process) kept a closed context's whole
@@ -205,10 +228,10 @@ public final class GoProcess {
      */
     private static void traceback(StringBuilder sb, List<Stacks.Frame> frames) {
         if (frames.size() > MAX_FRAMES) {
-            Stacks.render(sb, frames.subList(0, MAX_FRAMES));
+            Stacks.render(sb, frames, MAX_FRAMES);
             sb.append("...additional frames elided...\n");
         } else {
-            Stacks.render(sb, frames);
+            Stacks.render(sb, frames, frames.size());
         }
     }
 

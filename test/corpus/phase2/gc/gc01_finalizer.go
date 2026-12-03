@@ -13,18 +13,19 @@ import (
 
 var finalized = false
 
-type T struct{ v int }
+// T is larger than gc's tiny allocator takes (a pointer-free object under 16
+// bytes shares its block, so whether its finalizer ever runs is a coin flip):
+// gc is the oracle of this program and must be deterministic.
+type T struct{ v [4]int }
 
 func main() {
-	x := &T{v: 42}
+	x := &T{v: [4]int{42}}
 	runtime.SetFinalizer(x, func(o *T) { finalized = true })
 	x = nil
-	// NOTE: record .expected with GOMAXPROCS=1. Back-to-back runtime.GC()
-	// calls starve the finalizer goroutine under multi-P scheduling
-	// (the world is almost always stopped); single-P scheduling is
-	// deterministic. The graalgo test runs with --gmp=1 for the same reason.
+	// Gosched lets the finalizer goroutine run between back-to-back GCs.
 	for i := 0; i < 200 && !finalized; i++ {
 		runtime.GC()
+		runtime.Gosched()
 	}
 	if finalized {
 		fmt.Println("finalized")

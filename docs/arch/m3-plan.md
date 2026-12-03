@@ -119,7 +119,7 @@ regression).
 | G1 ★ | **link floor of `crypto/*`, `hash/crc32`, `math/big`, `hash/maphash`, `iter`**: `crypto/fips140.isBypassed` (23), `crypto/internal/fips140.fatal` (9), `fips140/subtle.xorBytes` (1), `hash/crc32.castagnoliSSE42` (17), `math/big.addMulVVWW` (2), `runtime.memhash` (3), `runtime.coroswitch` (2, `iter.Pull`) | 57 corpus (21 ★) | **closed** (§3.1): 48/57 match gc; the 9 left are G7 (sockets: 4), gc-nondeterministic programs (random keys, hedged ECDSA: 4) and BUG-0062 (1) | done | – |
 | G2 ★ | **runtime API surface of the facade**: `runtime.ReadMemStats` (3), `MemProfile` (2), `runtime/debug.setGCPercent`, `setPanicOnFault`, `runtime.Breakpoint` (3, not declared), `internal/cpu.cpuid` (12: `testing` imports), `runtime.fastrand`/`fastrandn` linknames (4), `syscall.runtimeClearenv` (1), `runtime.GOROOT()` (`winbatch.go`) | 10 srctest + 18 corpus (5 ★) | **closed** (§3.1): corpus 16/17, srctest 6/11 match gc; left: BUG-0060 (`MemProfile` records, 2), BUG-0061 (`recover` rule, 2, now reached), `recover4.go` (`mmap`, G7), `testing/05_subtests` (unnormalized test durations, a G9 harness artifact) | done | – |
 | G3 ★ | **finalizers**: `SetFinalizer` never runs on the new path (`deferfin`, `mallocfin`, `tinyfin`, `lc32_finalizer_wakes_main`) or a finalizer panic is not fatal (`lc33`) | 3 srctest + 2 corpus (2 ★) | **closed** (§3.1): srctest 3/3, corpus `lc32`, `lc33`, `gc05`, `gc06` match gc; `gc01`/`gc07` are nondeterministic under gc itself (tiny allocator, racy reads) | done | – |
-| G4 ★ | **new-path node bugs found by the run**: `ClassCastException` `Iface`↔`RawIface` (`switch.go`, `testing/quick`), `Complex` (`shift3.go`); `len` of a constant-length array pointer skips the call (`range.go`, `const4.go`: side effect elided); nil dereference at a large offset not trapped (`nilptr.go`) and nil method value calls (`ddd.go`, `method.go`); `new(x)` (`newexpr.go`, BUG-0005 still open on the new path); `slicecap.go`; zero-size allocation identity (`zerosize.go`); false `checkptr` traps (`inline_literal.go`, `unsafebuiltins.go`, `03c_uintptr2ptr_trap.go`: gc traps only under `-d=checkptr`); `runtime.Caller` skip through inlined frames (`inline_caller.go`); traceback `main.main(...)` vs `main.main()` (`27_panic_trace`, `maymorestack.go`); generics: nil array length NPE (`boundmethod.go`, `interfacearg.go`), local generic type definitions (`issue54456.go`, `nested.go`); timer channel `len`/`cap` must be 0 (go ≥ 1.23: `tm15`, `tc07`); `reflect.FuncOf`/`StructOf` method code pointers (`47_reflect_funcof_structof`, W9b) | 17 srctest + 5 typeparam + 5 corpus + 2 snapshot (v1 passes most) | one fix + regression program each, in `test/m1a/programs` or `test/m1r/programs` | 6–10 | P0 |
+| G4 ★ | **new-path node bugs found by the run**: `ClassCastException` `Iface`↔`RawIface` (`switch.go`, `testing/quick`), `Complex` (`shift3.go`); `len` of a constant-length array pointer skips the call (`range.go`, `const4.go`: side effect elided); nil dereference at a large offset not trapped (`nilptr.go`) and nil method value calls (`ddd.go`, `method.go`); `new(x)` (`newexpr.go`, BUG-0005 still open on the new path); `slicecap.go`; zero-size allocation identity (`zerosize.go`); false `checkptr` traps (`inline_literal.go`, `unsafebuiltins.go`, `03c_uintptr2ptr_trap.go`: gc traps only under `-d=checkptr`); `runtime.Caller` skip through inlined frames (`inline_caller.go`); traceback `main.main(...)` vs `main.main()` (`27_panic_trace`, `maymorestack.go`); generics: nil array length NPE (`boundmethod.go`, `interfacearg.go`), local generic type definitions (`issue54456.go`, `nested.go`); timer channel `len`/`cap` must be 0 (go ≥ 1.23: `tm15`, `tc07`); `reflect.FuncOf`/`StructOf` method code pointers (`47_reflect_funcof_structof`, W9b) | 17 srctest + 5 typeparam + 5 corpus + 2 snapshot (v1 passes most) | **closed** (§3.2): 20/26 G4 programs match gc; srctest 182/201, typeparam 191/196, snapshot 60/61, importing corpus 444/486; left: BUG-0059, BUG-0063, BUG-0064, BUG-0065 and 2 backend-specific programs | done | – |
 | G5 | **`go test` through the launcher (M2)**: `test-regression`'s 7 packages | 7 packages | M2; then `test-regression` runs on the launcher unchanged (`cmd/graalgo` = launcher) | in M2 | P1 (blocks D4) |
 | G6 ✅ | **mutation oracle on the new path** (**closed** 2026-11-25, lane `m3-d3`) | – | [mutants.json](../../tools/mutation/mutants.json): 52 mutants over the `graalgo.go` nodes/values/runtime/build, the scheduler, `graalgo.syscall`, the `-toolexec` emitter and the `stdlib/` facade (slice bounds, int32 wrap, select bias, lost wakeups, map iteration, defer order, recover eligibility, string/byte aliasing, UTF-8, interface equality, checkptr, timer order, exit status, loop variables, evaluation order, constant folding, facade error text; plus the 23 of test/m1c and test/m1d's unrun `mutants.py`, 6 of which had rotted), each with kill programs of the per-push gates (snapshot-check, test-m1a/m1r/m1c/m1d/m1w13; a slice survivor re-runs them in full). Local run (dev host, 1 job, load 6–11): **50 killed, 2 justified survivors** (the two poller mutants: no per-push program reaches the poller, BUG-0080), 1056 s wall / 2860 s CPU. Tests added for 3 survivors: `test/m1r/programs/nondeterminism.go` (select and map-range randomness), `test/m1a/programs/loopvar_range.go`, `test/m1c/programs/goexit_timer.go`; found BUG-0080 (fd deadlines expire at once) | 2–3 | P1 |
 | G7 | **syscall role table** (M4 scope): `getgroups` 115, `open` 2, `mmap` 9 (W8b), `kill` 62 (`sigchld.go`), `socket` 41 (`net`: 3 programs); `os/exec` spawn (`syscall.runtime_AfterFork`: 6 srctest + 1 corpus, GG-0064); `os` pipe hang (`08_pipe`) | 7 srctest + 9 corpus (3 ★) | W8b (M4) | in M4 | P2: accept as M4-deferred coverage (§5 decision 1) |
@@ -188,6 +188,103 @@ signatures, `gc01`'s tiny-allocated finalizer target, `gc07`'s racy
 reads), BUG-0060 (2), BUG-0061 (2), BUG-0062 (1), G8 (2) and one G9
 harness artifact. `lc09_goexit_main` races a new goroutine against main's
 deferred call (both orders are valid Go; 1 run in 8 differs from gc's).
+
+### 3.2 G4 closed (lane `m3-g4`, 2026-11-25)
+
+Measured with §1's method, new path vs gc: before = the readiness run
+(§2.1, every G4 program failing), after = master `1430c2af` + this lane:
+
+| Corpus | Before | After |
+|---|--:|--:|
+| G4 programs (14 srctest, 5 typeparam, 5 corpus, 2 snapshot) | 0 / 26 | **20 / 26** |
+| snapshot corpus (`make snapshot-check`) | 59 / 61 | **60 / 61** |
+| test/corpus importing programs | 442 / 486 | **444 / 486** |
+| GOROOT/test `run` files (srctest, new-path backend) | 162 / 201 | **182 / 201** |
+| GOROOT/test/typeparam | 186 / 196 | **191 / 196** |
+
+Each bug class, its root cause and its regression program (all in the
+existing batched runners: 8 in `test/m1a/programs`, 3 in
+`test/m1r/programs`, 4 in `test/m1w13/programs`):
+
+- **Emitter lowerings.** `new(expr)` dropped its operand (BUG-0005,
+  [new_expr.go](../../test/m1a/programs/new_expr.go)); an interface-typed
+  case of a tagless switch was used as a condition (`switch.go`,
+  [switch_iface_case.go](../../test/m1a/programs/switch_iface_case.go));
+  constants of an integer type carried a float or complex value
+  (`shift3.go`, [shift_const_kinds.go](../../test/m1a/programs/shift_const_kinds.go));
+  `for i, x[i] = range` assigned `i` before evaluating `x[i]` (`range.go`,
+  [range_parallel_assign.go](../../test/m1a/programs/range_parallel_assign.go)).
+- **Elided effects.** `len`/`cap` of an array operand go/types did not fold
+  were constants without evaluating the operand (`const4.go`,
+  [len_effects.go](../../test/m1a/programs/len_effects.go)).
+- **Generic instances taken for their declaration.** A generic type local
+  to a function had no definition; a type local to a generic function was
+  one type for every instance of the function; `T.M` of a type parameter
+  looked for an interface table (`issue54456.go`, `nested.go`,
+  `boundmethod.go`, `interfacearg.go`,
+  [generic_local_types.go](../../test/m1a/programs/generic_local_types.go)).
+- **Interface slots.** Type tests cast a not-yet-complete interface slot
+  (Go 1.27's `reflect.TypeAssert` asserts on `{type, nil}`) to a value
+  (`issue48318.go`, `testing/quick`, `encoding/xml`,
+  [reflect_typeassert.go](../../test/m1r/programs/reflect_typeassert.go)).
+- **Receivers.** A promoted pointer method through a nil embedded pointer
+  dereferenced it (`method.go`, `ddd.go`,
+  [promoted_nil_receiver.go](../../test/m1a/programs/promoted_nil_receiver.go)).
+- **recover.** `defer recover()` was always nil (BUG-0061,
+  [defer_recover_direct.go](../../test/m1a/programs/defer_recover_direct.go)).
+- **Runtime values.** A timer's channel reports `len`/`cap` 0 (`tm15`,
+  `tc07`, [timer_chan_len_cap.go](../../test/m1r/programs/timer_chan_len_cap.go));
+  a func value's first word is its code pointer (BUG-0062, `inline_literal.go`,
+  [func_code_pointer.go](../../test/m1r/programs/func_code_pointer.go));
+  an empty slice result keeps its operand's data pointer and substrings
+  share their string's wrapper (`slicecap.go`,
+  [empty_slice_base.go](../../test/m1w13/programs/empty_slice_base.go)).
+- **False checkptr traps.** An integer in no object, or arithmetic that
+  leaves its object, is a raw address (`graalgo.go.values.Addr`), not the
+  fatal error (`03c_uintptr2ptr_trap`; `add_past_end`,
+  `integer_without_object` and `bad_value` moved to
+  [test/m1w13/programs](../../test/m1w13/programs/)).
+- **Traceback frame form.** A frame gc cannot inline prints `f()` for a
+  function without argument words (BUG-0011, `27_panic_trace`; its
+  register entry is pruned).
+
+Left (none a per-program regression that v1 passes, except as noted):
+BUG-0059 (`47_reflect_funcof_structof`: `StructOf` with promoted methods;
+`FuncOf`'s nil-type panic now matches), BUG-0063 (`recover.go`: recover
+through reflect's call frames, which gc marks `WRAPPER`), BUG-0064
+(`unsafebuiltins.go`: `unsafe.Slice` over a raw address), BUG-0065
+(`zerosize.go`: zero-size allocations share no address; the spec leaves
+it unspecified), and two backend-specific programs: `nilptr.go` asserts
+that a global's address is below 256 MB (a `uintptr` here is a handle)
+and `gzip/00_roundtrip_levels` prints a function's address.
+`maymorestack.go` (BUG-0011's srctest witness) now matches gc;
+`inline_caller.go` (`runtime.Caller` skip through frames gc inlines under
+`-l=4`) still diverges (backend-specific: graalgo's inlining is not gc's).
+The other srctest divergences (19) are G2/G7 (`finprofiled`,
+`heapsampling`, `recover4`, `sigchld`, the `os/exec` link floor of five
+programs), BUG-0020 (`devirtualization_nil_panics`), `maplinear`
+(timeout), `stackobj`/`stackobj3` (GC timing) and the four G4 left-overs
+above; typeparam's 5 are the 4 harness classifications of §2.1 and
+`chans.go` (timeout). The importing corpus's 42 are the G1–G3 left-overs
+of §3.1 plus `gzip/00_roundtrip_levels` (address) and
+`ch12_select_poison_ready` (gc picks a ready case at random).
+
+**Register follow-up** (2026-12-03, after the D3 merge). Seven corpus
+programs could flip the stdlib gate from run to run and are now
+deterministic, so they are compared rather than listed: `gc01`, `gc05`
+and `gc06` (gc's tiny allocator decided whether the finalizer ran), `gc07`
+(the same, and it dropped its object before the allocation pressure that
+must not finalize it),
+`lc09_goexit_main` (two unordered prints), `ch12_select_poison_ready`
+(a random select case), `tm14_ticker_reset_buffered` (its clock was read
+after `Reset`) and `ecdsa/01_curves` (signature lengths follow
+`randutil.MaybeReadByte`). The gate then reads 449 / 486, 37 listed; one of
+its runs saw an unreproduced exit status (BUG-0066).
+
+Test-duration impact: +15 programs in existing batched runners (one JVM
+each): `test-m1a` +8, `test-m1r` +3, `test-m1w13` +4 (−3 restricted/
+checkptr programs moved, net +1); measured gate times in the lane's
+pre-land report.
 
 **Total before D6: G1–G4 + G6 = 17–29 agent-days**, parallel in 3 lanes
 (link floor + runtime surface; node bugs; finalizers + mutants). G5 is M2's

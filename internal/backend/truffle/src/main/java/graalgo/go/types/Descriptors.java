@@ -601,11 +601,11 @@ public final class Descriptors {
      */
     String gcString(GoType t, boolean link) {
         StringBuilder sb = new StringBuilder();
-        write(sb, t, link);
+        write(sb, t, link, false);
         return sb.toString();
     }
 
-    private void write(StringBuilder sb, GoType t, boolean link) {
+    private void write(StringBuilder sb, GoType t, boolean link, boolean inTargs) {
         switch (t.kind) {
             case GoType.NAMED -> {
                 if (!t.pkg.isEmpty()) {
@@ -613,44 +613,47 @@ public final class Descriptors {
                             : t.pkgName != null ? t.pkgName : t.pkg.substring(t.pkg.lastIndexOf('/') + 1)).append('.');
                 }
                 // A local type is Name·N (gc's own numbering, from the frontend); gc keeps the
-                // suffix after the type arguments and drops it from the descriptor's string.
+                // suffix after the type arguments and drops it from the descriptor's string,
+                // except in a type argument (an instance's name spells its arguments' link
+                // names). A type declared in a generic function lists the function's type
+                // arguments first, then its own after a ';'.
                 int dot = t.name.indexOf('·');
                 sb.append(dot < 0 ? t.name : t.name.substring(0, dot));
                 if (t.targs.length > 0) {
                     sb.append('[');
                     for (int i = 0; i < t.targs.length; i++) {
-                        sb.append(i > 0 ? "," : "");
-                        write(sb, t.targs[i], link);
+                        sb.append(i == 0 ? "" : i == t.outerTargs ? ";" : ",");
+                        write(sb, t.targs[i], link, true);
                     }
                     sb.append(']');
                 }
-                if (link && dot >= 0) {
+                if ((link || inTargs) && dot >= 0) {
                     sb.append(t.name, dot, t.name.length());
                 }
             }
             case GoType.POINTER -> {
                 sb.append('*');
-                write(sb, t.elem, link);
+                write(sb, t.elem, link, inTargs);
             }
             case GoType.SLICE -> {
                 sb.append("[]");
-                write(sb, t.elem, link);
+                write(sb, t.elem, link, inTargs);
             }
             case GoType.ARRAY -> {
                 sb.append('[').append(t.len).append(']');
-                write(sb, t.elem, link);
+                write(sb, t.elem, link, inTargs);
             }
             case GoType.MAP -> {
                 sb.append("map[");
-                write(sb, t.mapKey, link);
+                write(sb, t.mapKey, link, inTargs);
                 sb.append(']');
-                write(sb, t.elem, link);
+                write(sb, t.elem, link, inTargs);
             }
             case GoType.CHAN -> {
                 sb.append(t.dir == 3 ? "<-chan " : t.dir == 2 ? "chan<- " : "chan ");
                 boolean paren = t.dir != 3 && t.elem.kind == GoType.CHAN && t.elem.dir == 3;
                 sb.append(paren ? "(" : "");
-                write(sb, t.elem, link);
+                write(sb, t.elem, link, inTargs);
                 sb.append(paren ? ")" : "");
             }
             case GoType.STRUCT -> {
@@ -666,7 +669,7 @@ public final class Descriptors {
                         // type's as "name = type" (types.fldconv).
                         sb.append(f.name).append(f.embedded ? " = " : " ");
                     }
-                    write(sb, f.type, link);
+                    write(sb, f.type, link, inTargs);
                     if (!f.tag.isEmpty()) {
                         sb.append(' ').append(quote(f.tag));
                     }
@@ -675,7 +678,7 @@ public final class Descriptors {
             }
             case GoType.FUNC -> {
                 sb.append("func");
-                writeSig(sb, t, link);
+                writeSig(sb, t, link, inTargs);
             }
             case GoType.INTERFACE -> {
                 sb.append("interface {");
@@ -689,7 +692,7 @@ public final class Descriptors {
                         sb.append(link ? pathToPrefix(pkg) : host.packageName(pkg)).append('.');
                     }
                     sb.append(m.name);
-                    writeSig(sb, m.sig, link);
+                    writeSig(sb, m.sig, link, inTargs);
                 }
                 sb.append(ms.isEmpty() ? "}" : " }");
             }
@@ -714,26 +717,26 @@ public final class Descriptors {
         return f.name.equals(tname) && (isExported(tname) || f.pkg.equals(tpkg));
     }
 
-    private void writeSig(StringBuilder sb, GoType s, boolean link) {
+    private void writeSig(StringBuilder sb, GoType s, boolean link, boolean inTargs) {
         sb.append('(');
         for (int i = 0; i < s.params.length; i++) {
             sb.append(i > 0 ? ", " : "");
             if (s.variadic && i == s.params.length - 1) {
                 sb.append("...");
-                write(sb, s.params[i].elem, link);
+                write(sb, s.params[i].elem, link, inTargs);
             } else {
-                write(sb, s.params[i], link);
+                write(sb, s.params[i], link, inTargs);
             }
         }
         sb.append(')');
         if (s.results.length == 1) {
             sb.append(' ');
-            write(sb, s.results[0], link);
+            write(sb, s.results[0], link, inTargs);
         } else if (s.results.length > 1) {
             sb.append(" (");
             for (int i = 0; i < s.results.length; i++) {
                 sb.append(i > 0 ? ", " : "");
-                write(sb, s.results[i], link);
+                write(sb, s.results[i], link, inTargs);
             }
             sb.append(')');
         }
