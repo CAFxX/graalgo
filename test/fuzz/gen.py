@@ -21,7 +21,12 @@ goroutines, no time, no addresses printed. Runtime panics are allowed by
 construction (division by zero, index out of range, nil map write, failed
 assertion...): each generated test function runs under a recover that
 prints the panic message, so the panic text is compared too, and the
-program continues with the next function. A float-to-integer conversion
+program continues with the next function. A statement has at most one
+operation that may panic (Gen.risk): which of two panics of one statement
+happens first is unspecified (Go spec "Order of evaluation": only calls,
+receives and logical operations are ordered; indexing, slicing and
+division are not, and an assignment indexes after evaluating all of its
+operands), and gc's choice follows its compiler passes, not the source. A float-to-integer conversion
 goes through a clamping helper (out-of-range conversion is
 implementation-defined in Go).
 
@@ -240,6 +245,23 @@ class Gen:
         self.scopes = []
         self.nvar = 0
         self.readonly = set()
+        # Operations that may panic claimed by the current statement (risk), and the most
+        # any statement claimed (test_fuzz.py checks it).
+        self.stmt_risks = 0
+        self.max_stmt_risks = 0
+
+    # Operations that may panic one statement may hold (see the module docstring).
+    RISKS_PER_STMT = 1
+
+    def risk(self):
+        """Claims one of the current statement's operations that may panic (an unguarded
+        division, an index, a slice, an indexed or map assignment); False when the statement
+        already holds its share, and the caller emits a form that cannot panic."""
+        if self.stmt_risks >= self.RISKS_PER_STMT:
+            return False
+        self.stmt_risks += 1
+        self.max_stmt_risks = max(self.max_stmt_risks, self.stmt_risks)
+        return True
 
     # --- scopes ---------------------------------------------------------------
     def push(self):
@@ -356,7 +378,7 @@ class Gen:
             return self.opaque(t)
         if k < 0.5:
             op = r.choice(['+', '-', '*', '/', '%', '&', '|', '^', '&^', '+', '-', '*'])
-            if op in '/%' and r.random() < 0.85:
+            if op in '/%' and (r.random() < 0.85 or not self.risk()):
                 return '(%s %s nz(%s))' % (self.expr(t, d + 1), op, self.expr(t, d + 1))
             return '(%s %s %s)' % (self.expr(t, d + 1), op, self.expr(t, d + 1))
         if k < 0.6:
@@ -383,8 +405,12 @@ class Gen:
         # index into a slice/array of this element type
         sl = self.vars(lambda x: x.startswith('[') and x.endswith(']' + t))
         if sl:
-            seq = r.choice(sl)[0]
-            return '%s[%s]' % (seq, self.index_expr(d, seq))
+            seq, st = r.choice(sl)
+            if self.risk():
+                return '%s[%s]' % (seq, self.index_expr(d, seq))
+            if not st.startswith('[]'):
+                # An array is never empty: ix keeps the index in range.
+                return '%s[ix(%s, len(%s))]' % (seq, self.expr('int', d + 1), seq)
         return self.opaque(t)
 
     def index_expr(self, d, seq=None):
@@ -450,7 +476,10 @@ class Gen:
         if k < 0.62:
             return 'string(rune(%s))' % self.expr(r.choice(['int32', 'int', 'uint16', 'int64']), d + 1)
         if k < 0.7:
-            return '%s[%d:]' % (self.expr('string', d + 1), r.randint(0, 3))
+            lo = r.randint(0, 3)
+            if lo and not self.risk():
+                lo = 0
+            return '%s[%d:]' % (self.expr('string', d + 1), lo)
         if k < 0.8:
             fn = r.choice(['strings.ToUpper', 'strings.ToLower', 'strings.TrimSpace', 'strconv.Quote',
                            'strings.Title', 'strconv.QuoteToASCII'])
@@ -516,6 +545,7 @@ class Gen:
     # --- statements ----------------------------------------------------------------
     def stmt(self, ind, d):
         r = self.r
+        self.stmt_risks = 0
         k = r.random()
         if k < 0.22:
             return self.decl(ind)
@@ -738,6 +768,7 @@ class Gen:
             if k < 0.4:
                 return [p + '%s = append(%s, %s)' % (n, n, ', '.join(self.expr(el) for _ in range(r.randint(1, 3))))]
             if k < 0.55:
+                self.risk()  # the statement's first claim: its operands cannot panic
                 return [p + '%s[%s] = %s' % (n, self.index_expr(0, n), self.expr(el))]
             if k < 0.65:
                 a, b = r.randint(0, 2), r.randint(0, 4)
@@ -763,9 +794,11 @@ class Gen:
                 e = self.expr(el)
                 m = self.new(t)
                 return [p + '%s := %s' % (m, n), p + '%s[0] = %s' % (m, e), p + '_ = %s' % m]
+            self.risk()
             return [p + '%s[%s] = %s' % (n, self.index_expr(0, n), self.expr(el))]
         k_, v = t[4:].split(']', 1)
         if r.random() < 0.6:
+            self.risk()  # a nil map write
             return [p + '%s[%s] = %s' % (n, self.expr(k_), self.expr(v))]
         if r.random() < 0.5:
             return [p + 'delete(%s, %s)' % (n, self.expr(k_))]
