@@ -918,27 +918,31 @@ func (e *emitter) nameLocalTypes() {
 	}
 	for _, f := range e.cfg.Files {
 		for _, d := range f.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
-			}
+			// Local types are those of function bodies and of the function
+			// literals of package-level initializers.
 			var tparams []types.Type
-			if obj, ok := e.cfg.Info.Defs[fd.Name].(*types.Func); ok {
-				e.registerFunc(obj)
-				sig := obj.Signature()
-				for _, l := range []*types.TypeParamList{sig.RecvTypeParams(), sig.TypeParams()} {
-					for i := range l.Len() {
-						tparams = append(tparams, l.At(i))
+			if fd, ok := d.(*ast.FuncDecl); ok {
+				if fd.Body == nil {
+					continue
+				}
+				if obj, ok := e.cfg.Info.Defs[fd.Name].(*types.Func); ok {
+					e.registerFunc(obj)
+					sig := obj.Signature()
+					for _, l := range []*types.TypeParamList{sig.RecvTypeParams(), sig.TypeParams()} {
+						for i := range l.Len() {
+							tparams = append(tparams, l.At(i))
+						}
 					}
 				}
 			}
-			ast.Inspect(fd.Body, func(node ast.Node) bool {
+			ast.Inspect(d, func(node ast.Node) bool {
 				ts, ok := node.(*ast.TypeSpec)
 				if !ok {
 					return true
 				}
-				if tn, ok := e.cfg.Info.Defs[ts.Name].(*types.TypeName); ok && !ts.Assign.IsValid() {
-					e.localTypes[tn] = tn.Name() + "·" + strconv.Itoa(gen[ts])
+				n, local := gen[ts]
+				if tn, ok := e.cfg.Info.Defs[ts.Name].(*types.TypeName); local && ok {
+					e.localTypes[tn] = tn.Name() + "·" + strconv.Itoa(n)
 					if len(tparams) > 0 {
 						e.localTargs[tn] = tparams
 					}
