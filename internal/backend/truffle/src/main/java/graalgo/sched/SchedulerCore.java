@@ -885,19 +885,18 @@ public final class SchedulerCore {
      * parkCurrent consumes the flag.
      */
     private void awaitAck(GoroutineHandle h, long t, boolean handoffOk, boolean spinForHandoff) {
-        // Early unpark is absorbed by the LockSupport permit; spurious
-        // wakeups re-park on the acked < t condition. No wakeup is lost
-        // because the drainer (or the handing-off waker) sets acked (the
-        // handoff flag) BEFORE unparking (GG-WAKE-0001).
+        // No wakeup is lost: the drainer (or the handing-off waker) sets
+        // acked (the handoff flag) BEFORE unparking (GG-WAKE-0001), and
+        // every park either keeps an early unpark's permit for its next
+        // park or, Truffle-blocked, reads the admission again itself
+        // (BUG-0191). Spurious wakeups re-park.
         if (spinForHandoff && carriers == null && h.acked.get() < t && !h.handoff.get()) {
             // Carrier mode never spins: the goroutine handed off to runs next on this carrier
             // once this one yields.
             spinForHandoff(h, t);
         }
-        while (h.acked.get() < t) {
-            if (handoffOk && h.handoff.get() && h.handoff.compareAndSet(true, false)) {
-                break;
-            }
+        h.expectAdmission(t, handoffOk);
+        while (!h.takeAdmission()) {
             if (terminated) {
                 throw TERMINATED;
             }
@@ -909,12 +908,19 @@ public final class SchedulerCore {
         JfrEvents.parkResumed(h);
     }
 
+    /**
+     * Thread mode's Truffle-blocked park ({@link Carriers#interruptiblePark}): woken once the
+     * admission the park waits for is there, or the scheduler is torn down.
+     */
+    final TruffleSafepoint.Interruptible<GoroutineHandle> threadPark =
+            Carriers.interruptiblePark(h -> terminated || h.admitted());
+
     /** Parks the calling goroutine until {@link #wake} (spurious returns possible). */
     private void parkSelf(GoroutineHandle h) {
         if (carriers != null) {
             carriers.park(h);
         } else if (inContext) {
-            TruffleSafepoint.setBlockedThreadInterruptible(null, Carriers.PARK_INTERRUPTIBLY, h);
+            TruffleSafepoint.setBlockedThreadInterruptible(null, threadPark, h);
         } else {
             LockSupport.park(this);
         }
@@ -1702,6 +1708,7 @@ public final class SchedulerCore {
         if (h == null) {
             return;
         }
+        h.expectAdmission(Long.MAX_VALUE, false); // no admission ever ends this park
         for (;;) {
             if (terminated) {
                 throw TERMINATED;

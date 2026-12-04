@@ -9,6 +9,7 @@ import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import com.oracle.truffle.api.TruffleSafepoint;
@@ -82,18 +83,32 @@ final class Carriers {
      * ended may also have consumed the waker's permit (unpark and interrupt together), and the
      * action itself may park and swallow it, so a re-park could wait forever for a wake that had
      * already happened — the caller's condition, never the permit, says whether to wait on.
+     *
+     * <p>For the same reason {@code woken}, the caller's condition, is read again in here,
+     * right before the park (BUG-0191): between the caller's own check and this call Truffle
+     * enters its blocked state under a {@code ReentrantLock} of the thread's safepoint state,
+     * and a contended acquire parks too, eating the permit of a wake that arrived meanwhile.
      */
-    static final TruffleSafepoint.Interruptible<GoroutineHandle> PARK_INTERRUPTIBLY = h -> {
-        if (h.parkInterrupted) {
-            h.parkInterrupted = false;
-            return;
-        }
-        LockSupport.park(h);
-        if (Thread.interrupted()) {
-            h.parkInterrupted = true;
-            throw new InterruptedException();
-        }
-    };
+    static TruffleSafepoint.Interruptible<GoroutineHandle> interruptiblePark(Predicate<GoroutineHandle> woken) {
+        return h -> {
+            if (h.parkInterrupted) {
+                h.parkInterrupted = false;
+                return;
+            }
+            if (woken.test(h)) {
+                return;
+            }
+            LockSupport.park(h);
+            if (Thread.interrupted()) {
+                h.parkInterrupted = true;
+                throw new InterruptedException();
+            }
+        };
+    }
+
+    /** A pinned park in carrier mode: woken once {@link #unpark} has left its permit. */
+    static final TruffleSafepoint.Interruptible<GoroutineHandle> PINNED_PARK =
+            interruptiblePark(h -> (boolean) PERMIT.getVolatile(h));
 
     /** An idle carrier's wait for work, as a Truffle {@code InterruptibleFunction}. */
     private static final TruffleSafepoint.InterruptibleFunction<LinkedTransferQueue<Object>, Object> IDLE_POLL =
@@ -210,7 +225,7 @@ final class Carriers {
                 if (inContext) {
                     // The carrier is a polyglot thread: blocked, it still answers thread-local
                     // actions (cancel, hard exit, samplers, debugger) — playbook §10.
-                    TruffleSafepoint.setBlockedThreadInterruptible(null, PARK_INTERRUPTIBLY, h);
+                    TruffleSafepoint.setBlockedThreadInterruptible(null, PINNED_PARK, h);
                 } else {
                     LockSupport.park(this);
                 }

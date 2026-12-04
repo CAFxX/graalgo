@@ -530,7 +530,7 @@ public final class CarriersTest {
     }
 
     /**
-     * BUG-0050: a Truffle-blocked goroutine park ({@link Carriers#PARK_INTERRUPTIBLY}: thread
+     * BUG-0050: a Truffle-blocked goroutine park ({@link Carriers#interruptiblePark}: thread
      * mode, and a pinned park) whose wake and a thread-local action's interrupt (CPU sampler,
      * debugger) arrived together threw for the interrupt and lost the wake: Truffle runs the
      * action and calls the interruptible again, which parked with no permit left — forever,
@@ -546,13 +546,13 @@ public final class CarriersTest {
             java.util.concurrent.locks.LockSupport.unpark(Thread.currentThread()); // the waker
             Thread.currentThread().interrupt(); // a thread-local action's delivery
             try {
-                Carriers.PARK_INTERRUPTIBLY.apply(h);
+                Carriers.PINNED_PARK.apply(h);
                 problem.set("the interrupt was not reported to Truffle");
             } catch (InterruptedException expected) {
                 // Truffle runs the action, then calls the interruptible again.
             }
             try {
-                Carriers.PARK_INTERRUPTIBLY.apply(h);
+                Carriers.PINNED_PARK.apply(h);
             } catch (InterruptedException e) {
                 problem.set("no interrupt is pending: " + e);
             }
@@ -564,6 +564,57 @@ public final class CarriersTest {
         }
         assertTrue(returned, "the re-invoked park returned (the wake was not lost)");
         assertTrue(problem.get() == null, String.valueOf(problem.get()));
+    }
+
+    /**
+     * BUG-0191: the wake arrives after the caller checked its condition and its permit is gone
+     * before the park — what a contended lock acquire inside Truffle's blocked-state entry
+     * does. The park reads the condition itself and returns. Every way each Truffle-blocked
+     * goroutine park is woken, with no permit left. Mutation: no condition read inside the
+     * interruptible — red (the park never returns).
+     */
+    public void testParkWhoseWakePermitWasEatenReturns() throws Exception {
+        SchedulerCore live = carrierScheduler(1);
+        SchedulerCore down = carrierScheduler(1);
+        assertTrue(down.terminate(10_000).isEmpty(), "carriers stopped");
+        record Wake(String how, com.oracle.truffle.api.TruffleSafepoint.Interruptible<GoroutineHandle> park,
+                java.util.function.Consumer<GoroutineHandle> publish) {
+        }
+        try {
+            for (Wake w : new Wake[] {
+                    new Wake("pinned park, unpark", Carriers.PINNED_PARK, h -> h.permit = true),
+                    new Wake("thread mode, drainer ack", live.threadPark, h -> {
+                        h.expectAdmission(3, false);
+                        h.acked.set(3);
+                    }),
+                    new Wake("thread mode, handoff", live.threadPark, h -> {
+                        h.expectAdmission(3, true);
+                        h.handoff.set(true);
+                    }),
+                    new Wake("thread mode, teardown", down.threadPark,
+                            h -> h.expectAdmission(Long.MAX_VALUE, false))}) {
+                GoroutineHandle h = new GoroutineHandle(() -> { });
+                w.publish().accept(h);
+                java.util.concurrent.atomic.AtomicReference<Throwable> failed =
+                        new java.util.concurrent.atomic.AtomicReference<>();
+                Thread t = Thread.ofPlatform().daemon().start(() -> {
+                    try {
+                        w.park().apply(h);
+                    } catch (InterruptedException e) {
+                        failed.set(e);
+                    }
+                });
+                boolean returned = t.join(java.time.Duration.ofSeconds(5));
+                if (!returned) {
+                    java.util.concurrent.locks.LockSupport.unpark(t);
+                    t.join();
+                }
+                assertTrue(returned, w.how() + ": the park returned without a permit");
+                assertTrue(failed.get() == null, w.how() + ": " + failed.get());
+            }
+        } finally {
+            assertTrue(live.terminate(10_000).isEmpty(), "carriers stopped");
+        }
     }
 
     /**

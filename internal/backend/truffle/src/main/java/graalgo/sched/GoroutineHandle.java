@@ -51,7 +51,7 @@ public final class GoroutineHandle {
      */
     Carriers.Carrier carrier;
     /**
-     * {@code Carriers.PARK_INTERRUPTIBLY}: a thread-local action interrupted this goroutine's
+     * {@code Carriers.interruptiblePark}: a thread-local action interrupted this goroutine's
      * Truffle-blocked park; Truffle's next call of the interruptible returns at once. Touched
      * only by the thread the goroutine parks on.
      */
@@ -91,6 +91,31 @@ public final class GoroutineHandle {
 
     /** Highest generation acknowledged (admitted) by the drainer. */
     final AtomicLong acked = new AtomicLong(-1);
+
+    /**
+     * The admission the current park waits for ({@link #expectAdmission}): the drainer's ack of
+     * park generation {@code awaitedAck}, or, when {@code awaitsHandoff}, a handoff. Touched
+     * only by the goroutine.
+     */
+    private long awaitedAck;
+    private boolean awaitsHandoff;
+
+    /** Sets the admission the goroutine's next parks wait for. */
+    void expectAdmission(long generation, boolean orHandoff) {
+        awaitedAck = generation;
+        awaitsHandoff = orHandoff;
+    }
+
+    /** Whether the expected admission has arrived. */
+    boolean admitted() {
+        return acked.get() >= awaitedAck || awaitsHandoff && handoff.get();
+    }
+
+    /** Whether the expected admission has arrived; a handoff that is it is consumed. */
+    boolean takeAdmission() {
+        return acked.get() >= awaitedAck
+                || awaitsHandoff && handoff.get() && handoff.compareAndSet(true, false);
+    }
 
     /**
      * Direct handoff (WP-SCHED, gc's runnext): set by a waker that hands
