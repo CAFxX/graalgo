@@ -362,7 +362,10 @@ directory's README repeats its status.
     coverage (`make coverage`) and [coverage.py](../test/lib/coverage.py)
     ratchets it per package against
     [coverage-floors.json](../test/coverage-floors.json)
-    ([test-standards.md](dev/test-standards.md)); `test_*.py` are their
+    ([test-standards.md](dev/test-standards.md));
+    [pathfilter.py](../test/lib/pathfilter.py) runs a gate only when the
+    change touches the paths a CI workflow is filtered on (`make
+    test-conformance-affected`, in `make pre-land`); `test_*.py` are their
     self-tests (`make check`).
   - [m1r/](../test/m1r/) — the differential gate of the standard library
     through the `-toolexec` path (`make test-m1r`, ~20 s, per-push in `make all`):

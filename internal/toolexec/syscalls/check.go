@@ -27,6 +27,8 @@ import (
 //     size on gc linux/amd64 (the executor copies exactly that many bytes:
 //     a wrong size would read or write past the Go value);
 //   - a site's argument beyond the entry's roles is a value;
+//   - an enosys entry never reaches the kernel, so only its number and name
+//     are checked against the sites, not their arguments;
 //   - sites inside the table's afterfork functions are skipped, which is sound
 //     only while the table has no fork entry (checked), and every afterfork
 //     exemption still has sites (checked: no stale exemption).
@@ -73,8 +75,11 @@ func Check(t *Table, sites []Site) []string {
 			// internal/syscall/unix names its numbers fooTrap; the kernel's name
 			// may carry a prefix the Go constant drops (fstatatTrap is newfstatat).
 			trap, isTrap := strings.CutSuffix(s.Name, "trap")
-			if s.Name != e.Name && !(isTrap && trap != "" && strings.HasSuffix(e.Name, trap)) {
+			if s.Name != e.Name && !(isTrap && trap != "" && strings.HasSuffix(strings.ReplaceAll(e.Name, "_", ""), strings.ReplaceAll(trap, "_", ""))) {
 				bad(e, "%s issues %d as SYS_%s, not %s", s.Pos, e.Nr, s.Name, e.Name)
+			}
+			if e.ENOSYS {
+				continue
 			}
 			for i, got := range s.Roles {
 				arg := "a" + strconv.Itoa(i+1)

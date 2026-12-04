@@ -121,8 +121,8 @@ controller-manager.
   `runtime.Callers` (logging, tracing), `plugin` (rare), cgo
   (CockroachDB: GEOS, jemalloc-less builds are possible; kubelet with
   cgo-backed DNS resolver is optional).
-- **Blocks today:** all of T2/T3; `os/exec` (`fork`: `runtime_BeforeFork`/
-  `AfterFork` undefined; the `posix_spawn` helper, GG-0064, not started);
+- **Blocks today:** all of T2/T3; `os/exec` (links, but starting a process
+  returns `ENOSYS`: the `posix_spawn` helper, GG-0064, is not started);
   `os/signal`; cgo (GG-0022, WP-CGO1–3, not started); `runtime/pprof`
   (gc's profiler has nothing to sample; JFR is the substitute, GG-0024);
   the 2 GB heap cap of the lane rules (a host rule, not a product limit).

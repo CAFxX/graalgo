@@ -18,7 +18,8 @@ func (t *Table) Java() string {
 	p("package graalgo.syscall;\n\n")
 	p("/**\n")
 	p(" * The syscall role table (internal/toolexec/syscalls/table.txt; toolexec-design §5.6, W8a):\n")
-	p(" * per linux/amd64 number, whether the call may block and the role of each argument word.\n")
+	p(" * per linux/amd64 number, whether the call may block and the role of each argument word, or\n")
+	p(" * that it is answered with ENOSYS.\n")
 	p(" * Checked against the standard library's call sites by {@code go test ./syscalls}.\n")
 	p(" */\n")
 	p("final class SyscallTable {\n")
@@ -32,6 +33,10 @@ func (t *Table) Java() string {
 	p("    private static final Entry[] BY_NR = new Entry[%d];\n\n", maxNr+1)
 	p("    static {\n")
 	for _, e := range t.Entries {
+		if e.ENOSYS {
+			p("        BY_NR[%d] = Entry.enosys(%d, %q);\n", e.Nr, e.Nr, e.Name)
+			continue
+		}
 		var roles []string
 		for _, r := range e.Roles {
 			switch r.Kind {

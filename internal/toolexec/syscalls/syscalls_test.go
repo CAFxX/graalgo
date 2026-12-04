@@ -58,6 +58,8 @@ func TestCheckCatchesPlantedErrors(t *testing.T) {
 		{"wrong number for the name", "1 read block val bytes(3,out,result) val", "as SYS_write, not read"},
 		{"undeclared pointer", "257 openat block val", "passes cstr at a2, which the entry does not declare"},
 		{"number std never issues", "335 nosuchcall -", "no call site"},
+		{"unimplemented number std never issues", "335 nosuchcall enosys", "no call site"},
+		{"unimplemented call under another number", "424 pidfd_open enosys", "as SYS_pidfdsendsignaltrap, not pidfd_open"},
 		{"stale afterfork exemption", "afterfork syscall.nosuchfunc", "stale exemption"},
 		{"fork entry beside afterfork exemptions", "56 clone - val\nafterfork syscall.forkAndExecInChild1", "the exempted sites become reachable"},
 		{"afterfork sites are checked without the exemption", "1 write block val bytes(3,in) val", "passes ptr:syscall.Errno at a2"},
@@ -102,6 +104,7 @@ func TestParseErrors(t *testing.T) {
 		"0 read block\n0 read block",                // duplicate
 		"8 lseek rd val val val",                    // rd without a buffer
 		"76 truncate wr cstr bytes(1,in)",           // wr without a descriptor at a1
+		"434 pidfd_open enosys val",                 // an unimplemented call has no roles
 	} {
 		if _, err := Parse(line); err == nil {
 			t.Errorf("Parse(%q) accepted", line)
