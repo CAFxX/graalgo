@@ -9,8 +9,10 @@ import (
 )
 
 // The checked-in Java dispatch table is what the registry generates.
-// verifies: GG-0020 (the intrinsic surface is one versioned registry, and
-// the backend implements exactly the generated table of it)
+// verifies: GG-0020 (partly: the intrinsic surface is one versioned
+// registry, and the backend's dispatch table is its current generated image;
+// the rtype/itab layouts reflect uses and the per-release audit are not
+// checked here)
 func TestJavaUpToDate(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(JavaPath)))
 	if err != nil {

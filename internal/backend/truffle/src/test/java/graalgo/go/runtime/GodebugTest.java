@@ -8,8 +8,9 @@ import java.util.StringJoiner;
  * {@link Godebug}'s parsing against gc's ({@code parsedebugvars}/{@code parsegodebug}) and
  * GG-0068's rule: what gc ignores is ignored (unknown keys, fields without {@code =}, values
  * gc cannot parse). Whole programs: {@link GodebugBundleTest}.
- * verifies: GG-0068 (the parsing half; classification and the start-up failure of
- * unsupported knobs are not implemented, BUG-0141)
+ * verifies: GG-0068 (the parsing half; classification, the start-up failure of
+ * unsupported knobs and gc's own fatal errors for a removed knob set to an old value
+ * or cgocheck above 1 are not implemented, BUG-0141)
  */
 public final class GodebugTest {
     private static final String KEY = "panicnil";
