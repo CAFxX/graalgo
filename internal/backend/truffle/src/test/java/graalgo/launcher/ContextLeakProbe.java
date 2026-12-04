@@ -7,7 +7,9 @@ import java.io.PrintStream;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.PolyglotException;
@@ -31,6 +33,19 @@ import org.graalvm.polyglot.io.ByteSequence;
  *       tenant or per job) runs in bounded memory.
  * </ul>
  *
+ * <p>Two things hold a just-closed context for a bounded time, without growing with the number of
+ * contexts, and showed as ~16 MB in whichever measurements they hit (BUG-0104). So before each
+ * measurement {@link #quiesce} ends both; a context still reachable after that is retained:
+ *
+ * <ul>
+ *   <li>a Truffle compilation of its code still in flight when it closed (the compiler holds JNI
+ *       global references until it finishes);
+ *   <li>thread goroutine mode: Truffle's fast thread locals of a goroutine's virtual thread, left in
+ *       a carrier's JVMCI reserved slot ({@code HotSpotFastThreadLocal.unmount} of Truffle
+ *       25.0.4.1.1 saves the slot but does not clear it) until that carrier mounts another virtual
+ *       thread or retires after ~30 s idle. A heap dump does not list this root.
+ * </ul>
+ *
  * <p>Usage: {@code ContextLeakProbe <linked executable> <mode,...>} with modes {@code carrier}
  * and {@code thread}.
  */
@@ -41,6 +56,7 @@ public final class ContextLeakProbe {
     static final int WARMUP = 3;
     static final long BUDGET_BYTES_PER_CYCLE = 2L << 20;
     static final long THREAD_EXIT_BUDGET_MILLIS = 5_000;
+    static final long QUIESCE_BUDGET_MILLIS = 10_000;
     static final boolean VERBOSE = Boolean.getBoolean("leakprobe.verbose");
 
     public static void main(String[] args) throws Exception {
@@ -90,10 +106,15 @@ public final class ContextLeakProbe {
                 break;
             }
             long tg = System.nanoTime();
+            String unquiet = quiesce();
+            if (unquiet != null) {
+                problems.add("cycle " + i + ": " + unquiet + " after " + QUIESCE_BUDGET_MILLIS + " ms");
+                break;
+            }
             live[i] = liveHeap();
             if (VERBOSE) {
                 System.err.println("leak-probe " + mode + " cycle " + i + ": live " + (live[i] >> 10) + " KB, run "
-                        + (tg - tc) / 1_000_000 + " ms, gc " + (System.nanoTime() - tg) / 1_000_000 + " ms");
+                        + (tg - tc) / 1_000_000 + " ms, quiesce and gc " + (System.nanoTime() - tg) / 1_000_000 + " ms");
             }
         }
         long ms = (System.nanoTime() - t0) / 1_000_000;
@@ -136,6 +157,50 @@ public final class ContextLeakProbe {
             Thread.sleep(2);
         } while (System.nanoTime() < deadline);
         return leaked;
+    }
+
+    /** Ends the bounded holds on a closed context (class Javadoc); null, or what did not end. */
+    private static String quiesce() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(QUIESCE_BUDGET_MILLIS);
+        while (compiling()) {
+            if (System.nanoTime() > deadline) {
+                return "a Truffle compiler thread is not idle";
+            }
+            Thread.sleep(2);
+        }
+        return mountOnEveryCarrier(deadline) ? null : "not every virtual-thread carrier mounted a new thread";
+    }
+
+    /** Is a compiler thread doing anything but waiting for its next task? */
+    private static boolean compiling() {
+        return Thread.getAllStackTraces().entrySet().stream()
+                .anyMatch(e -> e.getKey().getName().startsWith("TruffleCompilerThread")
+                        && Arrays.stream(e.getValue()).noneMatch(
+                                f -> f.getClassName().equals("com.oracle.truffle.runtime.TraversingBlockingQueue")));
+    }
+
+    /**
+     * Mounts a new virtual thread on each carrier of the default scheduler, which overwrites the
+     * carrier's reserved slot: as many threads as its parallelism, each keeping its carrier until
+     * all of them run.
+     */
+    private static boolean mountOnEveryCarrier(long deadline) throws InterruptedException {
+        int carriers = Integer.getInteger("jdk.virtualThreadScheduler.parallelism",
+                Runtime.getRuntime().availableProcessors());
+        CountDownLatch mounted = new CountDownLatch(carriers);
+        List<Thread> threads = new ArrayList<>(carriers);
+        for (int i = 0; i < carriers; i++) {
+            threads.add(Thread.ofVirtual().start(() -> {
+                mounted.countDown();
+                while (mounted.getCount() > 0 && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+            }));
+        }
+        for (Thread t : threads) {
+            t.join();
+        }
+        return mounted.getCount() == 0;
     }
 
     /** Used heap after full collections (G1 System.gc() is a full, compacting GC). */
