@@ -9,3 +9,4 @@ verification_plan: Spike 1 plus cgo corpus via Panama (Phase 4 done-gate); per-p
 history:
     - '2026-10-03: created (draft)'
     - '2026-10-03: locked — SPEC accepted by program owner; Phase-1 entry gate passed'
+    - '2026-12-04: unimplemented: m3-plan D3-D6 deleted v1 and its builtins annotated for this record (they never verified cgo); the toolexec path builds with CGO_ENABLED=0; stays locked, no verification'

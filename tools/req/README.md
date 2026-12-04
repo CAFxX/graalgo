@@ -28,7 +28,10 @@ go run . activate GG-0027                      # locked -> active (implementatio
 
 `draft` → `locked` (SPEC acceptance; immutable except via supersede/retire) →
 `active` (implementation underway; lint rule (c) requires ≥1 `verifies:`
-annotation) → `retired` / `superseded`. Use `lock` / `activate` (both atomic);
+annotation in source or test code — a git-tracked `.go`, `.java`, `.py`,
+`.sh`, `.mk` or `Makefile` outside `docs/`, `requirements/` and this tool;
+prose, a requirement's own history and untracked files never count, and in a
+checkout lint reads tracked files only) → `retired` / `superseded`. Use `lock` / `activate` (both atomic);
 never hand-edit the `status:` field.
 
 ## Locked-text integrity (lint rule (e))

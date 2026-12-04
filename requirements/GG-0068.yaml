@@ -11,3 +11,4 @@ history:
     - '2026-11-18: drafted from Fable review; awaiting owner sign-off'
     - '2026-11-18: locked'
     - '2026-11-18: locked — owner sign-off after independent (Fable) review'
+    - '2026-12-04: partly implemented: parsing is verified (GodebugTest); classification and the start-up failure of unsupported knobs went with v1 and are unimplemented (BUG-0141); stays locked'

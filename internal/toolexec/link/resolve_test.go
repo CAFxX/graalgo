@@ -125,6 +125,9 @@ func resolve(t *testing.T, reg *intrinsics.Table, pkgs ...*pb) (*bundle.Resoluti
 	return res, nil
 }
 
+// verifies: GG-0021 (linkname edges resolve by symbol name: a bodyless pull,
+// a //go:linkname push and a replaced body; the per-release linkname-diff
+// step went with the v1 pipeline)
 func TestBindings(t *testing.T) {
 	reg := registry(t, `
 intrinsic rt.nanotime C func() int64

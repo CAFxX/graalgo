@@ -4,6 +4,7 @@
 // brace of a function that falls off its end — then its caller. The other
 // deferred call (open-coded and chained paths alike) runs first.
 // Compared with frames by tbnorm.py.
+// verifies: GG-0070 (caller frames of a deferred call as gc)
 // m1a:traceback
 package main
 

@@ -36,6 +36,9 @@ func stdSites(t *testing.T) []Site {
 
 // TestTableMatchesSource is the R15 gate: the checked-in table agrees with
 // the roles derived from the standard library's call sites.
+// verifies: GG-0023 (Linux first: the syscall surface of the standard library
+// as linux/amd64 builds it is exactly the table the backend serves; arm64,
+// second in the requirement, has no verification yet)
 func TestTableMatchesSource(t *testing.T) {
 	sites := stdSites(t)
 	if len(sites) < 100 {

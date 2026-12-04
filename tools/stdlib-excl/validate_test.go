@@ -104,6 +104,9 @@ func TestValidateRejectsMissingReason(t *testing.T) {
 }
 
 // (b) validator rejects an unknown reason code.
+// verifies: GG-0033 (a backend-specific exclusion carries a reason code of
+// the closed vocabulary; the version and growth-cap tests below are its
+// review rules)
 func TestValidateRejectsUnknownReason(t *testing.T) {
 	dir := t.TempDir()
 	src := fixtureSrc(t, "runtime/cgo")

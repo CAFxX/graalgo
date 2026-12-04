@@ -5,6 +5,7 @@ package main
 // interface are called through wrappers that gc marks WRAPPER, so the method
 // they forward to is still "called directly by the deferred function" and its
 // recover() stops the panic.
+// verifies: GG-0070 (recover eligibility through wrapper frames)
 
 type T struct{ name string }
 

@@ -1,5 +1,5 @@
 // std_packages2.go — more packages from upstream source: flag, log,
-// encoding/hex, base64 and binary, math/rand, context with a timer deadline,
+// encoding/hex, base64 and binary, math/rand and v2, context with a deadline,
 // text/template (reflect.Value.Call through the patched call path), and
 // os.Setenv/Unsetenv with the GODEBUG hook of internal/godebug.
 package main
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	randv2 "math/rand/v2"
 	"os"
 	"reflect"
 	"strings"
@@ -69,6 +70,10 @@ func main() {
 	fmt.Println(b, binary.BigEndian.Uint16(b))
 	r := rand.New(rand.NewSource(42))
 	fmt.Println(r.Intn(100), r.Intn(100), unicode.IsUpper('A'))
+	// The standard library compiles at its own language version: rand/v2's
+	// generic method needs go1.27. verifies: GG-0013 (no pinning below it)
+	r2 := randv2.New(randv2.NewPCG(1, 2))
+	fmt.Println(r2.N(100), r2.N(time.Second))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	var wg sync.WaitGroup

@@ -4,6 +4,7 @@ package main
 // that function, so it recovers when that function is itself the deferred
 // call a panic runs; run by a panic unwinding its function it is a no-op
 // (gc; GOROOT/test/recover1.go).
+// verifies: GG-0070 (recover only when called directly by a deferred function)
 
 func mustNotRecover(tag string) {
 	if v := recover(); v != nil {

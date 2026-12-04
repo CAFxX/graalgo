@@ -9,6 +9,7 @@ package main
 //
 // The program imports runtime: the M1a gate reaches runtime.Goexit through the
 // intrinsic registry until the facade runtime (toolexec W5) exists.
+// verifies: GG-0070 (runtime.Goexit with pending defers, recover during it)
 
 import "runtime"
 
