@@ -4,7 +4,8 @@ budget must fail (including the new path's `new Unsupported(` and
 `.unsupportedf(` stubs), a paid-down count must fail until the budget is
 lowered, --update must refuse to raise a budget, and a budget raised above
 the git base's must fail; a duration baseline (test/duration-baseline*.json)
-re-recorded new or >25% higher without a new `reason` must fail.
+re-recorded new or >25% higher without a new `reason` must fail, and so
+must a coverage floor lowered without one.
 
 Run: python3 .github/scripts/test_check_ratchets.py
 """
@@ -178,6 +179,22 @@ class Gate(unittest.TestCase):
         subprocess.run(["git", "-C", str(d), "merge", "-q", "--ff-only", "lane"], check=True)
         subprocess.run(["git", "-C", str(d), "checkout", "-q", "-b", "lane2"], check=True)
         p.write_text(json.dumps({"cpu": {"a": 25.0}, "cpu_cold": {"a": 20.0}, "reason": {"a": "r1"}}))
+        self.assertEqual(g.main(["x", str(d)]), 1)
+
+    def test_coverage_floor_only_rises(self):
+        def floors(v, **extra):
+            return json.dumps(dict({"suites": {"go-unit": {"p": {"stmt": v, "line": v}}}}, **extra))
+        d = repo({g.FLOORS: floors(80.0)}, {"placeholder": {}})
+        commit(d, "base")
+        subprocess.run(["git", "-C", str(d), "checkout", "-q", "-b", "lane"], check=True)
+        p = d / g.FLOORS
+        p.write_text(floors(81.0))
+        self.assertEqual(g.main(["x", str(d)]), 0)
+        p.write_text(floors(70.0))
+        self.assertEqual(g.main(["x", str(d)]), 1)
+        p.write_text(floors(70.0, reason={"go-unit/p": "tests of deleted code"}))
+        self.assertEqual(g.main(["x", str(d)]), 0)
+        p.unlink()
         self.assertEqual(g.main(["x", str(d)]), 1)
 
 

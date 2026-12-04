@@ -38,6 +38,19 @@ func goCmd(t *testing.T, dir string, extraEnv []string, args ...string) (string,
 	return string(out), err
 }
 
+// coverDir, set by `make coverage` (test/lib/coverage_run.sh), is where the
+// instrumented graalgo binaries these tests build and run write their counters.
+var coverDir = os.Getenv("GRAALGO_TOOL_COVERDIR")
+
+// ownBuild is the `go build` of one of graalgo's own binaries: instrumented
+// under the coverage run.
+func ownBuild(args ...string) []string {
+	if coverDir == "" {
+		return append([]string{"build"}, args...)
+	}
+	return append([]string{"build", "-cover", "-coverpkg=graalgo-toolexec/..."}, args...)
+}
+
 // The standard library these tests build against is graalgo's fork
 // (design §5.1), loaded once per test process: forkOverlay applies it to
 // the toolchain's GOROOT with -overlay, the launcher tests assemble a
@@ -89,6 +102,9 @@ func forkOverlay(t *testing.T) string {
 }
 
 func TestMain(m *testing.M) {
+	if coverDir != "" {
+		os.Setenv("GOCOVERDIR", coverDir)
+	}
 	code := m.Run()
 	if theFork.overlay != "" {
 		os.RemoveAll(filepath.Dir(strings.TrimPrefix(theFork.overlay, "-overlay=")))
@@ -109,7 +125,7 @@ func setup(t *testing.T) *env {
 		toolLog: filepath.Join(bin, "tool.log"),
 		fakeRun: filepath.Join(bin, "fake-runner"),
 	}
-	if out, err := goCmd(t, ".", nil, "build", "-o", e.tool, "."); err != nil {
+	if out, err := goCmd(t, ".", nil, ownBuild("-o", e.tool, ".")...); err != nil {
 		t.Fatalf("build graalgo-tool: %v\n%s", err, out)
 	}
 	if out, err := goCmd(t, ".", nil, "build", "-ldflags=-buildid="+bundle.BuildIDPlaceholder,
@@ -564,7 +580,7 @@ func TestRefusesForeignBuild(t *testing.T) {
 		t.Skip("builds graalgo-tool")
 	}
 	tool := filepath.Join(t.TempDir(), "graalgo-tool")
-	if out, err := goCmd(t, ".", nil, "build", "-ldflags=-X=main.builtBy=go1.99.0", "-o", tool, "."); err != nil {
+	if out, err := goCmd(t, ".", nil, ownBuild("-ldflags=-X=main.builtBy=go1.99.0", "-o", tool, ".")...); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	out, err := exec.Command(tool, "/bin/true").CombinedOutput()

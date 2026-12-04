@@ -118,9 +118,10 @@
 #   test-typeparam (GOROOT/test/typeparam vs gc on the new path, against
 #   test/differential/typeparam-exclusions.yaml). LONG; the weekly CI
 #   full-suite job, not per-push.
-#   `make check-links-external`, `make test-diffharness` — per-push CI
-#   (markdown-links.yml, ci.yml's harness self-test) outside `make all`;
-#   `make pre-land` runs `all`, both, and CI's drift check.
+#   `make check-links-external`, `make test-diffharness`, `make coverage` —
+#   per-push CI (markdown-links.yml, ci.yml's harness self-test and its
+#   coverage job) outside `make all`; `make pre-land` runs `all`, the three,
+#   and CI's drift check.
 #   `make test-times` runs `all`'s list through test/lib/gates.py: each
 #   gate timed (wall + CPU) and ratcheted against
 #   test/duration-baseline.json (CI: test/duration-baseline-ci.json);
@@ -241,7 +242,7 @@ GENERATED_EXTERNAL := internal/frontend/p3frontend/zz_asm_inventory_gen.go \
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
+.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
 
 all: generate build snapshot-check check test-pin-smoke test-v2 test-toolexec test-gir test-p3frontend test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
@@ -351,8 +352,9 @@ check-repo:
 #                         comparator gc-vs-gc on the corpus (no false
 #                         positives, rerun stability, mutation sensitivity)
 #   pre-land              what a lane runs before reporting done: `make
-#                         all`, both of the above, then ci.yml's drift
-#                         check (no modified or untracked file left behind)
+#                         all`, both of the above, `make coverage` (ci.yml's
+#                         coverage job), then ci.yml's drift check (no
+#                         modified or untracked file left behind)
 # Not covered (needs a full GOROOT/test tree, ~10 min): conformance.yml's
 # test/differential/run_conformance.sh, path-filtered on push.
 check-links-external:
@@ -406,6 +408,7 @@ test-diffharness: build
 
 pre-land:
 	$(GATES) --tier-base= all check-links-external test-diffharness
+	$(MAKE) coverage
 	git diff --exit-code
 	@if [ -n "$$(git status --porcelain --untracked-files=all)" ]; then \
 	  echo "DRIFT: modified or untracked files:"; git status --porcelain --untracked-files=all; exit 1; fi
@@ -517,13 +520,19 @@ test-v2:
 # gc/graalgo cache separation. $(GO)'s directory is put first on PATH
 # because the tests invoke `go` themselves.
 TOOLEXEC_TMP := $(CURDIR)/internal/toolexec/.tmp
+# Every package's coverage by the whole module's tests (-coverpkg: free, it
+# keeps go test's result caching and costs no measurable time) is ratcheted
+# against test/coverage-floors.json, suite go-unit.
 # graalgo-tool's end-to-end tests (each its own GOCACHE, module and tool
 # binaries) run 4 at a time (t.Parallel; -parallel caps it at the CI
 # runner's vCPUs): the package was the gate's critical path, 30 -> 15 s.
 test-toolexec:
 	mkdir -p $(TOOLEXEC_TMP) && \
 	cd internal/toolexec && PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) vet ./... && \
-	PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) test -parallel 4 ./...
+	PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) test -parallel 4 \
+	  -coverpkg=./... -coverprofile="$(TOOLEXEC_TMP)/unit.cov" ./...
+	python3 test/lib/coverage.py go "$(TOOLEXEC_TMP)/unit.cov" --json "$(TOOLEXEC_TMP)/go-unit.json"
+	python3 test/lib/coverage.py check go-unit "$(TOOLEXEC_TMP)/go-unit.json"
 
 # GIR Java decoder (W2): [internal/backend/gir](internal/backend/gir),
 # JDK-only, generated from internal/toolexec/ir/schema.txt. Decodes,
@@ -877,6 +886,25 @@ test-java-slow: java-test-classes java-test-lists-check
 	-$(call run_java_tests,interop,$(JT_INTEROP_CP),$(JAVA_SLOW_INTEROP),$(JT_INTEROP_SLOW_OPTS)) 2>&1 | tee $(word 3,$(JT_SLOW_LOGS))
 	python3 test/java/quarantine_verdict.py $(JAVA_QUARANTINE) "$(JAVA_SLOW_ALL)" $(JT_SLOW_LOGS)
 
+# Coverage of the new path (docs/dev/test-standards.md), ratcheted per package
+# against test/coverage-floors.json: internal/toolexec's tests with the binaries
+# their end-to-end tests build instrumented (suite go-full), and the Java unit
+# classes that stay after M3 plus every differential gate under the pinned
+# JaCoCo agent (suite java-full; test/lib/coverage_run.sh). Its own CI job.
+COVERAGE_JOBS ?= 1
+coverage: generate build java-test-classes
+	GO="$(GO)" COVERAGE_JOBS="$(COVERAGE_JOBS)" test/lib/coverage_run.sh
+JAVA_COV_UNIT = $(filter graalgo.go.% graalgo.conventions.% graalgo.jfr.% graalgo.syscall.%,$(JAVA_FAST_TRUFFLE) $(JAVA_FAST_RUNTIME)) \
+  $(filter-out graalgo.sched.audit.% graalgo.sched.launcher.%,$(filter graalgo.sched.%,$(JAVA_FAST_RUNTIME))) \
+  graalgo.runtime.SelectAtomicityTest graalgo.runtime.FreezeGapTest graalgo.runtime.SliceGrowthTest \
+  graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
+# GirTests runs against the truffle module's compile of the GIR sources: the
+# classes the coverage report describes.
+coverage-java-unit: java-test-classes
+	$(call run_java_tests,truffle,$(JT_RUNTIME_CP),$(JAVA_COV_UNIT),$(JT_TRUFFLE_PROPS))
+	$(MAKE) -C internal/backend/gir build
+	cd internal/backend/gir && $(JT_JAVA) $(JT_FLAGS) -cp "$(JT_BK)/truffle/out/classes:out/classes" \
+	  graalgo.gir.GirTests -fuzz 300 ../../toolexec/ir/testdata
 test-java-timing: java-test-classes
 	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS))
 	-$(call run_java_tests,truffle,$(JT_RUNTIME_CP),$(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS))

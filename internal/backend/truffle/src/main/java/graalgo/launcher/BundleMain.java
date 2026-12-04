@@ -1,6 +1,7 @@
 package graalgo.launcher;
 
 import graalgo.language.GoLanguage;
+import graalgo.sched.ProcessHalt;
 import graalgo.sched.SchedulerCore;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -44,7 +45,7 @@ public final class BundleMain {
         }
         System.out.flush();
         System.err.flush();
-        Runtime.getRuntime().halt(status);
+        ProcessHalt.halt(status);
     }
 
     static int gomaxprocs() {

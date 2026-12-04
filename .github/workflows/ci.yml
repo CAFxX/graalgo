@@ -188,6 +188,62 @@ jobs:
             echo "DRIFT: make all left modified or untracked files:"; git status --porcelain --untracked-files=all; exit 1
           fi
 
+  coverage:
+    # Coverage of the new path, ratcheted per package against
+    # test/coverage-floors.json (`make coverage`; docs/dev/test-standards.md).
+    # Its own job: no job waits for it, and the shards' gates stay
+    # uninstrumented. (go-unit floors are test-toolexec's, in a shard; that
+    # floors only rise is check-repo's.)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # as the dev host measured the floors
+      GRAALGO_JAVA_OPTS: -Xmx2g -XX:ActiveProcessorCount=4
+      JAVA_TEST_OPTS: -Xmx2g -XX:ActiveProcessorCount=4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up GraalVM JDK 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25.0.4'  # pinned: docs/dev/ENV.md + lib/*-25.0.4.1.1.jar
+          distribution: 'graalvm'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Export GRAALVM_HOME
+        run: echo "GRAALVM_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+
+      - name: Export GO for the Makefiles
+        run: echo "GO=$(which go)" >> "$GITHUB_ENV"
+
+      - name: Restore the Go build cache and the gc-oracle cache (the shards save them)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            .tmp/gc-oracle
+          key: gates-${{ runner.os }}-go1.27.1-coverage-${{ github.sha }}
+          restore-keys: |
+            gates-${{ runner.os }}-go1.27.1-
+
+      - name: make coverage
+        run: make coverage COVERAGE_JOBS=2
+
+      - name: Upload the coverage reports
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: .tmp/coverage/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   full-suite:
     # The long differential suite, excluded from per-push CI by design
     # (Makefile header). Runs weekly and on manual dispatch.

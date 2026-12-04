@@ -1,6 +1,7 @@
 package graalgo.launcher;
 
 import graalgo.language.GoLanguage;
+import graalgo.sched.ProcessHalt;
 import graalgo.syscall.ProcessStdio;
 import java.io.BufferedReader;
 import java.io.FileOutputStream;
@@ -96,7 +97,7 @@ public final class BundleBatchMain {
                 results.println("END " + e.id() + " " + status);
             }
         }
-        Runtime.getRuntime().halt(0);
+        ProcessHalt.halt(0);
     }
 
     private static int runOne(Entry e, int[] saved) throws IOException {
@@ -205,7 +206,7 @@ public final class BundleBatchMain {
             Thread.currentThread().interrupt();
         }
         if (closer.isAlive()) {
-            Runtime.getRuntime().halt(3);
+            ProcessHalt.halt(3);
         }
     }
 

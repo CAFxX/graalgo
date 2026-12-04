@@ -37,7 +37,7 @@ func installHome(t *testing.T) *home {
 		{"libexec/graalgo-stub", "../graalgo-stub", "-buildid=" + bundle.BuildIDPlaceholder},
 		{"bin/graalgo", "../graalgo-launcher", ""},
 	} {
-		args := []string{"build", "-o", filepath.Join(h.dir, b.out)}
+		args := ownBuild("-o", filepath.Join(h.dir, b.out))
 		if b.ldflags != "" {
 			args = append(args, "-ldflags="+b.ldflags)
 		}
@@ -342,7 +342,7 @@ func TestVersionProbeIdentity(t *testing.T) {
 		t.Fatalf("warm build ran tools (%v):\n%s\n%s", err, strings.Join(h.log(), "\n"), out)
 	}
 	// A different graalgo-tool binary: every graalgo entry is stale.
-	if out, err := goCmd(t, ".", nil, "build", "-ldflags=-X=graalgo-toolexec/release.Version=other", "-o", tool, "."); err != nil {
+	if out, err := goCmd(t, ".", nil, ownBuild("-ldflags=-X=graalgo-toolexec/release.Version=other", "-o", tool, ".")...); err != nil {
 		t.Fatalf("rebuild tool: %v\n%s", err, out)
 	}
 	if out, err := h.graalgo(nil, "build", "-o", exe, "."); err != nil || !h.ran("compile") || !h.ran("link") {
