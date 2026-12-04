@@ -40,3 +40,6 @@ __pycache__/
 # lane worktrees (AGENTS.md §4: `git worktree add .worktrees/<lane> ...`):
 # other checkouts of this repo, local-only; no gate scans or deletes them
 /.worktrees/
+
+# fast-cycle daemon log
+internal/backend/fast-cycle/daemon.log
