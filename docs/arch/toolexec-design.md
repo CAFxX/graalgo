@@ -1724,9 +1724,21 @@ per-push). Std's own tests as the oracle:
 [std.sh](../../test/gotest/std.sh) over the list
 [std.txt](../../test/gotest/std.txt) (`make test-gotest-std`, weekly with
 `make test`): each excluded test names its reason and must still fail.
-Open: frames and `created by` lines of the other goroutines in a dump;
-cmd/go's test-protocol txtar scripts; benchmarks' `allocs/op` (the JVM
-counts no objects); starting processes (BUG-0111, M4).
+What remains of M2's row (§8):
+
+- cmd/go's test-protocol txtar scripts;
+- std's own tests of `os` and `testing` (they start processes, BUG-0111),
+  `sync` (does not link: no hook to wait for the cleanup queue), `reflect`
+  (does not link: gc's GC bitmaps) and `time` (timing-sensitive stress
+  tests, signals) are not in std.txt yet;
+- frames and `created by` lines of the parked goroutines in a dump;
+- open bugs: BUG-0111 (starting processes, M4), BUG-0112 (huge slices of
+  zero-size elements), BUG-0113 (an ended `iter.Pull` coroutine is still
+  counted).
+
+Not M2's: `-cover` is M5; `test-regression`'s `tls-wrap-hang` needs `net`
+(M4; m3-plan G5); benchmarks' `allocs/op` stays unreported (the JVM counts
+no objects).
 
 ## 14. Amendments (2026-11-18)
 

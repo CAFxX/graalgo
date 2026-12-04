@@ -197,7 +197,7 @@ func TestBuildThroughToolexec(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(paths, ","); got != "example.com/skel,example.com/skel/lib,internal/abi,internal/goarch,internal/goos,runtime" {
+	if got := strings.Join(paths, ","); got != "example.com/skel,example.com/skel/lib,internal/abi,internal/goarch,internal/goos,internal/profilerecord,runtime" {
 		t.Errorf("bundle packages = %s", got)
 	}
 	if r := b.Resolution; r.RegistryVersion != uint64(intrinsics.Registry.Version) || r.RegistryHash == "" {
