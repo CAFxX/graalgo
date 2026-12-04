@@ -1173,7 +1173,7 @@ public final class SchedulerCore {
      */
     private void recordPanic(graalgo.runtime.PanicException pe) {
         panicCount.incrementAndGet();
-        if (!beginFatal()) {
+        if (!claimFatalReport()) {
             return; // exit/another fatal won: nothing prints
         }
         graalgo.runtime.GoErrorValue value = pe.value();
@@ -1210,7 +1210,7 @@ public final class SchedulerCore {
 
     private void recordCrash(String what, Throwable t) {
         crashCount.incrementAndGet();
-        if (!beginFatal()) {
+        if (!claimFatalReport()) {
             return;
         }
         // M10 (self-attack D3): a class-loading failure while fds are
@@ -1262,7 +1262,7 @@ public final class SchedulerCore {
      */
     private void recordStackOverflow(GoroutineHandle h, Throwable end) {
         crashCount.incrementAndGet();
-        if (!beginFatal()) {
+        if (!claimFatalReport()) {
             return;
         }
         System.out.flush();
@@ -1512,11 +1512,12 @@ public final class SchedulerCore {
     }
 
     /**
-     * Claims the single fatal-report slot and stops the world; false if
-     * another fatal won or process exit already began (gc: the first of
-     * exit/fatalpanic owns the process).
+     * Claims the process's single fatal report for the calling goroutine and stops the world;
+     * false if another report won or process exit already began (gc: the first of
+     * exit/fatalpanic owns the process), and then nothing may print. The claimant prints and
+     * calls {@link #requestExit}.
      */
-    private boolean beginFatal() {
+    public boolean claimFatalReport() {
         synchronized (lifecycleLock) {
             if (exiting || !fatal.compareAndSet(false, true)) {
                 return false;
@@ -1731,7 +1732,7 @@ public final class SchedulerCore {
             if (!mainGoexited) {
                 return false; // main not started yet / already exiting
             }
-            if (deferForFinalizers() || !beginFatal()) {
+            if (deferForFinalizers() || !claimFatalReport()) {
                 return false;
             }
             System.out.flush();
@@ -1746,7 +1747,7 @@ public final class SchedulerCore {
             // (still starting/exiting): not a deadlock.
             return false;
         }
-        if (deferForFinalizers() || !beginFatal()) {
+        if (deferForFinalizers() || !claimFatalReport()) {
             return false;
         }
         user.sort(java.util.Comparator.comparingLong(h -> h.id));

@@ -200,6 +200,24 @@ public final class LifecycleTest {
     }
 
     /**
+     * One fatal report per process: the first claim wins, and none once an exit has begun — a
+     * report rendered while main returned must not print beside exit status 0.
+     */
+    public void testFatalReportIsClaimedOnceAndNeverAfterAnExit() throws Exception {
+        java.util.List<Boolean> claims = new java.util.concurrent.CopyOnWriteArrayList<>();
+        runAndTerminate(2, s -> {
+            claims.add(s.claimFatalReport());
+            claims.add(s.claimFatalReport());
+            s.requestExit(2);
+        });
+        runAndTerminate(2, s -> {
+            s.requestExit(0);
+            claims.add(s.claimFatalReport());
+        });
+        assertTrue(claims.equals(java.util.List.of(true, false, false)), "claims: " + claims);
+    }
+
+    /**
      * A goroutine panic racing main's return has exactly two gc outcomes:
      * exit 0 with nothing printed, or the panic report with exit 2 — never
      * the report with exit 0 (the pre-fix race: requestExit(0) won while

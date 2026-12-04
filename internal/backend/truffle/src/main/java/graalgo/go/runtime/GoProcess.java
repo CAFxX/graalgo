@@ -190,7 +190,8 @@ public final class GoProcess {
     }
 
     private void fatalPanic(GoPanic top) {
-        // A returning main waits for the report (gc runningPanicDefers); it ends in requestExit.
+        // A returning main waits for the report (gc runningPanicDefers) while it renders; the
+        // text claims the process's one report before it prints.
         sched.beginPanicReport();
         try {
             reportPanic(top);
@@ -228,14 +229,20 @@ public final class GoProcess {
         if (allTraces) {
             otherGoroutines(sb);
         }
-        writeErr(sb.toString().getBytes(StandardCharsets.UTF_8));
-        sched.requestExit(2);
+        printAndExit(sb.toString());
     }
 
     private void panicWhilePrinting(String cause) {
-        writeErr(("fatal error: panic while printing panic value: " + cause
-                + "\n\ngoroutine " + sched.currentGoroutine().id + " [running]:\n")
-                .getBytes(StandardCharsets.UTF_8));
+        printAndExit("fatal error: panic while printing panic value: " + cause
+                + "\n\ngoroutine " + sched.currentGoroutine().id + " [running]:\n");
+    }
+
+    /** Prints a rendered panic report and exits 2, unless another report or an exit won. */
+    private void printAndExit(String report) {
+        if (!sched.claimFatalReport()) {
+            return;
+        }
+        writeErr(report.getBytes(StandardCharsets.UTF_8));
         sched.requestExit(2);
     }
 
