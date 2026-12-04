@@ -20,10 +20,10 @@ for jar in "$HERE"/truffle/lib/*.jar; do
   CP="$CP:$jar"
 done
 # Flags as in graalgo-sync-run (see there for the reasons), plus
-# -XX:G1HeapRegionSize=32m: a goroutine that is preempted deep in a recursion
-# has its virtual-thread stack frozen into one heap chunk; with G1's default
-# region size (1 MB under -Xmx2g) a chunk over half a region is refused
-# ("StackOverflowError: Humongous stack chunk") at a depth gc handles easily.
+# -XX:G1HeapRegionSize=32m: a goroutine that parks deep in a recursion has its
+# stack frozen into one heap chunk, which the JVM refuses over half a region:
+# the goroutine then holds its carrier (graalgo.sched.Carriers.tryYield;
+# in thread mode it dies, BUG-0131). 16 MB of stack keeps that rare.
 #
 # -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 (no LambdaForm
 # customization): Truffle's virtual-thread mount hook

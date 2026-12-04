@@ -366,7 +366,11 @@ directory's README repeats its status.
     `go build -toolexec graalgo-tool`, runs it on the new node package and
     compares stdout, normalized stderr and exit status with gc (in the
     default carrier goroutine mode; `spawn_parked.go` keeps 20,000
-    goroutines parked at once, functional output only); [cancel.sh](../test/m1r/cancel.sh) builds
+    goroutines parked at once, functional output only);
+    [stack.sh](../test/m1r/stack.sh) runs
+    [stack/probe.go](../test/m1r/stack/probe.go) (a deep recursion that parks
+    succeeds interpreted; runaway recursion dies as in gc; BUG-0130);
+    [cancel.sh](../test/m1r/cancel.sh) builds
     [cancel/probe.go](../test/m1r/cancel/probe.go) and cancels it from the
     embedder (`Context.close(true)` with goroutines blocked everywhere,
     system calls included; thread-local action reach; `os.Exit` and panic

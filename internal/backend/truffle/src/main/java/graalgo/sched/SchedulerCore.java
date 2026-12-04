@@ -190,6 +190,21 @@ public final class SchedulerCore {
         return Thread.ofPlatform().unstarted(body);
     }
 
+    /**
+     * The most one goroutine's stack grows to: gc's default {@code maxstacksize} on 64-bit
+     * ({@code -Dgraalgo.sched.maxStackBytes} lowers it: tests of runaway recursion). graalgo.go
+     * counts each call's estimated bytes against it.
+     */
+    public static final int GOROUTINE_STACK_BYTES = (int) Math.clamp(
+            Long.getLong("graalgo.sched.maxStackBytes", 1_000_000_000L), 1 << 20, 1_000_000_000L);
+
+    /**
+     * A carrier's thread stack: reserved address space, committed only as deep as goroutines go.
+     * Twice the goroutine bound, so that an estimate short of the real frames still ends at the
+     * bound and not at the thread's end ({@link StackExhausted}).
+     */
+    public static final long CARRIER_STACK_BYTES = 2L * GOROUTINE_STACK_BYTES;
+
     /** Default quantum: 10 ms (P2-D5, measured in spike 2b). */
     public static final long DEFAULT_QUANTUM_NANOS = 10_000_000L;
 
@@ -1031,11 +1046,11 @@ public final class SchedulerCore {
                 if (h.isMain) {
                     mainGoexited = true;
                 }
-            } catch (StackOverflowError soe) {
-                recordCrash("stack overflow", soe);
+            } catch (StackExhausted | StackOverflowError e) {
+                recordStackOverflow(h, e);
             } catch (NoClassDefFoundError | ExceptionInInitializerError e) {
                 if (isStackOverflowCascade(e)) {
-                    recordCrash("stack overflow", e);
+                    recordStackOverflow(h, e);
                 } else {
                     recordCrash("internal error", e);
                 }
@@ -1181,6 +1196,7 @@ public final class SchedulerCore {
         String header = null;
         String throwText = null;
         Throwable crash = null;
+        Throwable overflow = null;
         try {
             header = graalgo.runtime.PanicRendering.renderPanicChain(pe);
         } catch (graalgo.runtime.PanicException inner) {
@@ -1192,12 +1208,18 @@ public final class SchedulerCore {
             throwText = "panic while printing panic value: runtime.Goexit called";
         } catch (GoroutineTerminated gt) {
             throw gt;
+        } catch (StackExhausted e) {
+            overflow = e;
         } catch (RuntimeException | StackOverflowError e) {
             crash = e;
         } finally {
             synchronized (lifecycleLock) {
                 panicsRendering--;
             }
+        }
+        if (overflow != null) {
+            recordStackOverflow(currentHandle.get(), overflow);
+            return;
         }
         if (crash != null) {
             recordCrash("internal error", crash);
@@ -1280,6 +1302,55 @@ public final class SchedulerCore {
         }
         System.err.flush();
         requestExit(1);
+    }
+
+    /** The JVM exists to run one program ({@link #ownProcess}). */
+    private static final java.util.concurrent.atomic.AtomicBoolean PROCESS_OWNED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * The launcher's declaration that this JVM runs one program and ends with it: a fatal stack
+     * overflow then halts at once, as gc does, instead of unwinding the stack first.
+     */
+    public static void ownProcess() {
+        PROCESS_OWNED.set(true);
+    }
+
+    /**
+     * The calling goroutine reached its stack bound: never returns in a process of its own;
+     * otherwise returns what the caller throws to unwind the goroutine to its report. (Unwinding
+     * a deep compiled stack deoptimizes it frame by frame: some 20 µs a call.)
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    public static StackExhausted stackExhausted() {
+        SchedulerCore s = installed;
+        if (PROCESS_OWNED.get() && s != null) {
+            s.recordStackOverflow(s.currentHandle.get(), StackExhausted.INSTANCE);
+        }
+        return StackExhausted.INSTANCE;
+    }
+
+    /**
+     * gc's fatal report of a goroutine whose stack outgrew its limit: no deferred call runs (the
+     * host error passes every Go handler), exit status 2. A thread stack that ran out first (the
+     * JVM's error: a bound estimated short, v1, thread mode) is named before it.
+     */
+    private void recordStackOverflow(GoroutineHandle h, Throwable end) {
+        crashCount.incrementAndGet();
+        if (!beginFatal()) {
+            return;
+        }
+        System.out.flush();
+        if (!(end instanceof StackExhausted)) {
+            System.err.println("graalgo: the thread's stack ran out below the goroutine's bound: " + end);
+        }
+        System.err.print("runtime: goroutine stack exceeds " + GOROUTINE_STACK_BYTES + "-byte limit\n"
+                + "fatal error: stack overflow\n\ngoroutine " + (h != null ? h.id : 1) + " [running]:\n");
+        System.err.flush();
+        if (PROCESS_OWNED.get()) {
+            Runtime.getRuntime().halt(2);
+        }
+        requestExit(2);
     }
 
     // ================= process lifecycle =================

@@ -127,6 +127,146 @@ public final class CarriersTest {
         }
     }
 
+    private static long recurseThenPark(Runnable bottom, int depth) {
+        if (depth == 0) {
+            bottom.run();
+            return 0;
+        }
+        long a = depth;
+        long b = a * 3;
+        long below = recurseThenPark(bottom, depth - 1);
+        return below + a + b;
+    }
+
+    /** Wakes {@code h}'s park number {@code n} once the goroutine is off the CPU in it. */
+    private static void wakePark(SchedulerCore s, GoroutineHandle h, AtomicInteger parks, int n)
+            throws InterruptedException {
+        awaitTrue(() -> s.crashed() || parks.get() == n
+                && (h.runState == Carriers.PARKED || h.runState == Carriers.PINNED), "park " + n);
+        assertTrue(!s.crashed(), "a deep park crashed the goroutine");
+        s.spawn(() -> s.unpark(h));
+    }
+
+    /**
+     * A recursion that parks at the bottom, twice, returns intact at every depth, and from some
+     * depth on parks on its carrier: the JVM refuses to freeze a stack over half a heap region
+     * (the second park finds the refusal's backoff running, or is refused again). Depths grow
+     * until one is refused, so the property holds whatever the region size. Mutation: the yield's error is not caught —
+     * red (the goroutine dies with StackOverflowError).
+     */
+    public void testParkAtAnyDepthReturnsIntact() throws Exception {
+        SchedulerCore s = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS,
+                r -> Thread.ofPlatform().stackSize(SchedulerCore.CARRIER_STACK_BYTES).unstarted(r), null, true);
+        s.start();
+        SchedulerCore prev = SchedulerCore.install(s);
+        try {
+            boolean refused = false;
+            for (int depth = 1_000; !refused; depth *= 4) {
+                assertTrue(depth <= 4_096_000, "no freeze refused up to " + depth / 4 + " calls");
+                int before = s.carriersForTest().pinnedParks.get();
+                int d = depth;
+                AtomicInteger parks = new AtomicInteger();
+                java.util.concurrent.atomic.AtomicLong sum = new java.util.concurrent.atomic.AtomicLong();
+                CountDownLatch done = new CountDownLatch(1);
+                GoroutineHandle h = s.spawn(() -> {
+                    sum.set(recurseThenPark(() -> {
+                        for (int i = 0; i < 2; i++) {
+                            parks.incrementAndGet();
+                            s.parkCurrent(null);
+                        }
+                    }, d));
+                    done.countDown();
+                });
+                wakePark(s, h, parks, 1);
+                wakePark(s, h, parks, 2);
+                assertTrue(done.await(20, TimeUnit.SECONDS), "returned from depth " + d);
+                assertTrue(sum.get() == 2L * d * (d + 1L), "intact at depth " + d + ": " + sum.get());
+                int pinned = s.carriersForTest().pinnedParks.get() - before;
+                refused = pinned > 0;
+            }
+        } finally {
+            SchedulerCore.install(prev);
+            assertTrue(s.terminate(10_000).isEmpty(), "carriers stopped");
+        }
+    }
+
+    /**
+     * The refusal backoff against a model, over random sequences of refusals, successes and
+     * clock readings from anywhere on the {@code nanoTime} circle: no try before the wait ends,
+     * the wait doubles from 100 ms to at most 30 s, a success forgets it.
+     */
+    public void testYieldBackoffFollowsModel() {
+        java.util.Random r = new java.util.Random(1);
+        for (int run = 0; run < 200; run++) {
+            GoroutineHandle h = new GoroutineHandle(() -> { });
+            long now = run % 2 == 0 ? r.nextLong() : Long.MAX_VALUE - r.nextInt(1_000_000_000);
+            long wait = 0;
+            long until = 0;
+            for (int step = 0; step < 100; step++) {
+                now += r.nextInt(4) == 0 ? r.nextLong(100_000_000_000L) : r.nextInt(50_000_000);
+                assertTrue(Carriers.yieldDeferred(h, now) == (wait != 0 && now - until < 0),
+                        "deferred, run " + run + " step " + step);
+                if (wait != 0) {
+                    assertTrue(Carriers.yieldDeferred(h, until - 1) && !Carriers.yieldDeferred(h, until),
+                            "the wait's end");
+                }
+                if (r.nextInt(8) == 0) {
+                    h.yieldBackoffNanos = 0; // a yield succeeded
+                    wait = 0;
+                } else if (r.nextBoolean()) {
+                    Carriers.yieldRefused(h, now);
+                    wait = wait == 0 ? 100_000_000L : Math.min(2 * wait, 30_000_000_000L);
+                    until = now + wait;
+                }
+            }
+        }
+    }
+
+    /**
+     * Goroutines sharing carriers keep their own stack estimate: over random interleavings of
+     * mounts, calls and unmounts, a goroutine finds what it left, and an idle slot holds nothing.
+     */
+    public void testStackEstimateBelongsToTheGoroutine() {
+        java.util.Random r = new java.util.Random(2);
+        GoroutineHandle[] hs = new GoroutineHandle[5];
+        int[] model = new int[hs.length];
+        for (int i = 0; i < hs.length; i++) {
+            hs[i] = new GoroutineHandle(() -> { });
+        }
+        graalgo.language.GoThreadSlot[] slots = {new graalgo.language.GoThreadSlot(),
+                new graalgo.language.GoThreadSlot()};
+        for (int step = 0; step < 10_000; step++) {
+            graalgo.language.GoThreadSlot slot = slots[r.nextInt(slots.length)];
+            int g = r.nextInt(hs.length);
+            Carriers.load(slot, hs[g]);
+            assertTrue(slot.stackBytes == model[g], "goroutine " + g + " step " + step);
+            model[g] = r.nextInt(1_000_000_000);
+            slot.stackBytes = model[g];
+            Carriers.store(slot, hs[g]);
+            assertTrue(slot.stackBytes == 0 && slot.g == null, "idle slot");
+        }
+    }
+
+    /**
+     * A goroutine at its stack bound, in a JVM that is not its program's own (the gates' batch
+     * runner, embedders), is unwound to its report: a crash, exit status 2 (its text:
+     * test/m1r/stack.sh).
+     */
+    public void testExhaustedStackIsFatal() throws Exception {
+        SchedulerCore s = carrierScheduler(1);
+        SchedulerCore prev = SchedulerCore.install(s);
+        try {
+            s.spawn(() -> {
+                throw SchedulerCore.stackExhausted();
+            });
+            assertTrue(s.awaitExit() == 2, "exit status");
+            assertTrue(s.crashed(), "recorded as a crash");
+        } finally {
+            SchedulerCore.install(prev);
+            s.terminate(10_000);
+        }
+    }
+
     /**
      * Goroutines blocked in a system call ({@code ioEnter}…{@code ioExit}) each hold their
      * carrier; spares keep the pool able to run the goroutine that releases them. Mutation: the pool

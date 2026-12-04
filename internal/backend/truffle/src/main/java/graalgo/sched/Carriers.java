@@ -65,6 +65,10 @@ final class Carriers {
         }
     }
 
+    /** The first and the longest wait before a goroutine whose stack was too big tries again. */
+    private static final long YIELD_RETRY_MIN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+    private static final long YIELD_RETRY_MAX_NANOS = TimeUnit.SECONDS.toNanos(30);
+
     /** How long a spare carrier (above {@link #target}) idles before it retires. */
     private static final long SPARE_IDLE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
@@ -186,12 +190,13 @@ final class Carriers {
         }
         Carrier c = h.carrier;
         RUN_STATE.setVolatile(h, PARKING);
-        if (Continuation.yield(SCOPE)) {
+        if (tryYield(h)) {
             // Resumed by a carrier (possibly another one) after an unpark.
             PERMIT.setVolatile(h, false);
             return;
         }
-        // Pinned: the continuation cannot unmount. Block the carrier, with a spare in its place.
+        // The continuation cannot unmount (pinned, or its stack is too deep to freeze). Block
+        // the carrier, with a spare in its place.
         pinnedParks.incrementAndGet();
         GoroutineHandle n = c.next;
         if (n != null) {
@@ -214,6 +219,46 @@ final class Carriers {
             RUN_STATE.setVolatile(h, RUNNING);
             endBlocking();
         }
+    }
+
+    /**
+     * Yields the continuation; false when it stays mounted. A deep stack cannot be unmounted: the
+     * JVM freezes it into one heap object and refuses, by throwing from the yield, one that G1
+     * would call humongous (over half a heap region) or whose walk would itself overflow the
+     * thread's stack. Goroutine stacks grow to gc's limit ({@link
+     * SchedulerCore#GOROUTINE_STACK_BYTES}), so such a goroutine parks on its carrier instead. A
+     * refused freeze walks the whole stack first (hundreds of milliseconds for the deepest), so
+     * the goroutine backs off, doubling, before it tries again.
+     */
+    private static boolean tryYield(GoroutineHandle h) {
+        // The clock is read only while a refusal is remembered.
+        if (h.yieldBackoffNanos != 0 && yieldDeferred(h, System.nanoTime())) {
+            return false;
+        }
+        try {
+            boolean yielded = Continuation.yield(SCOPE);
+            if (yielded) {
+                h.yieldBackoffNanos = 0;
+            }
+            return yielded;
+        } catch (StackOverflowError tooDeep) {
+            // The continuation is untouched: nothing was frozen. A stack that is really
+            // exhausted overflows again in the pinned park.
+            yieldRefused(h, System.nanoTime());
+            return false;
+        }
+    }
+
+    /** Whether a refused yield's backoff still runs at {@code now} ({@code nanoTime}). */
+    static boolean yieldDeferred(GoroutineHandle h, long now) {
+        return h.yieldBackoffNanos != 0 && now - h.yieldRetryNanos < 0;
+    }
+
+    /** A yield refused at {@code now}: the next try waits, twice as long as the last wait. */
+    static void yieldRefused(GoroutineHandle h, long now) {
+        long last = h.yieldBackoffNanos;
+        h.yieldBackoffNanos = last == 0 ? YIELD_RETRY_MIN_NANOS : Math.min(2 * last, YIELD_RETRY_MAX_NANOS);
+        h.yieldRetryNanos = now + h.yieldBackoffNanos;
     }
 
     /**
@@ -473,21 +518,32 @@ final class Carriers {
     private void mount(Carrier c, GoroutineHandle h) {
         sched.mountLocals(h);
         GoroutineState.swapHolder(h.savedState);
-        GoThreadSlot s = c.slot;
-        if (s != null) {
-            s.state = h.savedState;
-            s.g = h.savedG;
+        if (c.slot != null) {
+            load(c.slot, h);
         }
+    }
+
+    /** Puts {@code h}'s per-goroutine values into its carrier's context thread-local. */
+    static void load(GoThreadSlot s, GoroutineHandle h) {
+        s.state = h.savedState;
+        s.g = h.savedG;
+        s.stackBytes = h.savedStackBytes;
+    }
+
+    /** Takes {@code h}'s per-goroutine values back out ({@code state} is the holder's). */
+    static void store(GoThreadSlot s, GoroutineHandle h) {
+        h.savedG = s.g;
+        h.savedStackBytes = s.stackBytes;
+        s.state = null;
+        s.g = null;
+        s.stackBytes = 0;
     }
 
     /** Saves the carrier's goroutine-local values into {@code h}. */
     private void unmount(Carrier c, GoroutineHandle h) {
         h.savedState = GoroutineState.swapHolder(null);
-        GoThreadSlot s = c.slot;
-        if (s != null) {
-            h.savedG = s.g;
-            s.state = null;
-            s.g = null;
+        if (c.slot != null) {
+            store(c.slot, h);
         }
         sched.unmountLocals();
     }
