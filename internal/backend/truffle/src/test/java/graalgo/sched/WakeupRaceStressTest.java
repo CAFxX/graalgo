@@ -251,6 +251,11 @@ public final class WakeupRaceStressTest {
      * 1.1-1.8x the spinner's). Planting a fresh quantum per handoff gives
      * 5 (carrier) and 34 (thread mode) turns in the cap, with pair turns of
      * 118-318 ms.
+     *
+     * <p>Only the pair's turns include the waits for a descheduled drainer and
+     * carrier, so a loaded host inflates them alone (a fair run's median pair
+     * turn reached 4.2x the spinner's at load 36 on 16 cores, where the planted
+     * bug's was 14-21x): {@value #HANDOFF_SLICE_RATIO}x lies between.
      */
     public void testHandoffPairDoesNotStarveSpinner() throws Exception {
         final long capNanos = 5_000_000_000L; // only a starved run reaches it
@@ -342,8 +347,8 @@ public final class WakeupRaceStressTest {
     /** Turns {@link #testHandoffPairDoesNotStarveSpinner} waits for (~4 ms each when fair). */
     private static final int HANDOFF_TURNS = 40;
 
-    /** Bound on median pair turn / median spinner turn (about 1 when fair). */
-    private static final int HANDOFF_SLICE_RATIO = 4;
+    /** Bound on median pair turn / median spinner turn (about 1 when fair on an idle host). */
+    private static final int HANDOFF_SLICE_RATIO = 8;
 
     private static long medianOf(long[] xs, int n) {
         if (n == 0) {
