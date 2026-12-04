@@ -1,12 +1,12 @@
 package graalgo.p3time;
 
+import graalgo.frontend.runtime.Panic;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import graalgo.runtime.ChanOps;
 import graalgo.runtime.GoChan;
 import graalgo.runtime.GoTimer;
-import graalgo.runtime.Panic;
 import graalgo.runtime.Scheduler;
 import graalgo.runtime.TimerChan;
 import graalgo.sched.SchedulerCore;
@@ -160,13 +160,16 @@ public class GoTimerT {
      * {@code (*Timer).Reset} / {@code (*Ticker).Reset}: re-arms for
      * {@code ns} from now; true iff the timer had been active
      * (fired-undrained counts as active). Non-positive on a ticker panics
-     * with gc's message (via {@link GoTimer#reset}).
+     * with gc's value.
      */
     public boolean reset(long ns) {
+        if (ns <= 0 && timer.periodNanos() > 0) {
+            // gc panics with a string value (the shared timer raises a runtime error).
+            Panic.throwPanic(GoString.fromUtf8("non-positive interval for Ticker.Reset"));
+        }
         final boolean was;
         synchronized (lock) {
-            // timer.reset first: it may panic (ticker, non-positive); on
-            // panic our translator state is untouched.
+            // timer.reset first: on a panic our translator state is untouched.
             was = timer.reset(ns);
             generation++;
             armed = true;

@@ -279,7 +279,7 @@ public class GoChan implements ChanOps.Chan {
         SendWaiter w;
         synchronized (this) {
             if (closed) {
-                Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
+                throw PanicException.runtime(GoErrors.plain("send on closed channel"));
             }
             if (trySend(v, sched)) {
                 return;
@@ -295,7 +295,7 @@ public class GoChan implements ChanOps.Chan {
         sched.parkCurrent(null, ParkReason.CHANNEL, "chan send");
         synchronized (this) {
             if (w.panicOnWake) {
-                Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
+                throw PanicException.runtime(GoErrors.plain("send on closed channel"));
             }
             // Otherwise a receiver took our value via direct handoff.
         }
@@ -333,7 +333,7 @@ public class GoChan implements ChanOps.Chan {
         SchedulerCore sched = SchedulerCore.current();
         synchronized (this) {
             if (closed) {
-                Panic.throwPanic(graalgo.runtime.GoErrors.plain("close of closed channel"));
+                throw PanicException.runtime(GoErrors.plain("close of closed channel"));
             }
             closed = true;
             for (ChanWaiter r; (r = dequeue(recvWaiters)) != null;) {

@@ -6,7 +6,7 @@ import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.IndirectCallNode;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.runtime.GoCalls;
+import graalgo.frontend.runtime.GoCalls;
 import graalgo.values.GoFunc;
 
 /**

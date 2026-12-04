@@ -2,8 +2,8 @@ package graalgo.frontend;
 
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import graalgo.frontend.runtime.Panic;
 import graalgo.runtime.GoErrors;
-import graalgo.runtime.Panic;
 import graalgo.values.GoComplex32;
 import graalgo.values.GoComplex64;
 import graalgo.values.GoKind;

@@ -6,9 +6,7 @@ import java.util.concurrent.locks.LockSupport;
 import com.oracle.truffle.api.TruffleSafepoint;
 
 import graalgo.runtime.GoroutineState;
-import graalgo.runtime.GoCalls;
 import graalgo.runtime.sync.PinLock;
-import graalgo.values.GoFunc;
 import graalgo.jfr.JfrEvents;
 import graalgo.jfr.ParkReason;
 
@@ -1246,7 +1244,7 @@ public final class SchedulerCore {
         }
         GoroutineHandle h = currentHandle.get();
         long gid = h != null ? h.id : 1;
-        sb.append(graalgo.runtime.Intrinsics.renderGoStack(gid, "running", pe.stackTop(), throwSec));
+        sb.append(graalgo.runtime.GoTraceback.renderGoStack(gid, "running", pe.stackTop(), throwSec));
         if (h != null) {
             sb.append(createdBy(h));
         }
@@ -1261,25 +1259,11 @@ public final class SchedulerCore {
      * anything else as {@code type <dynamic type>}.
      */
     private static String panicWhilePrintingValue(graalgo.runtime.PanicException inner) {
-        Object v = inner.goValue();
-        Object d = inner.descriptor();
-        graalgo.values.GoKind kind = d instanceof graalgo.values.GoTypeDescriptor td ? td.kind() : null;
-        boolean plainString = inner.goTypeName() == null
-                && (kind == graalgo.values.GoKind.STRING || kind == graalgo.values.GoKind.UNTYPED_STRING
-                    || (kind == null && v instanceof graalgo.values.GoString));
-        if (plainString && v instanceof graalgo.values.GoString gs) {
-            return new String(gs.bytes(), java.nio.charset.StandardCharsets.UTF_8);
+        String plain = inner.plainString();
+        if (plain != null) {
+            return plain;
         }
-        String type = null;
-        if (v instanceof graalgo.runtime.GoErrorValue e) {
-            type = e.typeName();
-        }
-        if (type == null) {
-            type = inner.goTypeName();
-        }
-        if (type == null && d instanceof graalgo.values.GoTypeDescriptor td) {
-            type = td.name();
-        }
+        String type = inner.typeName();
         return "type " + (type != null ? type : "?");
     }
 
@@ -1831,7 +1815,7 @@ public final class SchedulerCore {
             sb.append('\n');
             String reason = h.waitReason != null ? h.waitReason : "semacquire";
             graalgo.runtime.GoStackFrame top = h.state != null ? h.state.goStack() : null;
-            sb.append(graalgo.runtime.Intrinsics.renderGoStack(h.id, reason, top, null));
+            sb.append(graalgo.runtime.GoTraceback.renderGoStack(h.id, reason, top, null));
             sb.append(createdBy(h));
         }
         System.out.flush();
@@ -1873,10 +1857,10 @@ public final class SchedulerCore {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("created by ").append(graalgo.runtime.Intrinsics.goFrameName(h.creatorFunc))
+        sb.append("created by ").append(graalgo.runtime.GoTraceback.goFrameName(h.creatorFunc))
           .append(" in goroutine ").append(h.creatorId).append('\n');
         if (h.creatorSection != null) {
-            sb.append('\t').append(graalgo.runtime.Intrinsics.sourcePath(h.creatorSection))
+            sb.append('\t').append(graalgo.runtime.GoTraceback.sourcePath(h.creatorSection))
               .append(':').append(h.creatorSection.getStartLine()).append('\n');
         }
         return sb.toString();
@@ -1928,18 +1912,6 @@ public final class SchedulerCore {
             c = c.getCause();
         }
         return false;
-    }
-
-    /**
-     * Spawns a goroutine invoking a Go function value (the {@code go}
-     * statement path; frozen {@code Scheduler.spawn(GoFunc)} delegates
-     * here). Installs the per-goroutine state the function root expects.
-     */
-    public GoroutineHandle spawnGoFunc(GoFunc fn) {
-        if (fn == null) {
-            throw new IllegalArgumentException("cannot go-call nil function value");
-        }
-        return spawn(() -> GoCalls.invoke(fn, new Object[0]));
     }
 
     /** Number of live goroutines (for tests and the netpoller contract). */

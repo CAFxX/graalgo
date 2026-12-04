@@ -241,7 +241,7 @@ GENERATED_EXTERNAL := internal/frontend/p3frontend/zz_asm_inventory_gen.go \
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
+.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-classes-interop java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
 
 all: generate build snapshot-check check test-pin-smoke test-v2 test-toolexec test-gir test-p3frontend test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
@@ -751,9 +751,11 @@ test-typeparam: build
 # classes > ~4 s. Known failures live ONLY in
 # [test/java/quarantine.txt](test/java/quarantine.txt) (class | reason |
 # owner | expiry): test-java-slow fails on any failure outside it and on a
-# quarantined class that now passes (quarantine_verdict.py). The truffle
-# slow list runs on JT_RUNTIME_CP: its corpus differentials run whole Go
-# programs, which need interop's ServiceLoader registrations.
+# quarantined class that now passes (quarantine_verdict.py). Only v1's own
+# programs need interop's ServiceLoader registrations (wire kinds, OS
+# surface): its slow classes outside the interop module are JAVA_SLOW_V1, on
+# JT_V1_CP (deleted at M3); the shared runtime's and the new path's classes
+# run on the truffle module alone.
 # Re-measure with `make test-java-timing` (all classes, timings printed)
 # before moving a class between lists. A class missing from both lists is
 # caught by `java-test-lists-check` (every class registered in a module
@@ -762,9 +764,7 @@ JT_BK := $(CURDIR)/internal/backend
 JT_JARS := $(subst $(eval) ,:,$(strip $(wildcard $(JT_BK)/truffle/lib/*.jar)))
 JT_RUNNER := $(CURDIR)/test/java/out
 JT_TRUFFLE_CP := $(JT_RUNNER):$(JT_BK)/truffle/out/test-classes:$(JT_BK)/truffle/out/classes:$(JT_JARS)
-# The runtime/scheduler lists run whole Go programs: interop's ServiceLoader
-# registrations (wire kinds, OS surface) must be on the run-time classpath.
-JT_RUNTIME_CP := $(JT_TRUFFLE_CP):$(JT_BK)/interop/out/classes
+JT_V1_CP := $(JT_TRUFFLE_CP):$(JT_BK)/interop/out/classes
 JT_INTEROP_CP := $(JT_RUNNER):$(JT_BK)/interop/out/test-classes:$(JT_BK)/interop/out/classes:$(JT_BK)/truffle/out/classes:$(JT_JARS)
 JT_JAVA := $(or $(GRAALVM_HOME),$(HOME)/tools/graalvm-jdk-25)/bin/java
 JT_FLAGS := --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m $(JAVA_TEST_OPTS)
@@ -783,35 +783,40 @@ JT_INTEROP_SLOW_OPTS ?= -Xmx8g
 define run_java_tests
 	cd $(JT_BK)/$(1) && mkdir -p out/test-tmp && \
 	  TMPDIR="$(JT_BK)/$(1)/out/test-tmp" GOTMPDIR="$(JT_BK)/$(1)/out/test-tmp" \
-	  GRAALGO_GOFRONTEND="$(CURDIR)/internal/frontend/gofrontend" \
+	  GRAALGO_GOFRONTEND="$(CURDIR)/internal/frontend/gofrontend" GO="$(GO)" \
 	  $(JT_JAVA) -Djava.io.tmpdir="$(JT_BK)/$(1)/out/test-tmp" $(JT_FLAGS) $(4) \
 	  -cp "$(2)" ClassListRunner $(3)
 endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
-JAVA_FAST_TRUFFLE := graalgo.frontend.SectionClampTest graalgo.values.ValuesTest graalgo.values.CallSiteProbesTest graalgo.values.CellIdentityTest graalgo.runtime.FreezeSignatureTest graalgo.frontend.WrapInterfaceTest graalgo.frontend.BoxingArrayStorageTest graalgo.frontend.ArrayValueSemanticsTest graalgo.frontend.AtomicCellFieldAddrTest graalgo.frontend.CommaOkLvalueTest graalgo.frontend.v2.BinaryDecoderTest graalgo.frontend.ComplexBinaryOpTest graalgo.runtime.SliceGrowthTest graalgo.frontend.FrontendRobustnessTest graalgo.frontend.StraightLineCorpusTest graalgo.frontend.ArithmeticCorpusTest graalgo.frontend.ControlFlowCorpusTest graalgo.frontend.CompositeCorpusTest graalgo.go.types.LeafTableTest graalgo.go.runtime.HandlesTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.conventions.NodeConventionsTest
-JAVA_SLOW_TRUFFLE := graalgo.launcher.MainTest graalgo.frontend.PanicCorpusTest graalgo.frontend.GenericsCorpusTest graalgo.frontend.VarsCorpusTest graalgo.runtime.BuiltinsCorpusTest
-JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.sched.TimerDifferentialTest graalgo.runtime.FreezeGapTest graalgo.runtime.ZeroSizeSliceTest graalgo.runtime.StructSizeNestedTest graalgo.runtime.GcInteropTest graalgo.runtime.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.runtime.sync.SyncStressTest graalgo.runtime.sync.GoPoolTest graalgo.sched.WakeupModelTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.syscall.BlockingCallTest graalgo.sched.JfrParkCostTest
-JAVA_SLOW_RUNTIME := graalgo.sched.launcher.GoDebugTest graalgo.launcher.LauncherOsArgsTest graalgo.runtime.TimerTest graalgo.runtime.GcDifferentialTest graalgo.runtime.GcTortureTest
-JAVA_FAST_INTEROP := graalgo.p3sync.launcher.PolyglotEmbeddingTest graalgo.iface.IfaceDispatchNodeTest graalgo.frontend.DescriptorNamesTest graalgo.iface.LinknameTest graalgo.iface.SyncMapTest graalgo.iface.ItabForIntrinsicTest graalgo.iface.AtomicContentionTest graalgo.p3time.TimeChanLenCapTest graalgo.p3reflect.ReflectTypesTest graalgo.p3link.CondIsolationTest graalgo.rtmemstats.RtMemStatsTest graalgo.frontend.RtMemStatsBuilderTest graalgo.p3unsafe.UnsafeDeriveTest graalgo.p3unsafe.HeaderViewTest graalgo.p3unsafe.PrefixViewTest graalgo.p3unsafe.PrefixParentTest graalgo.p3reflect.AbiNameEncodingTest graalgo.p3reflect.GcMaskTest graalgo.p3reflect.MapKeyHashTest graalgo.iface.IfaceMethodTablesTest graalgo.frontend.ChanBuilderTest graalgo.p3os.GoOsErrnoTest graalgo.p3sync.launcher.StackDepthLimitTest graalgo.p3sync.launcher.CallPathWarmupTest
+JAVA_FAST_TRUFFLE := graalgo.frontend.SectionClampTest graalgo.values.ValuesTest graalgo.values.CallSiteProbesTest graalgo.values.CellIdentityTest graalgo.runtime.FreezeSignatureTest graalgo.frontend.WrapInterfaceTest graalgo.frontend.BoxingArrayStorageTest graalgo.frontend.ArrayValueSemanticsTest graalgo.frontend.AtomicCellFieldAddrTest graalgo.frontend.CommaOkLvalueTest graalgo.frontend.v2.BinaryDecoderTest graalgo.frontend.ComplexBinaryOpTest graalgo.runtime.SliceGrowthTest graalgo.frontend.FrontendRobustnessTest graalgo.frontend.StraightLineCorpusTest graalgo.frontend.ArithmeticCorpusTest graalgo.frontend.ControlFlowCorpusTest graalgo.frontend.CompositeCorpusTest graalgo.go.types.LeafTableTest graalgo.go.runtime.HandlesTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.runtime.PanicRenderingTest graalgo.go.runtime.GodebugTest graalgo.frontend.V1FreezeSignatureTest graalgo.frontend.runtime.ValuePanicTest graalgo.frontend.runtime.StructSizeNestedTest graalgo.frontend.runtime.ZeroSizeSliceTest graalgo.frontend.runtime.GcInteropTest graalgo.frontend.runtime.SyncMapTest graalgo.frontend.runtime.AtomicContentionTest graalgo.conventions.NodeConventionsTest
+JAVA_SLOW_TRUFFLE := graalgo.runtime.GcDifferentialTest graalgo.go.runtime.GodebugBundleTest graalgo.launcher.BundleOsArgsTest
+# v1 programs through v1's launchers, on JT_V1_CP (deleted at M3).
+JAVA_SLOW_V1 := graalgo.launcher.MainTest graalgo.frontend.PanicCorpusTest graalgo.frontend.GenericsCorpusTest graalgo.frontend.VarsCorpusTest graalgo.runtime.BuiltinsCorpusTest graalgo.sched.launcher.GoDebugTest graalgo.launcher.LauncherOsArgsTest
+JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.sched.TimerDifferentialTest graalgo.runtime.FreezeGapTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.runtime.sync.SyncStressTest graalgo.runtime.sync.GoPoolTest graalgo.sched.WakeupModelTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.syscall.BlockingCallTest graalgo.sched.JfrParkCostTest
+JAVA_SLOW_RUNTIME := graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
+JAVA_FAST_INTEROP := graalgo.p3sync.launcher.PolyglotEmbeddingTest graalgo.iface.IfaceDispatchNodeTest graalgo.frontend.DescriptorNamesTest graalgo.iface.LinknameTest graalgo.iface.ItabForIntrinsicTest graalgo.p3time.TimeChanLenCapTest graalgo.p3reflect.ReflectTypesTest graalgo.p3link.CondIsolationTest graalgo.rtmemstats.RtMemStatsTest graalgo.frontend.RtMemStatsBuilderTest graalgo.p3unsafe.UnsafeDeriveTest graalgo.p3unsafe.HeaderViewTest graalgo.p3unsafe.PrefixViewTest graalgo.p3unsafe.PrefixParentTest graalgo.p3reflect.AbiNameEncodingTest graalgo.p3reflect.GcMaskTest graalgo.p3reflect.MapKeyHashTest graalgo.iface.IfaceMethodTablesTest graalgo.frontend.ChanBuilderTest graalgo.p3os.GoOsErrnoTest graalgo.p3sync.launcher.StackDepthLimitTest graalgo.p3sync.launcher.CallPathWarmupTest
 JAVA_SLOW_INTEROP := graalgo.p3sync.launcher.LinknameEndToEndTest graalgo.p3sync.launcher.RangeConcurrentRegressionTest
 
 java-test-classes: build
 	$(MAKE) -C internal/backend/truffle out/test-classes/.built
-	$(MAKE) -C internal/backend/interop out/test-classes/.built
 	mkdir -p $(JT_RUNNER) && $(dir $(JT_JAVA))javac -Werror -d $(JT_RUNNER) test/java/ClassListRunner.java
+
+# v1's tests of the interop module (deleted at M3).
+java-test-classes-interop: java-test-classes
+	$(MAKE) -C internal/backend/interop out/test-classes/.built
 
 # Every class a module runner registers must be in exactly one list.
 JAVA_QUARANTINE := test/java/quarantine.txt
-JAVA_SLOW_ALL = $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_RUNTIME) $(JAVA_SLOW_INTEROP)
+JAVA_SLOW_ALL = $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_V1) $(JAVA_SLOW_RUNTIME) $(JAVA_SLOW_INTEROP)
 java-test-lists-check:
 	python3 test/java/check_lists.py --quarantine $(JAVA_QUARANTINE) --slow "$(JAVA_SLOW_ALL)" \
-	  internal/backend/truffle/src/test/java/graalgo/test/Runner.java "$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE)" \
+	  internal/backend/truffle/src/test/java/graalgo/test/Runner.java "$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_V1)" \
 	  internal/backend/truffle/src/test/java/graalgo/sched/SchedTestRunner.java "$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME)" \
 	  internal/backend/interop/src/test/java/graalgo/iface/IfaceTestRunner.java "$(JAVA_FAST_INTEROP) $(JAVA_SLOW_INTEROP)"
 
-test-java-fast: java-test-classes java-test-lists-check
+test-java-fast: java-test-classes-interop java-test-lists-check
 	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS))
-	$(call run_java_tests,truffle,$(JT_RUNTIME_CP),$(JAVA_FAST_RUNTIME),)
+	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_RUNTIME),)
 	$(call run_java_tests,interop,$(JT_INTEROP_CP),$(JAVA_FAST_INTEROP),)
 
 # The goroutine-mode matrix (GG-0074; per-push in `make all`). Carrier mode is
@@ -848,18 +853,19 @@ test-goroutine-modes: build java-test-classes
 # decides. Logs live under the gitignored out/ dirs. Each run is also
 # streamed (tee) so a hang or a lost runner leaves its progress in the CI
 # log instead of nothing (the CLASS lines carry per-class timings).
-JT_SLOW_LOGS := $(JT_BK)/truffle/out/test-tmp/java-slow-truffle.log $(JT_BK)/truffle/out/test-tmp/java-slow-runtime.log $(JT_BK)/interop/out/test-tmp/java-slow-interop.log
-test-java-slow: java-test-classes java-test-lists-check
+JT_SLOW_LOGS := $(JT_BK)/truffle/out/test-tmp/java-slow-truffle.log $(JT_BK)/truffle/out/test-tmp/java-slow-runtime.log $(JT_BK)/interop/out/test-tmp/java-slow-interop.log $(JT_BK)/truffle/out/test-tmp/java-slow-v1.log
+test-java-slow: java-test-classes-interop java-test-lists-check
 	rm -f $(JT_SLOW_LOGS)
-	-$(call run_java_tests,truffle,$(JT_RUNTIME_CP),$(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS)) 2>&1 | tee $(word 1,$(JT_SLOW_LOGS))
-	-$(call run_java_tests,truffle,$(JT_RUNTIME_CP),$(JAVA_SLOW_RUNTIME),) 2>&1 | tee $(word 2,$(JT_SLOW_LOGS))
+	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS)) 2>&1 | tee $(word 1,$(JT_SLOW_LOGS))
+	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_SLOW_RUNTIME),) 2>&1 | tee $(word 2,$(JT_SLOW_LOGS))
 	-$(call run_java_tests,interop,$(JT_INTEROP_CP),$(JAVA_SLOW_INTEROP),$(JT_INTEROP_SLOW_OPTS)) 2>&1 | tee $(word 3,$(JT_SLOW_LOGS))
+	-$(call run_java_tests,truffle,$(JT_V1_CP),$(JAVA_SLOW_V1),$(JT_TRUFFLE_PROPS)) 2>&1 | tee $(word 4,$(JT_SLOW_LOGS))
 	python3 test/java/quarantine_verdict.py $(JAVA_QUARANTINE) "$(JAVA_SLOW_ALL)" $(JT_SLOW_LOGS)
 
-test-java-timing: java-test-classes
-	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS))
-	-$(call run_java_tests,truffle,$(JT_RUNTIME_CP),$(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS))
-	-$(call run_java_tests,truffle,$(JT_RUNTIME_CP),$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME),)
+test-java-timing: java-test-classes-interop
+	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS))
+	-$(call run_java_tests,truffle,$(JT_V1_CP),$(JAVA_SLOW_V1),$(JT_TRUFFLE_PROPS))
+	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME),)
 	-$(call run_java_tests,interop,$(JT_INTEROP_CP),$(JAVA_FAST_INTEROP) $(JAVA_SLOW_INTEROP),)
 
 # Behavior snapshots (SPEC §5.9, GG-0036). The committed snapshot

@@ -16,8 +16,9 @@ import java.util.function.Predicate;
 /**
  * The Truffle coding conventions (truffle-design.md §16) over the compiled new node package
  * ({@code graalgo.go.*}), the shared runtime ({@code graalgo.sched.*}, {@code graalgo.syscall.*},
- * {@code graalgo.safepoint.*}) and the classes of {@code graalgo.runtime}, {@code graalgo.values}
- * and {@code graalgo.language} they reference directly.
+ * {@code graalgo.safepoint.*}) and the classes of {@code graalgo.runtime} and
+ * {@code graalgo.language} they reference directly. v1's packages are not scanned (deleted at
+ * M3; check_layering.py keeps them out of the new path).
  *
  * <p>Every finding must be in {@link #ALLOWLIST} (rule, location, reason), and every allowlist
  * entry must still be a finding: an entry the code no longer needs fails as stale, so the list
@@ -32,7 +33,7 @@ public final class NodeConventionsTest {
     private static final Predicate<String> SCOPE = n -> n.startsWith("graalgo.go.")
         || (n.startsWith("graalgo.sched.") && !n.startsWith("graalgo.sched.nodes."))
         || n.startsWith("graalgo.syscall.") || n.startsWith("graalgo.safepoint.");
-    private static final Predicate<String> SHARED = n -> n.startsWith("graalgo.runtime.") || n.startsWith("graalgo.values.")
+    private static final Predicate<String> SHARED = n -> n.startsWith("graalgo.runtime.")
         || n.startsWith("graalgo.language.");
 
     private static Path root(Class<?> c) {
@@ -52,13 +53,7 @@ public final class NodeConventionsTest {
     }
 
     static List<Violation> tree() {
-        List<Path> roots = new ArrayList<>();
-        roots.add(root(graalgo.go.nodes.N.class));
-        Path interop = repo().resolve("internal/backend/interop/out/classes");
-        if (Files.isDirectory(interop)) {
-            roots.add(interop);
-        }
-        return NodeConventions.check(roots, SCOPE, SHARED);
+        return NodeConventions.check(List.of(root(graalgo.go.nodes.N.class)), SCOPE, SHARED);
     }
 
     static List<Violation> fixtures() {

@@ -23,7 +23,7 @@ import graalgo.go.values.Ptr;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
 import graalgo.runtime.GoErrors.BoundsCode;
-import graalgo.runtime.Intrinsics;
+import graalgo.runtime.SliceGrowth;
 import java.util.Arrays;
 
 /**
@@ -616,7 +616,7 @@ public final class Data {
         if (need < 0 || need > maxElems(np, nr, nb)) {
             throw new OutOfMemoryError("growslice: len out of range");
         }
-        int cap = elemSize == 0 ? need : Intrinsics.nextSliceCap(need, s.cap(), elemSize, pointers);
+        int cap = elemSize == 0 ? need : SliceGrowth.nextSliceCap(need, s.cap(), elemSize, pointers);
         if (cap > maxElems(np, nr, nb)) {
             cap = need; // gc's rounding up past the JVM bound: the exact need still fits
         }

@@ -217,10 +217,10 @@ func TestAsmCategoriesEndToEnd(t *testing.T) {
 		category     string
 		replacement  string // required substring of the pointer
 	}{
-		{"internal/bytealg", "intrinsify", "graalgo.runtime.Intrinsics.memequal"},
+		{"internal/bytealg", "intrinsify", "graalgo.frontend.runtime.Intrinsics.memequal"},
 		{"sync/atomic", "intrinsify", "graalgo.runtime.Atomics"},
 		{"internal/runtime/atomic", "intrinsify", "graalgo.runtime.Atomics"},
-		{"runtime", "evaporate", "graalgo.runtime.Intrinsics"},
+		{"runtime", "evaporate", "graalgo.frontend.runtime.Intrinsics"},
 		{"internal/cpu", "evaporate", "graalgo host CPU-feature model"},
 		{"crypto/sha1", "emulate-then-intrinsify", "emulate leg"},
 		{"math", "jvm-math", "StrictMath"},

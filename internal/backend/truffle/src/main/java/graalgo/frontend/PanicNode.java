@@ -2,7 +2,7 @@ package graalgo.frontend;
 
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.runtime.Panic;
+import graalgo.frontend.runtime.Panic;
 import graalgo.values.GoKind;
 
 // verifies: GG-0020 (WS G builtin)

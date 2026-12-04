@@ -4,7 +4,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.runtime.GoCalls;
+import graalgo.frontend.runtime.GoCalls;
 import graalgo.runtime.GoroutineState;
 import graalgo.values.CallSiteProbes;
 import graalgo.values.GoFunc;
@@ -101,7 +101,7 @@ public final class FuncValueCallNode extends GoExprNode {
     private Object invoke(VirtualFrame frame) {
         GoFunc f = (GoFunc) fn.executeObject(frame);
         if (f == null) {
-            graalgo.runtime.Panic.throwPanic(graalgo.runtime.GoErrors.nilDereference(), null, null, this);
+            graalgo.frontend.runtime.Panic.throwPanic(graalgo.runtime.GoErrors.nilDereference(), null, null, this);
         }
         Object[] argVals = evalArgs(frame);
         // recover() is only non-nil when called directly by a deferred

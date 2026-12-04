@@ -24,7 +24,25 @@ func ps(s string)  { print(s) }
 func pp(p P)       { print(p.Name, ":", p.Age) }
 func pf(f float64) { print(f) }
 
+// zeroSize: appending zero-size elements (bug-037) gives gc's capacity, the new
+// length, from nil, from make, for several at once and across many appends.
+func zeroSize() {
+	var z []struct{}
+	z = append(z, struct{}{})
+	println("zero-size", len(z), cap(z))
+	m := make([]struct{}, 2)
+	m = append(m, struct{}{})
+	println("zero-size", len(m), cap(m))
+	z = append([]struct{}(nil), struct{}{}, struct{}{}, struct{}{})
+	println("zero-size", len(z), cap(z))
+	for len(z) < 20000 {
+		z = append(z, struct{}{})
+	}
+	println("zero-size", len(z), cap(z))
+}
+
 func main() {
+	zeroSize()
 	s := []int{5, 2, 8, 1, 9, 3, 7, 3, 0, -4, 6}
 	t := slices.Clone(s)
 	slices.Sort(t)

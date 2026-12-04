@@ -112,7 +112,7 @@ public final class SelectOp {
             return done;
         }
         if (done == POISONED) {
-            Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
+            throw PanicException.runtime(GoErrors.plain("send on closed channel"));
         }
         if (mine.isEmpty()) {
             // Zero cases: `select {}` blocks forever (gc deadlock).
@@ -131,7 +131,7 @@ public final class SelectOp {
         sched.parkCurrent(null, ParkReason.SELECT);
         try {
             if (resultPoison) {
-                Panic.throwPanic(graalgo.runtime.GoErrors.plain("send on closed channel"));
+                throw PanicException.runtime(GoErrors.plain("send on closed channel"));
             }
             return resultIndex;
         } finally {

@@ -70,7 +70,7 @@ CATEGORIES = (
 
 EVAPORATE_REPLACEMENT = (
     "evaporates into the graalgo runtime (no Go stacks on Truffle); "
-    "Go-visible services are provided by graalgo.runtime.Intrinsics / "
+    "Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / "
     "the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code"
 )
 
@@ -80,7 +80,7 @@ ATOMIC_REPLACEMENT = (
 )
 
 BYTEALG_REPLACEMENT = (
-    "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned "
+    "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned "
     "ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); "
     "until then the pure-Go fallback (*_generic.go) is selected by "
     "excluding the arch asm"
@@ -159,7 +159,7 @@ def classify(rel):
     if rel.startswith("internal/chacha8rand"):
         return (
             "evaporate",
-            "graalgo.runtime.Intrinsics.fastrand/fastrandn "
+            "graalgo.frontend.runtime.Intrinsics.fastrand/fastrandn "
             "(ADR-0004 D1 linkname table: runtime.fastrand)",
             "runtime RNG source asm; the Go-visible symbol is a graalgo "
             "intrinsic, the SIMD asm evaporates",

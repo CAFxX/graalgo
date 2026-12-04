@@ -787,7 +787,7 @@ public final class ReflectOpNode extends GoExprNode {
             case ARRAY -> t.arrayLen;
             case SLICE -> ((GoSlice) d5).len();
             case STRING -> ((GoString) d5).length();
-            case MAP -> graalgo.runtime.Intrinsics.mapLen((GoMap) d5);
+            case MAP -> graalgo.frontend.runtime.Intrinsics.mapLen((GoMap) d5);
             case CHAN -> graalgo.runtime.ChanOps.len((graalgo.runtime.ChanOps.Chan) d5);
             case POINTER -> {
                 // Pointer to array.
@@ -1011,10 +1011,10 @@ public final class ReflectOpNode extends GoExprNode {
         GoMap m = (GoMap) ReflectRefs.denotedValue(p.ptr(), GoKind.MAP);
         Object d5key = unboxValue(key);
         if (!ReflectValues.isValid(elem)) {
-            graalgo.runtime.Intrinsics.mapDelete(m, d5key);
+            graalgo.frontend.runtime.Intrinsics.mapDelete(m, d5key);
         } else {
             Object d5elem = unboxValue(elem);
-            graalgo.runtime.Intrinsics.mapAssign(m, d5key, d5elem);
+            graalgo.frontend.runtime.Intrinsics.mapAssign(m, d5key, d5elem);
         }
     }
 
@@ -1023,7 +1023,7 @@ public final class ReflectOpNode extends GoExprNode {
         TypeInfo t = ReflectTypes.table().info(p.typ());
         GoMap m = (GoMap) ReflectRefs.denotedValue(p.ptr(), t.kind);
         Object d5key = unboxValue(key);
-        Object d5val = graalgo.runtime.Intrinsics.mapAccess(m, d5key);
+        Object d5val = graalgo.frontend.runtime.Intrinsics.mapAccess(m, d5key);
         GoStructDescriptor desc = ReflectTypes.valueDescriptor();
         if (d5val == null) {
             return ReflectValues.zero(desc);
@@ -1783,7 +1783,7 @@ public final class ReflectOpNode extends GoExprNode {
             this.map = map;
             this.keyTok = keyTok;
             this.elemTok = elemTok;
-            this.snapshot = graalgo.runtime.Intrinsics.mapIterInit(map);
+            this.snapshot = graalgo.frontend.runtime.Intrinsics.mapIterInit(map);
             this.index = 0;
         }
     }

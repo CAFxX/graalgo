@@ -1,4 +1,4 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
 
 import graalgo.frontend.FrontendException;
 import graalgo.values.GoKind;

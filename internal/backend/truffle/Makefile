@@ -51,15 +51,6 @@ OUT_SMOKE := out/smoke-classes
 
 RUN_CP := $(OUT_MAIN):$(CP)
 TEST_CP := $(OUT_TEST):$(RUN_CP)
-# The scheduler-side launchers and tests run whole Go programs, whose wire
-# kinds the interop module registers through ServiceLoader
-# (WireKindRegistrar, OsSurfaceInitializer): a run-time-only dependency on
-# the downstream module, exactly like graalgo-run's classpath. Never on a
-# javac classpath.
-INTEROP_CLASSES := ../interop/out/classes
-SCHED_RUN_CP := $(RUN_CP):$(INTEROP_CLASSES)
-SCHED_TEST_CP := $(TEST_CP):$(INTEROP_CLASSES)
-
 # gofrontend: the Go frontend service binary. Built from the vendored go/*
 # tree via frontend/build.sh (overlay build; see frontend/VENDORING.md).
 # The launcher locates the binary via GRAALGO_GOFRONTEND (exported by
@@ -211,8 +202,8 @@ pin-smoke: main $(OUT_TEST)/.built
 	mkdir -p out/test-tmp
 	TMPDIR="$(CURDIR)/out/test-tmp" GOTMPDIR="$(CURDIR)/out/test-tmp" \
 	$(JAVA) --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m \
-	-Dpinaudit.test.cp="$(SCHED_TEST_CP)" \
-	-cp "$(SCHED_RUN_CP)" graalgo.sched.audit.PinAudit --tests --gmp 2 \
+	-Dpinaudit.test.cp="$(TEST_CP)" \
+	-cp "$(RUN_CP)" graalgo.sched.audit.PinAudit --tests --gmp 2 \
 	> out/test-tmp/pin-smoke.log 2>&1; \
 	rc=$$?; tail -40 out/test-tmp/pin-smoke.log; exit $$rc
 	@# NB: the tail must cover the whole report + the CHILD_FAIL summary block

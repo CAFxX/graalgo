@@ -1,16 +1,17 @@
-package graalgo.launcher;
+package graalgo.frontend;
 
 /**
- * Contract for initializing the Go os surface (argv, env overlay, virtual
+ * v1's contract for initializing the Go os surface (argv, env overlay, virtual
  * cwd) for one program run.
  *
  * <p>Implemented by modules that own the os surface (interop's {@code
- * GoOs}); the plain launcher ({@link Main}) discovers implementations via
+ * GoOs}); the plain launcher ({@code graalgo.launcher.Main}) and
+ * {@link WireProgramRootNode} discover implementations via
  * {@link java.util.ServiceLoader}, so the launcher module does not need a
  * compile-time dependency on the provider module — this breaks what would
  * otherwise be a circular module dependency (the provider needs the
  * launcher's runtime classes; the launcher needs the provider's os
- * surface). Same shape as {@code graalgo.frontend.WireKindRegistrar}.
+ * surface). Same shape as {@link WireKindRegistrar}.
  */
 public interface OsSurfaceInitializer {
     /**

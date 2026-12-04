@@ -78,8 +78,8 @@ the measured readiness, gaps and ordered deletion steps: [m3-plan.md](arch/m3-pl
   (`graalgo.p3*`, `graalgo.iface`, `graalgo.rtstack`, `graalgo.rtmemstats`)
 - in [internal/backend/truffle/](../internal/backend/truffle/README.md):
   `graalgo.frontend`, `graalgo.frontend.v2`, `graalgo.values`,
-  `graalgo.sched.launcher`, `graalgo.launcher.Main`, the v1 halves of
-  `graalgo.language` and `graalgo.runtime.Intrinsics`
+  `graalgo.sched.launcher`, `graalgo.launcher.Main`, and the v1-only
+  classes left in `graalgo.runtime` ([toolexec-design §9.1](arch/toolexec-design.md))
 - launchers [graalgo-run](../internal/backend/graalgo-run) and
   [graalgo-sync-run](../internal/backend/graalgo-sync-run);
   [tools/gate1/](../tools/gate1/)

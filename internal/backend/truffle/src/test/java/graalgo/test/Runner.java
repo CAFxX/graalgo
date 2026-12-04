@@ -32,6 +32,21 @@ public final class Runner {
         TESTS.add(graalgo.values.CallSiteProbesTest.class);
         TESTS.add(graalgo.values.CellIdentityTest.class);
         TESTS.add(graalgo.runtime.FreezeSignatureTest.class);
+        TESTS.add(graalgo.runtime.PanicRenderingTest.class);
+        TESTS.add(graalgo.runtime.GcDifferentialTest.class);
+        TESTS.add(graalgo.go.runtime.GodebugTest.class);
+        TESTS.add(graalgo.go.runtime.GodebugBundleTest.class);
+        TESTS.add(graalgo.launcher.BundleOsArgsTest.class);
+        // v1's own tests outside its frontend and values packages (deleted at M3 with their subjects).
+        TESTS.add(graalgo.launcher.LauncherOsArgsTest.class);
+        TESTS.add(graalgo.sched.launcher.GoDebugTest.class);
+        TESTS.add(graalgo.frontend.V1FreezeSignatureTest.class);
+        TESTS.add(graalgo.frontend.runtime.ValuePanicTest.class);
+        TESTS.add(graalgo.frontend.runtime.StructSizeNestedTest.class);
+        TESTS.add(graalgo.frontend.runtime.ZeroSizeSliceTest.class);
+        TESTS.add(graalgo.frontend.runtime.GcInteropTest.class);
+        TESTS.add(graalgo.frontend.runtime.SyncMapTest.class);
+        TESTS.add(graalgo.frontend.runtime.AtomicContentionTest.class);
         TESTS.add(graalgo.frontend.SectionClampTest.class);
         TESTS.add(graalgo.frontend.WrapInterfaceTest.class);
         TESTS.add(graalgo.frontend.BoxingArrayStorageTest.class);

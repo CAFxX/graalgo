@@ -1,4 +1,4 @@
-package graalgo.iface;
+package graalgo.frontend.runtime;
 
 import graalgo.runtime.sync.GoSyncMap;
 import graalgo.values.GoInterface;

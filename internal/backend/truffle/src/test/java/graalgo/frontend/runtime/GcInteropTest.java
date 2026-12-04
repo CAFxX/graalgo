@@ -1,5 +1,6 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
 
+import graalgo.runtime.GcInterop;
 import java.lang.ref.WeakReference;
 import java.util.Map;
 

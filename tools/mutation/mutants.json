@@ -446,7 +446,7 @@
    "class": "slice-cap",
    "file": "internal/backend/truffle/src/main/java/graalgo/go/intrinsics/BytealgIntrinsics.java",
    "description": "makenozero exact cap",
-   "old": "int cap = n == 0 ? 0 : graalgo.runtime.Intrinsics.nextSliceCap((int) n, 0, 1, false);",
+   "old": "int cap = n == 0 ? 0 : SliceGrowth.nextSliceCap((int) n, 0, 1, false);",
    "new": "int cap = (int) n;",
    "kill": [
     "m1c:test/m1c/programs/bytealg_kernels.go"

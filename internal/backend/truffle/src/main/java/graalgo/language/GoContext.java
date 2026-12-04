@@ -6,20 +6,14 @@ import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.TruffleLanguage.ContextReference;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.frontend.NodeFactory;
-import graalgo.launcher.OsSurfaceInitializer;
 import graalgo.sched.SchedulerCore;
-import java.io.File;
-import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.ServiceLoader;
 import java.util.function.Function;
 
 /**
  * One Go program run inside a polyglot context (truffle-design §2.3–2.6).
  *
- * <p>Owns the {@link Env} and runs the program: os surface, scheduler with
+ * <p>Owns the {@link Env} and runs the program: scheduler with
  * goroutine threads built through the polyglot thread builder, {@code main}
  * as the first goroutine, the exit status. The runtime's process-global
  * statics (the installed scheduler, type/itab tables, GoOs) stay where they
@@ -37,7 +31,7 @@ public final class GoContext {
     private volatile SchedulerCore scheduler;
 
     /**
-     * The context whose {@link #run} executes a program right now, or
+     * The context whose {@link #runProgram} executes a program right now, or
      * null. Claimed and released under the class lock ({@link #claimRun}),
      * so two contexts (or two threads evaluating one context) can never
      * run programs concurrently on the process-global runtime state.
@@ -198,15 +192,9 @@ public final class GoContext {
         return language.threadSlot.get();
     }
 
-    List<Path> sourceFiles() {
-        String spec = env.getOptions().get(GoLanguage.SourceFiles);
-        List<Path> files = new ArrayList<>();
-        if (!spec.isEmpty()) {
-            for (String f : spec.split(File.pathSeparator, -1)) {
-                files.add(Path.of(f));
-            }
-        }
-        return files;
+    /** The {@code go.SourceFiles} option: a wire document's source files ("" for none). */
+    public String sourceFilesOption() {
+        return env.getOptions().get(GoLanguage.SourceFiles);
     }
 
     /**
@@ -233,16 +221,45 @@ public final class GoContext {
     }
 
     /**
-     * Runs the program: os surface, scheduler, {@code main} as the first
-     * goroutine; returns the exit status (T0.A contract: 0 main returned,
-     * 2 uncaught panic / deadlock, n os.Exit(n), 1 internal crash). Other
-     * goroutines are abandoned, as gc's exit abandons them.
+     * Runs one program: claims the process's program slot, tears a previous run's leftover
+     * goroutines down, makes a scheduler whose carriers have {@code carrierStack} bytes of stack
+     * (0: the JVM's default), runs the body {@code main} returns for it as the first goroutine
+     * and awaits the exit; returns the exit status (T0.A contract: 0 main returned, 2 uncaught
+     * panic / deadlock, n os.Exit(n), 1 internal crash). Other goroutines are abandoned, as gc's
+     * exit abandons them. With {@code processExit}, every exit other than main returning is
+     * Truffle's hard exit of the context ({@link #hardExit}).
      */
     @TruffleBoundary
-    int run(NodeFactory.Program program) {
+    public int runProgram(long carrierStack, boolean processExit, Function<SchedulerCore, Runnable> main) {
         claimRun(this);
         try {
-            return runProgram(program);
+            // A previous program of this context exited (gc: its process is
+            // gone): tear its leftover goroutines down before the next run,
+            // or they stay parked forever and the context cannot close.
+            terminatePrevious();
+            int gmp = env.getOptions().get(GoLanguage.Gomaxprocs);
+            if (gmp <= 0) {
+                // gc's default: one P per CPU.
+                gmp = Runtime.getRuntime().availableProcessors();
+            }
+            SchedulerCore sched = newScheduler(gmp, carrierStack);
+            Runnable body = main.apply(sched);
+            scheduler = sched;
+            SchedulerCore prev = SchedulerCore.install(sched);
+            sched.start();
+            try {
+                sched.spawnMain(body);
+                int status = awaitExit(sched);
+                if (processExit && !sched.exitedNaturally()) {
+                    hardExit(status);
+                }
+                return status;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while awaiting program exit", e);
+            } finally {
+                SchedulerCore.install(prev);
+            }
         } finally {
             releaseRun(this);
         }
@@ -263,9 +280,8 @@ public final class GoContext {
 
     /**
      * Runs a linked bundle (toolexec-design §4.2) on the new node package: package
-     * initialization in order, then {@code main.main} as the first goroutine; returns the exit
-     * status with the same contract as {@link #run}. The os surface of v1 is not initialized:
-     * a bundle reaches the OS only through its own packages.
+     * initialization in order, then {@code main.main} as the first goroutine, with the exit
+     * contract of {@link #runProgram}. A bundle reaches the OS only through its own packages.
      */
     @TruffleBoundary
     int runBundle(graalgo.go.loader.Program program) {
@@ -274,39 +290,14 @@ public final class GoContext {
             throw new IllegalStateException("the go language makes system calls through native "
                     + "downcalls: build the context with allowNativeAccess(true)");
         }
-        claimRun(this);
-        try {
-            // As runProgram: tear a previous run's leftover goroutines down first.
-            terminatePrevious();
-            int gmp = env.getOptions().get(GoLanguage.Gomaxprocs);
-            if (gmp <= 0) {
-                gmp = Runtime.getRuntime().availableProcessors();
-            }
-            // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
-            SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
-            scheduler = sched;
+        // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
+        return runProgram(SchedulerCore.CARRIER_STACK_BYTES, true, sched -> {
             graalgo.go.runtime.GoProcess p =
                     new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
                             program.godebugDefault());
             process = p;
-            SchedulerCore prev = SchedulerCore.install(sched);
-            sched.start();
-            try {
-                sched.spawnMain(() -> p.run(() -> program.run(p)));
-                int status = awaitExit(sched);
-                if (!sched.exitedNaturally()) {
-                    hardExit(status);
-                }
-                return status;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("interrupted while awaiting program exit", e);
-            } finally {
-                SchedulerCore.install(prev);
-            }
-        } finally {
-            releaseRun(this);
-        }
+            return () -> p.run(() -> program.run(p));
+        });
     }
 
     /**
@@ -369,49 +360,5 @@ public final class GoContext {
     /** Whether the polyglot layer is cancelling or hard-exiting this context. */
     private boolean closing() {
         return truffleContext.isCancelling() || truffleContext.isExiting();
-    }
-
-    private int runProgram(NodeFactory.Program program) {
-        // A previous program of this context exited (gc: its process is
-        // gone): tear its leftover goroutines down before the next run,
-        // or they stay parked forever and the context cannot close.
-        terminatePrevious();
-        initializeOsSurface(env.getApplicationArguments());
-        int gmp = env.getOptions().get(GoLanguage.Gomaxprocs);
-        if (gmp <= 0) {
-            // gc's default: one P per CPU.
-            gmp = Runtime.getRuntime().availableProcessors();
-        }
-        // v1 (deleted at M3) has no stack bound: its carriers keep the JVM's -Xss (size 0).
-        SchedulerCore sched = newScheduler(gmp, 0);
-        scheduler = sched;
-        SchedulerCore prev = SchedulerCore.install(sched);
-        sched.start();
-        try {
-            sched.spawnMain(() -> program.root().getCallTarget().call((com.oracle.truffle.api.nodes.Node) null));
-            return awaitExit(sched);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while awaiting program exit", e);
-        } finally {
-            SchedulerCore.install(prev);
-        }
-    }
-
-    /**
-     * (Re)initializes the Go os surface through the {@link OsSurfaceInitializer}
-     * providers on the class path (interop's GoOs) before package init runs:
-     * {@code os.Args} must already be visible to package-var initializers.
-     */
-    private static void initializeOsSurface(String[] argv) {
-        boolean found = false;
-        for (OsSurfaceInitializer initializer : ServiceLoader.load(OsSurfaceInitializer.class)) {
-            found = true;
-            initializer.initialize(argv);
-        }
-        if (!found) {
-            throw new IllegalStateException("no OsSurfaceInitializer provider on the class "
-                    + "path (the interop module): os.Args and the os surface would be empty");
-        }
     }
 }

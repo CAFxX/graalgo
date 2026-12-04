@@ -8,6 +8,7 @@ import graalgo.go.types.GoType;
 import graalgo.go.values.Flat;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
+import graalgo.runtime.SliceGrowth;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
@@ -163,7 +164,7 @@ final class BytealgIntrinsics {
             throw Panics.error(node, "makeslice: len out of range");
         }
         // nextSliceCap from an empty slice is exactly roundupsize(n) for one-byte elements.
-        int cap = n == 0 ? 0 : graalgo.runtime.Intrinsics.nextSliceCap((int) n, 0, 1, false);
+        int cap = n == 0 ? 0 : SliceGrowth.nextSliceCap((int) n, 0, 1, false);
         GoType backing = GoProcess.get(node).types.basic(GoType.UINT8).backing();
         return new Slice(new Flat(backing, Flat.NO_PRIMS, Flat.NO_REFS, new byte[cap]), 0, 0, 0, (int) n, cap);
     }

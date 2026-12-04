@@ -2,8 +2,8 @@ package graalgo.frontend;
 
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import graalgo.frontend.runtime.Panic;
 import graalgo.runtime.GoErrors;
-import graalgo.runtime.Panic;
 import graalgo.values.GoInterface;
 import graalgo.values.GoKind;
 import graalgo.values.GoStructDescriptor;
@@ -135,7 +135,7 @@ public final class TypeAssertNode extends GoExprNode {
         if (s != null) {
             return s;
         }
-        Set<String> rt = graalgo.runtime.RuntimeErrorTypes.methodSet(name);
+        Set<String> rt = graalgo.frontend.runtime.RuntimeErrorTypes.methodSet(name);
         return rt != null ? rt : Set.of();
     }
 

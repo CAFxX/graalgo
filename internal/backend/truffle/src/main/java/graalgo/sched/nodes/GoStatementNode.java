@@ -8,8 +8,8 @@ import graalgo.frontend.GoExprNode;
 import graalgo.frontend.GoStmtNode;
 import graalgo.frontend.Json;
 import graalgo.frontend.NodeFactory;
+import graalgo.frontend.runtime.Panic;
 import graalgo.runtime.GoErrors;
-import graalgo.runtime.Panic;
 import graalgo.runtime.Scheduler;
 import graalgo.values.GoFunc;
 

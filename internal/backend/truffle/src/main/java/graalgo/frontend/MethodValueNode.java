@@ -12,7 +12,7 @@ import java.util.Map;
  * the receiver is evaluated and saved when the method value is formed) and
  * produces a {@link GoFunc} with the receiver bound. Every invocation of
  * the resulting function value prepends the bound receiver to the call
- * arguments (see {@link graalgo.runtime.GoCalls#invoke}), so the callee
+ * arguments (see {@link graalgo.frontend.runtime.GoCalls#invoke}), so the callee
  * observes {@code [fn, receiver, ...args]} exactly as for a direct
  * {@code methodref} call.
  *

@@ -39,4 +39,35 @@ func main() {
 	n = 0
 	m.Range(func(k, v any) bool { n++; return true })
 	println("after clear", n)
+	edges()
+}
+
+// edges: operations on missing keys leave the map alone and report nil, a
+// delete keeps the other entries, and nil is a legal key and value.
+func edges() {
+	var m sync.Map
+	v, ok := m.Load("k")
+	println(v == nil, ok)
+	v, ok = m.LoadAndDelete("k")
+	println(v == nil, ok)
+	println(m.CompareAndSwap("k", "a", "b"), m.CompareAndDelete("k", "a"))
+	v, ok = m.Swap("k", "a")
+	println(v == nil, ok)
+	println(m.CompareAndSwap("k", "x", "b"), m.CompareAndDelete("k", "x"))
+	v, ok = m.Load("k")
+	println(v.(string), ok)
+	println(m.CompareAndSwap("k", "a", "b"))
+	v, ok = m.Load("k")
+	println(v.(string), ok)
+	m.Store("other", 1)
+	m.Delete("k")
+	_, ok = m.Load("k")
+	v, ok2 := m.Load("other")
+	println(ok, v.(int), ok2)
+	m.Store(nil, "v")
+	v, ok = m.Load(nil)
+	println(v.(string), ok)
+	m.Store("nil value", nil)
+	v, ok = m.Load("nil value")
+	println(v == nil, ok)
 }

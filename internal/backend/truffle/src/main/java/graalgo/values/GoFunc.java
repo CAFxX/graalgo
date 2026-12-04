@@ -27,7 +27,7 @@ public final class GoFunc {
     /**
      * Prefix arguments prepended to the call arguments at invocation
      * (P3-M9, WS H): for a method value, the bound receiver. Null for
-     * ordinary function values. See {@link graalgo.runtime.GoCalls#invoke}.
+     * ordinary function values. See {@link graalgo.frontend.runtime.GoCalls#invoke}.
      */
     private final Object[] boundArgs;
 

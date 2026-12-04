@@ -21,9 +21,7 @@ public final class IfaceTestRunner {
         TESTS.add(graalgo.frontend.DescriptorNamesTest.class);
         TESTS.add(LinknameTest.class);
         // fix-linkname (Caddy/godebug lane): sync.Map backing store.
-        TESTS.add(SyncMapTest.class);
         TESTS.add(ItabForIntrinsicTest.class);
-        TESTS.add(AtomicContentionTest.class);
         TESTS.add(graalgo.p3sync.launcher.LinknameEndToEndTest.class);
         // M10 F-1: concurrent range loops must not lose iterations.
         TESTS.add(graalgo.p3sync.launcher.RangeConcurrentRegressionTest.class);

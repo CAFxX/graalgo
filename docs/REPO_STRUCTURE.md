@@ -152,10 +152,11 @@ directory's README repeats its status.
     `make build` builds truffle, then interop against it.
     - [truffle/](../internal/backend/truffle/) — the core backend module:
       [src/main/java/](../internal/backend/truffle/src/main/java/) holds
-      the Truffle AST nodes and node factories (`graalgo.frontend`), the
-      value model (`graalgo.values`), and the Go runtime on the JVM
-      (`graalgo.runtime` intrinsics, channels, panics, maps, timers, GC
-      interop; `graalgo.sched` scheduler and its launcher; `graalgo.jfr`;
+      v1's Truffle AST nodes and node factories (`graalgo.frontend`, with
+      v1's runtime surface in `graalgo.frontend.runtime`), its value model
+      (`graalgo.values`), and the Go runtime on the JVM
+      (`graalgo.runtime` channels, panics, timers; `graalgo.sched`
+      scheduler and its launcher; `graalgo.jfr`;
       `graalgo.safepoint`; `graalgo.launcher` — graalgo-run's `Main`), and
       the Truffle language registration
       [graalgo.language](../internal/backend/truffle/src/main/java/graalgo/language/)
@@ -164,8 +165,10 @@ directory's README repeats its status.
       frontend/v1 wire document (truffle-design TR-1).
       Nodes and runtime call each other, so they compile in one javac
       round. Two test-class registries: `graalgo.test.Runner` (nodes,
-      values, corpus differentials) and `graalgo.sched.SchedTestRunner`
-      (scheduler/runtime); `make test-java-fast`/`test-java-slow`/`test`
+      values, corpus differentials, v1's tests, the linked-program tests
+      over `graalgo.test.Bundles`) and `graalgo.sched.SchedTestRunner`
+      (scheduler/runtime, no v1: also the pin-audit smoke's suite);
+      `make test-java-fast`/`test-java-slow`/`test`
       run their classes (the module Makefile has no `test` target). Until RECOVERY T0.D (2026-11-18) this was two
       modules (`truffle/` + `runtime/`) plus 8 phase-1 stub classes whose
       same-FQN replacements won by classpath order; the stubs are deleted
@@ -331,7 +334,8 @@ directory's README repeats its status.
     1 divergence, 2 usage, 3 infrastructure error);
     [toolexec.sh](../test/lib/toolexec.sh) builds graalgo-tool, the stub
     and the standard-library fork overlay for runners of the `-toolexec`
-    path; [gcoracle.sh](../test/lib/gcoracle.sh) replays their gc leg from
+    path ([javabundle.sh](../test/lib/javabundle.sh) links programs for the
+    Java tests that run them: `graalgo.test.Bundles`); [gcoracle.sh](../test/lib/gcoracle.sh) replays their gc leg from
     a content-addressed cache; [jvmcds.sh](../test/lib/jvmcds.sh) gives
     their runner JVMs a class-data-sharing archive;
     [normalize.py](../test/lib/normalize.py) is their stderr normalizer

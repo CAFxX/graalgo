@@ -3,9 +3,12 @@ package graalgo.launcher;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.source.Source;
+import graalgo.frontend.OsSurfaceInitializer;
 import graalgo.frontend.FrontendException;
 import graalgo.frontend.NodeFactory;
 import graalgo.frontend.WireKindRegistrar;
+import graalgo.frontend.runtime.ValueRendering;
+import graalgo.runtime.GoTraceback;
 import graalgo.values.GoKind;
 import java.io.IOException;
 import java.io.InputStream;
@@ -613,11 +616,11 @@ public final class Main {
     }
 
     private static void reportPanic(graalgo.runtime.PanicException p) {
-        // P3-M4 (WS C, ADR-0004): header via PanicRendering.renderPanicLine
-        // and frames via Intrinsics.renderGoStack — the same rendering the
+        // P3-M4 (WS C, ADR-0004): header via ValueRendering.renderPanicLine
+        // and frames via GoTraceback.renderGoStack — the same rendering the
         // phase-2/3 scheduler panic path now shares. Byte-identical to the
         // previous inline version (verified by diff).
-        System.err.println(graalgo.runtime.PanicRendering.renderPanicLine(p));
+        System.err.println(ValueRendering.renderPanicLine(p));
         if (p.goValue() instanceof graalgo.runtime.GoErrorValue e && e.signalSegv()) {
             System.err.println("[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0xADDR]");
         }
@@ -626,6 +629,6 @@ public final class Main {
         if (p.throwSite() != null && p.throwSite().getSourceSection() != null) {
             throwSec = p.throwSite().getSourceSection();
         }
-        System.err.print(graalgo.runtime.Intrinsics.renderGoStack(1, p.stackTop(), throwSec));
+        System.err.print(GoTraceback.renderGoStack(1, p.stackTop(), throwSec));
     }
 }

@@ -1,8 +1,9 @@
-package graalgo.language;
+package graalgo.frontend;
 
 import com.oracle.truffle.api.source.Source;
-import graalgo.frontend.NodeFactory;
-import graalgo.frontend.WireKindRegistrar;
+import graalgo.language.GoLanguage;
+import graalgo.language.GoParseException;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,10 +18,10 @@ import java.util.ServiceLoader;
  * wire kinds), the build, then each registrar's post-build installs — the
  * same sequence the launchers ran inline before TR-1.
  */
-final class GoProgramBuilder {
-    private GoProgramBuilder() {}
+final class WireProgramBuilder {
+    private WireProgramBuilder() {}
 
-    static NodeFactory.Program build(String json, List<Path> sourceFiles) {
+    static NodeFactory.Program build(String json, String sourceFiles) {
         NodeFactory factory = new NodeFactory(sources(sourceFiles));
         List<WireKindRegistrar> registrars = new ArrayList<>();
         for (WireKindRegistrar registrar : ServiceLoader.load(WireKindRegistrar.class)) {
@@ -35,18 +36,19 @@ final class GoProgramBuilder {
     }
 
     /**
-     * One Truffle {@code Source} per input file; the wire document's position
-     * "file" index selects among them. Without files (a run from a stored
-     * wire document) one empty placeholder: sources back positions only, and
+     * One Truffle {@code Source} per input file ({@code go.SourceFiles}); the wire
+     * document's position "file" index selects among them. Without files (a run from a
+     * stored wire document) one empty placeholder: sources back positions only, and
      * {@code sectionFor} clamps to it.
      */
-    private static Source[] sources(List<Path> files) {
-        if (files.isEmpty()) {
+    private static Source[] sources(String spec) {
+        if (spec.isEmpty()) {
             return new Source[] {Source.newBuilder(GoLanguage.ID, "", "wire").build()};
         }
-        Source[] out = new Source[files.size()];
+        String[] files = spec.split(File.pathSeparator, -1);
+        Source[] out = new Source[files.length];
         for (int i = 0; i < out.length; i++) {
-            Path p = files.get(i);
+            Path p = Path.of(files[i]);
             String text;
             try {
                 text = Files.readString(p, StandardCharsets.UTF_8);

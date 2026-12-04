@@ -1,5 +1,6 @@
 package graalgo.runtime;
 
+import graalgo.frontend.runtime.GoCalls;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 

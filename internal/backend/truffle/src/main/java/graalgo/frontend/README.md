@@ -73,7 +73,7 @@ stored on the node and exposed via `getSourceSection()` override.
 
 ## Defer / panic / recover / Goexit (M5)
 
-- **Deferred calls** (`DeferNode` → `graalgo.runtime.DeferredCall`): the
+- **Deferred calls** (`DeferNode` → `graalgo.frontend.runtime.GoDeferredCall`): the
   function value and arguments are evaluated when the `defer` statement
   executes; the call is pushed on the goroutine's `DeferChain` and runs
   LIFO at function return, panic unwind, or goexit. A per-function
@@ -87,7 +87,7 @@ stored on the node and exposed via `getSourceSection()` override.
 - **Panic** (`PanicBuiltinNode` → `Panic.throwPanic`): throws
   `PanicException` (an `AbstractTruffleException`, lazy traces) carrying
   the Go value plus its dynamic-type descriptor and Go-syntax type name
-  for `printpanicval`-exact rendering (`PanicRendering`: bare
+  for `printpanicval`-exact rendering (`graalgo.frontend.runtime.ValueRendering`: bare
   ints/uints/floats/bools, `Name(v)` for named basics, `(type) 0xADDR`
   for composites, `*PanicNilError` for `panic(nil)`). `GoRootNode`
   unwinds the chain on panic; an unrecovered panic reaches the launcher

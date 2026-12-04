@@ -2,7 +2,7 @@ package graalgo.frontend;
 
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.runtime.Panic;
+import graalgo.frontend.runtime.Panic;
 
 /**
  * The {@code recover()} builtin (M5, WS F).

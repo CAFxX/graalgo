@@ -88,4 +88,7 @@ func main() {
 	fmt.Println("range variable:", rangeVar())
 	fmt.Println("captured:", captured())
 	fmt.Println("live:", live())
+	// The weak pointer of nil is the zero Pointer and points at nothing.
+	nw := weak.Make[blob](nil)
+	fmt.Println("weak nil:", nw.Value() == nil, nw == weak.Pointer[blob]{})
 }

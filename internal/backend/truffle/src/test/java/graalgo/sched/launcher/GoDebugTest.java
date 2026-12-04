@@ -187,13 +187,13 @@ public final class GoDebugTest {
 
     /** verifies: GG-0068 (gc enables old panicnil only for ==1 exactly). */
     public void testPanicnil2MeansNewBehavior() throws Exception {
-        graalgo.runtime.Panic.setPanicNilOldBehavior(false);
+        graalgo.frontend.runtime.Panic.setPanicNilOldBehavior(false);
         try {
             GoDebug.applySettings(GoDebug.parse("panicnil=2"));
-            assertTrue(!graalgo.runtime.Panic.isPanicNilOldBehavior(),
+            assertTrue(!graalgo.frontend.runtime.Panic.isPanicNilOldBehavior(),
                     "panicnil=2 must NOT enable old behavior (gc: ==1 only)");
         } finally {
-            graalgo.runtime.Panic.setPanicNilOldBehavior(false);
+            graalgo.frontend.runtime.Panic.setPanicNilOldBehavior(false);
         }
     }
 
@@ -203,15 +203,15 @@ public final class GoDebugTest {
 
     /** verifies: GG-0068 (emulated knobs install). */
     public void testApplySettingsInstalls() throws Exception {
-        boolean prevPanicNil = graalgo.runtime.Panic.isPanicNilOldBehavior();
+        boolean prevPanicNil = graalgo.frontend.runtime.Panic.isPanicNilOldBehavior();
         try {
             GoDebug.applySettings(GoDebug.parse("schedtrace=50,panicnil=1,gctrace=1"));
             assertTrue(graalgo.sched.SchedTrace.isRunning(), "schedtrace daemon");
-            assertTrue(graalgo.runtime.Panic.isPanicNilOldBehavior(), "panicnil flag");
+            assertTrue(graalgo.frontend.runtime.Panic.isPanicNilOldBehavior(), "panicnil flag");
             assertTrue(GcTrace.isStarted(), "gctrace listener");
         } finally {
             graalgo.sched.SchedTrace.stop();
-            graalgo.runtime.Panic.setPanicNilOldBehavior(prevPanicNil);
+            graalgo.frontend.runtime.Panic.setPanicNilOldBehavior(prevPanicNil);
             GcTrace.resetForTests();
         }
     }

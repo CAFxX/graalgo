@@ -1,4 +1,4 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
 
 import graalgo.values.GoKind;
 import graalgo.values.GoSlice;

@@ -3,7 +3,7 @@ package graalgo.frontend;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.runtime.Intrinsics;
+import graalgo.frontend.runtime.Intrinsics;
 import graalgo.values.GoKind;
 import graalgo.values.GoSlice;
 

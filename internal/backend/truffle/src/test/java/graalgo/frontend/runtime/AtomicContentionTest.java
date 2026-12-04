@@ -1,4 +1,4 @@
-package graalgo.iface;
+package graalgo.frontend.runtime;
 
 import java.util.concurrent.CountDownLatch;
 import graalgo.runtime.sync.GoAtomicInt64;

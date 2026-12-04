@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import graalgo.frontend.FrontendException;
+import graalgo.frontend.runtime.GoCalls;
 import graalgo.values.GoFunc;
 
 /**

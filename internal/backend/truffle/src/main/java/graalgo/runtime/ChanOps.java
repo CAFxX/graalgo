@@ -47,7 +47,7 @@ public final class ChanOps {
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     public static Chan makeChan(long elemSizeBytes, int capacity, Object zeroValue) {
         if (capacity < 0) {
-            Panic.throwPanic(GoStrings.of("makechan: negative capacity"));
+            throw PanicException.runtime(GoErrors.plain("makechan: size out of range"));
         }
         return new GoChan(capacity, zeroValue);
     }

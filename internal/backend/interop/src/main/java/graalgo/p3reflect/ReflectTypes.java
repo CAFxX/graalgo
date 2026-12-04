@@ -6,11 +6,11 @@ import graalgo.frontend.FrontendException;
 import graalgo.frontend.Json;
 import graalgo.frontend.SelectorNode;
 import graalgo.frontend.TypeTable;
+import graalgo.frontend.runtime.GoCalls;
 import graalgo.iface.IfaceItab;
 import graalgo.iface.IfaceMethodTable;
 import graalgo.iface.IfaceMethodTarget;
 import graalgo.p3log.P3Log;
-import graalgo.runtime.GoCalls;
 import graalgo.values.GoFunc;
 import graalgo.values.GoInterface;
 import graalgo.values.GoKind;
@@ -1940,7 +1940,7 @@ public final class ReflectTypes {
             return dup;
         }
         if (kind == GoKind.POINTER && qname.startsWith("*")
-                && graalgo.runtime.RuntimeErrorTypes.descriptor(qname) != null) {
+                && graalgo.frontend.runtime.RuntimeErrorTypes.descriptor(qname) != null) {
             // T0.A: a runtime panic type behind a pointer
             // (*runtime.PanicNilError, *runtime.TypeAssertionError). Its
             // element is the runtime's own opaque struct — every field is

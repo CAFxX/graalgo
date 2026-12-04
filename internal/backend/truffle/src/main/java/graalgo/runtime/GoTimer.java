@@ -81,7 +81,7 @@ public final class GoTimer implements TimerHeap.ChanOwner {
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     public static GoTimer newTicker(long ns) {
         if (ns <= 0) {
-            Panic.throwPanic(GoStrings.of("non-positive interval for NewTicker"));
+            throw PanicException.runtime(GoErrors.plain("non-positive interval for NewTicker"));
         }
         TimerHeap heap = SchedulerCore.current().timerHeap();
         return new GoTimer(heap, ns, ns);
@@ -139,7 +139,7 @@ public final class GoTimer implements TimerHeap.ChanOwner {
      */
     public boolean reset(long ns) {
         if (periodNanos > 0 && ns <= 0) {
-            Panic.throwPanic(GoStrings.of("non-positive interval for Ticker.Reset"));
+            throw PanicException.runtime(GoErrors.plain("non-positive interval for Ticker.Reset"));
         }
         return heap.resetChan(this, System.nanoTime() + Math.max(0, ns));
     }

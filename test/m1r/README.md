@@ -12,7 +12,8 @@ std packages under test — the place for intrinsic and std-behavior fixes
 (e.g. [reflectlite_views.go](programs/reflectlite_views.go),
 [preempt_spin.go](programs/preempt_spin.go)). The runtime surface M3's gaps
 G1–G3 added is pinned by [finalizers.go](programs/finalizers.go)
-(finalizers and cleanups after `runtime.GC`), [iter_pull.go](programs/iter_pull.go)
+(finalizers and cleanups after `runtime.GC`; `SetFinalizer`'s fatal argument
+errors are the `setfinalizer_*.go` programs), [iter_pull.go](programs/iter_pull.go)
 (coroutines), [std_kernels.go](programs/std_kernels.go) (crypto, `hash/crc32`,
 `math/big`, `chacha8rand`, `hash/maphash`) and
 [runtime_facade.go](programs/runtime_facade.go) (memory statistics, the

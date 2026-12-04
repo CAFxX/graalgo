@@ -1,12 +1,12 @@
 package graalgo.p3os;
 
-import graalgo.launcher.OsSurfaceInitializer;
+import graalgo.frontend.OsSurfaceInitializer;
 
 /**
  * {@link OsSurfaceInitializer} backed by {@link GoOs}: (re)initializes
  * the Go os surface — argv, env overlay, virtual cwd, stdio cookies —
  * for one program run. Registered via {@code
- * META-INF/services/graalgo.launcher.OsSurfaceInitializer} so the plain
+ * META-INF/services/graalgo.frontend.OsSurfaceInitializer} so the plain
  * launcher discovers it with {@link java.util.ServiceLoader} without a
  * compile-time dependency on this module.
  *

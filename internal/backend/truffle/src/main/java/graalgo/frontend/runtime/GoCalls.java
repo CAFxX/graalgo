@@ -1,6 +1,10 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
 
 import com.oracle.truffle.api.RootCallTarget;
+import graalgo.runtime.GoErrorValue;
+import graalgo.runtime.GoErrors;
+import graalgo.sched.GoroutineHandle;
+import graalgo.sched.SchedulerCore;
 import graalgo.values.GoFunc;
 
 /**
@@ -51,6 +55,17 @@ public final class GoCalls {
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     public static Object invoke(GoFunc fn, Object[] args) {
         return fn.target().call((com.oracle.truffle.api.nodes.Node) null, callArgs(fn, args));
+    }
+
+    /**
+     * Spawns a goroutine of the current scheduler invoking {@code fn} (the {@code go}
+     * statement path; the frozen {@code Scheduler.spawn(GoFunc)} delegates here).
+     */
+    public static GoroutineHandle spawn(GoFunc fn) {
+        if (fn == null) {
+            throw new IllegalArgumentException("cannot go-call nil function value");
+        }
+        return SchedulerCore.current().spawn(() -> invoke(fn, new Object[0]));
     }
 
     /**

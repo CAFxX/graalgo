@@ -325,7 +325,7 @@ public final class GoDebug {
         // gc enables the old panic(nil) behavior only when panicnil == 1
         // exactly (runtime/panic.go: gopanic checks debug.panicnil != 1).
         if (s.get("panicnil") == 1) {
-            graalgo.runtime.Panic.setPanicNilOldBehavior(true);
+            graalgo.frontend.runtime.Panic.setPanicNilOldBehavior(true);
         }
     }
 

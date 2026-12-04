@@ -105,7 +105,7 @@ func surface() {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	println("memstats", ms.HeapAlloc > 0, ms.Alloc == ms.HeapAlloc, ms.Sys >= ms.HeapSys, ms.HeapSys >= ms.HeapInuse,
-		ms.TotalAlloc >= ms.HeapAlloc, ms.EnableGC)
+		ms.TotalAlloc >= ms.HeapAlloc, ms.EnableGC, ms.HeapAlloc <= ms.HeapSys, ms.NumForcedGC <= ms.NumGC)
 	forced := ms.NumForcedGC
 	runtime.GC()
 	runtime.GC()

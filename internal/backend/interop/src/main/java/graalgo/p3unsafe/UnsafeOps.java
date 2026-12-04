@@ -1,7 +1,7 @@
 package graalgo.p3unsafe;
 
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.runtime.Panic;
+import graalgo.frontend.runtime.Panic;
 import graalgo.values.GoComplex32;
 import graalgo.values.GoComplex64;
 import graalgo.values.GoKind;

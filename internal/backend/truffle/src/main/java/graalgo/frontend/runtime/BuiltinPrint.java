@@ -1,6 +1,7 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
 // verifies: GG-0020 (WS G intrinsic surface)
 
+import graalgo.runtime.GoFloatFmt;
 import graalgo.values.GoComplex32;
 import graalgo.values.GoComplex64;
 import graalgo.values.GoKind;

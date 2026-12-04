@@ -1596,7 +1596,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/abi",
       "category": "evaporate",
       "lines": 27,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core ABI/reflect shims: meaningless on Truffle"
     },
     {
@@ -1604,7 +1604,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/abi",
       "category": "evaporate",
       "lines": 7,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core ABI/reflect shims: meaningless on Truffle"
     },
     {
@@ -1620,7 +1620,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 144,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1628,7 +1628,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 237,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1636,7 +1636,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 86,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1644,7 +1644,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 125,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1652,7 +1652,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 363,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1660,7 +1660,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 88,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1668,7 +1668,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 72,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1676,7 +1676,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 342,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1684,7 +1684,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 259,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1692,7 +1692,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 73,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1700,7 +1700,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 115,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1708,7 +1708,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 229,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1716,7 +1716,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 43,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1724,7 +1724,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 94,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1732,7 +1732,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 238,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1740,7 +1740,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 52,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1748,7 +1748,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 154,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1756,7 +1756,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 35,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1764,7 +1764,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 169,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1772,7 +1772,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 130,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1780,7 +1780,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 165,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1788,7 +1788,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 91,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1796,7 +1796,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 118,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1804,7 +1804,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 273,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1812,7 +1812,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 118,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1820,7 +1820,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 62,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1828,7 +1828,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 207,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1836,7 +1836,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 152,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1844,7 +1844,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 86,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1852,7 +1852,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 77,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1860,7 +1860,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 278,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1868,7 +1868,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 205,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1876,7 +1876,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 303,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1884,7 +1884,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 841,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1892,7 +1892,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 216,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1900,7 +1900,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 34,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1908,7 +1908,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 154,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1916,7 +1916,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 46,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1924,7 +1924,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 152,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1932,7 +1932,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 292,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1940,7 +1940,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 54,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1948,7 +1948,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 52,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1956,7 +1956,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 314,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1964,7 +1964,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 161,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1972,7 +1972,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 105,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1980,7 +1980,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/bytealg",
       "category": "intrinsify",
       "lines": 195,
-      "replacement": "graalgo.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.memequal (P3-M4 audit: REAL) + planned ByteAlg vector nodes (T4: memchr/memcmp via Unsafe/vector APIs); until then the pure-Go fallback (*_generic.go) is selected by excluding the arch asm",
       "reason": "SIMD memequal/index/strcmp kernels (T4: intrinsify hot paths, Go fallback for the rest); linkname targets memequal/cmpstring exist as real intrinsics (P3-M4 audit)"
     },
     {
@@ -1988,7 +1988,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/chacha8rand",
       "category": "evaporate",
       "lines": 174,
-      "replacement": "graalgo.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
       "reason": "runtime RNG source asm; the Go-visible symbol is a graalgo intrinsic, the SIMD asm evaporates"
     },
     {
@@ -1996,7 +1996,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/chacha8rand",
       "category": "evaporate",
       "lines": 104,
-      "replacement": "graalgo.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
       "reason": "runtime RNG source asm; the Go-visible symbol is a graalgo intrinsic, the SIMD asm evaporates"
     },
     {
@@ -2004,7 +2004,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/chacha8rand",
       "category": "evaporate",
       "lines": 133,
-      "replacement": "graalgo.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
       "reason": "runtime RNG source asm; the Go-visible symbol is a graalgo intrinsic, the SIMD asm evaporates"
     },
     {
@@ -2012,7 +2012,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/chacha8rand",
       "category": "evaporate",
       "lines": 113,
-      "replacement": "graalgo.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
       "reason": "runtime RNG source asm; the Go-visible symbol is a graalgo intrinsic, the SIMD asm evaporates"
     },
     {
@@ -2020,7 +2020,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/chacha8rand",
       "category": "evaporate",
       "lines": 12,
-      "replacement": "graalgo.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
+      "replacement": "graalgo.frontend.runtime.Intrinsics.fastrand/fastrandn (ADR-0004 D1 linkname table: runtime.fastrand)",
       "reason": "runtime RNG source asm; the Go-visible symbol is a graalgo intrinsic, the SIMD asm evaporates"
     },
     {
@@ -2068,7 +2068,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/reflectlite",
       "category": "evaporate",
       "lines": 5,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core ABI/reflect shims: meaningless on Truffle"
     },
     {
@@ -2180,7 +2180,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/gc/scan",
       "category": "evaporate",
       "lines": 2631,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2188,7 +2188,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/gc/scan",
       "category": "evaporate",
       "lines": 66,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2196,7 +2196,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/gc/scan",
       "category": "evaporate",
       "lines": 122,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2204,7 +2204,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/maps",
       "category": "evaporate",
       "lines": 408,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2212,7 +2212,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/maps",
       "category": "evaporate",
       "lines": 426,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2220,7 +2220,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/maps",
       "category": "evaporate",
       "lines": 366,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2228,7 +2228,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/maps",
       "category": "evaporate",
       "lines": 33,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2236,7 +2236,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/startlinetest",
       "category": "evaporate",
       "lines": 29,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2244,7 +2244,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/sys",
       "category": "evaporate",
       "lines": 40,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2252,7 +2252,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/sys",
       "category": "evaporate",
       "lines": 1,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2260,7 +2260,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 34,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2268,7 +2268,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 47,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2276,7 +2276,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 32,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2284,7 +2284,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 29,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2292,7 +2292,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 42,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2300,7 +2300,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 30,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2308,7 +2308,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 35,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2316,7 +2316,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 23,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2324,7 +2324,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 43,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2332,7 +2332,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/linux",
       "category": "evaporate",
       "lines": 25,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2340,7 +2340,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/windows",
       "category": "evaporate",
       "lines": 51,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2348,7 +2348,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/windows",
       "category": "evaporate",
       "lines": 86,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2356,7 +2356,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/runtime/syscall/windows",
       "category": "evaporate",
       "lines": 89,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support asm (syscall trampolines, map hashing, GC scan helpers): meaningless on Truffle"
     },
     {
@@ -2364,7 +2364,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/syscall/unix",
       "category": "evaporate",
       "lines": 12,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support syscall helpers (all non-linux files); the syscall mechanism itself is reimplemented, not trampolined"
     },
     {
@@ -2372,7 +2372,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/syscall/unix",
       "category": "evaporate",
       "lines": 32,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support syscall helpers (all non-linux files); the syscall mechanism itself is reimplemented, not trampolined"
     },
     {
@@ -2380,7 +2380,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/syscall/unix",
       "category": "evaporate",
       "lines": 24,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support syscall helpers (all non-linux files); the syscall mechanism itself is reimplemented, not trampolined"
     },
     {
@@ -2388,7 +2388,7 @@ var asmInventoryJSON = []byte(`{
       "package": "internal/syscall/unix",
       "category": "evaporate",
       "lines": 13,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-support syscall helpers (all non-linux files); the syscall mechanism itself is reimplemented, not trampolined"
     },
     {
@@ -2828,7 +2828,7 @@ var asmInventoryJSON = []byte(`{
       "package": "os/signal",
       "category": "evaporate",
       "lines": 8,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "signal trampoline (sigtramp); the JVM owns signal delivery on Truffle"
     },
     {
@@ -2948,7 +2948,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 118,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -2956,7 +2956,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 104,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -2964,7 +2964,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 102,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -2972,7 +2972,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 117,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -2980,7 +2980,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 95,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -2988,7 +2988,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 15,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -2996,7 +2996,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 1115,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3004,7 +3004,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 1668,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3012,7 +3012,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 1007,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3020,7 +3020,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 1362,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3028,7 +3028,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 1205,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3036,7 +3036,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 820,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3044,7 +3044,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 829,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3052,7 +3052,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 1614,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3060,7 +3060,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 952,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3068,7 +3068,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 982,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3076,7 +3076,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 605,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3084,7 +3084,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 9,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3092,7 +3092,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 9,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3100,7 +3100,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 13,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3108,7 +3108,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3116,7 +3116,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 14,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3124,7 +3124,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 10,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3132,7 +3132,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 42,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3140,7 +3140,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 47,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3148,7 +3148,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 69,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3156,7 +3156,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 50,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3164,7 +3164,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 53,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3172,7 +3172,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 95,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3180,7 +3180,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 88,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3188,7 +3188,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 70,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3196,7 +3196,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 50,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3204,7 +3204,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 68,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3212,7 +3212,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/cgo",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3308,7 +3308,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/debug",
       "category": "evaporate",
       "lines": 9,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3316,7 +3316,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 779,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3324,7 +3324,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 523,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3332,7 +3332,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 909,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3340,7 +3340,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 397,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3348,7 +3348,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 19,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3356,7 +3356,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 264,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3364,7 +3364,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 158,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3372,7 +3372,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 115,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3380,7 +3380,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 112,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3388,7 +3388,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 137,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3396,7 +3396,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 218,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3404,7 +3404,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 90,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3412,7 +3412,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 187,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3420,7 +3420,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 329,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3428,7 +3428,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 163,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3436,7 +3436,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 73,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3444,7 +3444,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 58,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3452,7 +3452,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 23,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3460,7 +3460,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 190,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3468,7 +3468,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 104,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3476,7 +3476,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 200,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3484,7 +3484,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 20,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3492,7 +3492,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 204,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3500,7 +3500,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 547,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3508,7 +3508,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 264,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3516,7 +3516,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 238,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3524,7 +3524,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 538,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3532,7 +3532,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 107,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3540,7 +3540,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 260,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3548,7 +3548,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 137,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3556,7 +3556,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 135,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3564,7 +3564,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 220,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3572,7 +3572,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 319,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3580,7 +3580,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 190,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3588,7 +3588,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 22,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3596,7 +3596,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 94,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3604,7 +3604,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 79,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3612,7 +3612,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 77,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3620,7 +3620,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 47,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3628,7 +3628,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 232,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3636,7 +3636,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 83,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3644,7 +3644,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 79,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3652,7 +3652,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 325,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3660,7 +3660,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 145,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3668,7 +3668,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 145,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3676,7 +3676,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 147,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3684,7 +3684,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 127,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3692,7 +3692,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 51,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3700,7 +3700,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 8,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3708,7 +3708,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 515,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3716,7 +3716,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 559,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3724,7 +3724,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 530,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3732,7 +3732,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 562,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3740,7 +3740,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 508,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3748,7 +3748,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 449,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3756,7 +3756,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 47,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3764,7 +3764,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 27,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3772,7 +3772,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 22,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3780,7 +3780,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 25,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3788,7 +3788,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 24,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3796,7 +3796,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 13,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3804,7 +3804,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 15,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3812,7 +3812,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 14,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3820,7 +3820,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 17,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3828,7 +3828,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 14,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3836,7 +3836,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3844,7 +3844,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 17,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3852,7 +3852,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 20,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3860,7 +3860,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3868,7 +3868,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 14,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3876,7 +3876,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 14,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3884,7 +3884,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 61,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3892,7 +3892,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 17,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3900,7 +3900,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3908,7 +3908,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 33,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3916,7 +3916,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 13,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3924,7 +3924,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 26,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3932,7 +3932,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 38,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3940,7 +3940,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 27,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3948,7 +3948,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 64,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3956,7 +3956,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 20,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3964,7 +3964,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 23,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3972,7 +3972,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 17,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3980,7 +3980,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3988,7 +3988,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -3996,7 +3996,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 15,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4004,7 +4004,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 17,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4012,7 +4012,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4020,7 +4020,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4028,7 +4028,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 13,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4036,7 +4036,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 16,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4044,7 +4044,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 14,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4052,7 +4052,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 21,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4060,7 +4060,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 19,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4068,7 +4068,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 15,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4076,7 +4076,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4084,7 +4084,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 20,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4092,7 +4092,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 22,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4100,7 +4100,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 15,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4108,7 +4108,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 22,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4116,7 +4116,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/secret",
       "category": "evaporate",
       "lines": 215,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4124,7 +4124,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime/secret",
       "category": "evaporate",
       "lines": 169,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4132,7 +4132,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 107,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4140,7 +4140,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 90,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4148,7 +4148,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 327,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4156,7 +4156,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 626,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4164,7 +4164,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 621,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4172,7 +4172,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 412,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4180,7 +4180,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 482,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4188,7 +4188,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 588,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4196,7 +4196,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 456,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4204,7 +4204,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 476,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4212,7 +4212,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 448,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4220,7 +4220,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 68,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4228,7 +4228,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 820,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4236,7 +4236,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 757,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4244,7 +4244,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 680,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4252,7 +4252,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 846,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4260,7 +4260,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 726,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4268,7 +4268,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 588,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4276,7 +4276,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 543,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4284,7 +4284,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 797,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4292,7 +4292,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 531,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4300,7 +4300,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 657,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4308,7 +4308,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 477,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4316,7 +4316,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 458,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4324,7 +4324,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 427,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4332,7 +4332,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 435,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4340,7 +4340,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 990,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4348,7 +4348,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 666,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4356,7 +4356,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 827,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4364,7 +4364,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 652,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4372,7 +4372,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 655,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4380,7 +4380,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 742,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4388,7 +4388,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 245,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4396,7 +4396,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 260,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4404,7 +4404,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 311,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4412,7 +4412,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 304,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4420,7 +4420,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 42,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4428,7 +4428,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 239,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4436,7 +4436,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 247,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4444,7 +4444,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 181,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4452,7 +4452,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 11,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4500,7 +4500,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 97,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4508,7 +4508,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 79,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4516,7 +4516,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 36,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4524,7 +4524,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 41,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4532,7 +4532,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 100,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4540,7 +4540,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 62,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4548,7 +4548,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 26,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4556,7 +4556,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 30,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4564,7 +4564,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 29,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4572,7 +4572,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 53,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4580,7 +4580,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 26,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4588,7 +4588,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 51,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4596,7 +4596,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 37,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4604,7 +4604,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 29,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4612,7 +4612,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 56,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4620,7 +4620,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 260,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4628,7 +4628,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 2015,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4636,7 +4636,7 @@ var asmInventoryJSON = []byte(`{
       "package": "runtime",
       "category": "evaporate",
       "lines": 4012,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "runtime-core asm: manipulates Go stacks/registers and gc ABI internals directly; meaningless on Truffle"
     },
     {
@@ -4924,7 +4924,7 @@ var asmInventoryJSON = []byte(`{
       "package": "syscall/js",
       "category": "evaporate",
       "lines": 7,
-      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
+      "replacement": "evaporates into the graalgo runtime (no Go stacks on Truffle); Go-visible services are provided by graalgo.frontend.runtime.Intrinsics / the graalgo.runtime.Linknames registry (ADR-0004 D1), not by this code",
       "reason": "js/wasm-only syscall shim; not a linux/amd64 build input"
     },
     {

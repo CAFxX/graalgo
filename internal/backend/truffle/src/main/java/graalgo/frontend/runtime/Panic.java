@@ -1,6 +1,10 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
 
 import com.oracle.truffle.api.nodes.Node;
+import graalgo.runtime.DeferChain;
+import graalgo.runtime.GoErrorValue;
+import graalgo.runtime.GoroutineState;
+import graalgo.runtime.PanicException;
 import graalgo.values.GoInterface;
 import graalgo.values.GoKind;
 import graalgo.values.GoString;
@@ -14,6 +18,8 @@ import graalgo.values.GoTypeDescriptor;
  * {@code *PanicNilError}, restoring the pre-Go-1.21 semantics where
  * {@code recover()} after {@code panic(nil)} returns nil. With the flag
  * off (default), behavior is gc's ≥1.21 behavior.
+ *
+ * <p>v1's surface: its panics are {@link ValuePanic}s over the v1 value model.
  *
  * <p>{@link #throwPanic} infers the {@code GoErrorValue} descriptor for
  * error values (bug-019, fix-redmaster-r43; see its comment there).
@@ -96,28 +102,14 @@ public final class Panic {
         }
         // fix-redmaster-r43 (bug-019): a GoErrorValue (runtime panic like
         // "comparing uncomparable type") thrown without a descriptor needs
-        // one for recover() to box it as a GoInterface. Infer gc's type
-        // name from the message: most runtime errors are
-        // runtime.errorString; interface conversion is
-        // *runtime.TypeAssertionError. Without it recover() returned the
-        // raw GoErrorValue and downstream interface consumers failed
-        // (snapshot 48: bare empty-interface descriptor at
+        // one for recover() to box it as a GoInterface (without it
+        // recover() returned the raw GoErrorValue and downstream interface
+        // consumers failed, snapshot 48: bare empty-interface descriptor at
         // buildInterfaceView).
         if (v instanceof GoErrorValue gev && d == null) {
-            // T0.A: the value's own gc type when it records one (bounds
-            // errors are runtime.boundsError, nil-map writes
-            // runtime.plainError, ...), else the message-based inference.
-            // Canonical runtime descriptors (RuntimeErrorTypes) carry the
-            // error/runtime.Error method set for assertions and switches.
-            String typeName = gev.typeName();
-            if (RuntimeErrorTypes.descriptor(typeName) == null) {
-                typeName = gev.errorString().startsWith("interface conversion: ")
-                        ? "*runtime.TypeAssertionError"
-                        : "runtime.errorString";
-            }
-            d = RuntimeErrorTypes.descriptor(typeName);
+            d = RuntimeErrorTypes.of(gev);
         }
-        throw new PanicException(v, d, goTypeName, throwSite);
+        throw new ValuePanic(v, d, goTypeName, throwSite);
     }
 
     /**
@@ -158,14 +150,15 @@ public final class Panic {
             return null;
         }
         p.markRecovered();
-        if (p.descriptor() != null) {
+        Object descriptor = ValuePanic.descriptorOf(p);
+        if (descriptor != null) {
             Object data = p.goValue();
             if (data instanceof GoErrorValue gev
-                    && p.descriptor() instanceof GoTypeDescriptor gd
+                    && descriptor instanceof GoTypeDescriptor gd
                     && gd.kind() == GoKind.STRING) {
                 data = GoString.fromUtf8(gev.errorString());
             }
-            return new GoInterface(p.descriptor(), data, null);
+            return new GoInterface(descriptor, data, null);
         }
         return p.goValue();
     }

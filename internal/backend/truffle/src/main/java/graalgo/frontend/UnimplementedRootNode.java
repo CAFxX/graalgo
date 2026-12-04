@@ -4,8 +4,8 @@ import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
+import graalgo.frontend.runtime.Panic;
 
-import graalgo.runtime.Panic;
 import graalgo.safepoint.Safepoint;
 import graalgo.values.GoString;
 

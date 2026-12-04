@@ -283,35 +283,36 @@ through their successors.
 
 ## Layering debt
 
-The new path (`graalgo.go.*`, and `internal/toolexec`) must not depend on
-v1 code, which is deleted at M3. [check_layering.py](../../.github/scripts/check_layering.py)
-(`make check`) follows every reference transitively from `graalgo.go.*`
-through the shared code and fails on any edge into `graalgo.frontend`,
-`graalgo.values`, `graalgo.p3*`, `graalgo.iface`, `graalgo.rtstack` or
-`graalgo.rtmemstats`, and on any `internal/toolexec` import of
-`internal/{frontend,driver,vet}`. The 38 edges present when the gate landed
-(2026-11-18) are grandfathered, shrink-only, in
-[layering_allowlist.txt](../../.github/scripts/layering_allowlist.txt);
-`PanicNilError` was split off then (its v1 descriptor moved to
-`RuntimeErrorTypes`). The rest is not a mechanical split and is left to the
-owning lanes, in this order:
+**Paid (2026-12-04, m3-plan D5).** The new path (`graalgo.go.*`, and
+`internal/toolexec`) must not depend on v1 code, which is deleted at M3.
+[check_layering.py](../../.github/scripts/check_layering.py) (`make check`)
+follows every reference transitively from `graalgo.go.*` through the shared
+code and fails on any edge into `graalgo.frontend`, `graalgo.values`,
+`graalgo.p3*`, `graalgo.iface`, `graalgo.rtstack` or `graalgo.rtmemstats`,
+and on any `internal/toolexec` import of `internal/{frontend,driver,vet}`.
+The 38 edges grandfathered when the gate landed (2026-11-18) are cut:
+[layering_allowlist.txt](../../.github/scripts/layering_allowlist.txt) is
+empty. How (the v1 halves moved into v1 packages, which M3 deletes):
 
-1. `graalgo.language` (`GoLanguage`, `GoContext`, `GoProgramBuilder`,
-   `GoProgramRootNode` → `frontend.NodeFactory`, `WireKindRegistrar`,
-   `FrontendException`): the language shell serves both paths; the v1 wire
-   build moves behind a v1-only builder interface that the bundle path never
-   loads (T2, with the m1a-closeout/m1r-facade lanes, which edit this code
-   now). Deleted at M3 otherwise.
-2. `graalgo.runtime.Intrinsics` (→ `values.GoMap/GoSlice/GoKind/
-   GoTypeDescriptor/GoStructDescriptor/GoComplex*`, `frontend.Boxing`,
-   `FrontendException`): the v1 intrinsic surface; the new path has
-   `graalgo.go.runtime`. Split the entry points the new path reaches, the
-   rest goes at M3.
-3. `graalgo.runtime` helpers (`Panic`, `PanicRendering`, `RuntimeErrorTypes`,
-   `BuiltinPrint`, `DeferredCall`, `GoCalls`, `GoStrings`) and
-   `graalgo.sched.SchedulerCore` (→ `values.GoFunc`, `GoString`,
-   `GoTypeDescriptor`, `GoKind`): typed on the v1 value model; each splits
-   into a v1-free core and a v1 adapter deleted at M3 (T2 runtime/scheduler).
+1. `graalgo.language` builds only bundles; any other source goes to the
+   `GoFrontend` on the class path (`ServiceLoader`; v1's is
+   `graalgo.frontend.WireFrontend`, with `WireProgramBuilder`,
+   `WireProgramRootNode` and `OsSurfaceInitializer`). `GoContext.runProgram`
+   is the one program run both paths use.
+2. `graalgo.runtime.Intrinsics` moved to `graalgo.frontend.runtime`; the two
+   things the new path used stay shared as `SliceGrowth` (gc's capacity
+   policy) and `GoTraceback` (goroutine stacks as gc prints them).
+3. The runtime helpers: `PanicException` is the shared runtime's panic (a gc
+   runtime error; the shared channels and timers raise it) and asks its
+   subclass how a value prints, compares and is named — v1's `ValuePanic`,
+   with `Panic`, `ValueRendering`, `RuntimeErrorTypes`, `PanicNilError`,
+   `BuiltinPrint`, `GoCalls` and `GoDeferredCall` (the `DeferredCall` of
+   v1's `defer`) in `graalgo.frontend.runtime`; `GoStrings` is gone and
+   `SchedulerCore` no longer spawns or inspects v1 values.
+
+Left for M3 itself (unreachable from the new path, so no gate edge): the
+v1-only classes still in `graalgo.runtime`
+([toolexec-design.md §9.1](toolexec-design.md)).
 
 ## Working rules
 

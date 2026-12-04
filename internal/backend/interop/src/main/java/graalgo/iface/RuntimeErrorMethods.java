@@ -5,11 +5,12 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.RootNode;
 
 import graalgo.frontend.GoFuncRootNode;
-import graalgo.runtime.GoCalls;
+import graalgo.frontend.runtime.GoCalls;
+import graalgo.frontend.runtime.RuntimeErrorTypes;
+import graalgo.frontend.runtime.ValueRendering;
 import graalgo.runtime.GoErrorValue;
 import graalgo.runtime.GoroutineState;
 import graalgo.runtime.PanicRendering;
-import graalgo.runtime.RuntimeErrorTypes;
 import graalgo.values.GoFunc;
 import graalgo.values.GoInterface;
 import graalgo.values.GoKind;
@@ -48,7 +49,7 @@ public final class RuntimeErrorMethods {
             IfaceMethodTable.installMethod(name, "RuntimeError",
                     new IfaceMethodTarget(marker, new int[0], false, false, -1, null));
         }
-        PanicRendering.setMethodTextResolver(RuntimeErrorMethods::methodText);
+        ValueRendering.setMethodTextResolver(RuntimeErrorMethods::methodText);
     }
 
     /**

@@ -975,10 +975,10 @@ public final class NodeFactory {
         if (elemKind == GoKind.ARRAY) {
             elemSize = arraySizeBytes(ctx, elemId, path);
         } else if (elemKind == GoKind.STRUCT) {
-            elemSize = graalgo.runtime.Intrinsics.structSizeBytes(
+            elemSize = graalgo.frontend.runtime.Intrinsics.structSizeBytes(
                     structDescriptorFor(ctx, elemId, path));
         } else {
-            elemSize = graalgo.runtime.Intrinsics.elemSizeBytes(elemKind);
+            elemSize = graalgo.frontend.runtime.Intrinsics.elemSizeBytes(elemKind);
             if (elemSize == 0) {
                 // Slice/map/interface/string/pointer kinds: use Go ABI sizes.
                 // (elemSizeBytes returns 0 for these by design.)
@@ -3154,7 +3154,7 @@ public final class NodeFactory {
                         // implicit (*ptr)[i]). A nil pointer is gc's
                         // nil-dereference panic.
                         if (gp.isNil()) {
-                            graalgo.runtime.Panic.throwPanic(
+                            graalgo.frontend.runtime.Panic.throwPanic(
                                     graalgo.runtime.GoErrors.nilDereference(), null, null, this);
                         }
                         javaArray = gp.referent();
@@ -3918,7 +3918,7 @@ public final class NodeFactory {
         graalgo.values.GoStructDescriptor elemDesc = null;
         if (elemKind == GoKind.STRUCT) {
             elemDesc = structDescriptorFor(ctx, elemId, path);
-            elemSizeBytes = graalgo.runtime.Intrinsics.structSizeBytes(elemDesc);
+            elemSizeBytes = graalgo.frontend.runtime.Intrinsics.structSizeBytes(elemDesc);
         } else if (elemKind == GoKind.ARRAY) {
             elemSizeBytes = arraySizeBytes(ctx, elemId, path);
         }

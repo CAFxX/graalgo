@@ -1,9 +1,9 @@
 package graalgo.p3reflect;
 
+import graalgo.frontend.runtime.GoCalls;
 import graalgo.values.GoFunc;
 import graalgo.values.GoSlice;
 import graalgo.values.GoStruct;
-import graalgo.runtime.GoCalls;
 
 /**
  * Callable wrappers and trampolines for the reflect package (P3-M8, wave 2).

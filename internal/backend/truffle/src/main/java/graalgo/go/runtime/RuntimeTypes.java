@@ -23,11 +23,10 @@ import java.util.function.Supplier;
  * exported ones, {@code *runtime.TypeAssertionError} and {@code *runtime.PanicNilError}, are the
  * facade runtime's Go declarations (stdlib/fork/runtime/error.go, BUG-0046), instantiated here
  * from the running program's {@code runtime} package ({@link #attachRuntime}). The unexported
- * ones of the panic value model of {@code graalgo.runtime.RuntimeErrorTypes} ({@code
- * runtime.errorString}, {@code runtime.plainError}, {@code runtime.boundsError}) are defined here
- * with Java-implemented {@code Error()} and {@code RuntimeError()} methods, so a recovered
- * runtime panic satisfies {@code error} and {@code runtime.Error} like any Go value; their data
- * word is the {@link GoErrorValue}.
+ * runtime error types ({@code runtime.errorString}, {@code runtime.plainError},
+ * {@code runtime.boundsError}) are defined here with Java-implemented {@code Error()} and
+ * {@code RuntimeError()} methods, so a recovered runtime panic satisfies {@code error} and
+ * {@code runtime.Error} like any Go value; their data word is the {@link GoErrorValue}.
  */
 public final class RuntimeTypes {
     /** A Java-implemented Go function: arguments in calling-convention form. */

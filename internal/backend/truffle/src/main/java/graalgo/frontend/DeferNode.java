@@ -3,7 +3,7 @@ package graalgo.frontend;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.runtime.DeferredCall;
+import graalgo.frontend.runtime.GoDeferredCall;
 import graalgo.runtime.GoroutineState;
 import graalgo.values.CallSiteProbes;
 import graalgo.values.GoFunc;
@@ -13,7 +13,7 @@ import graalgo.values.GoKind;
  * A {@code defer} statement (M5, WS F).
  *
  * <p>Evaluates the function value and arguments <em>now</em> (Go's
- * call-time evaluation), pushes the {@link DeferredCall} onto the current
+ * call-time evaluation), pushes the {@code DeferredCall} onto the current
  * goroutine's {@link graalgo.runtime.DeferChain}, and continues. The call
  * runs LIFO when the surrounding function returns, panics, or goexits.
  *
@@ -73,11 +73,11 @@ public final class DeferNode extends GoStmtNode {
 
     @Override
     public void executeVoid(VirtualFrame frame) {
-        DeferredCall dc;
+        GoDeferredCall dc;
         {
             Object[] argVals = evalArgs(frame);
             if (builtinName != null) {
-                dc = DeferredCall.builtin(builtinName, argVals, argKinds);
+                dc = GoDeferredCall.builtin(builtinName, argVals, argKinds);
                 // P3-M4 remediation (P1-2): a deferred panic(x) throws at
                 // unwind time; the site is the defer statement (gc's line).
                 dc.setCallSite(this);
@@ -86,9 +86,9 @@ public final class DeferNode extends GoStmtNode {
                 if (f == null) {
                     // Deferring a nil func value: gc panics at defer time with
                     // the nil-dereference panic.
-                    graalgo.runtime.Panic.throwPanic(graalgo.runtime.GoErrors.nilDereference(), null, null, this);
+                    graalgo.frontend.runtime.Panic.throwPanic(graalgo.runtime.GoErrors.nilDereference(), null, null, this);
                 }
-                dc = DeferredCall.func(f, argVals);
+                dc = GoDeferredCall.func(f, argVals);
                 // M9 (P1-2): attach the probe site so the deferred invocation
                 // is recorded in the polymorphism histogram.
                 if (CallSiteProbes.isEnabled()) {

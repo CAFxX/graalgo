@@ -11,15 +11,10 @@ B3-boundary graalgo.go.intrinsics.SyncIntrinsics#runtime_rand | ThreadLocalRando
 B3-boundary graalgo.go.intrinsics.SyncIntrinsics#runtime_randn | as runtime_rand
 
 # --- R1: immutable carriers that stay classes
-R1-record graalgo.values.GoTypeDescriptor | v1 value model (graalgo.values; in scope through SchedulerCore's v1 type-name path): identity-compared type descriptor, frozen and deleted at M3 (toolexec-design §9.1)
 
 # --- S1: process-wide mutable statics (set once at start-up or by the scheduler)
 S1-static graalgo.language.GoContext#active | the live context (ContextPolicy EXCLUSIVE); GoLanguage/GoContext are §11 S1's named exception
 S1-static graalgo.language.GoContext#runningContext | the context whose program is running, guarded by the class lock; §11 S1's named exception
-S1-static graalgo.runtime.Intrinsics#itabProvider | v1 runtime hook installed by the interop launcher at start-up; frozen, deleted at M3
-S1-static graalgo.runtime.Intrinsics#wyrandState | v1 runtime's racy-by-design fastrand state (as gc's); frozen, deleted at M3
-S1-static graalgo.runtime.Panic#panicNilOldBehavior | GODEBUG=panicnil, written once by GoDebug.apply() before the program runs, read only on the panic path
-S1-static graalgo.runtime.PanicRendering#methodText | v1 renderer hook installed by the interop launcher; read only on the crash-report path
 S1-static graalgo.sched.SchedTrace#daemon | the GODEBUG=schedtrace daemon thread, started once
 S1-static graalgo.sched.SchedulerCore#exitEpoch | process exit epoch, written under the class lock; read by the full (boundary) poll only
 S1-static graalgo.sched.SchedulerCore#installed | the process's scheduler, installed once per run; read behind boundaries

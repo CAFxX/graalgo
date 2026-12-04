@@ -17,7 +17,7 @@ public final class Scheduler {
      */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     public static void spawn(GoFunc fn) {
-        graalgo.sched.SchedulerCore.current().spawnGoFunc(fn);
+        graalgo.frontend.runtime.GoCalls.spawn(fn);
     }
 
     /** Voluntarily yield the processor (quantum park). */

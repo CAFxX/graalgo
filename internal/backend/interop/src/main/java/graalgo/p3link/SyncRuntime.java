@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import graalgo.frontend.FrontendException;
 import graalgo.frontend.GoFieldCell;
+import graalgo.frontend.runtime.GoCalls;
 import graalgo.p3builtin.nodes.GoMaxProcsNode;
-import graalgo.runtime.GoCalls;
 import graalgo.sched.GoroutineHandle;
 import graalgo.sched.SchedulerCore;
 import graalgo.values.GoCell;

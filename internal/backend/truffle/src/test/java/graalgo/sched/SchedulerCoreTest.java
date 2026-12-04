@@ -523,7 +523,7 @@ public final class SchedulerCoreTest {
         SchedulerCore.install(sched);
         try {
             sched.spawn(() -> {
-                throw new graalgo.runtime.PanicException("boom", null, "string", null);
+                throw graalgo.runtime.PanicException.runtime(graalgo.runtime.GoErrors.plain("boom"));
             });
             sched.awaitQuiescence();
             assertTrue(sched.panicked(), "spawned panic recorded");

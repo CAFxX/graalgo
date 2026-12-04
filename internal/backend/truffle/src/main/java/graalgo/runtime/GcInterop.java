@@ -22,6 +22,7 @@ import javax.management.NotificationListener;
 import javax.management.openmbean.CompositeData;
 
 import com.sun.management.GarbageCollectionNotificationInfo;
+import graalgo.frontend.runtime.GoCalls;
 
 /**
  * Go-observable GC surface (P2-M4, ADR-0002 D4).

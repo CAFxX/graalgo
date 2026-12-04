@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Known divergences from gc, documented: frame function names are the
  * unqualified wire names (the wire carries no package path; {@code main}
  * is qualified to {@code main.main} like the panic traceback in
- * {@link Intrinsics#renderGoStack}), and there are no pc offsets or
+ * {@link GoTraceback#renderGoStack}), and there are no pc offsets or
  * inlined frames.
  */
 public final class StackTrace {
@@ -112,7 +112,7 @@ public final class StackTrace {
     /**
      * Qualifies a wire function name the way gc names appear in traces:
      * {@code main} becomes {@code main.main} (same rule as
-     * {@link Intrinsics#renderGoStack}); every other name is already the
+     * {@link GoTraceback#renderGoStack}); every other name is already the
      * bare declared name and stays unqualified (the wire carries no
      * package path — documented divergence).
      */

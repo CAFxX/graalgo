@@ -10,8 +10,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import graalgo.jfr.ParkReason;
 import graalgo.runtime.Goexit;
-import graalgo.runtime.Panic;
-import graalgo.values.GoString;
+import graalgo.runtime.GoErrors;
+import graalgo.runtime.PanicException;
+import graalgo.runtime.PanicRendering;
 
 /**
  * T0.A: Go program lifecycle at the scheduler level — exit when main
@@ -150,7 +151,7 @@ public final class LifecycleTest {
     /** An uncaught panic in a non-main goroutine prints and exits 2 at once. */
     public void testGoroutinePanicIsFatal() throws Exception {
         Run r = run(2, s -> {
-            s.spawn(() -> Panic.throwPanic(GoString.fromUtf8("boom")));
+            s.spawn(() -> raise("boom"));
             parkForever(s, "chan receive"); // main never returns by itself
         });
         assertEquals(2, exitOf(r), "panic exit code");
@@ -194,21 +195,49 @@ public final class LifecycleTest {
         }
     }
 
-    /** A panic value whose Error()/String() text comes from {@code text}. */
-    private static void panicWithText(java.util.function.Supplier<String> text) throws Exception {
-        graalgo.values.GoTypeDescriptor d =
-                new graalgo.values.GoTypeDescriptor("main.E", graalgo.values.GoKind.STRUCT, false);
-        Object marker = new Object();
-        java.util.function.BiFunction<Object, Object, String> prev =
-                graalgo.runtime.PanicRendering.methodTextResolver();
-        graalgo.runtime.PanicRendering.setMethodTextResolver(
-                (desc, v) -> v == marker ? text.get() : null);
-        lastPanicRun = null;
-        try {
-            lastPanicRun = runAndTerminate(2, s -> Panic.throwPanic(marker, d, "main.E", null));
-        } finally {
-            graalgo.runtime.PanicRendering.setMethodTextResolver(prev);
+    /** Panics the calling goroutine as the shared runtime does (a gc runtime error). */
+    private static void raise(String text) {
+        throw PanicException.runtime(GoErrors.plain(text));
+    }
+
+    /** A panic whose value prints through a program method, as a front end's panics do. */
+    private static final class MethodPanic extends PanicException {
+        private final java.util.function.Supplier<String> text;
+
+        MethodPanic(java.util.function.Supplier<String> text) {
+            super(new Object(), null);
+            this.text = text;
         }
+
+        @Override
+        public String printedValue() {
+            return PanicRendering.printIndented(text.get());
+        }
+    }
+
+    /** A panic whose value is a plain string. */
+    private static final class StringPanic extends PanicException {
+        StringPanic(String text) {
+            super(text, null);
+        }
+
+        @Override
+        public String printedValue() {
+            return plainString();
+        }
+
+        @Override
+        public String plainString() {
+            return (String) goValue();
+        }
+    }
+
+    /** An uncaught panic whose value's Error()/String() text comes from {@code text}. */
+    private static void panicWithText(java.util.function.Supplier<String> text) throws Exception {
+        lastPanicRun = null;
+        lastPanicRun = runAndTerminate(2, s -> {
+            throw new MethodPanic(text);
+        });
     }
 
     private static Run lastPanicRun;
@@ -232,12 +261,23 @@ public final class LifecycleTest {
     /** Error() panicking: gc's "panic while printing panic value" throw, exit 2. */
     public void testPanicErrorPanics() throws Exception {
         panicWithText(() -> {
-            Panic.throwPanic(GoString.fromUtf8("inner"));
-            return "unreachable";
+            throw new StringPanic("inner");
         });
         assertEquals(2, exitOf(lastPanicRun), "exit code");
         assertTrue(lastPanicRun.stderr().startsWith(
                 "fatal error: panic while printing panic value: inner\n\ngoroutine "),
+                "throw header, got: " + lastPanicRun.stderr());
+    }
+
+    /** Error() panicking with a non-string value: gc names its type instead. */
+    public void testPanicErrorPanicsWithAnError() throws Exception {
+        panicWithText(() -> {
+            raise("inner");
+            return "unreachable";
+        });
+        assertEquals(2, exitOf(lastPanicRun), "exit code");
+        assertTrue(lastPanicRun.stderr().startsWith(
+                "fatal error: panic while printing panic value: type runtime.plainError\n\ngoroutine "),
                 "throw header, got: " + lastPanicRun.stderr());
     }
 
@@ -274,7 +314,7 @@ public final class LifecycleTest {
                     while (!go.get()) {
                         Thread.onSpinWait();
                     }
-                    Panic.throwPanic(GoString.fromUtf8("racing"));
+                    raise("racing");
                 });
                 try {
                     ready.await();

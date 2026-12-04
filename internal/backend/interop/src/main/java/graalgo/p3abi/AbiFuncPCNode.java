@@ -5,7 +5,7 @@ import graalgo.frontend.FrontendException;
 import graalgo.frontend.GoExprNode;
 import graalgo.frontend.Json;
 import graalgo.frontend.NodeFactory;
-import graalgo.runtime.Panic;
+import graalgo.frontend.runtime.Panic;
 import graalgo.values.FuncIds;
 import graalgo.values.GoFunc;
 import graalgo.values.GoInterface;

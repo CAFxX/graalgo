@@ -1,7 +1,9 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
 
 import java.util.Map;
 import java.util.Set;
+
+import graalgo.runtime.GoErrorValue;
 
 import graalgo.values.GoKind;
 import graalgo.values.GoTypeDescriptor;
@@ -75,6 +77,22 @@ public final class RuntimeErrorTypes {
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     public static GoTypeDescriptor descriptor(String typeName) {
         return typeName == null ? null : DESCRIPTORS.get(typeName);
+    }
+
+    /**
+     * The descriptor of a runtime panic's error value: the value's own gc type when it
+     * records one (bounds errors are runtime.boundsError, nil-map writes
+     * runtime.plainError, ...), else the type its message implies.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    static GoTypeDescriptor of(GoErrorValue e) {
+        GoTypeDescriptor d = descriptor(e.typeName());
+        if (d != null) {
+            return d;
+        }
+        return descriptor(e.errorString().startsWith("interface conversion: ")
+                ? "*runtime.TypeAssertionError"
+                : "runtime.errorString");
     }
 
     /**

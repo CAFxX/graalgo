@@ -1,6 +1,6 @@
 package graalgo.p3link;
 
-import graalgo.runtime.Panic;
+import graalgo.frontend.runtime.Panic;
 import graalgo.values.GoString;
 
 /**

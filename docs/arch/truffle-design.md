@@ -163,7 +163,7 @@ document that replaces the pattern in the new node package.
 | H3 | Shadow call stack: `state.pushGoStack(funcName, section)` allocates a `GoStackFrame` on every call; `updateTopFrameSection` writes it before every indirect call | `F/GoFuncRootNode.java`, `F/GoRootNode.java`, `F/FuncValueCallNode.java` | allocation and escaping writes per call | §6.5 |
 | H4 | `Safepoint.poll()` → static field → `ThreadLocal.get` → lock-ownership check → `System.nanoTime()` at every function entry and loop back-edge | `runtime/…/safepoint/Safepoint.java`, `runtime/…/sched/SchedulerCore.java` (`pollCurrentThread`) | a clock read per iteration | §2.7 |
 | H5 | Interface dispatch looks the itab up **by type-name string** on every call (`IfaceMethodTable.itabFor(descName, ifaceId, names)`), then walks a hand-rolled PIC of three `volatile` fields and a `Map` | `interop/…/iface/IfaceDispatchNode.java` | hash lookups and volatile reads at the site SPEC §2.6.1 bets the program on; target called through `GoCalls.invoke` (no `DirectCallNode`, never inlined) | §4.6 |
-| H6 | Megamorphic and interface calls go through `RootCallTarget.call(Object...)` | `runtime/…/runtime/GoCalls.java` (`invoke`), `F/CallDispatchNode.java` (`callMegamorphic`) | the slow, never-inlined call path | §4.5 |
+| H6 | Megamorphic and interface calls go through `RootCallTarget.call(Object...)` | `runtime/…/frontend/runtime/GoCalls.java` (`invoke`), `F/CallDispatchNode.java` (`callMegamorphic`) | the slow, never-inlined call path | §4.5 |
 | H7 | Per-call argument handling by runtime `GoKind` test and `instanceof` chains (interface wrap/unwrap, atomic-cell cloning), with exception construction inline | `F/GoFuncRootNode.java` (`execute`), `F/Boxing.java` (`copyForAssign`) | large untaken branches in every callee prologue | §4.5 |
 | H8 | Every call boxes every argument and result (`Boxing.box`, `Object[]`), results unboxed through `(Number).longValue()` | `F/FuncValueCallNode.java`, `F/Boxing.java` | boxing that escape analysis can only remove after inlining | §4.5 (accepted at non-inlined boundaries only) |
 | H9 | Closures capture the parent's `MaterializedFrame`; captured loop variables live in `GoBox { Object value }` | `F/FuncLitNode.java`, `truffle/…/values/GoFunc.java`, `truffle/…/values/GoBox.java` | materializing a frame defeats scalar replacement of *all* locals of any function containing a closure; `GoBox` boxes every captured integer | §4.4 |
@@ -252,7 +252,7 @@ launcher builds it with
 1. `BundleLoader` reads the manifest and builds `PackageUnit`s, the symbol
    table and the lazily decoded `FunctionUnit`s (toolexec design §4.3).
 2. Type descriptors are interned in the language-level `TypeTable`.
-3. It returns the call target of a `GoProgramRootNode`.
+3. It returns the call target of a `GoBundleRootNode`.
 
 Executing that call target does the per-context work: allocate this context's
 global storage for every package, run package initialization in manifest
@@ -1942,7 +1942,7 @@ silence is not. The rules a class file can show are enforced mechanically by
 One module (after T0.D), one source root. Names are proposals for toolexec W4.
 
 ```
-graalgo.language   GoLanguage, GoContext, GoOptions, G, M, GoProgramRootNode
+graalgo.language   GoLanguage, GoContext, GoOptions, G, M, GoBundleRootNode
 graalgo.loader     BundleLoader, PackageUnit, FunctionUnit, SymbolTable        (toolexec design §4.3)
 graalgo.build      NodeFactory (typed-IR visitor), OpSelect (pure (op, type) → node choice),
                    FrameLayout, PositionTable

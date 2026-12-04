@@ -8,7 +8,7 @@ import com.oracle.truffle.api.nodes.ControlFlowException;
  *
  * <p>Per D3 [DECIDED by SPEC], Goexit is a {@link ControlFlowException} (no
  * trace needed): it unwinds through Truffle frames, running deferred calls
- * via the {@link DeferChain}, but is not recoverable ({@link Panic#recover()}
+ * via the {@link DeferChain}, but is not recoverable (a front end's {@code recover()}
  * returns nil during a Goexit unwind) and never produces crash output.
  *
  * <p>In Phase 1 the only goroutine is {@code main}, so a Goexit always ends

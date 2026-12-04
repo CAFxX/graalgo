@@ -1,7 +1,7 @@
 package graalgo.runtime;
 
 // verifies: GG-0020 (WS G: slice growth policy)
-// M7: pins Intrinsics.nextSliceCap to the Go runtime algorithm
+// M7: pins SliceGrowth.nextSliceCap to the Go runtime algorithm
 // (runtime/slice.go nextslicecap + roundupsize, go1.27.1). Values were
 // computed from the Go source by hand and verified against the -N -l
 // (unoptimized) gc behavior, which uses the pure runtime path (no
@@ -38,7 +38,7 @@ public final class SliceGrowthTest {
 
     private static void assertCap(int newLen, int oldCap, long elemSize,
             boolean hasPointers, int expected) {
-        int actual = Intrinsics.nextSliceCap(newLen, oldCap, elemSize, hasPointers);
+        int actual = SliceGrowth.nextSliceCap(newLen, oldCap, elemSize, hasPointers);
         if (actual != expected) {
             throw new AssertionError("nextSliceCap(" + newLen + ", " + oldCap
                     + ", " + elemSize + ") = " + actual + ", expected " + expected);

@@ -286,7 +286,7 @@ public final class TimerTest {
                 try {
                     GoTimer.newTicker(0);
                 } catch (graalgo.runtime.PanicException pe) {
-                    msg.set(String.valueOf(pe.goValue()));
+                    msg.set(((graalgo.runtime.GoErrorValue) pe.goValue()).errorString());
                 }
             });
             sched.awaitQuiescence();
@@ -388,7 +388,7 @@ public final class TimerTest {
                 try {
                     tk.reset(0);
                 } catch (graalgo.runtime.PanicException pe) {
-                    msg.set(String.valueOf(pe.goValue()));
+                    msg.set(((graalgo.runtime.GoErrorValue) pe.goValue()).errorString());
                 }
                 tk.stop();
             });

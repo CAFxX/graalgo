@@ -6,8 +6,8 @@ import graalgo.frontend.GoExprNode;
 import graalgo.frontend.GoStmtNode;
 import graalgo.frontend.Json;
 import graalgo.frontend.NodeFactory;
+import graalgo.frontend.runtime.Panic;
 import graalgo.runtime.ChanOps;
-import graalgo.runtime.Panic;
 import graalgo.values.GoString;
 
 /**

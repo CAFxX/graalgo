@@ -61,5 +61,5 @@ Programs are single-goroutine.
   with exit code 2, but the Phase-2 scheduler prints Go values via
   `toString`, so the line reads
   `panic: GoErrorValue{runtime error: ...}` (pre-existing P2 rendering;
-  the Phase-1 launcher renders it gc-exact via `PanicRendering`).
+  the Phase-1 launcher renders it gc-exact via `ValueRendering`).
   Recorded as a scoped divergence in `if06_nil_panic.panic`.

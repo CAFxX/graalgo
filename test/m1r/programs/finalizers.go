@@ -101,6 +101,10 @@ func interiorCleanup(name string) {
 var global obj
 
 func main() {
+	// KeepAlive of nil and removing a finalizer an object never had do nothing.
+	runtime.KeepAlive(nil)
+	runtime.SetFinalizer(&obj{name: "none"}, nil)
+
 	finalized("a")
 	runtime.GC()
 	wait("basic")

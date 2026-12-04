@@ -1,4 +1,6 @@
-package graalgo.runtime;
+package graalgo.frontend.runtime;
+
+import graalgo.runtime.GoErrorValue;
 
 /**
  * The Go value {@code *runtime.PanicNilError} (M5, WS F; GG-0070).

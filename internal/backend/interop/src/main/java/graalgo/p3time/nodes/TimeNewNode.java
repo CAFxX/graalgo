@@ -6,11 +6,13 @@ import graalgo.frontend.FrontendException;
 import graalgo.frontend.GoExprNode;
 import graalgo.frontend.Json;
 import graalgo.frontend.NodeFactory;
+import graalgo.frontend.runtime.Panic;
 import graalgo.p3time.GoTickerT;
 import graalgo.p3time.GoTimerT;
 import graalgo.p3time.TimeDescriptors;
 import graalgo.runtime.GoTimer;
 import graalgo.values.GoKind;
+import graalgo.values.GoString;
 import graalgo.values.GoStructDescriptor;
 
 /**
@@ -45,6 +47,10 @@ public final class TimeNewNode extends GoExprNode {
     @Override
     public Object executeObject(VirtualFrame frame) {
         long d = duration.executeLong(frame);
+        if (ticker && d <= 0) {
+            // gc panics with a string value (the shared timer raises a runtime error).
+            Panic.throwPanic(GoString.fromUtf8("non-positive interval for NewTicker"));
+        }
         GoTimer t = ticker ? GoTimer.newTicker(d) : GoTimer.newTimer(d);
         return ticker ? new GoTickerT(t, timeDesc) : new GoTimerT(t, false, null, timeDesc);
     }

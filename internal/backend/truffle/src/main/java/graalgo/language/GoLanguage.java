@@ -8,9 +8,7 @@ import com.oracle.truffle.api.TruffleLanguage;
 import com.oracle.truffle.api.instrumentation.ProvidedTags;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.source.Source;
-import graalgo.frontend.FrontendException;
-import graalgo.frontend.NodeFactory;
-import java.nio.charset.StandardCharsets;
+import java.util.ServiceLoader;
 import org.graalvm.options.OptionCategory;
 import org.graalvm.options.OptionDescriptors;
 import org.graalvm.options.OptionKey;
@@ -26,8 +24,8 @@ import org.graalvm.options.OptionStability;
  * are registered:
  * <ul>
  *   <li>{@link #WIRE_MIME} — the v1 frontend/v1 JSON wire document (what
- *       {@code gofrontend} prints and {@code graalgo build} artifacts embed).
- *       Temporary: deleted with v1 at toolexec M3 (§2.2).
+ *       {@code gofrontend} prints), built by the {@link GoFrontend} on the class
+ *       path. Temporary: deleted with v1 at toolexec M3 (§2.2).
  *   <li>{@link #BUNDLE_MIME} — the linked bundle of the toolexec design
  *       (§4.2: per-package GIR), loaded by {@code graalgo.go.loader} and run
  *       by the new node package {@code graalgo.go} (toolexec W4).
@@ -159,9 +157,15 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
                     + "build the program with go build / gofrontend and evaluate its "
                     + WIRE_MIME + " output");
         }
-        GoContext context = GoContext.get(null);
-        NodeFactory.Program program = buildProgram(context, source);
-        return new GoProgramRootNode(this, program).getCallTarget();
+        return frontend(mime).parse(this, GoContext.get(null), source).getCallTarget();
+    }
+
+    /** The front end on the class path that builds programs from other sources. */
+    @TruffleBoundary
+    private static GoFrontend frontend(String mime) {
+        return ServiceLoader.load(GoFrontend.class, GoLanguage.class.getClassLoader()).findFirst()
+                .orElseThrow(() -> new GoParseException("no front end on the class path for " + mime
+                        + " sources; the go language runs linked bundles (" + BUNDLE_MIME + ")"));
     }
 
     @TruffleBoundary
@@ -196,16 +200,6 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
     /** The language of the node's (or, for null, the current thread's) Go context. */
     public static GoLanguage get(com.oracle.truffle.api.nodes.Node node) {
         return REFERENCE.get(node);
-    }
-
-    @TruffleBoundary
-    private static NodeFactory.Program buildProgram(GoContext context, Source source) {
-        String json = new String(source.getBytes().toByteArray(), StandardCharsets.UTF_8);
-        try {
-            return GoProgramBuilder.build(json, context.sourceFiles());
-        } catch (FrontendException e) {
-            throw new GoParseException(e.getMessage());
-        }
     }
 
     /**

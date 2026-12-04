@@ -62,7 +62,7 @@ public final class GoroutineState {
 
     /**
      * True while directly invoking a deferred call during panic unwinding.
-     * {@link Panic#recover()} returns the in-flight value only when this is
+     * A front end's {@code recover()} returns the in-flight value only when this is
      * true: recover must be called <em>directly</em> by a deferred function
      * (gc-verified: helpers called by deferred functions see nil).
      */
