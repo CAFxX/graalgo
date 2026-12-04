@@ -14,8 +14,19 @@ final class Entry {
     /** With {@link #ready}: the index of the transfer length argument; -1 otherwise. */
     final int lenArg;
     final Role[] roles;
+    /** Not implemented: the executor answers ENOSYS without entering the kernel. */
+    final boolean enosys;
 
     Entry(int nr, String name, boolean mayBlock, int ready, Role[] roles) {
+        this(nr, name, mayBlock, ready, roles, false);
+    }
+
+    static Entry enosys(int nr, String name) {
+        return new Entry(nr, name, false, 0, new Role[0], true);
+    }
+
+    private Entry(int nr, String name, boolean mayBlock, int ready, Role[] roles, boolean enosys) {
+        this.enosys = enosys;
         this.nr = nr;
         this.name = name;
         this.mayBlock = mayBlock;

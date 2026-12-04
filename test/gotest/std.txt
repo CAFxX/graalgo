@@ -4,7 +4,7 @@
 # excluded test: <package> <test> <reason>. An excluded test must still
 # fail: a passing one is a stale line.
 #
-# Not listed yet: os, testing (their tests start processes, BUG-0111), sync
+# Not listed yet: os, testing (their tests start processes, BUG-0015), sync
 # (does not link: no hook to wait for the cleanup queue), reflect (does not
 # link: gc's GC bitmaps), time (timing-sensitive stress tests, signals).
 
@@ -18,7 +18,7 @@ container/heap
 container/list
 errors
 flag
-flag TestExitCode starts a process (BUG-0111)
+flag TestExitCode starts a process (BUG-0015)
 fmt
 internal/bytealg
 internal/fmtsort
@@ -36,8 +36,8 @@ runtime/debug
 runtime/debug TestFreeOSMemory the heap is the JVM's
 runtime/debug TestWriteHeapDumpNonempty no heap dump is written
 runtime/debug TestPanicOnFault mmap is not in the syscall role table
-runtime/debug TestStack starts a process (BUG-0111)
-runtime/debug TestSetCrashOutput starts a process (BUG-0111)
+runtime/debug TestStack starts a process (BUG-0015)
+runtime/debug TestSetCrashOutput starts a process (BUG-0015)
 slices
 slices TestGrow allocation count: the JVM counts no objects
 slices TestConcat_too_large huge zero-size slices (BUG-0112)

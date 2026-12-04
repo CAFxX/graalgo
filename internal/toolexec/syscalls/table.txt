@@ -18,6 +18,7 @@
 #
 # Grammar (one declaration per line, '#' starts a comment):
 #   NR NAME BLOCK ROLE...
+#   NR NAME enosys         (see below)
 #   afterfork FUNC         (see the end of the file)
 # NR     the linux/amd64 number (it must equal syscall.SYS_<NAME>)
 # NAME   gc's SYS_ constant, lower case
@@ -31,6 +32,11 @@
 #        takes whole), runs the call inline: it returns without waiting.
 #        Regular files and terminals are always ready, so file and
 #        console I/O costs one downcall, not a thread hand-off.
+# enosys graalgo does not implement the call and says so: the executor
+#        answers errno ENOSYS without entering the kernel, and the entry has
+#        no roles. Only for a call whose callers in the standard library
+#        handle that error (it is what an older kernel answers): a probe
+#        with a fallback, never a way to silence a missing entry.
 # ROLE   one per argument word that the call uses, a1 first:
 #          val                    an integer
 #          cstr                   pointer to NUL-terminated bytes (in)
@@ -106,6 +112,11 @@
 293 pipe2      -      struct([2]syscall._C_int,8,out) val
 302 prlimit64  -      val val struct(syscall.Rlimit,16,in) struct(syscall.Rlimit,16,out)
 318 getrandom  -      bytes(2,out,result) val val
+# pidfd_open: the first call of os's pidfd probe (os.checkPidfd), which
+# os.StartProcess and os.FindProcess run. On ENOSYS os uses no process
+# handles; starting a process then fails with the error of the fork itself
+# (rawVforkSyscall, ENOSYS until GG-0064's spawn helper).
+434 pidfd_open enosys
 439 faccessat2 -      val cstr val val
 452 fchmodat2  -      val cstr val val
 
@@ -113,7 +124,7 @@
 # replaces by posix_spawn of a helper, W8b) whose system calls all run after
 # a fork has succeeded — in the child, or in the parent once the child
 # exists. Their sites are not checked. Sound while the table has no fork
-# entry (Check enforces it): the fork itself (rawVforkSyscall's clone) is
-# not in the table and fails loudly, so these sites are unreachable.
+# entry (Check enforces it): the fork itself (rawVforkSyscall's clone,
+# not a table call) fails with ENOSYS, so these sites are unreachable.
 afterfork syscall.forkAndExecInChild    # parent, after forkAndExecInChild1 forked
 afterfork syscall.forkAndExecInChild1   # the vfork child

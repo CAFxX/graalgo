@@ -12,12 +12,14 @@
 #   7 (2026-12-03, m3-d2): re-triaged on the new path (m3-plan D2; local
 #       full run, JOBS=1, -Xmx2g): 56 stale v1 entries pruned, every other
 #       entry re-stated and re-signed from the new path's divergence.
-version: 7
+#   8 (2026-12-04): os/exec links since M2; the entries that start a process
+#       re-stated (BUG-0015, BUG-0111); rangegen.go, which only prints, pruned.
+version: 8
 exclusions:
 - file: const7.go
   reason: deferred-parity
-  detail: BUG-0015 (os/exec: child processes are M4 work, W8b/GG-0064); observed: graalgo-tool: link: undefined: syscall.runtime_AfterFork (no Go body and no graalgo intrinsic), referenced by syscall.forkAndExecInChild
-  signature: 7baa52480f702544
+  detail: BUG-0015 (child processes are unsupported until the spawn helper, GG-0064: starting one is an ordinary ENOSYS error); observed: stderr differs at line 1: ref="" alt="<log timestamp> x1: compile failed unexpectedly: fork/exec {GO}/bin/go: function not implemented"
+  signature: unpinned (the log.Fatalf line carries a timestamp)
 - file: devirtualization_nil_panics.go
   reason: deferred-parity
   detail: BUG-0020 (nil-deref panic attribution/recovery); observed: stderr differs at line 1: ref="" alt="panic: runtime error: invalid memory address or nil pointer dereference [recovered]"
@@ -41,16 +43,16 @@ exclusions:
   signature: 0a49b8f02a7d8334
 - file: linkmain_run.go
   reason: deferred-parity
-  detail: BUG-0015 (os/exec: child processes are M4 work, W8b/GG-0064); observed: graalgo-tool: link: undefined: syscall.runtime_AfterFork (no Go body and no graalgo intrinsic), referenced by syscall.forkAndExecInChild
-  signature: 05c097cecde6fcd3
+  detail: BUG-0015 (child processes are unsupported until the spawn helper, GG-0064: starting one is an ordinary ENOSYS error); observed: exit code 1; stdout differs at line 1: ref="" alt="fork/exec {GO}/bin/go: function not implemented"
+  signature: 47adff33bced7147
 - file: linkobj.go
-  reason: deferred-parity
-  detail: BUG-0015 (os/exec: child processes are M4 work, W8b/GG-0064); observed: graalgo-tool: link: undefined: syscall.runtime_AfterFork (no Go body and no graalgo intrinsic), referenced by syscall.forkAndExecInChild
-  signature: unpinned (the gc side logs a timestamp)
+  reason: unspecified-behavior
+  detail: the harness sets no STDLIB_IMPORTCFG (cmd/internal/testdir does), so gc and graalgo both fail reading it with the same log.Fatalf line; only its timestamp differs
+  signature: unpinned (both sides log a timestamp)
 - file: linkx_run.go
   reason: deferred-parity
-  detail: BUG-0015 (os/exec: child processes are M4 work, W8b/GG-0064); observed: graalgo-tool: link: undefined: syscall.runtime_AfterFork (no Go body and no graalgo intrinsic), referenced by syscall.forkAndExecInChild
-  signature: fcd365a371c87471
+  detail: BUG-0015 (child processes are unsupported until the spawn helper, GG-0064: starting one is an ordinary ENOSYS error); observed: exit code 1; the program prints cmd.Run's error, "fork/exec {GO}/bin/go: function not implemented", where gc prints nothing
+  signature: 1f50cf28ba87a70a
 - file: maplinear.go
   reason: deferred-parity
   detail: BUG-0023 (map insert timing check; passes on a fast host, diverges on a slow or loaded one); observed: timeout: ref=false alt=true, or a "too slow" panic
@@ -62,12 +64,8 @@ exclusions:
   signature: 291be35d9e8a3c14
 - file: nosplit.go
   reason: deferred-parity
-  detail: BUG-0015 (os/exec: child processes are M4 work, W8b/GG-0064); observed: graalgo-tool: link: undefined: syscall.runtime_AfterFork (no Go body and no graalgo intrinsic), referenced by syscall.forkAndExecInChild
-  signature: 6d3e5dd4813707a8
-- file: rangegen.go
-  reason: deferred-parity
-  detail: BUG-0015 (os/exec: child processes are M4 work, W8b/GG-0064); observed: graalgo-tool: link: undefined: syscall.runtime_AfterFork (no Go body and no graalgo intrinsic), referenced by syscall.forkAndExecInChild
-  signature: 1d3c43a7b9d81015
+  detail: BUG-0015 (child processes are unsupported until the spawn helper, GG-0064: starting one is an ordinary ENOSYS error); observed: stdout differs at line 1: ref="" alt="BUG" (every case go build must accept is reported "rejected incorrectly" with empty linker output, because go cannot be started; none is accepted incorrectly)
+  signature: 54752d713b03e392
 - file: recover.go
   reason: deferred-parity
   detail: BUG-0063 (recover through reflect's call frames); observed: stderr differs at line 1: ref="" alt="missing recover 9"

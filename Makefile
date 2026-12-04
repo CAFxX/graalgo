@@ -120,7 +120,11 @@
 #   full-suite job, not per-push.
 #   `make check-links-external`, `make test-diffharness` — per-push CI
 #   (markdown-links.yml, ci.yml's harness self-test) outside `make all`;
-#   `make pre-land` runs `all`, both, and CI's drift check.
+#   `make test-conformance` (GOROOT/test vs gc) — per-push CI from the
+#   path-filtered conformance.yml;
+#   `make pre-land` runs `all`, the first two, CI's drift check, and
+#   `test-conformance-affected`: test-conformance when the change touches
+#   a path conformance.yml is filtered on (test/lib/pathfilter.py).
 #   `make test-times` runs `all`'s list through test/lib/gates.py: each
 #   gate timed (wall + CPU) and ratcheted against
 #   test/duration-baseline.json (CI: test/duration-baseline-ci.json);
@@ -241,7 +245,7 @@ GENERATED_EXTERNAL := internal/frontend/p3frontend/zz_asm_inventory_gen.go \
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-classes-interop java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
+.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-classes-interop java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick
 
 all: generate build snapshot-check check test-pin-smoke test-v2 test-toolexec test-gir test-p3frontend test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
@@ -406,8 +410,18 @@ quick: generate build
 test-diffharness: build
 	DH_TIMEOUT=$${DH_TIMEOUT:-90} DH_JOBS=$${DH_JOBS:-$(SNAPSHOT_JOBS)} ./test/differential/run.sh
 
+# Layer-2 conformance (GOROOT/test vs gc on the new path; needs a Go with a
+# full test/ tree). CI runs it from the path-filtered conformance.yml;
+# pre-land runs it when the change touches the paths that workflow lists.
+CONFORMANCE_JOBS ?= $(SNAPSHOT_JOBS)
+test-conformance: build
+	DH_TIMEOUT=$${DH_TIMEOUT:-90} JOBS=$(CONFORMANCE_JOBS) ./test/differential/run_conformance.sh
+
+test-conformance-affected: build
+	python3 test/lib/pathfilter.py .github/workflows/conformance.yml -- $(MAKE) -o build test-conformance
+
 pre-land:
-	$(GATES) --tier-base= all check-links-external test-diffharness
+	$(GATES) --tier-base= all check-links-external test-diffharness test-conformance-affected
 	git diff --exit-code
 	@if [ -n "$$(git status --porcelain --untracked-files=all)" ]; then \
 	  echo "DRIFT: modified or untracked files:"; git status --porcelain --untracked-files=all; exit 1; fi

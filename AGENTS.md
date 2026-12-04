@@ -41,7 +41,8 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   before reporting done**: `make all`, then `check-links-external` (the
   markdown-links workflow: every external URL, network; local `make
   check` skips them; a 403/429/5xx/timeout that survives the retries is an
-  *unverifiable* warning, never a failure — only 404/410/NXDOMAIN fail) and `test-diffharness` (ci.yml's harness self-test),
+  *unverifiable* warning, never a failure — only 404/410/NXDOMAIN fail), `test-diffharness` (ci.yml's harness self-test)
+  and `test-conformance-affected` (below),
   then CI's drift check — run through
   [test/lib/gates.py](test/lib/gates.py), which times every gate (wall +
   CPU) and prints the table; `GATE_JOBS=N` runs N gates at once (default
@@ -52,8 +53,16 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   them). Never a hand-picked subset of targets: gates
   share inputs (a new `test/m1a/programs` file is also an input of
   `test-toolexec`'s reference-interpreter differential), so "the gate for
-  my area passed" is not evidence. Per-push CI outside `pre-land`: only
-  the path-filtered `conformance.yml` (needs a full GOROOT/test tree) and
+  my area passed" is not evidence. **Conformance** (`make
+  test-conformance`: GOROOT/test vs gc on the new path; needs a Go with a
+  full GOROOT/test tree; `CONFORMANCE_JOBS`, default `SNAPSHOT_JOBS`) is
+  in pre-land as `test-conformance-affected`: it runs when the change
+  since the forward-only gates' base (`$GATE_BASE`, else the merge-base
+  with `origin/master`; working tree and untracked files included)
+  touches a path [conformance.yml](.github/workflows/conformance.yml) is
+  filtered on, and is skipped otherwise
+  ([test/lib/pathfilter.py](test/lib/pathfilter.py); the workflow's
+  `paths:` is the only list). Per-push CI outside `pre-land`: only
   `fuzz-newpath.yml` (`make fuzz-newpath`; run it when `test/fuzz/`
   changes).
 - **Test cost is a gate too** ([docs/dev/test-profile.md](docs/dev/test-profile.md):

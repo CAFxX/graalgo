@@ -46,7 +46,7 @@ final class SyscallIntrinsics {
      * (docs/arch/limitations.md).
      */
     static Object syscall_rawVforkSyscall(Node node, long trap, long a1, long a2, long a3) {
-        return new Object[] {0L, 38L};
+        return new Object[] {0L, graalgo.syscall.Executor.ENOSYS};
     }
 
     /**
