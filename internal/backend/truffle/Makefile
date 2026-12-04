@@ -88,6 +88,8 @@ $(OUT_TEST)/.built: $(SRC_TEST) $(OUT_MAIN)/.built
 # callback must be loud. PinAudit is a reporting tool. DeferPathTrace is
 # GG-0071's test hook (the defer-path trace of test/m1a/defer_path.sh, off
 # unless enabled).
+# verifies: GG-0027 (the Truffle jars of the pinned GraalVM release match their
+# recorded checksums; docs/dev/ENV.md is the pin record)
 check: main $(OUT_TEST)/.built
 	@echo "== pinned-jar checksum gate (lib/LIB.md) =="
 	@cd lib && sha256sum --quiet --strict -c SHA256SUMS.txt || { echo "PINNED-JAR GATE FAILED: checksum mismatch"; exit 1; }

@@ -327,7 +327,7 @@ QUICK_SNAPSHOT ?= 06_nested_defer,60_narrow_unary_widen,49_int_arith_edges,50_sh
 QUICK_M1R ?= test/m1r/programs/sort_slice.go test/m1r/programs/strconv_conv.go
 QUICK_M1D ?= test/m1d/programs/hello_fmt.go
 quick: generate build
-	$(MAKE) check-repo test-v2 test-gir
+	$(MAKE) check-repo test-gir
 	$(MAKE) snapshot-check SNAPSHOT_PROGRAMS=$(QUICK_SNAPSHOT)
 	$(MAKE) test-m1a M1A_PROGRAMS="$(QUICK_M1A)"
 	$(MAKE) test-m1r M1R_PROGRAMS="$(QUICK_M1R)"
@@ -662,7 +662,7 @@ JAVA_QUARANTINE := test/java/quarantine.txt
 JAVA_SLOW_ALL = $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_RUNTIME)
 java-test-lists-check:
 	python3 test/java/check_lists.py --quarantine $(JAVA_QUARANTINE) --slow "$(JAVA_SLOW_ALL)" \
-	  internal/backend/truffle/src/test/java/graalgo/test/Runner.java "$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_V1)" \
+	  internal/backend/truffle/src/test/java/graalgo/test/Runner.java "$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE)" \
 	  internal/backend/truffle/src/test/java/graalgo/sched/SchedTestRunner.java "$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME)"
 
 test-java-fast: java-test-classes java-test-lists-check

@@ -164,24 +164,24 @@
     "line": 89.9
    },
    "graalgo.go.build": {
-    "branch": 90.1,
+    "branch": 90.2,
     "line": 95.2
    },
    "graalgo.go.intrinsics": {
-    "branch": 65.5,
-    "line": 77.4
+    "branch": 65.6,
+    "line": 77.6
    },
    "graalgo.go.loader": {
     "branch": 80.5,
     "line": 93.3
    },
    "graalgo.go.nodes": {
-    "branch": 83.0,
+    "branch": 83.2,
     "line": 94.7
    },
    "graalgo.go.runtime": {
-    "branch": 75.0,
-    "line": 88.5
+    "branch": 76.3,
+    "line": 89.0
    },
    "graalgo.go.types": {
     "branch": 86.7,
@@ -196,16 +196,16 @@
     "line": 92.1
    },
    "graalgo.language": {
-    "branch": 34.5,
-    "line": 51.6
+    "branch": 54.0,
+    "line": 75.0
    },
    "graalgo.launcher": {
-    "branch": 50.0,
-    "line": 66.6
+    "branch": 52.0,
+    "line": 69.3
    },
    "graalgo.runtime": {
-    "branch": 32.7,
-    "line": 50.0
+    "branch": 50.8,
+    "line": 73.0
    },
    "graalgo.runtime.sync": {
     "branch": 0.0,
@@ -216,12 +216,16 @@
     "line": 79.1
    },
    "graalgo.sched": {
-    "branch": 72.6,
-    "line": 83.7
+    "branch": 76.5,
+    "line": 85.7
+   },
+   "graalgo.sched.audit": {
+    "branch": 17.5,
+    "line": 19.2
    },
    "graalgo.syscall": {
-    "branch": 56.4,
-    "line": 77.4
+    "branch": 56.8,
+    "line": 77.6
    }
   }
  }
