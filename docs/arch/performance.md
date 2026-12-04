@@ -14,7 +14,7 @@ its thresholds, workload tiers and benchmark portfolio — is
 [test/bench/suite/](../../test/bench/suite/) — 28 `package main` programs,
 one directory each, on one harness ([suite/h](../../test/bench/suite/h/h.go)):
 the clock is `runtime.nanotime` by `//go:linkname` and output is `println`,
-so the programs need nothing the new path cannot run yet. Each program runs
+so the programs need nothing graalgo cannot run yet. Each program runs
 its workload for at least 4 s of rounds (at most 2,000; `--min-total S`
 links a longer minimum into the harness, for long-running steady state) and prints one
 `ROUND` line per round, the `RESULT` (identical every round, or the harness

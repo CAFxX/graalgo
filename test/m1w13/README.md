@@ -1,9 +1,9 @@
-# test/m1w13 — the pointer-model gate (status: **new**, per-push)
+# test/m1w13 — the pointer-model gate (per-push)
 
 Named after toolexec work package **W13**, the pointer model
 ([ADR-0015](../../docs/dev/adr/ADR-0015-pointer-model-w13.md), SPEC §3.4).
 [run.sh](run.sh) runs programs that use package `unsafe` through
-graalgo-tool on the new node package against gc.
+graalgo-tool on the node package against gc.
 
 - [programs/](programs/) — `unsafe` idioms of real code
 - [checkptr/](checkptr/) — programs gc's `-d=checkptr` stops (same fatal text)

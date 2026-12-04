@@ -97,18 +97,15 @@ Two facts decide the design:
    `makeMethodValue` call an invoke intrinsic with `[]Value`); the other 19
    become unreachable and stay verbatim.
 
-### 1.2 What the existing backend does with the verbatim source (dynamic evidence)
+### 1.2 What the backend of the time (v1) did with the verbatim source (dynamic evidence)
 
-The v1 disk-import path already compiles `reflect`, `internal/reflectlite`
+The v1 disk-import path compiled `reflect`, `internal/reflectlite`
 and `internal/abi` **unmodified from `GOROOT/src`** (synthetic reflect was
-retired on 2026-10-16) and runs them on an object-graph model: descriptors
-are synthesized as nested `GoStruct`s
-([AbiTypes.java](../../internal/backend/interop/src/main/java/graalgo/p3reflect/AbiTypes.java))
-and each kind of `unsafe` reinterpretation gets a view rule
-([PrefixView.java](../../internal/backend/interop/src/main/java/graalgo/p3unsafe/PrefixView.java),
-[HeaderView.java](../../internal/backend/interop/src/main/java/graalgo/p3unsafe/HeaderView.java),
-[UnsafeToPtrNode.java](../../internal/backend/interop/src/main/java/graalgo/p3unsafe/UnsafeToPtrNode.java)).
-About 11,400 lines of Java live in `p3reflect/` and `p3unsafe/`.
+retired on 2026-10-16) and ran them on an object-graph model: descriptors
+were synthesized as nested `GoStruct`s (`AbiTypes.java`)
+and each kind of `unsafe` reinterpretation got a view rule
+(`PrefixView.java`, `HeaderView.java`, `UnsafeToPtrNode.java`).
+About 11,400 lines of Java lived in `p3reflect/` and `p3unsafe/`.
 
 [reflectprobe](../../test/spikes/abi/reflectprobe/main.go) asks 126
 questions across the reflect API (type headers, names, navigation, methods,
@@ -460,10 +457,9 @@ hot path at this ratio.
 SPEC §3.5/§7.4 (`GG-0018`, since superseded by GG-0063) decided that blocking `java.nio` operations
 replace the netpoller, and toolexec-design §5.6 says `internal/poll`'s
 `runtime_poll*` bind to "the existing blocking-NIO netpoll contract". The
-existing implementation
-([GoNetpoll.java](../../internal/backend/interop/src/main/java/graalgo/p3net/GoNetpoll.java))
-is a JDK `Selector` over `SelectableChannel`s, which works only because
-v1's synthetic `net`/`os` create the sockets as NIO channels.
+implementation of the time (v1's `GoNetpoll.java`)
+was a JDK `Selector` over `SelectableChannel`s, which worked only because
+v1's synthetic `net`/`os` created the sockets as NIO channels.
 
 With verbatim `syscall` + `internal/poll` + `net` (D8), sockets are created
 by `socket(2)` through the raw entry and `runtime_pollOpen(fd uintptr)`

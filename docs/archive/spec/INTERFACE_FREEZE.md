@@ -40,7 +40,7 @@ Every entry below is marked **FROZEN** or **INTERNAL**:
   listed here only to bound the frozen surface (if it's not in §2–§6, it's
   INTERNAL).
 
-**Components.** (A) `gofrontend` — the Go frontend ([internal/frontend/](../../../internal/frontend/)):
+**Components.** (A) `gofrontend` — the Go frontend (internal/frontend/):
 type-checks one single-file Go program with the vendored `go/*` packages and
 emits the frontend/v1 JSON document. (B) `graalgo-run` — the Java/Truffle
 runtime ([src/](../../../internal/backend/truffle/src/)): `NodeFactory` consumes the document, builds
@@ -65,7 +65,7 @@ resolution logic; the *contract above* is FROZEN).
 
 ### 2.2 Go API — FROZEN
 
-- `func ExportFile(path string) (string, error)` ([frontend/export.go](../../../internal/frontend/export.go)) —
+- `func ExportFile(path string) (string, error)` (frontend/export.go) —
   the programmatic entry: type-checks `path`, returns the frontend/v1 JSON
   document. Signature frozen; behavior defined by [docs/frontend-v1.md](../frontend-v1.md).
 - `enumerateInstantiations` (export.go, INTERNAL implementation) emits one
@@ -83,8 +83,8 @@ version `"v1"`. Consequences:
   (consumer ignores unknown fields — the forward-compatibility rule).
 - `frontend: "v1"` — consumers reject any other value.
 - Determinism: two runs on the same input are byte-identical
-  (`TestDeterministic` in [frontend/export_test.go](../../../internal/frontend/export_test.go)).
-- Machine check: [frontend/tools/validate_frontend_v1.py](../../../internal/frontend/tools/validate_frontend_v1.py) enforces the
+  (`TestDeterministic` in frontend/export_test.go).
+- Machine check: frontend/tools/validate_frontend_v1.py enforces the
   document; it runs in `make check`.
 
 ## 3. Component B — `graalgo-run` (Java)

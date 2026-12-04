@@ -70,7 +70,7 @@ completed cycles.
 
 **Status: SUPERSEDED by PKG-051 (2026-10-16).** `runtime.ReadMemStats` is
 now a live Go call path: the `runtimereadmemstats` additive wire node
-([`graalgo.rtmemstats`](../../../../internal/backend/interop/src/main/java/graalgo/rtmemstats/))
+(`graalgo.rtmemstats`)
 populates the full `runtime.MemStats` struct from JVM MXBean telemetry,
 including the fields this entry recorded as absent. The "absence, not
 fabrication" stance is replaced by "present with documented deviations" —
@@ -171,7 +171,7 @@ graalgo.**
 `fillMemStats` (PKG-051, `runtimereadmemstats` wire node) maps the JVM
 heap MXBean onto `runtime.MemStats` as documented in the field-mapping
 JavaDoc of
-[`RtMemStats.fillMemStats`](../../../../internal/backend/interop/src/main/java/graalgo/rtmemstats/RtMemStats.java).
+`RtMemStats.fillMemStats`.
 Two fields break gc's contract in ways that are easy to misuse silently:
 
 1. **`TotalAlloc` is current heap-used, NOT cumulative.** gc defines

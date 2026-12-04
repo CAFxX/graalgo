@@ -1,4 +1,4 @@
-# graalgo-tool — the `-toolexec` wrapper (status: **new**)
+# graalgo-tool — the `-toolexec` wrapper
 
 `go build -toolexec graalgo-tool` makes cmd/go run every toolchain tool as
 `graalgo-tool <tool> <args>`. For `compile` it runs the stock gc compile

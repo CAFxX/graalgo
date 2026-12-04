@@ -14,15 +14,13 @@
 6. Never flaky: wait on conditions, never on a guessed duration.
 7. Reshape the implementation when testability needs it.
 
-v1 code ([MAP.md](../MAP.md), "Legacy") is out of scope: it is deleted at M3.
-
 ## How coverage is measured
 
 | Suite | What runs | Metrics | Checked by |
 |---|---|---|---|
 | `go-unit` | `go test -coverpkg=./...` in [internal/toolexec/](../../internal/toolexec/) | statement, line | `make test-toolexec` (every push) |
 | `go-full` | the same, plus the `-cover` binaries its end-to-end tests build and run | statement, line | `make coverage` |
-| `java-full` | the unit classes that stay after M3 (`make coverage-java-unit`, with `GirTests`) plus `test-m1a`, `test-m1w13`, `test-imgcheck`, `test-m1r`, `test-m1c`, `test-m1d`, `test-gotest`, `test-goroutine-modes` under JaCoCo 0.8.16 ([tools/coverage/lib/](../../tools/coverage/lib/LIB.md)) | line, branch | `make coverage` |
+| `java-full` | the Java unit classes (`make coverage-java-unit`, with `GirTests`) plus `test-m1a`, `test-m1w13`, `test-imgcheck`, `test-m1r`, `test-m1c`, `test-m1d`, `test-gotest`, `test-goroutine-modes` under JaCoCo 0.8.16 ([tools/coverage/lib/](../../tools/coverage/lib/LIB.md)) | line, branch | `make coverage` |
 
 [coverage.py](../../test/lib/coverage.py) is the tool,
 [coverage-floors.json](../../test/coverage-floors.json) the per-package
@@ -39,10 +37,8 @@ floors, [coverage_run.sh](../../test/lib/coverage_run.sh) the full run.
   `make coverage`'s output directory). Java floors keep a margin of max(0.5
   points, 3 lines or branches) for what concurrent code may or may not reach;
   Go floors 0.2 points.
-- Java scope: every class of `graalgo.go.*` and `graalgo.gir`, plus every
-  shared-runtime class that they, the language or the bundle launchers reach
-  (jdeps; 146 top-level classes). What is not reached is v1-only. JaCoCo
-  drops Truffle DSL output (`@GeneratedBy`).
+- Java scope: every class of the truffle module's build, which compiles the
+  GIR sources. JaCoCo drops Truffle DSL output (`@GeneratedBy`).
 - Go measures basic blocks, not branches: the false edge of an `if` without
   `else` has no counter. A branch tool for Go is an open item.
 - A runner JVM ends with `Runtime.halt`, which skips the agent's exit hook:
@@ -66,7 +62,7 @@ points of Go statements and a cold standard-library compile: not done.
 
 | # | Package (floor suite) | line / branch or stmt | Largest holes (lines, branches missed) | Next step |
 |---|---|---|---|---|
-| 1 | `graalgo.runtime` | 50.5 / 33.2 | `Intrinsics` (227, 154: its v1 half), `GoFloatFmt` (141, 153), `GoQuote` (93, 113), `DeferChain` (80, 50), `BuiltinPrint` (59, 36) | after M3 re-scope; delete what only v1 calls, property-test float and quote formatting against gc |
+| 1 | `graalgo.runtime` | 73.0 / 50.8 (floor) | `GoFloatFmt` (141, 153) | property-test float formatting against gc |
 | 2 | `graalgo.go.intrinsics` | 77.9 / 66.1 | `IntrinsicTable` (329, 64), `ReflectIntrinsics` (107, 114), `AtomicIntrinsics` (53, 54) | a registry-driven differential (property 3) |
 | 3 | `graalgo-toolexec/girinterp` | stmt 86.2 | 311 statements | property 1 |
 | 4 | `graalgo-toolexec/ir` | stmt 87.4 | 239 statements (error paths of the codec) | property 2 plus malformed vectors per error |
@@ -171,8 +167,8 @@ Measured on `master`: push to verdict 3 m 40 s when runners are free (run
 47292676079: shard jobs 144–216 s), 7 m 43 s with a 4 minute queue (run
 47323008889). Each job pays 55–75 s before and after its gates (checkout with
 full history 7–10 s, JDK 10–15 s, Go 8–12 s, cache restore and save 6–30 s,
-`generate`/`build`/`java-test-classes` 15–22 s). The gates sum to 760 s of
-wall at 2 per runner: `test-pin-smoke` 127 s, `check` 100, `test-p3frontend`
+`generate`/`build`/`java-test-classes` 15–22 s). The gates summed to 760 s of
+wall at 2 per runner (v1's still among them): `test-pin-smoke` 127 s, `check` 100, `test-p3frontend`
 85, `test-m1a` 84, `test-goroutine-modes` 70, `test-regression` 43,
 `test-m1r` 42, `pe-check-m1a` 36, `snapshot-check` 36, `test-toolexec` 33,
 `test-java-fast` 32.
@@ -188,7 +184,7 @@ Expected longest job (estimates, in order of work):
 | Step | Change | Expected longest job |
 |---|---|---|
 | 0 | today | 224 s (conformance), shards 216 s |
-| 1 | M3 deletes v1: `test-p3frontend`, `test-regression`, `test-v2`, the gofrontend half of `check` (about 180 s of gate wall) | ~165 s |
+| 1 | M3 deleted v1 (done 2026-12-04): its module gates and its half of `check` (about 180 s of gate wall) | ~165 s |
 | 2 | overhead: a prebuilt image with JDK and Go, a shallow checkout plus the base commit, build outputs restored from a source-keyed cache, caches saved by one job | ~130 s (overhead ~25 s) |
 | 3 | split by recorded duration into 16–20 jobs: `test-pin-smoke` by class over 4 processes, `check` into its sub-gates, `test-m1a`, `test-goroutine-modes` and conformance (4 shards of about 45 s) by program shard (`gates.py --shard` learns sub-gate units) | ~75 s |
 | 4 | initialize once: one runner JVM for all differential programs of a job running contexts in parallel, a shared polyglot engine, a cached JDK AOT cache | ~55 s |

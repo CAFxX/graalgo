@@ -12,9 +12,8 @@ This directory holds end-to-end proofs: real published Go modules compiled
 - [run_module.sh](run_module.sh) — differential runner: gc vs `graalgo
   build`, byte-compare stdout and exit codes. Moved here from
   `modprobe/harness/`, 2026-10-14.
-- [BUGS.md](BUGS.md) — module-probe bug log (moved here from
-  `modprobe/bugs/`, 2026-10-14). Every entry names the general fix or the
-  blocking graalgo gap; module sources are never patched.
+- Every finding is a [docs/dev/bugs.md](../../docs/dev/bugs.md) row; module
+  sources are never patched.
 
 ## Status
 

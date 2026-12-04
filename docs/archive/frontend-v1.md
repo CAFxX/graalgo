@@ -1,8 +1,8 @@
 # frontend/v1 — typed-AST JSON wire format
 
 **Status:** normative for Phase 1 (PLAN.md D1). **Version:** `v1`.
-**Producer:** `gofrontend` ([internal/frontend/](../../internal/frontend/)). **Consumer:** `graalgo.frontend.NodeFactory`.
-**Validator:** [internal/frontend/tools/validate_frontend_v1.py](../../internal/frontend/tools/validate_frontend_v1.py) (enforces this document).
+**Producer:** `gofrontend` (internal/frontend/). **Consumer:** `graalgo.frontend.NodeFactory`.
+**Validator:** internal/frontend/tools/validate_frontend_v1.py (enforces this document).
 
 ## 1. Overview
 
@@ -371,7 +371,7 @@ These changes bump to **`v2`** (and require a new/updated factory):
 `NodeFactory.buildProgram` rejects any document whose `frontend` is not
 `"v1"` with a `FrontendException` quoting this rule. The exporter stamps
 `frontendVersion` (`frontend/export.go`); the golden tests pin the wire bytes.
-Goldens live in [internal/frontend/testdata/](../../internal/frontend/testdata/) as `<name>.json`; one whose
+Goldens live in internal/frontend/testdata/ as `<name>.json`; one whose
 uncompressed export exceeds the GitHub API blob size limit (10MB) is stored
 gzip-compressed as `<name>.json.gz` instead (PKG-059: `mr_return_named`'s
 `encoding/json` import pulls ~45MB of stdlib type info into the export).

@@ -127,14 +127,14 @@ from peak. Not yet scheduled: the table below is unchanged until decided.
   widen layer-2 triggers, prune stale exclusions.
 - T0.D flatten the same-FQN stub overlay (truffle+runtime → one module).
   Done 2026-11-18: [internal/backend/truffle/](../../internal/backend/truffle/)
-  is the one core module (nodes, values, runtime, scheduler); the 8 stubs,
-  the `isPhase2()` classpath-order guards and the overlay tests are
-  deleted; interop builds downstream.
+  is the one core module (nodes, runtime, scheduler); the 8 stubs, the
+  `isPhase2()` classpath-order guards and the overlay tests are deleted.
 
 **T1 — architecture (SPEC §3.1–3.3)**: design, then build, the per-package
 `-toolexec` compile/link path: `compile` emits typed IR into the package
 archive, `link` bundles it into a launcher; the real stdlib compiles through
-it; delete `synth_*.go` and the v1 JSON frontend. Design doc first
+it; delete `synth_*.go` and the v1 JSON frontend (done at M3,
+2026-12-04). Design doc first
 (`toolexec-design.md`, written by lane T1).
 
 **T2 — language integration**: `TruffleLanguage` registration + polyglot
@@ -171,7 +171,7 @@ agent-days, `[EST]`, as ranges; none is measured yet.
 
 | WP | Owner | Requirements | Scope | Depends on | Acceptance gate (each must be able to fail) | Effort |
 |---|---|---|---|---|---|---|
-| WP-GODEBUG | T1 (W5 `internal/godebug` patch; v1 launcher until M3) | GG-0068 | the GODEBUG validator follows GG-0068: unknown keys, bare fields, unparsable values accepted silently as gc does, at startup and on later updates; startup failure only for an unsupported knob whose effective value (environment, `//go:debug`, `go.mod` `godebug`, go-version default) is not the default; the six v1 tests that assert the old rule inverted | — (v1 now), W5 (new path) | differential vs gc of a program run with `GODEBUG=bogusknob=1,schedtace=100,schedtrace,schedtrace=abc`: same output and exit status; an unsupported non-default value still denied; the inverted tests fail on today's validator first | 1–2 |
+| WP-GODEBUG | T1 (W5 `internal/godebug` patch) | GG-0068 | the GODEBUG validator follows GG-0068: unknown keys, bare fields, unparsable values accepted silently as gc does, at startup and on later updates; startup failure only for an unsupported knob whose effective value (environment, `//go:debug`, `go.mod` `godebug`, go-version default) is not the default | W5 | differential vs gc of a program run with `GODEBUG=bogusknob=1,schedtace=100,schedtrace,schedtrace=abc`: same output and exit status; an unsupported non-default value denied | 1–2 |
 | WP-DEV | T1, T4 | GG-0001, GG-0002, GG-0011, GG-0046 | retire ADR-0010's DV1–DV6 at their triggers; faithful `GOTOOLCHAIN` selection over graalgo distributions | M5 (DV1, DV5), W6 intrinsics (DV3), WP-CGO2 (DV4), graalgo release packaging (DV2), M2 coverage / WP-MUT fuzzing / owner decision on race and sanitizers (DV6) | per deviation: the txtar matrix and the CLI-surface diff (`flagdiff` of `--help`, `go env`, `go version`) show no difference attributable to it; GG-0046's toolchain-switch scenario tests pass | 6–15 |
 | WP-CGO1 | T4 | GG-0022 | the C ABI struct-layout engine (offsets, alignment, `_Bool`, bitfields, unions, packed and flexible members) for linux/amd64, then linux/arm64 | — | layout differential vs the host gcc on a generated corpus of ≥ 1,000 C types (`sizeof`/`alignof`/`offsetof` probes): zero mismatches; a seeded bitfield error turns it red | 10–20 |
 | WP-CGO2 | T4 | GG-0022, GG-0057 | execute cgo's generated stubs through Panama: downcall handles, upcall stubs for exported Go functions, `Arena` scoping for `C.CString`/`C.GoBytes`, C calls on an off-pool platform-thread pool | WP-CGO1, W8a (executor), M2 | the Phase-4 cgo corpus (cmd/cgo test programs + a `misc/cgo` subset) differential vs gc on linux/amd64; no `jdk.VirtualThreadPinned` on scheduler carriers during cgo calls; ADR-0010 DV4 retired | 20–40 |
@@ -196,7 +196,7 @@ agent-days, `[EST]`, as ranges; none is measured yet.
 | WP-REFLECTLITE-VIEW | T1 (lane opened when the owner decides) | GG-0072, GG-0009 | delete the two `TEMPORARY (BUG-0037)` registry `replace` intrinsics (`internal/reflectlite.Swapper`, `pkgPath`) and run `internal/reflectlite` verbatim: needs checked views over wider scalars (a `[]int32` over `float32`/`uint32` leaves or several leaves, a `[4]byte` over an `int32`). Options: a word-view slice shape (revisit GG-0072 / [ADR-0015](../dev/adr/ADR-0015-pointer-model-w13.md) decision 3), or per-kind typed views; **owner decision pending** | W13, W9a | [reflectlite_views.go](../../test/m1r/programs/reflectlite_views.go) still matches gc under `make test-m1r` with both registry entries deleted; `TestTemporaryEntries` (`internal/toolexec/intrinsics`) fails while an entry remains and BUG-0037 is marked fixed | 2–5 |
 | WP-CALLERS | T2 | **done 2026-11-25** (lane tr-sources, WP-TR-AUDIT-6, [ADR-0020](../dev/adr/ADR-0020-sources-stacks.md)) — GG-0070 (caller frames), GG-0009 | call positions in the node package's frames so that `runtime.Caller`, `Callers`, `CallersFrames` and `FuncForPC` answer as gc ([BUG-0047](../dev/bugs.md)): reflect's method names in panics, `log`'s file:line, `testing`'s helpers | W4 (landed), source sections (truffle-design §6) | the `panic.unexported-set` check returns to [reflect_probe.go](../../test/m1d/programs/reflect_probe.go) and a `log.Lshortfile` program matches gc; a seeded off-by-one frame skip turns both red | 3–5 |
 | WP-TMELIDE | T2 (exploration; owner TBD, lane opened when TSX hardware is available) | GG-0007 | exploratory hardware transactional lock elision for `sync.Mutex`/`RWMutex` ([PHASES.md](../archive/PHASES.md) §7, SPEC §2.6 `[PROPOSAL]`, [htm-lock-elision.md](../../research/phase5-opt-survey/htm-lock-elision.md)): step 0 acquire a TSX-enabled Xeon (this dev host is AMD Zen 5: no `rtm`/`hle` flags; a cloud or bare-metal Sapphire/Emerald/Granite Rapids whose `/proc/cpuinfo` shows `rtm`); step 1 the ceiling with gc plus a Go-assembly TLE wrapper (no JVM); step 2 a JVM emission spike (Panama critical downcalls; GraalVM upstream asked about an RTM intrinsic); step 3 an adaptive graalgo prototype | TSX hardware access; WP-PERF suite | a dated go/no-go note with measurements on real RTM hardware: B1–B6 of the note across 1–32+ threads, abort causes and fallback rates; kill on < 10% ceiling win at ≥ 8 threads, no abort-safe emission path, < 10% over gc+PGO plain locks on a realistic workload, > 2% uncontended regression, or any differential/deadlock/fairness divergence; no hardware → the note records that and the item parks | 3–6 to go/no-go on step 1; 25–45 through step 3 |
-| WP-M3 | T1 (W11; lanes per step) | GG-0009, GG-0010, GG-0029 | **D4 done 2026-12-04 (lane m3-d4d5):** `graalgo` is the toolexec launcher (`make graalgo` assembles `out/graalgo`), the v1 driver and vet deleted, `test-regression` and `test/e2e` on the installed launcher (G5, BUG-0053 closed). **D3 and G6 done 2026-11-25 (lane m3-d3):** v1-driven tools re-pointed or deleted (test-jit, bench, fast-run, truffle run targets, fuzz-soak 4a, the wave runners → `make stdlib-gate`, godebug-diff) and the new-path mutation set (52 mutants, 50 killed + 2 justified, BUG-0080); see m3-plan §4. **D0 and D1 done 2026-11-25 (lane m3-d0d1):** ADR-0017 stage 1 (archive docs → `docs/archive/`, normalize.py → `test/lib/`), the dead v1 leftovers deleted; `snapshot-check` on the new path, batched in one JVM (433/659 → 23/28 s wall/CPU on the dev host), register re-triaged to 2 entries (BUG-0011, BUG-0059). **Readiness measured 2026-11-25 (lane m3-readiness, [m3-plan.md](m3-plan.md)):** the new path matches gc on 59/61 snapshot programs (v1 54), 162/201 GOROOT/test run files (v1 155) and 379/486 importing test/corpus programs; 186/196 typeparam files (v1 109); 35 + 32 + 1 + 1 programs v1 passes still fail (gaps G1–G4: crypto/crc32/math/big link floor, facade runtime API, finalizers, node bugs). Scope: steps D0–D7 of m3-plan §4 — ADR-0017 stage 1 and dead files, snapshot-check / conformance / typeparam re-pointed to the new path, v1 tools re-pointed or deleted, `cmd/graalgo` = launcher, shared code cut loose from v1, the §9.1 delete, docs **G4 closed 2026-11-25 (lane m3-g4, m3-plan §3.2):** emitter lowerings (`new(expr)`, interface switch cases, constant kinds, range assignment), unfolded `len` effects, generic local types, type tests on incomplete interface slots, nil promoted receivers, `defer recover()`, timer channel `len`/`cap`, func code pointers, empty slice bases, raw addresses instead of false checkptr traps, the `f()` frame form; srctest 162→182/201, typeparam 186→191/196, snapshot 59→60/61, importing corpus 442→444/486; left BUG-0059, -0063, -0064, -0065. | G1–G4 (and G6) before D6; M2 `go test` (G5) before D4 | each step green on `make pre-land`; D6: `check_no_bridges.py` grandfather list and `layering_allowlist.txt` empty, the re-pointed snapshot-check/conformance registers cite only new-path bugs; per-push CPU of `make pre-land` down ~50 % (snapshot-check alone 659 → 112 CPU s measured) | gaps 17–29 + steps 8–14 |
+| WP-M3 | T1 (W11; lanes per step) | GG-0009, GG-0010, GG-0029 | **D6 and D7 done 2026-12-04 (lane m3-d6):** the v1 pipeline deleted, docs brought up to date. **D4 done 2026-12-04 (lane m3-d4d5):** `graalgo` is the toolexec launcher (`make graalgo` assembles `out/graalgo`), the v1 driver and vet deleted, `test-regression` and `test/e2e` on the installed launcher (G5, BUG-0053 closed). **D3 and G6 done 2026-11-25 (lane m3-d3):** v1-driven tools re-pointed or deleted (test-jit, bench, fast-run, truffle run targets, fuzz-soak 4a, the wave runners → `make stdlib-gate`, godebug-diff) and the new-path mutation set (52 mutants, 50 killed + 2 justified, BUG-0080); see m3-plan §4. **D0 and D1 done 2026-11-25 (lane m3-d0d1):** ADR-0017 stage 1 (archive docs → `docs/archive/`, normalize.py → `test/lib/`), the dead v1 leftovers deleted; `snapshot-check` on the new path, batched in one JVM (433/659 → 23/28 s wall/CPU on the dev host), register re-triaged to 2 entries (BUG-0011, BUG-0059). **Readiness measured 2026-11-25 (lane m3-readiness, [m3-plan.md](m3-plan.md)):** the new path matches gc on 59/61 snapshot programs (v1 54), 162/201 GOROOT/test run files (v1 155) and 379/486 importing test/corpus programs; 186/196 typeparam files (v1 109); 35 + 32 + 1 + 1 programs v1 passes still fail (gaps G1–G4: crypto/crc32/math/big link floor, facade runtime API, finalizers, node bugs). Scope: steps D0–D7 of m3-plan §4 — ADR-0017 stage 1 and dead files, snapshot-check / conformance / typeparam re-pointed to the new path, v1 tools re-pointed or deleted, `cmd/graalgo` = launcher, shared code cut loose from v1, the §9.1 delete, docs **G4 closed 2026-11-25 (lane m3-g4, m3-plan §3.2):** emitter lowerings (`new(expr)`, interface switch cases, constant kinds, range assignment), unfolded `len` effects, generic local types, type tests on incomplete interface slots, nil promoted receivers, `defer recover()`, timer channel `len`/`cap`, func code pointers, empty slice bases, raw addresses instead of false checkptr traps, the `f()` frame form; srctest 162→182/201, typeparam 186→191/196, snapshot 59→60/61, importing corpus 442→444/486; left BUG-0059, -0063, -0064, -0065. | G1–G4 (and G6) before D6; M2 `go test` (G5) before D4 | each step green on `make pre-land`; D6: `check_no_bridges.py` grandfather list and `layering_allowlist.txt` empty, the re-pointed snapshot-check/conformance registers cite only new-path bugs; per-push CPU of `make pre-land` down ~50 % (snapshot-check alone 659 → 112 CPU s measured) | gaps 17–29 + steps 8–14 |
 | WP-EXAMPLES | coordinator (owner request, 2026-11-25) | — | an `examples/` tree (planned), one subdirectory per feature, each a self-contained, runnable, CI-checked demo with a README: (1) drop-in `go build` / `go test` / `go run` compatibility on an ordinary module; (2) embedding another GraalVM language in a Go program and calling both ways (Go → JS/Python and back); (3) embedding Go in another language (Java/JS host via the polyglot API) and calling both ways | the new path working end to end (after M3); interop for (2)/(3) needs WP-TR-AUDIT-13 (minimal interop + TCK) | each example runs in CI and its output is compared to an expected file (for (1): identical to gc's); a planted break in each example fails the job | M |
 
 ### Requirement → work package coverage
@@ -222,7 +222,7 @@ rule (Sulong vs direct AST) whose re-test triggers are watched, not built.
 | GG-0013 No language pinning | W3, M1a gate |
 | GG-0014 One Truffle AST | W4/TR-3, TR-4, TR-13, WP-NODETEST |
 | GG-0074 Goroutines as continuations on scheduler carriers (locked 2026-11-25; reissues `GG-0073`, locked 2026-11-23, which superseded `GG-0017`) | shared scheduler (landed), TR-1, TR-5, WP-POLLCOST (A7 rejected, ADR-0013), WP-SCHED, lane sched-spawn (carrier mode landed opt-in, ADR-0018), lane carrier-default (default flip landed 2026-11-24; the opt-in thread mode gated by `make test-goroutine-modes`), review round 4 (reissue 2026-11-25, spawn scaling in `make bench-spawn-flat`), P-F (carrier mode in images) |
-| GG-0070 Panic/defer/recover/Goexit semantics and caller frames (locked 2026-11-18; with GG-0071 supersedes `GG-0067`) | T0.A (landed, v1), TR-3, TR-7, W10 (traceback normalizer rules T4–T6) |
+| GG-0070 Panic/defer/recover/Goexit semantics and caller frames (locked 2026-11-18; with GG-0071 supersedes `GG-0067`) | T0.A (landed), TR-3, TR-7, W10 (traceback normalizer rules T4–T6) |
 | GG-0071 Defer mechanism: open-coded up to *L*, chain otherwise (locked 2026-11-18) | TR-3 (A8 accepted; landed in W4 with the *L* boundary test, M1a close-out), WP-NODETEST (compiled-graph check) |
 | GG-0020 Intrinsic surface | W5, W6, W8, W9, M5 coverage audit |
 | GG-0021 Linkname by symbol name | W6, M5 linkname-diff, WP-UPG1 (`rtlink`) |
@@ -238,7 +238,7 @@ rule (Sulong vs direct AST) whose re-test triggers are watched, not built.
 | GG-0031 Nondeterminism controls | T0.C (landed), W10 |
 | GG-0032 Conformance corpora | W10, M2 (std tests), M5 (txtar) |
 | GG-0033 Exclusion list | W10, M2 |
-| GG-0034 Mutation-validated oracles | T0.C (landed, v1 path), WP-MUT |
+| GG-0034 Mutation-validated oracles | T0.C (landed), WP-MUT |
 | GG-0035 API/ABI diff tooling | WP-UPG1 |
 | GG-0036 Behaviour snapshots | T0.C (landed) |
 | GG-0037 Generative differential fuzzing | WP-MUT |
@@ -283,36 +283,9 @@ through their successors.
 
 ## Layering debt
 
-**Paid (2026-12-04, m3-plan D5).** The new path (`graalgo.go.*`, and
-`internal/toolexec`) must not depend on v1 code, which is deleted at M3.
-[check_layering.py](../../.github/scripts/check_layering.py) (`make check`)
-follows every reference transitively from `graalgo.go.*` through the shared
-code and fails on any edge into `graalgo.frontend`, `graalgo.values`,
-`graalgo.p3*`, `graalgo.iface`, `graalgo.rtstack` or `graalgo.rtmemstats`,
-and on any `internal/toolexec` import of `internal/{frontend,driver,vet}`.
-The 38 edges grandfathered when the gate landed (2026-11-18) are cut:
-[layering_allowlist.txt](../../.github/scripts/layering_allowlist.txt) is
-empty. How (the v1 halves moved into v1 packages, which M3 deletes):
-
-1. `graalgo.language` builds only bundles; any other source goes to the
-   `GoFrontend` on the class path (`ServiceLoader`; v1's is
-   `graalgo.frontend.WireFrontend`, with `WireProgramBuilder`,
-   `WireProgramRootNode` and `OsSurfaceInitializer`). `GoContext.runProgram`
-   is the one program run both paths use.
-2. `graalgo.runtime.Intrinsics` moved to `graalgo.frontend.runtime`; the two
-   things the new path used stay shared as `SliceGrowth` (gc's capacity
-   policy) and `GoTraceback` (goroutine stacks as gc prints them).
-3. The runtime helpers: `PanicException` is the shared runtime's panic (a gc
-   runtime error; the shared channels and timers raise it) and asks its
-   subclass how a value prints, compares and is named — v1's `ValuePanic`,
-   with `Panic`, `ValueRendering`, `RuntimeErrorTypes`, `PanicNilError`,
-   `BuiltinPrint`, `GoCalls` and `GoDeferredCall` (the `DeferredCall` of
-   v1's `defer`) in `graalgo.frontend.runtime`; `GoStrings` is gone and
-   `SchedulerCore` no longer spawns or inspects v1 values.
-
-Left for M3 itself (unreachable from the new path, so no gate edge): the
-v1-only classes still in `graalgo.runtime`
-([toolexec-design.md §9.1](toolexec-design.md)).
+**Paid (2026-12-04, m3-plan D5 and D6).** The code the node package shares was
+cut loose from v1 (D5), then v1 and the layering gate that guarded the
+boundary were deleted (D6).
 
 ## Working rules
 

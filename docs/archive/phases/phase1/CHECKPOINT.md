@@ -108,7 +108,7 @@ Toolchain + `graalgo-run` executes a hand-built "hello" AST; diffharness
 backend registered. GG-0027 → active.
 
 ### What landed
-- [src/main/java/graalgo/launcher/Main.java](../../../../internal/backend/truffle/src/main/java/graalgo/launcher/Main.java) — [PLAN.md](PLAN.md) §5 CLI contract:
+- src/main/java/graalgo/launcher/Main.java — [PLAN.md](PLAN.md) §5 CLI contract:
   `graalgo-run file.go` (frontend→AST→execute main; exit = program's),
   `graalgo-run --check file.go` (frontend only; harness build step),
   `graalgo-run --handbuilt-hello` (M1 scaffolding: executes the hand-built
@@ -120,7 +120,7 @@ backend registered. GG-0027 → active.
   check. DECISION (recorded): `--handbuilt-hello` + `Handbuilt` are removed
   when WS B's NodeFactory builds real programs from frontend/v1 JSON (M2);
   they are scaffolding, not a second execution mode.
-- [src/main/java/graalgo/runtime/Runtime.java](../../../../internal/backend/truffle/src/main/java/graalgo/runtime/Runtime.java) — the runtime print path
+- src/main/java/graalgo/runtime/Runtime.java — the runtime print path
   (`println(String)` → stdout + newline). Parity note recorded in code:
   Go's print/println write to stderr; the hello fixture's stdout routing is
   deliberate (harness compares stdout) and not a parity claim; the GG-0045
@@ -171,7 +171,7 @@ diffharness README.
 
 ### What landed
 
-**Go — [frontend/](../../../../internal/frontend) (module `graalgo-frontend`, Go 1.27):**
+**Go — frontend/ (module `graalgo-frontend`, Go 1.27):**
 - `main.go`, `export.go` — CLI (`gofrontend <file.go>` → JSON on stdout;
   exit 0/1/2) + exporter: vendored `go/parser`+`go/types` type-check one
   single-file program, emit AST + type table + object table + positions +
@@ -195,11 +195,11 @@ diffharness README.
   type-table schemas (13 go/types kinds), object table, 14 node kinds,
   exporter scope, **versioning rule (additive-only within v1; v2 on
   breaking change)**, §9 exact WS D/E hook points.
-- [frontend/README.md](../../../../internal/frontend/README.md), [frontend/VENDORING.md](../../../../internal/frontend/VENDORING.md) (pinned revision
+- frontend/README.md, frontend/VENDORING.md (pinned revision
   go1.27.1 / 2026-08-28T16:20:06Z + atomic re-vendor procedure + D1
-  falsifier watch), [src/main/java/graalgo/frontend/README.md](../../../../internal/backend/truffle/src/main/java/graalgo/frontend/README.md) (rewritten).
+  falsifier watch), src/main/java/graalgo/frontend/README.md (rewritten).
 
-**Java — [src/main/java/graalgo/frontend/](../../../../internal/backend/truffle/src/main/java/graalgo/frontend) (compiled to /tmp scratch only;**
+**Java — src/main/java/graalgo/frontend/ (compiled to /tmp scratch only;**
 **worker-1 owns `make`/`out/`):**
 - `Json.java` (hand-rolled reader; no new deps — choice documented),
   `FrontendException`, `NodeFactory` (kind registries + `TypeDecoder`
@@ -207,7 +207,7 @@ diffharness README.
   programs (`Const/BinaryOp/UnaryOp/VarRead/VarDecl/Assign/IncDec/Block/
   ExprStmt/Return`), `GoReturn` (M2 stand-in → WS F `ControlFlowException`),
   `GoRootNode`, `TypeTable`.
-- [frontend/javatest/NodeFactoryTest.java](../../../../internal/frontend/javatest/NodeFactoryTest.java) — golden JSON → build → execute
+- frontend/javatest/NodeFactoryTest.java — golden JSON → build → execute
   on Truffle runtime: gc-oracle values (`z==42`; straight02 a/b/c/sum =
   20/44/84/194), node shapes, SourceSection ↔ exporter-pos agreement,
   5 negative cases + Json unit checks. **20/20 pass.**
@@ -234,7 +234,7 @@ diffharness README.
 **`GG-0012`/GG-0013/GG-0044 stay LOCKED** — activation happens at M2 when
 NodeFactory builds straight-line programs end-to-end through `graalgo-run`
 (per [PLAN.md](PLAN.md)). D1 falsifier watch: no go/* API breakage observed; the
-watch is recorded in [frontend/VENDORING.md](../../../../internal/frontend/VENDORING.md).
+watch is recorded in frontend/VENDORING.md.
 
 ### Hook points left for WS D/E (exact)
 
@@ -276,7 +276,7 @@ straight-line programs end-to-end via `graalgo-run`; `GG-0012`→active.** All m
 + runtime + frontend Java together, `-Xlint:deprecation -Werror` clean — no
 integration breakage from the WS B merge. `make main` now also builds
 `frontend/gofrontend` (overlay build over the vendored go/* tree); `make
-check` runs the placeholder grep gate plus `[frontend/build.sh](../../../../internal/frontend/build.sh) check`
+check` runs the placeholder grep gate plus `frontend/build.sh check`
 (gofmt/vet/go tests/vendoring diff gate); `make clean` removes the built
 binary and generated overlay.json.
 
@@ -361,7 +361,7 @@ stay locked (verified in requirements/*.yaml). `req lint --root
   `info.ObjectOf`, a long-stable API).
 
 ### Open for M3+
-- WS B [frontend/javatest/NodeFactoryTest.java](../../../../internal/frontend/javatest/NodeFactoryTest.java) still compiles to /tmp
+- WS B frontend/javatest/NodeFactoryTest.java still compiles to /tmp
   scratch (unchanged); its straight01 shape assertion
   (`VarDeclNode ×3, AssignNode`) still holds — single vardecls lower to
   `VarDeclNode` as before.
@@ -376,7 +376,7 @@ arithmetic corpus; `GG-0015`→active.** All met: 55/55 tests green (23 M2 +
 ### What landed
 
 **Value model (deliverable 1, WS C / D5 [DECIDED]).**
-[src/main/java/graalgo/values/](../../../../internal/backend/truffle/src/main/java/graalgo/values): `GoKind` (kind lattice, `fromBasic`/
+src/main/java/graalgo/values/: `GoKind` (kind lattice, `fromBasic`/
 `fromCompositeKind`, `slotKind()`, `transparent()` — untyped constants
 assume the context kind), `GoString` (byte-wise, unsigned lexicographic
 compare, `fromRune` with FFFD rules), `GoSlice`, `GoMap`
@@ -675,7 +675,7 @@ differential vs stock gc on all 20 panic-corpus programs.
 
 ### What landed
 
-**PanicCorpusTest** ([src/test/java/graalgo/frontend/PanicCorpusTest.java](../../../../internal/backend/truffle/src/test/java/graalgo/frontend/PanicCorpusTest.java),
+**PanicCorpusTest** (src/test/java/graalgo/frontend/PanicCorpusTest.java,
 `// verifies: GG-0019`, registered in `Runner.java`) — differential vs stock
 gc 1.27.1 over [corpus/panic/](../../reviews/phase1-m5-loopcap/snapshot/corpus/panic) (20 programs), following the
 StraightLine/Arithmetic harness style:
@@ -744,7 +744,7 @@ green on the unified tree.
 
 ## 2026-10-04 ~11:35 CEST — loop-capture two-writer conflict: single-owner dispatched
 - Loop-capture fix worker withdrew after detecting a concurrent incompatible rewrite of
-  [src/main/java/graalgo/frontend/NodeFactory.java](../../../../internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java) + [frontend/export.go](../../../../internal/frontend/export.go) by the frontend
+  src/main/java/graalgo/frontend/NodeFactory.java + frontend/export.go by the frontend
   buildCall worker (factory pre-scan + GoBox cells vs exporter-computed "boxed" wire field).
   Both designs were interleaved in NodeFactory.java (31 GoBox + 20 exporter markers);
   export.go carried 8 exporter-"boxed" markers. Files stable since 11:28 CEST; no active
@@ -798,7 +798,7 @@ green on the unified tree.
 ## 2026-10-04 ~12:25 CEST — resume after VM reboot e1a646af (reboot ~10:20 UTC)
 - Duplicate-dispatch guard passed: no live java/gradle processes; registry graalgo-phase1-impl heartbeat (10:06 UTC) predates the reboot — no other live owner. Proceeded with resume.
 - Environment verified: Go 1.27.1, Oracle GraalVM 25.0.4+7.1, javac 25.0.4 (via $HOME/tools paths). Post-reboot `make test` re-run: 114/114 green (testPn19DivZero now passes; loop-capture untangle held).
-- Next milestone M6 (WS H generics, D2 monomorphization) unstarted: exporter scope-errors non-main funcs (export.go:529); `typeparam` wire node exists; no instantiation machinery. M6 worker dispatched as single writer of [frontend/export.go](../../../../internal/frontend/export.go) + NodeFactory.java + new generics corpus. Its brief: named functions → generic functions (info.Instances) → generic methods → [corpus/generics/](../../../../test/corpus/phase1/generics) incl. pathological (higher-order type params, recursive instantiation — the D2 falsifier, honest self-attack) → test/typeparam differential with reason-coded exclusions → [docs/frontend-v1.md](../../frontend-v1.md) §6/§7 updates → req lint green → red-green + mutation evidence in hidden_files/m6_*. M7+ (full GOROOT/test harness, fuzz-soak, freeze, reviews) explicitly out of M6 scope.
+- Next milestone M6 (WS H generics, D2 monomorphization) unstarted: exporter scope-errors non-main funcs (export.go:529); `typeparam` wire node exists; no instantiation machinery. M6 worker dispatched as single writer of frontend/export.go + NodeFactory.java + new generics corpus. Its brief: named functions → generic functions (info.Instances) → generic methods → [corpus/generics/](../../../../test/corpus/phase1/generics) incl. pathological (higher-order type params, recursive instantiation — the D2 falsifier, honest self-attack) → test/typeparam differential with reason-coded exclusions → [docs/frontend-v1.md](../../frontend-v1.md) §6/§7 updates → req lint green → red-green + mutation evidence in hidden_files/m6_*. M7+ (full GOROOT/test harness, fuzz-soak, freeze, reviews) explicitly out of M6 scope.
 
 ## 2026-10-04 ~13:03 CEST — per-milestone review gate adopted; M5+loopcap review round launched
 - Program-owner directive (Carlo): review per milestone, not only at M10. [PLAN.md](PLAN.md) amended:
@@ -839,7 +839,7 @@ green on the unified tree.
 - Carlo: "You can use work trees if needed to run concurrent codebase changes."
 - Worktree ~/workspace/graalgo-loopcap-rework on branch rework/loopcap-gc-model
   (base 3643fc6 = reviewed state). Remediation worker dispatched as single owner
-  of the worktree's NodeFactory.java + [frontend/export.go](../../../../internal/frontend/export.go); brief = FINDINGS.md
+  of the worktree's NodeFactory.java + frontend/export.go; brief = FINDINGS.md
   remediation section (gc one-cell model rework, red-green on 5 P0s + adv02/16/17,
   17 adversarial corpus tests, evidence re-filed durably, docs P1-C1..C4).
   Baseline `make test` first; commit on branch only, NO merge to master (parent
@@ -851,7 +851,7 @@ green on the unified tree.
 ## 2026-10-04 ~16:30 CEST — impl resume after VM reboot e7a47e62 (recovery 16:22 CEST)
 - Duplicate-dispatch guard passed: loopcap-rework worker live (registry hb
   14:24 UTC, own resume worker). Worktree ~/workspace/graalgo-loopcap-rework
-  NOT touched. Main-tree M6 scope ([frontend/export.go](../../../../internal/frontend/export.go) + NodeFactory.java)
+  NOT touched. Main-tree M6 scope (frontend/export.go + NodeFactory.java)
   ownership inherited from the dead M6 worker (no uncommitted M6 changes;
   f3d5b97 captured the in-flight state at 13:19:50 CEST).
 - Env re-verified: Go 1.27.1, Oracle GraalVM 25.0.4+7.1, 3 Truffle jars

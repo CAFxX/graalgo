@@ -1,4 +1,4 @@
-# internal/backend/gir — Java GIR codec (status: **new**)
+# internal/backend/gir — Java GIR codec
 
 JDK-only decoder/encoder of GIR (package `graalgo.gir`). `Gir.java`,
 `GirCodec.java` and `GirLocals.java` (every local reference in a subtree,

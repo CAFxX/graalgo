@@ -4,7 +4,7 @@
 > per-package `-toolexec` path of [toolexec-design.md](../arch/toolexec-design.md):
 > D11 (v1 and its node classes are deleted at one M3 cutover) and D12 (a new
 > idiomatic Truffle node package fed by the GIR typed IR, not by a direct
-> Go→Java API). The [internal/frontend/v2/](../../internal/frontend/v2/)
+> Go→Java API). The internal/frontend/v2/
 > prototype (~5%) is kept only until M3 and receives no new work. Read the
 > rest of this document as a record, not a plan.
 

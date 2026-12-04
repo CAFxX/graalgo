@@ -1,10 +1,9 @@
 # Stdlib vendoring — procedure and rationale (P3-M6, WS F)
 
-The graalgo Phase-3 frontend compiles the real Go standard library from
-source (P3-D3, "adapted fork"). The vendored stdlib tree is the single
-source of truth every downstream step reads: the adapted fork mechanics,
-the linkname-diff tooling (GG-0021), the coupled-package measurement,
-and the build-tag-filtered importer.
+The vendored stdlib tree is a pinned copy of upstream's standard-library
+source, verified file by file against an in-repo manifest: what the
+exclusion-list validator and the coupled-package measurement
+([../stdlib-excl/](../stdlib-excl/README.md)) read.
 
 ## 1. Layout
 
@@ -12,10 +11,10 @@ and the build-tag-filtered importer.
 |---|---|---|
 | Vendoring tool (Go, no external deps) | `tools/stdlib-vendor/` | yes |
 | Vendored stdlib tree (157M on disk for go1.27.1; 126 MiB file bytes) | `~/dev/graalgo-stdlib/<goVersion>/` | **no** — external by design |
-| File manifest (path + SHA-256 + size + mode) | `phases/phase3/stdlib-fork/vendor-manifest.json` | yes (2.2M) |
-| Pinned Go version | `phases/phase3/stdlib-fork/pinned-version.txt` | yes |
-| Pinning decision | `phases/phase3/adr/ADR-0006-stdlib-vendoring.md` | yes |
-| Red-green evidence | `phases/phase3/stdlib-fork/REDGREEN.md` | yes |
+| File manifest (path + SHA-256 + size + mode) | `tools/stdlib-fork/vendor-manifest.json` | yes (2.2M) |
+| Pinned Go version | `tools/stdlib-fork/pinned-version.txt` | yes |
+| Pinning decision | [ADR-0006](../../docs/dev/adr/ADR-0006-stdlib-vendoring.md) | yes |
+| Red-green evidence | `tools/stdlib-fork/REDGREEN.md` | yes |
 
 Current pin: **go1.27.1** (vendored 2026-10-07 from
 `/home/hatch/tools/go-1.27.1/src`, 12,018 files, 132,185,622 bytes).
@@ -39,8 +38,8 @@ Never edit the vendored tree by hand. A new Go release is a new pin,
 re-vendored atomically.
 
 **Which tree the tools read (resolution rule).** `stdlib-excl`
-(`validate`, `measure`) and `stdlib-linkdiff` resolve their stdlib
-tree the same way: (1) the vendored tree for the pinned version,
+(`validate`, `measure`) resolves its stdlib
+tree this way: (1) the vendored tree for the pinned version,
 `~/dev/graalgo-stdlib/<ver>/` -- flat layout, the target dir IS
 the src root, there is no `src/` subdir -- used only when the committed
 `vendor-manifest.json` records the same `goVersion` as
@@ -68,51 +67,27 @@ Steps:
 3. **Diff the manifests** (old vs new). The manifest is deterministic,
    so the diff is exactly the upstream churn:
    ```sh
-   git -C ~/dev/graalgo show HEAD:phases/phase3/stdlib-fork/vendor-manifest.json > /tmp/manifest-old.json
+   git -C ~/dev/graalgo show HEAD:tools/stdlib-fork/vendor-manifest.json > /tmp/manifest-old.json
    # compare entry sets with jq/python: added / removed / modified paths
    ```
    Review the churn for anything touching the ~78 coupled packages or
    the `go/*` packages (SPEC §3.2 requires atomic re-vendor of stdlib
    with go/*).
 4. **Re-run the per-release tooling** against the new tree -- pass the
-   new target dir explicitly (`--src`/`--goroot <new-target>/`; the
-   default resolution still follows the old pin until step 5):
-   - the linkname-diff tooling (GG-0021):
-     ```sh
-     cd ~/dev/graalgo/tools/stdlib-linkdiff
-     go run . --goroot ~/dev/graalgo-stdlib/<new-version>/ \
-         --json ../../phases/phase3/stdlib-fork/linkname-trial-<new-version>.json \
-         --md ../../phases/phase3/stdlib-fork/linkname-trial-<new-version>.md
-     ```
-     Triage per its README (skip-list size vs SPEC §3.6 kill trigger,
-     `routes.txt` diff, provided-snapshot diff).
+   new target dir explicitly (`--src <new-target>/`; the default resolution
+   still follows the old pin until step 5):
    - the coupled-package measurement:
      ```sh
      cd ~/dev/graalgo/tools/stdlib-excl
      go run . measure --src ~/dev/graalgo-stdlib/<new-version>/ \
-         --out ../../phases/phase3/stdlib-fork/coupled-packages-<new-version>.json \
+         --out ../stdlib-fork/coupled-packages-<new-version>.json \
          --go-version <new-version>
      ```
      Re-run the P3-D1 drift check against the new report.
-   - the Plan 9 assembly inventory (P3-M6 asm strategy):
-     ```sh
-     cd ~/dev/graalgo
-     python3 phases/phase3/stdlib-fork/gen-asm-inventory.py --goroot <new-goroot>
-     ```
-     The generator enumerates every `.s`/`.S`/`.sx` file, fails on any
-     uncategorized file, and regenerates the JSON inventory, the
-     Markdown summary, and the embedded `zz_asm_inventory_gen.go` the
-     loader enforces. (Update the generator's pinned `VERSION`
-     constant to the new release first -- it names the output files.)
-     Verify with
-     `python3 phases/phase3/stdlib-fork/gen-asm-inventory.py --check`.
-     Skipping this step leaves the loader enforcing the OLD
-     version-pinned inventory: every new `.s` file fails the build as
-     uncategorized.
-   All three outputs must be re-baselined on the new tree before any
-   frontend work consumes it.
+   - the linkname diff of GG-0021 has no tool at present: the upgrade lane
+     (RECOVERY.md WP-UPG1) rebuilds it on the intrinsic registry.
 5. **Update the pin deliberately**: write the new version into
-   `phases/phase3/stdlib-fork/pinned-version.txt` and commit it together
+   `tools/stdlib-fork/pinned-version.txt` and commit it together
    with the new manifest. The tool intentionally does *not* move the pin
    on a `--allow-version-drift` run — the pin is a reviewed decision,
    not a side effect.

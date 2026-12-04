@@ -1,4 +1,4 @@
-# graalgo-launcher — the `graalgo` command of the new path (status: **new**)
+# graalgo-launcher — the `graalgo` command
 
 Installed as `GRAALGO_HOME/bin/graalgo`. Execs the stock `go` command of
 graalgo's GOROOT with [graalgo-tool](../graalgo-tool/) injected as

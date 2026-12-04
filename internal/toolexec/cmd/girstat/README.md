@@ -1,4 +1,4 @@
-# girstat — emitter coverage and GIR size over std (status: **new**, dev tool)
+# girstat — emitter coverage and GIR size over std (dev tool)
 
 Runs the emitter over a package set (default: all of std in graalgo's build
 configuration) and reports coverage per AST node kind, unsupported

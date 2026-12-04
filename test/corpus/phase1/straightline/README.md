@@ -1,25 +1,23 @@
 # Straight-line corpus (M2)
 
-Differential corpus for the frontend/v1 straight-line subset: every program
-is a single `func main` with no imports, exercised both by stock gc (the
-oracle) and by `gofrontend` → `NodeFactory`.
+Differential corpus for the straight-line subset: every program is a single
+`func main` with no imports.
+Run vs gc by `make test-m1a` (the import-free programs; its
+[transform.py](../../../m1a/transform.py) prints the `// observe:` variables).
 
 ## Conventions
 
-- **gofmt-clean.** The gc-oracle injection in `StraightLineCorpusTest` inserts a
-  `println(...)` before the last `}`-alone line (which gofmt guarantees is
-  `func main`'s closing brace) **and** before every bare `return` line, so
-  early returns are observed too. At most one injected `println` may execute
-  per oracle run; the test parses the first stderr line.
+- **gofmt-clean.** `transform.py` inserts a `println(...)` before the last
+  `}`-alone line (which gofmt guarantees is `func main`'s closing brace)
+  **and** before every bare `return` line, so early returns are observed too.
 - **`// observe: v1 v2 ...`** trailer (last line, after main's closing brace)
-  lists the variables whose final values are compared. Order is significant:
-  the oracle parses `println`'s space-separated output positionally.
+  lists the variables whose final values are compared, in the order printed.
 - **Every declared variable must be used** — `go/types` rejects
   "declared and not used", so the final variable(s) end with a no-op
   self-assignment (`z = z`). This is idiomatic for the corpus, not a
   language recommendation.
 - **Determinism:** integer arithmetic only, no I/O, no maps, no randomness.
-  The test runs the oracle with `GOTOOLCHAIN=local GOMAXPROCS=1`.
+  Runs use `GOMAXPROCS=1`.
 - **Edge-case coverage** (each pinned against a past or plausible bug):
   - `sl04_shifts`: shift counts ≥ 64 (Go: `<<`→0, signed `>>`→sign-extended,
     unsigned `>>`→0 — Java's count masking must never leak through).

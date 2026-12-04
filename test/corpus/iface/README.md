@@ -1,10 +1,7 @@
 # P3-M3 `iface` corpus
 
-Go programs exercising the P3-M3 interface dispatch (ADR-0003),
-differential vs stock gc 1.27.1. The two P3-M3 halves (Go exporter ≥
-0.4.0 emitting `ifacemethod` wire nodes; Java `IfaceDispatchNode` with
-PIC-on-itab-identity) had never been tested end-to-end together; this
-corpus is that integration test.
+Go programs exercising interface dispatch (ADR-0003), differential vs stock
+gc 1.27.1.
 
 ## Programs
 
@@ -35,9 +32,6 @@ corpus is that integration test.
 ./regen.sh               # regenerate .expected/.panic.gc from gc 1.27.1
 ```
 
-The v1 differential runner was deleted (m3-plan D0); its import-free programs
-run on the new path in `make test-m1a`.
+Its import-free programs run in `make test-m1a`.
 
 Programs are single-goroutine.
-
-## Scope notes (frontend/v1 WS D, all verified by differential)

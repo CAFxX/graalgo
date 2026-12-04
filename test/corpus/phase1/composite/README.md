@@ -1,7 +1,7 @@
 # Composite-types corpus (M4, WS E)
 
 Differential tests for Go composite types, bit-identical vs stock gc 1.27.1
-(`CompositeCorpusTest`; `// verifies: GG-0014`).
+(`make test-m1a`; `// verifies: GG-0014`).
 
 ## Programs
 
@@ -28,12 +28,3 @@ Differential tests for Go composite types, bit-identical vs stock gc 1.27.1
 - Panics (out-of-bounds, nil deref) are stubbed as internal errors until
   WS F gives them real semantics; the corpus stays in the valid-bounds
   subspace.
-
-## Mutation story (red-green)
-
-- **Mutant B** (composite): off-by-one in `SliceExprNode` length
-  (`h - l + 1`). Killed by 2 tests
-  (`hidden_files/m4_red/mutantB_red.log`): co02, co03.
-- **Mutant A** (control-flow): dropped the `!` in `ForRepeatingNode`.
-  Killed by 5 tests including co09
-  (`hidden_files/m4_red/mutantA_red.log`).

@@ -23,9 +23,9 @@ the measurement programs are described in §11.
 | D7 | Types cross package boundaries by **canonical type key**; descriptors are interned at load; itabs are computed lazily at run time. No link-time itab or method-set generation. | Itabs are immutable (SPEC §3.3); the JVM is the linker. |
 | D8 | The runtime boundary is the **source tree**: graalgo ships a `GOROOT` whose `src` is upstream go1.27.1 plus the fork patch stack. `runtime` and `internal/runtime/*` are replaced by facade packages whose body-less functions are the intrinsic surface; a small set of coupled packages carries minimal patches; everything else is verbatim. `internal/abi` and `internal/reflectlite` are verbatim (exception, temporary: `reflectlite.Swapper` and `pkgPath` run as registry `replace` intrinsics until checked views over wider scalars exist — BUG-0037, WP-REFLECTLITE-VIEW, §13) and `reflect` is verbatim except a 4-function call-path patch, on byte-exact descriptor images and the pointer model of §3.4 (P1, answered). | GG-0009. No package is name-keyed inside the tool: the tool compiles whatever `cmd/go` hands it. Verified: stock `cmd/go` + gc `compile` + `vet` accept a facade `runtime` (§5.2); verbatim reflect on synthesized descriptors: 607/607 answers identical to gc ([abi-spike.md](abi-spike.md) §1.4). |
 | D9 | Body-less functions resolve at link time, by symbol name, to (a) a Go body named by `//go:linkname`, or (b) a Java intrinsic registered under that symbol name; otherwise the link fails if the function is reachable. | GG-0020/GG-0021. Same rule for std, the fork and third-party modules. |
-| D10 | The frontend is `go/parser` + `go/types` from the toolchain that builds `graalgo-tool`, with a build-time assertion that this is the tracked release. | GG-0069/GG-0013 by construction; the vendored copy under `internal/frontend/go` retires with v1. |
-| D11 | v1 (`gofrontend`, JSON, `synth_*.go`, the custom `cmd/graalgo` commands, **and v1's node classes**) is deleted at one cutover gate (§9, M3), not migrated piecemeal. | The two paths share only the runtime library (scheduler, channels, timers); a hybrid would need the import overlay the recovery is removing. |
-| D12 | The node factory of W4 targets a **new node package** written to the Truffle conventions of [truffle-design.md](truffle-design.md) §11–§12 (statically typed node families, DSL specializations only at dynamic sites, `TruffleLanguage`-native); the existing ~110 node classes are the semantic reference, not reused, and are deleted at M3. | Owner decision 2026-11-18 (truffle-design T13). Reusing them would carry every PE-hostile pattern of truffle-design §1.2 and the nested-`GoStruct` value model (§3.4) into the new path and force a second rewrite. Cost: +6–10 agent-days on M1a. |
+| D10 | The frontend is `go/parser` + `go/types` from the toolchain that builds `graalgo-tool`, with a build-time assertion that this is the tracked release. | GG-0069/GG-0013 by construction. |
+| D11 | v1 (`gofrontend`, JSON, `synth_*.go`, the custom `cmd/graalgo` commands, **and v1's node classes**) is deleted at one cutover gate (§9, M3; done 2026-12-04), not migrated piecemeal. | The two paths shared only the runtime library (scheduler, channels, timers); a hybrid would have needed the import overlay the recovery removed. |
+| D12 | The node factory of W4 targets a **new node package** written to the Truffle conventions of [truffle-design.md](truffle-design.md) §11–§12 (statically typed node families, DSL specializations only at dynamic sites, `TruffleLanguage`-native); v1's ~110 node classes were the semantic reference, not reused, and were deleted at M3. | Owner decision 2026-11-18 (truffle-design T13). Reusing them would carry every PE-hostile pattern of truffle-design §1.2 and the nested-`GoStruct` value model (§3.4) into the new path and force a second rewrite. Cost: +6–10 agent-days on M1a. |
 
 ## 1. The launcher (`graalgo`)
 
@@ -257,10 +257,9 @@ IR. Reasons:
 - SPEC §3.2/§3.3 and GG-0014: one Truffle AST built by a node factory that
   walks the typed AST. Truffle wants structured control flow; lowering in
   the frontend would be undone in the backend.
-- The existing Java [NodeFactory.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java)
-  (6,100 lines) and its ~110 node classes already consume this level, which
-  proves the level is sufficient; the new node package of D12 consumes the
-  same level and uses them as the semantic reference.
+- v1's JSON node factory and its ~110 node classes consumed this level,
+  which proved the level sufficient; the node package of D12 consumes the
+  same level.
 - gc's unified IR is private to `cmd/compile`, changes every release and
   encodes gc-specific decisions (shapes, dictionaries, inlining bodies).
 
@@ -290,14 +289,11 @@ No stdlib call is desugared, no package or symbol name is special-cased
 
 ### 3.2 Container (`GIR`, evolves v2's `g2bi`)
 
-v2's [encode.go](../../internal/frontend/v2/encode/encode.go) serializes a
-generic tree of maps with string keys; every node repeats its field names
-(hello-world is 915 bytes). std has 2.48 million AST nodes, so that shape
-would produce hundreds of megabytes. The container therefore changes while
-the primitives (varints, zig-zag integers, length-prefixed UTF-8, the magic
-and version header checked loudly by
-[BinaryDecoder.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/v2/BinaryDecoder.java))
-stay:
+v1's frontend v2 serialized a generic tree of maps with string keys; every
+node repeated its field names (hello-world was 915 bytes). std has 2.48
+million AST nodes, so that shape would produce hundreds of megabytes. The
+container therefore differs while the primitives (varints, zig-zag integers,
+length-prefixed UTF-8, the magic and version header checked loudly) stay:
 
 ```
 GIR file := magic "GIR1" | irVersion | goVersion | GOOS | GOARCH | section*
@@ -325,7 +321,7 @@ in schema order — no field names on the wire. The schema is **one checked-in
 table** (`internal/toolexec/ir/schema.txt`: kind number, name, typed field
 list) from which both the Go encoder and the Java decoder are generated, so
 a field added on one side cannot be missed on the other. Golden vectors are
-shared by the Go and Java test suites, as v2 already does for `g2bi`.
+shared by the Go and Java test suites.
 
 Size estimate: 4–8 bytes per node gives 10–20 MB for all of std and
 1–1.5 MB for the 59-package closure of `fmt` (163 k source lines). The
@@ -469,7 +465,7 @@ instantiated per method on demand, not per type.
 Alternatives rejected:
 
 - *Frontend monomorphization into the using package* (what v1's
-  `mrdesugar_m5.go` does for a whole program): the using package's compile
+  `mrdesugar_m5.go` did for a whole program): the using package's compile
   does not have the generic body — export data carries signatures only — so
   it would have to read and rewrite the dependency's IR, and identical
   instantiations would be emitted by many packages and deduplicated at link.
@@ -492,9 +488,7 @@ export data are ignored.
 - Within a package: `go/types` computes `Info.InitOrder` (dependency-ordered
   package-variable initializers); the frontend emits that list followed by
   the `init` functions in the order the files were given on the command line
-  (cmd/go passes them sorted) and source order within a file. This replaces
-  v2's source-order emission (an open item in
-  [PROGRESS.md](../../internal/frontend/v2/PROGRESS.md)).
+  (cmd/go passes them sorted) and source order within a file.
 - Across packages: the linker orders packages as the gc linker does since
   go1.21 — sort by import path, then repeatedly initialize the first package
   whose imports are all initialized — and stores the sequence in the bundle
@@ -605,13 +599,9 @@ The node classes are a **new package** (D12), laid out as
 [truffle-design.md](truffle-design.md) §12 proposes and reviewed against its
 §11 checklist; the value classes follow the flat model of §3.4. The factory
 is a new class fed by the generated decoder (typed records, not
-`Map<String,Object>`); the JSON
-[NodeFactory.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java),
-the map-based
-[NodeFactoryV2.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/v2/NodeFactoryV2.java)
-and the existing node classes are its *semantic* reference (which construct
-needs which edge cases; their tests are ported, their structure is not), and
-are deleted at cutover (M3). Call sites hold a direct reference to the callee's
+`Map<String,Object>`); v1's factories and node classes were its *semantic*
+reference (which construct needs which edge cases) and were deleted at
+cutover (M3). Call sites hold a direct reference to the callee's
 `FunctionUnit`, so a not-yet-decoded callee costs one branch.
 
 Class-path layout: one backend jar set under `$GRAALGO_HOME/lib`
@@ -853,24 +843,18 @@ internal/toolexec/
   archive/                   ar reader/appender for __.GRAALGOIR
   shadow/                    exec of the stock tool, PATH lookup, exit status
   ir/                        schema.txt, generated encoder, canonical type keys
-  emit/                      typed AST -> IR (successor of frontend/v2/emit)
+  emit/                      typed AST -> IR
   link/                      symbol table, reachability, init order, bundle, ELF build-ID patch
   stub/                      the launcher stub's main package
 internal/backend/…/graalgo/loader/   BundleLoader, PackageUnit, generated decoder, node factory
 stdlib/fork/, stdlib/patches/        the fork (§5.1)
 ```
 
-`internal/frontend/v2` is the starting point for `emit/`: its parser and
-checker stages are thin wrappers that pass all of std (§11, E5) but the
-checker uses `importer.Default()` — which shells out to `go list` per import
-(29 s for std versus 3.9 s with an importcfg lookup) — and passes the package
-*name* where the import path belongs; both are replaced by §2.2 step 4. Its
-emitter handles 18 of 60 AST node kinds; 73 of 376 std packages pass through
-it without an "unsupported" error, and those are packages with almost no
-code. Its `Document` model (type table, object table, funcs, globals) and
-its test discipline (coverage matrix, negative tests, determinism test,
-Go/Java golden vectors) carry over; the map-with-string-keys node shape does
-not.
+`emit/` started from v1's second frontend prototype (deleted with v1): its
+`Document` model (type table, object table, funcs, globals) and its test
+discipline (coverage matrix, negative tests, determinism test, Go/Java golden
+vectors) carried over; the map-with-string-keys node shape did not, and
+importcfg lookup replaced its `importer.Default()` (29 s for std versus 3.9 s).
 
 ## 8. Migration: milestones
 
@@ -888,7 +872,7 @@ estimate; ranges reflect the uncertainty named in §12.
 | **M1c** (as built 2026-11-20: `os` runs, `make test-m1d`; §13) | `syscall` role table for the remaining numbers `os` reaches (write/fstat/fcntl/getpid first) and the table-vs-source gate (R15), `internal/poll`, `os` (files, args, env, exit), `io`, `io/fs`, `path` | file and stdout/stderr programs; `os.Args`, env, exit codes; the syscall table-vs-source check green | 5–9 (W8's M1c share: 2–4; executor moved to M1r) |
 | **M1d** (as built 2026-11-20: hello world with `fmt` runs, `make test-m1d`; reflect probe 125/126, BUG-0047; the corpus leg is open; §13) | `reflect` with the 4-function patch (P1) + `internal/fmtsort` + `fmt` → **hello world with `fmt` from the real stdlib** | every corpus program that imports only `fmt`, `os`, `strings`, `strconv`, `errors`, `sort`, `time`, `sync`; `fmt` verb matrix differential; reflectprobe 126/126 | 8–13 (W9b 6–9, + `fmtsort`/`fmt` 2–4; W13 and descriptor images moved to M1r) |
 | **M2** (as built 2026-12-03: `go test` runs, `make test-gotest`; §13; the txtar scripts are open) | `testing`, `flag`, `runtime/debug`, `internal/testlog`, `testdeps`; `go test` on user packages incl. `-run`, `-v`, `-json`, `-count`, caching, `-timeout` | cmd/go test-protocol scripts from the txtar suite; then **std's own tests** become the oracle: `go test` green for the M1 packages with a versioned exclusion list (GG-0009's verification plan) | 10–15 |
-| **M3 — cutover** (readiness measured 2026-11-25, steps D0–D7: [m3-plan.md](m3-plan.md)) | the full differential corpus (591 programs) and snapshots pass through the new path at ≥ v1's pass rate; `graalgo` becomes the §1 launcher (done, m3-plan D4); **delete** `internal/frontend` v1, all 140 `synth_*.go`, the generators, the import overlay, JSON `NodeFactory`, `NodeFactoryV2`, **v1's ~110 node classes and nested-`GoStruct` value classes** (D11/D12), `p3reflect`/`p3unsafe`/`p3net`, the bridge inventory entries | zero regressions vs the v1 baseline per program, each remaining failure triaged; `check_no_bridges.py` grandfather list empty | 10–20 (dominated by triage) |
+| **M3 — cutover** (done 2026-12-04; steps D0–D7: [m3-plan.md](m3-plan.md)) | the full differential corpus (591 programs) and snapshots pass through the new path at ≥ v1's pass rate; `graalgo` becomes the §1 launcher (done, m3-plan D4); **delete** v1 whole (D11/D12, §9.1) | zero regressions vs the v1 baseline per program, each remaining failure triaged; `check_no_bridges.py` grandfather list empty | 10–20 (dominated by triage) |
 | **M4** | `encoding/*`, `bufio`, `regexp`, `text/template`, `os/exec` (spawn helper, GG-0064), `os/signal`, `net` (runtime epoll poller, GG-0063), `net/http`, `crypto/*` (purego), `context`, `log/slog` | std tests per package with exclusion list; `net/http` client/server differential; fd-blocked goroutines at cap = GOMAXPROCS never starve a runnable one (the `CapExhaustion` falsifier, ported to the poller) | 20–35 (incl. W8's remaining 5–8) |
 | **M5** | `-cover`; build modes; the 929-script txtar matrix through the launcher as the GG-0001/0002 conformance gate; the linkname-diff and intrinsic-coverage audits (GG-0020/0021) wired into the upgrade runbook | txtar pass list with explained exclusions | 15–25 |
 
@@ -974,39 +958,32 @@ is fixed.
 
 ### 9.1 M3 delete inventory (W11)
 
-Everything below exists only for the v1 pipeline and is deleted at the M3
-cutover (D11/D12), in the same change that makes the new path the only
-one. The list is the W11 checklist; a path that M3 does not delete is not
-listed. Kept: the runtime library both paths execute (`graalgo.runtime`,
-`graalgo.sched` minus the v1 launcher, `graalgo.jfr`, `graalgo.safepoint`,
-`graalgo.language`/`graalgo.launcher` minus the v1 entry points; the new
-path's layering split from v1 is done, [RECOVERY.md](RECOVERY.md) "Layering
-debt"), the new node
-package [graalgo/go/](../../internal/backend/truffle/src/main/java/graalgo/go/),
-[internal/toolexec/](../../internal/toolexec/) and
-[internal/backend/gir/](../../internal/backend/gir/).
+**Done 2026-12-04 (lane `m3-d6`; the driver at m3-plan D4, the shared code cut
+loose at D5).** The v1 pipeline is gone (D11/D12).
 
-| Area | Deleted at M3 |
+| Area | Deleted |
 |---|---|
-| Frontends | [internal/frontend/](../../internal/frontend/) whole: `gofrontend` (v1 JSON exporter, `export.go`, `main.go`, `mr_disk.go`, …), all 140 `synth_*.go` and their `gen_synth_*` generators and `run_gen_synth.py`, the import overlay (`overlay.json`), the vendored `go/*` copy [internal/frontend/go/](../../internal/frontend/go/) (the new path uses the toolchain's own `go/*`, GG-0069), [p3frontend/](../../internal/frontend/p3frontend/), [v2/](../../internal/frontend/v2/), `javatest/`, `testdata/` |
-| v1 Java, truffle module | `graalgo.frontend` (JSON `NodeFactory`, `Json`, ~110 node classes, `FrontendException`, `WireKindRegistrar`, `TypeTable`), `graalgo.frontend.v2` (`NodeFactoryV2`, `BinaryDecoder`), `graalgo.values` (nested-`GoStruct` value classes), `graalgo.launcher.Main` and `ClassPreloader`'s v1 use, `graalgo.sched.launcher` (`SchedMain`, `GoDebug`, `GcTrace`), `graalgo.sched.nodes`; since D5 the v1 halves of the shared code are v1 packages (`graalgo.frontend`: `WireFrontend`, `WireProgramBuilder`, `WireProgramRootNode`, `OsSurfaceInitializer`; `graalgo.frontend.runtime`: `Intrinsics`, `Panic`, `ValuePanic`, `ValueRendering`, `RuntimeErrorTypes`, `PanicNilError`, `BuiltinPrint`, `GoCalls`, `GoDeferredCall`). What is left of v1 in shared packages: the v1-only classes of `graalgo.runtime` that reference v1 (`Atomics`, `GcInterop`, `GoDebug`, `Linknames`, `Scheduler`, `sync.GoPointerCell32`, `sync.GoPointerCell64`, `sync.GoSyncMap`) and, free of v1 references but without a new-path user, `DeferChain`/`DeferredCall` (with `GoroutineState`'s defer fields), `StackTrace`, `GoFrames`, `GoFuncInfo`, `Timers`, `Netpoll`, `Runtime` and `sync`'s Go primitives (each goes with its tests, or stays by a recorded decision); the seams that exist for v1: `GoFrontend`, `GoLanguage`'s `WIRE_MIME` and `go.SourceFiles` (`GoContext.sourceFilesOption`), and `PanicException`'s subclass hooks |
-| Interop module | [internal/backend/interop/](../../internal/backend/interop/) whole — every package is a v1 stand-in ([bridge-inventory.md](bridge-inventory.md) B-8): `p3reflect`, `p3unsafe`, `p3net`, `p3sync`, `p3os`, `p3link`, `p3time`, `p3chan`, `p3x509`, `p3tls`, `p3builtin`, `p3math`, `p3crypto`, `p3abi`, `p3log`, `iface`, `rtstack`, `rtmemstats`, and the `P3SyncMain` launcher |
-| Launchers | [graalgo-run](../../internal/backend/graalgo-run) (v1 `Main`), [graalgo-sync-run](../../internal/backend/graalgo-sync-run) (`P3SyncMain`); [graalgo-bundle-run](../../internal/backend/graalgo-bundle-run) stays |
-| Go driver | deleted (m3-plan D4, 2026-12-04): the custom 5-command driver and its packages; `graalgo` is the §1 launcher, and vet passes through the wrapper (GG-0053) |
-| Tools | [tools/gate1/](../../tools/gate1/) (Phase-3 Gate-1 trial harness) |
-| Makefile | targets `gen-synth`, `test-v2`, `test-p3frontend`, `gate1`, `gate1-pilot`, the `check_mr_table_subset.py` step of `check` (and the script), the v1 halves of `test-ci`/`test-java-*`/`test-regression`; `generate` loses the gofrontend/overlay/`synth_*` steps |
-| Lists and budgets | [large_files_allowlist.txt](../../.github/scripts/large_files_allowlist.txt) entry `internal/frontend/testdata/timeintr_value.json`; every [ratchet_budget.json](../../.github/scripts/ratchet_budget.json) entry under a deleted path (the budget file is regenerated with `--update`); [quarantine.txt](../../test/java/quarantine.txt) lines owned by T1 (`MainTest`, `GenericsCorpusTest`, `BuiltinsCorpusTest`); `check_no_bridges.py`'s adjudication lists and the [bridge-inventory.md](bridge-inventory.md) entries |
-| v1 Java tests | truffle `src/test` classes of the deleted packages (`graalgo.frontend.*`, including `V1FreezeSignatureTest` and `graalgo.frontend.runtime`'s tests; `TypeparamDifferentialTest` — its adapter moves to the new path —) and v1's tests elsewhere (`MainTest`, `LauncherOsArgsTest`, `graalgo.sched.launcher.GoDebugTest`, `BuiltinsCorpusTest`); the Makefile's `JAVA_SLOW_V1`, `JT_V1_CP` and `java-test-classes-interop`; the whole interop `src/test` tree with `IfaceTestRunner`; the `JAVA_*` lists shrink accordingly |
-| Exclusion lists | entries citing v1-only bugs (`BUG-0001`, `BUG-0014`, …) are re-triaged on the new path, not carried over |
-| v1-driven outside the deleted directories (re-pointed or deleted; added 2026-11-25 by [m3-plan.md](m3-plan.md), which orders them) | `snapshot-check`'s `backends-p3.json` (deleted at D2) (re-pointed: D1 done, [backends-newpath.json](../../test/differential/backends-newpath.json)) and the diffharness default [backends.json](../../test/differential/backends.json); `srctest`/`typeparam` modes ([run_conformance.sh](../../test/differential/run_conformance.sh), `TypeparamDifferentialTest`); `test-diffharness`'s precondition on `graalgo-sync-run`; [test/jit/](../../test/jit/) (`test-jit` re-pointed to graalgo-tool bundles, `pe-check` deleted for `pe-check-m1a`: D3 done); `make bench` (now `bench-suite`), `fast-run`, the truffle module's `run`/`run-sched`/`smoke`/`pin-audit` targets (deleted: D3 done) and its `main: $(GOFRONTEND)` dependency; `jvmcds.sh`'s `sync` mode; `infra_setup_graalgo` in [test/lib/infra.sh](../../test/lib/infra.sh) (the rest of the file stays: new-path scripts source it); every `run_differential.sh`/`run_wave*.sh` under [test/corpus/](../../test/corpus/) and `tools/run_stdlib_gate.sh` (deleted: D3 done, replaced by `make stdlib-gate`); [test/e2e/](../../test/e2e/) and [test/regression/](../../test/regression/) (installed launcher: D4 done); `tools/fuzz` (deleted, D0), fuzz-soak 4a (`tools/fuzz-soak/` deleted, 4a runs [test/fuzz/gen.py](../../test/fuzz/gen.py): D3 done), [tools/mutation/](../../tools/mutation/)'s mutant set (31 of 32 mutants patched v1 code; replaced by the new-path set: D3 done), [tools/godebug-diff/](../../tools/godebug-diff/) (re-pointed to bundles: D3 done); the `make generate build` setup step of compile-health, fuzz-newpath and fuzz-soak 4b; conformance.yml's path filters on v1 directories |
-| Shared-code tests on v1 types | retargeted at D5 ([m3-plan.md §4](m3-plan.md)); left for M3: `java-test-lists-check`'s `IfaceTestRunner` and `run_java_tests`' `GRAALGO_GOFRONTEND`; the new path has no counterpart yet for v1's `GODEBUG` registry, `schedtrace`/`gctrace` and unsupported-knob startup failure (BUG-0141, WP-GODEBUG), whose assertions die with v1's `GoDebugTest` |
-| Gates hosted by v1 code that stay | interop `check`'s `tools/stdlib-excl` validation of [tools/stdlib-fork/exclusions.yaml](../../tools/stdlib-fork/exclusions.yaml) moves to the root `check` before the interop module goes (the asm-inventory sync gate dies with `p3frontend`); `check_offheap.py`'s `GRANDFATHERED`, `check_duplicate_fqn.py`'s `interop` module, the `internal/frontend/go/` skips of `check_doc_paths.py`/`check_makefile.py`/`check_ratchets.py`, ci.yml shard 1's direct bridge/FQN calls, and the duration-baseline rows of `test-p3frontend`, `test-v2`, `test-regression` shrink with it |
+| Frontends | v1's frontend tree: the JSON exporter `gofrontend`, 140 `synth_*.go` and their generators, the import overlay, the vendored `go/*` copy, the p3 and v2 frontend modules |
+| Java | the whole interop module (`graalgo.p3*`, `graalgo.iface`, `rtstack`, `rtmemstats`); in the truffle module `graalgo.frontend`, `graalgo.values`, `graalgo.sched.launcher`, `graalgo.sched.nodes`, `launcher.Main`, `ClassPreloader`, `ToolPaths`; the `graalgo.runtime` classes only v1 used (`Atomics`, `GcInterop`, `GoDebug`, `Linknames`, `Scheduler`, `DeferChain`, `DeferredCall`, `StackTrace`, `GoFrames`, `GoFuncInfo`, `Timers`, `Netpoll`, `Runtime`, `GoQuote`, `GoIsPrint`, `GoStackFrame`, `GoTraceback`, `PanicRendering`, the Java Go `sync` primitives, `SchedTrace`); the seams v1 needed (`GoFrontend`, the wire MIME type, `go.SourceFiles`, `PanicException`'s subclass hooks, the pin audit's corpus mode) |
+| Launchers and driver | `graalgo-run`, `graalgo-sync-run`, the custom Go driver |
+| Tools | the Gate-1 harness; the linkname-diff tool and its reports (its provided set was v1's; GG-0021's per-release diff is to be rebuilt on the intrinsic registry, WP-UPG1); the assembly inventory and its generator (only the p3 frontend embedded it) |
+| Gates and harness | the duplicate-FQN, MR-table-subset and layering gates; v1's rules of the no-bridges gate; the targets `gen-synth`, `test-v2`, `test-p3frontend`, `gate1`, `gate1-pilot`, `java-test-classes-interop`; diffharness's v1 backend file and lazy-build mode; fast-cycle's `run`/`watch` |
+| Corpus | the 18 corpus-bug programs, v1's corpus markers and wave notes |
+
+| Kept | Why |
+|---|---|
+| `graalgo.runtime`: `ChanOps`, `GoChan`, `SelectOp`, `TimerHeap`, `GoTimer`, `TimerChan` | channels, select and timers of the node package and scheduler |
+| `GoErrorValue`, `GoErrors`, `PanicException`, `Goexit` | run-time errors and exits the node package raises |
+| `GoFloatFmt`, `SliceGrowth` | gc's float formatting and capacity policy, used by the node package |
+| `GoroutineState` (what a `select` leaves), `sync.PinLock` | per-goroutine `select` result; `sync`'s pin sections |
+| `graalgo.sched` (with `sched.audit`), `safepoint`, `jfr`, `language`, `launcher` (`BundleMain`, `BundleBatchMain`, `GoPolyglot`) | scheduler, pin audit, tooling and embedding |
+| [graalgo/go/](../../internal/backend/truffle/src/main/java/graalgo/go/), `graalgo.syscall`, [internal/toolexec/](../../internal/toolexec/), [internal/backend/gir/](../../internal/backend/gir/), [graalgo-bundle-run](../../internal/backend/graalgo-bundle-run) | the product |
+| [tools/stdlib-excl/](../../tools/stdlib-excl/) (validation moved into root `check-repo`), [tools/stdlib-fork/](../../tools/stdlib-fork/), [tools/stdlib-vendor/](../../tools/stdlib-vendor/) | the pinned release, its exclusion list and manifest |
 
 **girinterp** ([internal/toolexec/girinterp/](../../internal/toolexec/girinterp/))
-is **not** v1 and is not deleted at M3: it is the emitter's JVM-free
-reference interpreter and mutation oracle (§13) and stays as a test-only
-tool of the toolexec module for as long as it is cheaper than running the
-JVM for emitter tests; it never ships.
+is the emitter's JVM-free reference interpreter and mutation oracle (§13): a
+test-only tool of the toolexec module, kept for as long as it is cheaper than
+running the JVM for emitter tests; it never ships.
 
 ## 10. Risk register
 
@@ -1093,14 +1070,11 @@ stock `go build -toolexec` over a two-package module:
 - **At the skeleton (M0), the linked program did not execute on the JVM.**
   (Superseded below: since W4's first slice linked programs execute — see
   "Since the skeleton".) The stub's runner hand-off was tested with a
-  stand-in. Reading the existing Java v2
-  code showed that this is not a small step:
-  [NodeFactoryV2.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/v2/NodeFactoryV2.java)
-  returns bare statement trees with no call targets, cannot call another
-  function or package, and builds `println` as "evaluate the first argument
-  and discard it" — it prints nothing. A runner on top of it would be
-  throw-away work in files the T0 lanes are editing; the real loader and
-  factory are W4.
+  stand-in. Reading v1's second Java factory
+  (`NodeFactoryV2`) showed that this was not a small step:
+  it returned bare statement trees with no call targets, could not call
+  another function or package, and built `println` as "evaluate the first
+  argument and discard it". The real loader and factory were W4.
 - Packages compiled with `-std` get no IR: the fork of §5 does not exist
   (W5). The skeleton's `-std` check is the only place where it departs from
   "compile whatever cmd/go hands over", and it disappears with W5.

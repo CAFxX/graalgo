@@ -1,16 +1,16 @@
 # `graalgo build` artifacts: path to native-image
 
-## Current state (2026-10-15)
+## Current state
 
-`graalgo build` produces a **launcher binary**: a small Go program that
-embeds the frontend output (gzip-compressed JSON) and, at run time, feeds
-it to the graalgo backend via `graalgo-sync-run --wire-input`, which runs
-the Truffle JIT on the JVM.
+`go build` through graalgo produces an executable: a small launcher stub with
+the program's bundle (GIR) appended
+([toolexec-design.md](toolexec-design.md) §4.2). At run time the stub execs
+[graalgo-bundle-run](../../internal/backend/graalgo-bundle-run), which runs
+the bundle on the JVM with the Truffle JIT.
 
-This is a proper executable (ELF, not a shell script), and it does not
-re-run the frontend on every execution. But it is not a true native
-binary like `go build` produces: it still requires a JVM and the graalgo
-backend installation at run time.
+This is a proper executable (ELF, not a shell script) and compiles nothing at
+run time but through the JIT. It is not a true native binary like gc's: it
+requires a JVM and the graalgo installation at run time.
 
 ## Target: native-image AOT binary
 
@@ -34,13 +34,11 @@ documents that this is real and shipping:
 
 1. **Native-image build configuration** for the backend:
    - `reflect-config.json`, `resource-config.json`, `proxy-config.json`
-     for the Truffle language, the frontend JSON parser, and all
+     for the Truffle language, the bundle loader, and all
      guest-language node classes.
    - `--enable-native-access` at build time (FFM support is on by default
      since GraalVM 25).
-   - Closed-world-friendly code: no runtime reflection scanning (the
-     `graalgo test` driver already generates `ProxyExecutable`
-     registrations at build time; see T7).
+   - Closed-world-friendly code: no runtime reflection scanning (see T7).
 
 2. **Truffle language registration** for native-image:
    - The language must be registered via `TruffleLanguage.Registration`
@@ -50,7 +48,7 @@ documents that this is real and shipping:
      heap (the "Runtime Compiled Methods" build output).
 
 3. **Artifact format change**:
-   - Instead of embedding frontend JSON, the build would run
+   - Instead of appending the bundle to the stub, the build would run
      `native-image` on the backend + embedded program, producing a
      self-contained ELF binary.
    - Build time is minutes-scale (vs `go build`'s seconds); a build
@@ -68,12 +66,11 @@ The current launcher binary is the correct intermediate artifact. It must
 not grow into a poor man's native-image:
 
 - Do not attempt to bundle a JRE inside the artifact (use the system's
-  GraalVM via `GRAALVM_HOME`, as `graalgo-sync-run` does).
+  GraalVM via `GRAALVM_HOME`, as `graalgo-bundle-run` does).
 - Do not attempt ahead-of-time Truffle compilation without native-image;
   the Truffle JIT needs the JVM runtime.
-- The `--wire-input` / `--emit-wire` flags are the stable interface
-  between the build artifact and the backend; the native-image build
-  will consume the same frontend JSON.
+- The bundle is the interface between the build artifact and the backend;
+  the native-image build will consume the same GIR.
 
 ## References
 

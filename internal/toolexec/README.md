@@ -1,6 +1,6 @@
-# internal/toolexec — the new path's Go side (status: **new**)
+# internal/toolexec — the Go side: what runs at `go build` time
 
-Its own Go module. Everything that runs at `go build` time on the new path:
+Its own Go module. Everything that runs at `go build` time:
 the `graalgo` launcher, the `-toolexec` wrapper `graalgo-tool`, the GIR
 typed IR, the emitter, the linker, the stdlib-fork applier, and the two
 single sources of truth shared with the JVM side (intrinsic registry,
@@ -16,9 +16,7 @@ data flow: [docs/MAP.md](../../docs/MAP.md).
 - [girinterp/](girinterp/) — test-only reference interpreter of GIR (never ships)
 - [install.sh](install.sh) — `make graalgo`: assembles a development `GRAALGO_HOME` (launcher, wrapper, stub, runner link, forked GOROOT)
 
-**Not here:** the JVM backend ([internal/backend/](../backend/README.md)); v1
-code — this module must not import `internal/frontend`
-([check_layering.py](../../.github/scripts/check_layering.py)).
+**Not here:** the JVM backend ([internal/backend/](../backend/README.md)).
 
 **Test:** `make test-toolexec` (`go vet ./... && go test ./...` here); end
 to end on the JVM: `make test-m1a test-m1r`. `make generate` regenerates

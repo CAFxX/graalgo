@@ -549,7 +549,7 @@ Work package ids as in [RECOVERY.md](RECOVERY.md) and
 | GC/heap defaults, compact headers, `GOMEMLIMIT` → `-Xmx` (new, §5.1) | **up** (small) | memory guard rail; measured −10 % round time with compact headers on `allocmix` |
 | W8b `os/exec` spawn helper (GG-0064), `os/signal` | middle | T4 (kubelet, controllers), not T1/T2 |
 | `mmap` off-heap views, `pread`/`fsync` roles | middle | T3 |
-| M2 (`testing`, `go test`), M3 cutover, M5 | unchanged | correctness/drop-in track; not on the performance critical path but M3's deletions free maintenance |
+| M2 (`testing`, `go test`), M3 cutover, M5 | unchanged | correctness/drop-in track; not on the performance critical path (M3's deletions, done 2026-12-04, free maintenance) |
 | WP-JFR, `runtime/pprof` substitute, `runtime.Callers` (BUG-0047) | middle | T4 observability; `Callers` also blocks `log` file:line |
 | WP-SCHED remaining, WP-POLLCOST follow-ups | middle | per-request hops matter after creation cost is fixed |
 | WP-TMELIDE | **down** | hardware-gated, narrow; after a T2 server runs |

@@ -1,7 +1,7 @@
 # Control-flow corpus (M4, WS E)
 
 Differential tests for Go control flow, bit-identical vs stock gc 1.27.1
-(`ControlFlowCorpusTest`; `// verifies: GG-0014`).
+(`make test-m1a`; `// verifies: GG-0014`).
 
 ## Programs
 
@@ -24,17 +24,7 @@ Differential tests for Go control flow, bit-identical vs stock gc 1.27.1
 - Every file is gofmt-clean, has no imports and no builtins
   (`len`/`cap`/`append`/… are WS G's; tests avoid them).
 - The `// observe:` trailer lists scalar (`int`) variables whose final
-  values are compared bit-identical (`long[]`) against the gc oracle.
-  The oracle injects `println(vars...)`; graalgo reads frame slots.
+  values are printed on both legs and compared with gc.
 - Range-over-map programs reduce to **order-independent** sums/counts, so
   gc's randomized iteration order can never cause a false mismatch. The
   sums prove the visited multiset, which is the specified semantics.
-
-## Mutation story (red-green)
-
-- **Mutant A** (control-flow): dropped the `!` in `ForRepeatingNode`'s
-  condition check → loops exit immediately. Killed by 5 tests
-  (`hidden_files/m4_red/mutantA_red.log`): cf02, cf03, cf05, cf11, co09.
-- **Mutant B** (composite): off-by-one in `SliceExprNode` length
-  (`h - l + 1`). Killed by 2 tests
-  (`hidden_files/m4_red/mutantB_red.log`): co02, co03.

@@ -1,9 +1,8 @@
 # AGENTS.md — operating manual for graalgo
 
 This is the working contract for agents (and humans) editing this repo.
-**Start at [docs/MAP.md](docs/MAP.md)**: task → place, the new path's data
-flow, and what is legacy v1 (deleted at M3 — never build on it). Full
-annotated tree: [docs/REPO_STRUCTURE.md](docs/REPO_STRUCTURE.md). The
+**Start at [docs/MAP.md](docs/MAP.md)**: task → place and the pipeline's data
+flow. Full annotated tree: [docs/REPO_STRUCTURE.md](docs/REPO_STRUCTURE.md). The
 current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
 [docs/arch/SPEC.md](docs/arch/SPEC.md) is authoritative.
 
@@ -26,24 +25,23 @@ duration); a whole test run under 1 minute is the goal — reshape the
 implementation for testability when that is what it takes. Coverage floors
 only rise.
 
-- `make all` — the per-push gate, in order: `generate` (gofrontend,
-  overlay, the 18 generated `synth_*.go`, the GIR Go/Java codecs), `build`
-  (truffle + interop Java modules), `snapshot-check`, `check`,
-  `test-pin-smoke` (the scheduler/runtime suite in thread mode under
-  `jdk.VirtualThreadPinned`), the module tests `test-v2`, `test-toolexec`, `test-gir`, `test-p3frontend`, then
-  `test-ci` (smoke + `test-jit`, the JIT guard on the new path), `test-java-fast`, `test-regression`
-  (`go test` through the installed launcher, `make graalgo`),
-  and the new path's gates `test-m1a` (import-free corpus vs gc through
-  the `-toolexec` path), `pe-check-m1a`, `test-m1w13`, `test-imgcheck`,
-  `test-m1r`, `test-m1c` and `test-m1d` (std from upstream's source vs gc:
-  pointer model, descriptor images, leaf packages, `sync`/`time`/syscalls,
-  `os`/`reflect`/`fmt`), `test-gotest` (`go test` through the toolexec path
-  vs gc), and `test-goroutine-modes` (the opt-in thread-per-goroutine
-  mode; every other gate runs the default carrier mode, GG-0074); the
-  Makefile header is the exact list. CI
+- `make all` — the per-push gate, in order: `generate` (the GIR Go/Java
+  codecs and the intrinsic and syscall tables), `build` (the Truffle module),
+  `snapshot-check`, `check`, `test-pin-smoke` (the scheduler/runtime suite in
+  thread mode under `jdk.VirtualThreadPinned`), the module tests
+  `test-toolexec` and `test-gir`, then `test-ci` (smoke + `test-jit`, the JIT
+  guard), `test-java-fast`, `test-regression` (`go test` through the installed
+  launcher, `make graalgo`), and the differential gates `test-m1a`
+  (import-free corpus vs gc through the `-toolexec` path), `pe-check-m1a`,
+  `test-m1w13`, `test-imgcheck`, `test-m1r`, `test-m1c` and `test-m1d` (std
+  from upstream's source vs gc: pointer model, descriptor images, leaf
+  packages, `sync`/`time`/syscalls, `os`/`reflect`/`fmt`), `test-gotest`
+  (`go test` through the toolexec path vs gc), and `test-goroutine-modes`
+  (the opt-in thread-per-goroutine mode; every other gate runs the default
+  carrier mode, GG-0074); the Makefile header is the exact list. CI
   then fails if `make all` left any modified **or untracked** file
   (`git diff --exit-code` + `git status --porcelain`).
-- Every new-path gate builds with `-tags=purego`, as the product launcher
+- Every differential gate builds with `-tags=purego`, as the product launcher
   does (ADR-0010 DV3; [test/lib/toolexec.sh](test/lib/toolexec.sh)): gates
   build what the product builds.
 - `make pre-land` — **the pre-land checklist; a lane runs it in full
@@ -63,7 +61,7 @@ only rise.
   share inputs (a new `test/m1a/programs` file is also an input of
   `test-toolexec`'s reference-interpreter differential), so "the gate for
   my area passed" is not evidence. **Conformance** (`make
-  test-conformance`: GOROOT/test vs gc on the new path; needs a Go with a
+  test-conformance`: GOROOT/test vs gc; needs a Go with a
   full GOROOT/test tree; `CONFORMANCE_JOBS`, default `SNAPSHOT_JOBS`) is
   in pre-land as `test-conformance-affected`: it runs when the change
   since the forward-only gates' base (`$GATE_BASE`, else the merge-base
@@ -95,10 +93,10 @@ only rise.
   differential gates; minutes, never landing evidence); CI off master runs
   only the docs tier for a Markdown-only change; master, `make all` and
   `make pre-land` always run everything.
-- `make coverage` (~6 min) — coverage of the new path (CI: its own
+- `make coverage` (~6 min) — coverage (CI: its own
   `coverage` job, beside the four shards): `internal/toolexec`'s tests (their
-  end-to-end tests building `-cover` binaries), and the Java unit classes that
-  stay after M3 plus the differential gates (all but `snapshot-check`) under
+  end-to-end tests building `-cover` binaries), and the Java unit classes
+  plus the differential gates (all but `snapshot-check`) under
   the pinned JaCoCo agent
   ([tools/coverage/lib/](tools/coverage/lib/LIB.md)); per-package floors in
   [test/coverage-floors.json](test/coverage-floors.json) (suites `go-full`:
@@ -110,19 +108,19 @@ only rise.
   raises floors (the minimum over the given runs, minus the suite's slack);
   lowering or removing one needs `--reason` and `check-repo` enforces that
   against the git base.
-- `make check` — the static gates: pinned-jar checksums; placeholder,
-  debug-leftover, v1-netpoller, off-heap/NIO (only `graalgo.syscall` may use
-  `MemorySegment`/`Arena`/`java.nio.channels`) and pin-surface grep gates;
-  duplicate-FQN; dead-path; MR-table subset; repo gates (tracked-file
-  size/binary gate, doc-path existence, GG-id existence, BUG-id uniqueness and existence
-  (`check_bug_ids.py`: one `docs/dev/bugs.md` row per id, every cited id has
-  its row), Makefile
-  `.PHONY`/header consistency, generated-files list, placeholder/TODO and
-  stub ratchets (`unimplemented`, new-path `Unsupported`/`unsupportedf`),
-  the new-path/v1 layering gate, the no-bridges gate — each with its own
-  planted-violation test); every `.github/scripts/test_*.py`; `tools/req
-  lint` (rules (a)–(f)); and the gofrontend `build.sh check`
-  (gofmt/vet/tests, vendoring diff, wire-format validator).
+- `make check` — the static gates: the Truffle module's pinned-jar checksums
+  and placeholder, debug-leftover, `java.net`, off-heap/NIO (only
+  `graalgo.syscall` may use `MemorySegment`/`Arena`/`java.nio.channels`) and
+  pin-surface grep gates; dead-path; repo gates (`check-repo`: tracked-file
+  size/binary gate, doc-path existence, GG-id existence, BUG-id uniqueness and
+  existence (`check_bug_ids.py`: one `docs/dev/bugs.md` row per id, every
+  cited id has its row), Makefile `.PHONY`/header consistency, placeholder/TODO
+  and stub ratchets (`unimplemented`, `Unsupported`/`unsupportedf`), the
+  no-bridges gate, the exclusion registers (§3), the stdlib fork's exclusion
+  list ([tools/stdlib-excl](tools/stdlib-excl/)), the mutation set's
+  applicability, every `test_*.py` of the gate directories (each gate has a
+  planted-violation test), markdown links, `tools/req`'s tests and `lint`
+  (rules (a)–(f))); and `vet-spikes` (the ABI spike's probe modules).
 - **Forward-only gates** compare against a base: `$GATE_BASE` (CI: the
   push's `before` sha or the PR base), else the merge-base with
   `origin/master`. The no-bridges gate inspects every commit since the
@@ -140,27 +138,27 @@ only rise.
   validated by `make java-test-lists-check`); the target fails on any failure
   outside the quarantine **and** on a quarantined class that now passes.
 - `make test` — the full suite, `test-java-fast` + `test-java-slow` +
-  `test-typeparam` (GOROOT/test/typeparam vs gc on the new path, judged
+  `test-typeparam` (GOROOT/test/typeparam vs gc, judged
   against [typeparam-exclusions.yaml](test/differential/typeparam-exclusions.yaml))
   + `test-gotest-std` (std's own tests through `go test` on the toolexec path,
   over the list and exclusions of [std.txt](test/gotest/std.txt))
   (the Java classes: every
-  class the module runners register, each on its module's classpath, judged
-  against the quarantine): never per-push, never on a shared host without
+  class `graalgo.test.Runner` and `graalgo.sched.SchedTestRunner` register,
+  judged against the quarantine): never per-push, never on a shared host without
   asking; the weekly CI `full-suite` job runs it. (Nightly: `mutation.yml`
-  — `make mutation`, the new path's mutation oracle: every mutant of
+  — `make mutation`, the mutation oracle: every mutant of
   `tools/mutation/mutants.json` must turn the per-push differential gates
   red on its kill programs; `check-repo` keeps every anchor applicable —,
-  `fuzz-soak.yml` (4a: the new path's generator in batches until the
+  `fuzz-soak.yml` (4a: the program generator in batches until the
   deadline; 4b: `testing.F` replay), `fuzz-newpath.yml` — `make
-  fuzz-newpath`, the new path's differential fuzzer — and
+  fuzz-newpath`, the differential fuzzer — and
   `compile-health.yml` — `make pe-report`, failed compilations and deopt
   churn of the realistic programs; the layer-3 `stdlib-gate.yml` — `make
-  stdlib-gate`, the 486 `test/corpus` programs with imports vs gc against
+  stdlib-gate`, the 468 `test/corpus` programs with imports vs gc against
   the register `test/corpus/std-register.tsv` — is manual-only until
   BUG-0033 is triaged.)
 - Per-module Go tests: `go test ./...` inside the module's own directory
-  (each of `internal/toolexec`, `internal/frontend/v2`, `tools/*`, … has its
+  (each of `internal/toolexec`, `test/differential`, `tools/*`, … has its
   own `go.mod`).
 
 ## 3. Snapshots and expected divergences
@@ -168,11 +166,10 @@ only rise.
 - [test/snapshots/](test/snapshots/) records **gc's** behavior on the
   differential corpus — never graalgo's. `make snapshot` re-records gc and
   runs only when a corpus program changes or on a toolchain upgrade.
-- `make snapshot-check` runs the corpus on the new path (each program
+- `make snapshot-check` runs the corpus on graalgo (each program
   built by `go build -toolexec graalgo-tool` with the stdlib fork, the
   built programs in one JVM, a fresh context each:
-  [backends-newpath.json](test/differential/backends-newpath.json), m3-plan
-  D1) and fails on any divergence from gc's snapshot. A known graalgo divergence is a reviewed,
+  [backends-newpath.json](test/differential/backends-newpath.json)) and fails on any divergence from gc's snapshot. A known graalgo divergence is a reviewed,
   reason-coded (SPEC §5.6: `backend-specific`, `unspecified-behavior`,
   `deferred-parity`) entry in
   [test/differential/corpus-exclusions.yaml](test/differential/corpus-exclusions.yaml);
@@ -268,24 +265,17 @@ only rise.
   SPEC and this file; findings become lane work items with tests, not
   notes.
 
-## 6. Generality, synthetic code, and upstream
+## 6. Generality and upstream
 
 - Fixes are **structural, never name-keyed**: never special-case a
   package, symbol, or test name.
 - **Upstream Go is never modified.** [stdlib/patches/](stdlib/patches/)
   holds minimal diffs when a package cannot compile unmodified.
-- **No new `synth_*.go`.** The existing synthetic stdlib files in
-  [internal/frontend/](internal/frontend/) and the Java std
-  reimplementations in [internal/backend/interop/](internal/backend/interop/)
-  are frozen and are **all deleted at M3** with the v1 pipeline
-  ([toolexec-design.md](docs/arch/toolexec-design.md) D11/D12). That is the
-  whole interop module (every package in it is a v1 stand-in), not the
-  runtime library the new path shares; the complete list of what M3
-  deletes and what stays is toolexec-design §9.1. The frozen
-  inventory is [docs/arch/bridge-inventory.md](docs/arch/bridge-inventory.md);
-  the no-bridges gate
+- **The standard library is compiled from upstream's source and never
+  reimplemented**, in Go or in Java. The no-bridges gate
   ([.github/scripts/check_no_bridges.py](.github/scripts/check_no_bridges.py))
-  rejects additions.
+  rejects added `synth_*.go` stand-ins, package-name conditionals and panic
+  stubs.
 
 ## 7. Resources and hygiene (shared host)
 
@@ -306,11 +296,11 @@ only rise.
 - Performance: treat every commit as performance-sensitive — no accidental
   quadratic paths, no hot-path allocations, no synchronized I/O in the
   scheduler loop.
-- Java/Truffle practices (new path and shared runtime): anything that can be
+- Java/Truffle practices: anything that can be
   `final`, `static final` or a record is; Truffle annotations are used
   wherever they apply (truffle-design §11). `NodeConventionsTest` (in
   `make test-java-fast`) enforces the class-file-visible rules over
-  `graalgo.go.*` and the shared runtime; exceptions live in its shrink-only
+  `graalgo.go.*` and the runtime packages; exceptions live in its shrink-only
   allowlist with a reason ([truffle-design §16](docs/arch/truffle-design.md)).
 
 ## 8. Docs

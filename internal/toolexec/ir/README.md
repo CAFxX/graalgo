@@ -1,4 +1,4 @@
-# ir — GIR, the per-package typed IR (status: **new**)
+# ir — GIR, the per-package typed IR
 
 The container written into each package archive and read by the JVM:
 string table, type table keyed by canonical type keys, one lazily decodable

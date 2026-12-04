@@ -1,10 +1,10 @@
-# test/m1r — upstream std on the new path (status: **new**, per-push)
+# test/m1r — upstream std (per-push)
 
 Named after toolexec milestone **M1r** (the runtime floor: intrinsic
 registry, pointer model, descriptor images, first syscalls). [run.sh](run.sh)
 builds each program of [programs/](programs/) against graalgo's
 [stdlib fork](../../stdlib/README.md) with `go build -toolexec graalgo-tool`,
-runs it on the new node package and compares stdout, normalized stderr and
+runs it on the node package and compares stdout, normalized stderr and
 exit status with gc.
 
 **Add a test:** a `package main` in [programs/](programs/) that imports the

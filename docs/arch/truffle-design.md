@@ -109,22 +109,26 @@ pinned JDK shows `[PROTO]`:
 
 ## 1. Baseline: how the backend uses Truffle today
 
+This section describes the v1 backend as it was on 2026-11-17, when the
+design was written; v1 was deleted at M3 (2026-12-04). It is the rationale of
+what follows.
+
 ### 1.1 Shape `[CODE]`
 
 - There is no `TruffleLanguage` subclass. Root nodes are constructed with
   `super((TruffleLanguage<?>) null, descriptor)`
-  ([GoRootNode.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/GoRootNode.java),
-  [GoFuncRootNode.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/GoFuncRootNode.java)).
+  (`GoRootNode.java`,
+  `GoFuncRootNode.java`).
   The launcher builds a frame by hand and calls `program.root().execute(frame)`
   inside a scheduler-spawned virtual thread
-  ([P3SyncMain.java](../../internal/backend/interop/src/main/java/graalgo/p3sync/launcher/P3SyncMain.java),
-  [Main.java](../../internal/backend/truffle/src/main/java/graalgo/launcher/Main.java)).
+  (`P3SyncMain.java`,
+  `Main.java`).
   No `org.graalvm.polyglot` class is referenced anywhere.
 - The 104 files under
-  [frontend/](../../internal/backend/truffle/src/main/java/graalgo/frontend/)
+  `frontend/`
   hold the node classes and both factories. Across all three backend modules
   there are 2 `@Specialization` methods and 2 `@Cached` parameters (all in
-  [CallDispatchNode.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/CallDispatchNode.java)),
+  `CallDispatchNode.java`),
   156 `@Child`, 20 `@Children`, and no `@TruffleBoundary`,
   `CompilerDirectives`, `@CompilationFinal`, `@ExplodeLoop`, profile,
   `@ExportLibrary` or instrumentation tag.
@@ -134,13 +138,13 @@ pinned JDK shows `[PROTO]`:
   8/16/32-bit integers, `long` for 64-bit, `float`, `double`, `boolean`,
   `Object`.
 - The module named
-  [interop/](../../internal/backend/interop/) contains stdlib bindings
+  `interop/` contains stdlib bindings
   (`p3os`, `p3net`, `p3reflect`, …), the interface-dispatch node and the
   `rtstack` bridge. It contains no polyglot interop.
 - Two factories exist: the JSON
-  [NodeFactory.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java)
+  `NodeFactory.java`
   (6,100 lines, 85 string-keyed `case` arms) and
-  [NodeFactoryV2.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/v2/NodeFactoryV2.java).
+  `NodeFactoryV2.java`.
   Both are deleted at toolexec M3.
 
 Lane T0.B (branch `wt/recovery/jit`) is adding the minimum needed for
@@ -259,10 +263,6 @@ global storage for every package, run package initialization in manifest
 order, and — if the bundle has a `main` package and `go.RunMain` is true —
 run `main.main` as the first goroutine and wait for it. The value returned to
 `Context.eval` is the program's **module object** (§5.4).
-
-For the transition, while v1 still exists, the same language class also
-accepts `application/x-graalgo-wire+json` (the v1 JSON wire format) and hands
-it to the old factory. That MIME type is deleted with v1 at M3 (§10, TR-1).
 
 ### 2.3 Program lifecycle inside a context
 
@@ -1427,9 +1427,8 @@ Delve remains structurally unsupported (SPEC §3.10).
 
 ### 6.5 Stack traces, `runtime.Callers`, goroutine dumps
 
-Today every call pushes a `GoStackFrame` (H3) and the
-[rtstack/](../../internal/backend/interop/src/main/java/graalgo/rtstack/)
-nodes read that chain. Replacement:
+v1 pushed a `GoStackFrame` on every call (H3) and its `rtstack` nodes read
+that chain. Replacement:
 
 - **Panics.** `PanicException` is an `AbstractTruffleException` created with
   its throw-site node. Truffle records the guest frames lazily while the
@@ -1556,10 +1555,8 @@ normalization of addresses and goroutine ids.
 
 | Item | Where | Problem | Resolution |
 |---|---|---|---|
-| same-FQN shadow classes resolved by class-path order | (at `a0df481b`) 8 stubs in `truffle/`, shadowed by `runtime/` | the image builder sees two definitions of one class; which wins is an accident of path order | **done** — RECOVERY T0.D (2026-11-18) merged both into one module and deleted the stubs; [check_duplicate_fqn.py](../../.github/scripts/check_duplicate_fqn.py) keeps it so |
-| `ClassPreloader` (`Class.forName` over every `graalgo.*` class) | [ClassPreloader.java](../../internal/backend/truffle/src/main/java/graalgo/launcher/ClassPreloader.java) | meaningless in an image, and drags every class into reachability | JIT-mode only; guarded by `ImageInfo.inImageCode()` |
+| same-FQN shadow classes resolved by class-path order | (at `a0df481b`) 8 stubs in `truffle/`, shadowed by `runtime/` | the image builder sees two definitions of one class; which wins is an accident of path order | **done** — RECOVERY T0.D (2026-11-18) merged both into one module and deleted the stubs |
 | reflection | `GoOs` (`Class.forName("com.sun.security.auth.module.UnixSystem")`, `sun.misc.Signal`) | needs metadata; `sun.misc.Signal` is supported by Native Image but must be referenced directly | direct references or generated metadata (GG-0052) |
-| `ServiceLoader` registrars | `WireKindRegistrar`, `OsSurfaceInitializer` | work in images when the service files are present, but exist only to break the compile cycle between the three modules | disappear with T0.D and the v1 factory |
 | process-global mutable statics (H18, H20) | scheduler, descriptor maps, `FuncIds`, `GoOs` | initialized at build time they are frozen into the image; initialized at run time they still prevent a second context | §2.4 |
 | `ThreadLocal` goroutine state (H2) | `GoroutineState`, `SchedulerCore` | functional in an image, but wrong with more than one context per thread and slower than the context-thread-local | §2.5 |
 | string-keyed JSON factory and `Map<String, Object>` trees | v1 `NodeFactory` | huge reachable surface, no runtime compilation benefit | deleted at M3 |
@@ -1977,10 +1974,6 @@ Style guide for a node class (what "born idiomatic" means in review):
 3. `execute*` is short enough to read at a glance; anything else is a static
    helper with an explicit B1 status.
 4. A neighbouring test class per T1–T4.
-5. The existing class of the same purpose under
-   [frontend/](../../internal/backend/truffle/src/main/java/graalgo/frontend/)
-   is cited as the semantic reference (edge cases, gc-compatibility fixes are
-   in its comments and tests), and its tests are ported, not its structure.
 
 ## 13. Prototypes
 
@@ -2038,15 +2031,14 @@ need no TR-1 build and run first.
 ### 13.4 TR-1 as built (2026-11-18)
 
 [GoLanguage](../../internal/backend/truffle/src/main/java/graalgo/language/GoLanguage.java)
-(id `go`, byte MIME types `application/x-graalgo-wire+json` — the v1 wire
-document — and the reserved bundle type) and
-[GoContext](../../internal/backend/truffle/src/main/java/graalgo/language/GoContext.java).
-The product launcher (P3SyncMain) runs every program as `Context.eval` of
-the wire document through
-[GoPolyglot](../../internal/backend/truffle/src/main/java/graalgo/launcher/GoPolyglot.java);
-`Context.parse` is `--check`; a bundle `eval` returns 0 when `main` returns and ends any other exit (`os.Exit(n)`, uncaught panic or fatal: 2) as a Truffle hard exit — `PolyglotException.isExit()` with the status ([ADR-0019](../dev/adr/ADR-0019-truffle-cancellation-exit.md)); the v1 wire eval returns the status as an `int`.
-graalgo-run (`Main`) and `SchedMain` still run without a context (their
-root nodes keep a `null` language).
+(id `go`, the bundle byte MIME type) and
+[GoContext](../../internal/backend/truffle/src/main/java/graalgo/language/GoContext.java);
+the launchers run a program through
+[GoPolyglot](../../internal/backend/truffle/src/main/java/graalgo/launcher/GoPolyglot.java).
+A bundle `eval` returns 0 when `main` returns and ends any other exit
+(`os.Exit(n)`, uncaught panic or fatal: 2) as a Truffle hard exit —
+`PolyglotException.isExit()` with the status
+([ADR-0019](../dev/adr/ADR-0019-truffle-cancellation-exit.md)).
 
 - **Policy `EXCLUSIVE`**, as §2.4 prescribes until TR-5; a second context
   is refused while another runs a program.
@@ -2137,7 +2129,7 @@ records where the implementation departs from the sections above, and why;
 
 | Topic | As built | Section it changes |
 |---|---|---|
-| Package names | `graalgo.go.{loader,types,values,nodes,build,runtime}`: the names of §12 without the prefix are taken by v1 (`graalgo.values`, `graalgo.runtime`) until M3. | §12 |
+| Package names | `graalgo.go.{loader,types,values,nodes,build,runtime}`: the names of §12 under the `go` prefix (`graalgo.runtime` is the runtime library under the scheduler). | §12 |
 | Integer and float carriers | Every integer type is a `long` in canonical extended form, both float types a `double` (a float32 is a float-representable double; `+ - * /` computed in double and rounded once are correctly rounded). Four families: `I64`, `F64`, `Bool`, `Ref`. The `int`/`float` carriers of §3.1 are not introduced: this halves the arithmetic, comparison, conversion and location node surface, and a wrap node is one instruction after PE. To be revisited only if a benchmark shows a cost. | §3.1, §4.1 |
 | Value model | Flat, per SPEC §3.4 / GG-0072: one class `Flat { type, long[] prims, Object[] refs, byte[] bytes }` is every struct and array value, every slice backing store and the box of every escaping variable; nested structs and arrays are inlined. Scalar leaves wider than a byte are `long` slots, reference leaves `Object` slots, and every byte-sized leaf (`uint8`, `int8`, `bool`, as field and as array element alike) is a byte of `bytes` ([ADR-0015](../dev/adr/ADR-0015-pointer-model-w13.md) decision 3). The type's layout gives each field its (scalar, reference, byte) slot offsets and its gc byte offset; `GoType.leafAt`/`gcOffOfLeaf` are the leaf table (gc byte offset ↔ leaf: type, region, slot), structural, so an array costs one division per level. gc's size, alignment and field offsets are computed from the type's structure for every type (instantiated and unnamed ones have no record) and checked against the frontend's record of each defined type at its first layout — a rule that diverges from gc stops the program. A slice backing store's `type` is its element type's `backing()` layout, so a pointer into one has a leaf table. The nested-`GoStruct` rows of §4.4's pointer table do not apply. | §4.4 |
 | Pointers | `*T` is the referent `Flat` when it points at the object's start, else `Ptr { Flat obj, int prim, int ref, int byt }` (GG-0062's "referent + offset", in slot units, one per region); the gc byte offset is derived on demand from the inverse leaf table (the offsets sum to a leaf index), so pointers do not carry it. The third shape is the view pointer `View { obj, gc byte offset }`: what the **checked** conversion `(*U)(unsafe.Pointer)` yields when `U`'s leaves are not the referent's leaves at that location (same region and slot encoding, same relative gc offsets; decided from the two leaf tables, cached per referent type, offset class and `U`), and what `unsafe.Pointer` arithmetic yields; a conversion whose leaves coincide returns the typed pointer, so typed code never holds a view (ADR-0015 decision 1). Pointer equality is identity, field-wise, or by location when a view is involved. `uintptr(p)` is the referent's range base in the process's weak, range-allocating handle table plus the byte offset; integer → pointer is a floor lookup (lane perf-pe, 2026-11-23: one weak range per object, found by identity in an open-addressing table, kept in an append-only base-ordered array bisected newest-first; dead ranges go when it fills — amortized O(1)). The factory keeps two round trips out of the table: `unsafe.Pointer(uintptr(p) ± y)` in one expression is `unsafe.Add(p, ±y)` (same results and fatals), and an integer local whose every definition is `x := uintptr(p)` and every use `unsafe.Pointer(x)` / `(x ^\|+- 0)` (`abi.NoEscape`'s shape; not escaping, not a parameter) holds the pointer itself (`NodeFactory.pointerLocals`, gate [uintptr_roundtrip.go](../../test/m1w13/programs/uintptr_roundtrip.go)). The checked conversion caches up to four identity locations (referent type, leaf position) inline (`Unsafes.ToPtr`). gc's `checkptr` conditions — a pointee reaching past the referent, a misaligned pointer to a pointerful type, arithmetic leaving the referent, an integer naming no live object, `unsafe.Slice`/`String` past the referent — are Go fatal errors with gc's text (`runtime.Unsafe`, `GoProcess.fatal`). `ElemPtr`/`FieldPtr`/typed cells are not used. | §4.4 |
@@ -2154,7 +2146,7 @@ records where the implementation departs from the sections above, and why;
 | Goexit | `runtime.Goexit` is the shared runtime's `Goexit` `ControlFlowException`; both deferring roots run their pending defers for it; `recover()` returns nil meanwhile; a Goexit from a deferred call aborts the panic in flight; a panic raised and recovered during a Goexit lets it resume (`GoPanic.resumeExit`). The scheduler ends the goroutine (main: gc's "no goroutines" deadlock report once the others are done). `runtime.Goexit` (declared by the facade `runtime`) and `syscall.Exit` (what `os.Exit` ends in) are entries of the intrinsic registry, bound at link time (toolexec W5/W6, toolexec-design §13). | §4.5 |
 | Range over func | `RangeFunc` calls the sequence function with a yield root that runs the loop body on the enclosing function's materialized frame; break/continue map to false/true, other exits are stashed and rethrown after the sequence function returns; gc's `#state` machine and `panicrangestate` messages; body defers go to a `G.RangeDefers` record at the enclosing function's level of the chain (gc `deferrangefunc`); `recover()` in a body is nil. | §4.8 |
 | Safepoints | `Safepoint.poll` at function entry and loop back-edges (SPEC §3.5, GG-SCHED-0001); T4 is rejected (P-B failed, A7). WP-POLLCOST (2026-11-19): the poll's fast path is one volatile load of the shared **poll epoch** compared with the epoch the thread saw at its last full poll (kept in `GoThreadSlot`) — no per-poll store, no countdown. A daemon `graalgo-poll-ticker` bumps the epoch every quarter of the smallest quantum (clamped to 50 µs–1 ms) and process exit bumps it with the exit epoch, so the full quantum check (behind a boundary) runs at the first poll after each tick and the exit freeze at the very next poll. Effect and method: [performance.md](performance.md). Lane perf-calls (2026-11-20): a function whose body contains no call (no static, func-value, interface, deferred or `go` call, no range-over-func) has **no entry poll** — loops poll themselves and every recursion cycle passes through a calling function's entry (gc: a leaf has no stack-bound check). A **counted loop** (`for …; i < X; i++` over a signed integer the body never assigns, X invariant: constants, unassigned locals, `len` of unassigned slice/string/array locals, their sums; range over slice, array, signed int) is **strip-mined in compiled code**: strips of at most 1024 iterations (and at most 2^15 node executions) of an inner loop tested only at its head, one poll per strip; the interpreter polls per iteration so OSR counts stay exact. Gate: [preempt_spin.go](../../test/m1r/programs/preempt_spin.go) (counted-loop spinners). Numbers: [performance.md](performance.md). | §2.7 |
-| Panics | `GoPanic extends AbstractTruffleException` in the new package; runtime errors reuse v1's value model (`GoErrors`/`GoErrorValue`) boxed as interface values of Java-defined `runtime.*Error` types until the facade `runtime` (toolexec W5) declares them. Channel panics of the shared runtime are re-raised. | §4.5 |
+| Panics | `GoPanic extends AbstractTruffleException` in the new package; runtime errors reuse the runtime library's values (`GoErrors`/`GoErrorValue`) boxed as interface values of Java-defined `runtime.*Error` types until the facade `runtime` (toolexec W5) declares them. Channel panics of the shared runtime are re-raised. | §4.5 |
 | Reflection and `os` (fmt-path lane, 2026-11-20) | `reflect` is upstream's source over descriptor images; its call path enters the node package through four intrinsics (`callFunc`, `callMethodByName`, `makeFuncValue`, `methodFunc`: call targets invoked from a boundary with arguments loaded from addresses, methods found by name in the frontend's method sets) and its type constructors intern in the `TypeTable`. Interface data words follow `abi.TFlagDirectIface` for one-pointer-word structs and arrays; slice headers written word by word stand as untyped headers (`Unsafe.sliceWithData`); channels are `TypedChan` (the runtime's `GoChan` plus the element type). `graalgo.syscall.Poller` is the epoll poller (GG-0063): `ParkReason.NETPOLL` parks, timer-heap deadlines; `Executor` runs a ready `read`/`write` inline after a zero-timeout `poll(2)`. Nothing here is on a compiled hot path: every entry is behind a `@TruffleBoundary`. | toolexec-design §13 |
 | Loops | `range` and `switch` are lowered by the factory onto one `LoopNode`-based loop node and `If` chains (no per-form repeating node classes); `goto` blocks are merge-exploded over a program counter. Lane perf-pe (2026-11-23): the caught label `Jump` is a phi of constants when several statements throw, so `GotoBlock` compares it with each label and continues the exploded loop from inside the matching branch (the new pc is a constant there); returning the target from a helper made the pc a phi and failed partial evaluation for every `goto` function (regexp's backtracker, jsonwire's number scanner, flate's decoder). A strip-mined loop's interpreter iteration tests `idx < limit` (exactly `cond`), so the `limit` node compiled code runs is specialized: a node only compiled code executes never leaves its uninitialized state and deopt-loops ("Deopt taken too many times"). Gate: `make pe-check-m1a` runs [test/m1a/pe_std.sh](../../test/m1a/pe_std.sh) (the std paths of the realistic programs hot under `CompilationFailureAction=ExitVM`, plus a planted failure); report: `make pe-report`. | §4.8 |
 | Order of evaluation | gc's, where the spec leaves it open (cmd/compile's order pass): within a statement, calls, receives, `append`, `copy`, `len`/`cap`, slice expressions, string → slice conversions, type assertions to non-pointer types and a `&&`/`\|\|` with such a right operand are evaluated first, in lexical order, into frame temporaries (`NodeFactory.hoist`); variables, fields, element and pointer loads, arithmetic, `string(b)` and map indexes are read when the statement executes. `a, b := x, f()` sees the `x` that `f` left. Statements without a side-effecting operation are built as written; conditions are ordered in place. Pinned by [eval_order.go](../../test/m1a/programs/eval_order.go). | §4.2 |
@@ -2170,8 +2162,8 @@ wherever they apply (§11). `graalgo.conventions.NodeConventionsTest` (in
 `make test-java-fast`, ~0.3 s: class files only, read with the JDK's
 `java.lang.classfile` API, no class loaded, no JVM per case) checks the rules a
 class file shows over the new node package (`graalgo.go.*`), the shared runtime
-(`graalgo.sched.*` but v1's `sched.nodes`, `graalgo.syscall.*`,
-`graalgo.safepoint`) and the classes of `graalgo.runtime`, `graalgo.values` and
+(`graalgo.sched.*`, `graalgo.syscall.*`,
+`graalgo.safepoint`) and the classes of `graalgo.runtime` and
 `graalgo.language` those reference directly. DSL-generated classes are exempt.
 
 | Rule | What fails |
@@ -2199,7 +2191,7 @@ class file shows over the new node package (`graalgo.go.*`), the shared runtime
 *PE-reachable* is computed, not guessed: from every `execute*`,
 `isLoopCondition`, `@Specialization` and `@Fallback` method of an in-scope node,
 over static and virtual calls (every override in the scanned classes), stopping
-at `@TruffleBoundary` methods, at v1 code (the interop module, v1 nodes) and,
+at `@TruffleBoundary` methods and,
 inside a method, at `transferToInterpreter*`/`shouldNotReachHere`/
 `neverPartOfCompilation` (the code after them is interpreter-only). A finding
 names its call path (`reached from …`).

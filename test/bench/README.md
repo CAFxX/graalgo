@@ -1,7 +1,7 @@
-# test/bench — benchmarks vs gc (status: **new path**; not a gate)
+# test/bench — benchmarks vs gc (not a gate)
 
-- [suite/](suite/) + [suite.sh](suite.sh) / [suite.py](suite.py) — **new
-  path**: the benchmark suite of [performance.md](../../docs/arch/performance.md),
+- [suite/](suite/) + [suite.sh](suite.sh) / [suite.py](suite.py) — the
+  benchmark suite of [performance.md](../../docs/arch/performance.md),
   run under gc, gc+PGO and graalgo with outputs checked against gc, warmup
   curves, steady-state medians and JSON. `make bench-suite BENCH_ARGS=…`.
 - [realistic/](realistic/) — whole-workload programs (stdlib pipelines,
@@ -14,9 +14,8 @@
   job (the one benchmark that asserts; never per-push).
 - `fib/`, `loop/`, `slicesum/`, `maps/`, `structs/`, `iface/`, `strbuild/`,
   `chanpingpong/` — micro-benchmarks (`main.go` each).
-  [test/m1a/bench.sh](../m1a/bench.sh) runs them on the new path (`make
-  bench-m1a`) and as the PE gate (`make pe-check-m1a`, per-push). v1's
-  `run.sh` runner was deleted at m3-plan D3; `make bench` is `make
+  [test/m1a/bench.sh](../m1a/bench.sh) runs them (`make bench-m1a`) and as
+  the PE gate (`make pe-check-m1a`, per-push); `make bench` is `make
   bench-suite`.
 
 **Add a benchmark:** a directory under [suite/](suite/) using the shared

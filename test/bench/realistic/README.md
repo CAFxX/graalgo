@@ -1,7 +1,7 @@
 # test/bench/realistic — whole-workload benchmarks (not a gate)
 
 Programs shaped like the workloads of [north-star.md](../../../docs/arch/north-star.md)
-(tier T1/T2 stand-ins that run on the new path today), on the
+(tier T1/T2 stand-ins that run today), on the
 [suite](../suite/) harness and runner: `make bench-realistic BENCH_ARGS=…`
 (gc legs at `GOMAXPROCS=4`, like the JVM's `-XX:ActiveProcessorCount=4`;
 peak RSS and CPU time per leg; `STAT` lines collected).

@@ -43,5 +43,4 @@ The cap-1 leg (`testMutexCapOne`) is the same program as `sy01` run with
 ./regen.sh               # regenerate .expected/.panic.gc from gc 1.27.1
 ```
 
-The v1 differential runner was deleted (m3-plan D0); its import-free programs
-run on the new path in `make test-m1a`.
+Its import-free programs run in `make test-m1a`.

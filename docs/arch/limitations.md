@@ -1,11 +1,11 @@
-# Known limitations (Phase 1)
+# Known limitations
 
 Implementation limits that are fail-fast (clean error, no silent wrong
 result), with re-test triggers for the phase that owns the fix.
 
-## CPU features: none reported (`-toolexec` path)
+## CPU features: none reported
 
-On the `-toolexec` path (the standard library compiled from upstream's
+In a program (the standard library compiled from upstream's
 source against the facade `runtime`, [toolexec-design.md](toolexec-design.md)
 §5.4) nothing calls `internal/cpu.Initialize`, so `internal/cpu` reports no
 optional CPU feature and every feature-gated path of the standard library
@@ -28,7 +28,7 @@ legs with `GODEBUG=cpu.all=off`.
   reports the host's features; the intrinsic then reads `math.useFMA` as
   the assembly does.
 
-## `sync` (`-toolexec` path)
+## `sync`
 
 `sync` and `internal/sync` are upstream's source on the runtime intrinsics
 of [SyncIntrinsics.java](../../internal/backend/truffle/src/main/java/graalgo/go/intrinsics/SyncIntrinsics.java)
@@ -47,7 +47,7 @@ of [SyncIntrinsics.java](../../internal/backend/truffle/src/main/java/graalgo/go
 
 - Re-test trigger: `testing/synctest` support (M2, `testing`).
 
-## `time` and the syscall executor (`-toolexec` path)
+## `time` and the syscall executor
 
 - A timer channel (`Timer.C`, `Ticker.C`) holds a fired value in its
   one-slot buffer until it is received (gc sends only when a receiver
@@ -63,7 +63,7 @@ of [SyncIntrinsics.java](../../internal/backend/truffle/src/main/java/graalgo/go
 
 - Re-test trigger: W8b (role table for `os`), M2 (`testing/synctest`).
 
-## `unsafe` on the flat value model (`-toolexec` path; SPEC §3.4, GG-0062)
+## `unsafe` on the flat value model (SPEC §3.4, GG-0062)
 
 Pointers never leave their referent, and every access goes through the
 referent's leaf table ([ADR-0015](../dev/adr/ADR-0015-pointer-model-w13.md),
@@ -129,7 +129,7 @@ in gc's `checkptr` wording (exit status 2) — never a wrong result:
 
 ## Stack depth
 
-**`-toolexec` path, carrier mode (the default; BUG-0130).** A goroutine
+**Carrier mode (the default; BUG-0130).** A goroutine
 runs on its carrier's thread stack, reserved at 2 GB and committed only as
 deep as goroutines go. As in gc a goroutine may grow to 1 GB, but what is
 bounded is an estimate: each active call of a function that calls adds
@@ -155,16 +155,10 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `-Dgraalgo.sched.maxStackBytes` does;
 - thread mode (opt-in) keeps `-Xss32m` stacks (BUG-0131).
 
-**v1 path (M10 self-attack).** Guest recursion burns the pinned `-Xss32m`;
-measured 2026-10-05: depths up to 15k run, 20k and more report
-`stack overflow` on stderr and a non-zero exit.
-[StackDepthLimitTest](../../internal/backend/interop/src/test/java/graalgo/p3sync/launcher/StackDepthLimitTest.java)
-(`make test-java-fast`) pins the 100k case: non-zero exit, a `stack
-overflow` stderr line, no stdout, no JVM stack trace. The v1 graalgo-run
-check (`MainTest.testDeepRecursionReportsCleanStackOverflow`) is
-quarantined with the rest of MainTest until M3.
+[test/m1r/stack.sh](../../test/m1r/stack.sh) pins a deep recursion that parks
+(succeeds) and runaway recursion (dies as above).
 
-## Type descriptors and `runtime.Caller` (`-toolexec` path; toolexec W9a)
+## Type descriptors and `runtime.Caller` (toolexec W9a)
 
 - **Descriptors are data, not code, so far**: a type descriptor read
   through `unsafe` has gc's layout and content
@@ -193,7 +187,7 @@ quarantined with the rest of MainTest until M3.
   named `outer.funcN.funcM` — gc's name when its compiler inlined the outer
   literal (an immediately called one); otherwise gc says `outer.funcN.M`.
 
-## `os`, `reflect`, `fmt` and the runtime facade (`-toolexec` path; toolexec M1c/M1d)
+## `os`, `reflect`, `fmt` and the runtime facade (toolexec M1c/M1d)
 
 - **Finalizers and cleanups** (`runtime.SetFinalizer`, `runtime.AddCleanup`,
   [Finalizers.java](../../internal/backend/truffle/src/main/java/graalgo/go/runtime/Finalizers.java))

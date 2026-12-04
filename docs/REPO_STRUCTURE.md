@@ -1,40 +1,20 @@
 # Repository structure
 
 > **Looking for where to make a change? Start at [MAP.md](MAP.md)** (task →
-> place, data flow, legacy list, names). This file is the full annotated tree.
+> place, data flow, names). This file is the full annotated tree.
 
 graalgo is organized by **function**, not by research phase. New code never
-gets a phase name; the remaining phase-named paths are legacy: the archived
-[docs/archive/phases/](archive/phases/) records, the frozen
+gets a phase name; the remaining phase-named paths are history: the archived
+[docs/archive/phases/](archive/phases/) records and the
 [test/corpus/phase1/](../test/corpus/phase1/) and
-[test/corpus/phase2/](../test/corpus/phase2/) corpora, and the v1
-`p3*` Java packages and [p3frontend/](../internal/frontend/p3frontend/)
-module, all retired with the v1 pipeline at M3. What graalgo is and how to run it lives in
-[README.md](../README.md); how agents work in this repo lives in
-[AGENTS.md](../AGENTS.md). This document is the map of where things live and
-why, plus the [old → new mapping](#old--new-mapping) for contributors from
-the research era.
+[test/corpus/phase2/](../test/corpus/phase2/) corpora. What graalgo is and how
+to run it lives in [README.md](../README.md); how agents work in this repo
+lives in [AGENTS.md](../AGENTS.md). This document is the map of where things
+live and why, plus the [old → new mapping](#old--new-mapping) for contributors
+from the research era.
 
 Related: [Makefile](../Makefile) (root build entry point),
 [.github/workflows/](../.github/workflows/) (CI).
-
-## Status at a glance
-
-**new** = the `-toolexec` product path; **shared** = used by both paths,
-stays after M3; **v1** = deleted at M3
-([toolexec-design.md §9.1](arch/toolexec-design.md#91-m3-delete-inventory-w11));
-**v1-driven** = not deleted, but runs programs through the v1 launchers
-today and must be re-pointed at M3
-([ADR-0017](dev/adr/ADR-0017-repo-layout.md), proposed). Each listed
-directory's README repeats its status.
-
-| Status | Directories |
-|---|---|
-| new | [internal/toolexec/](../internal/toolexec/README.md), [internal/backend/gir/](../internal/backend/gir/README.md), `graalgo.go.*` + `graalgo.syscall` in [internal/backend/truffle/](../internal/backend/truffle/README.md), [graalgo-bundle-run](../internal/backend/graalgo-bundle-run), [stdlib/](../stdlib/README.md), [test/m1a/](../test/m1a/README.md), [test/m1r/](../test/m1r/README.md), [test/m1c/](../test/m1c/README.md), [test/m1w13/](../test/m1w13/README.md), [test/imgcheck/](../test/imgcheck/), [test/fuzz/](../test/fuzz/README.md), [test/bench/suite/](../test/bench/suite/), [test/bench/realistic/](../test/bench/realistic/README.md), [test/jit/](../test/jit/), [tools/mutation/](../tools/mutation/), [tools/godebug-diff/](../tools/godebug-diff/) (re-pointed at m3-plan D3) |
-| shared | the runtime packages of [internal/backend/truffle/](../internal/backend/truffle/README.md) (`sched`, `runtime`, `safepoint`, `jfr`, `language`), [test/corpus/](../test/corpus/README.md), [test/lib/](../test/lib/), [test/java/](../test/java/), [test/snapshots/](../test/snapshots/README.md), [tools/req/](../tools/req/README.md), [tools/torture/](../tools/torture/), [requirements/](../requirements/), [.github/](../.github/) |
-| v1 | [internal/frontend/](../internal/frontend/README.md), [internal/backend/interop/](../internal/backend/interop/README.md), `graalgo.{frontend,values,sched.launcher}` + `launcher.Main` in truffle, [graalgo-run](../internal/backend/graalgo-run), [graalgo-sync-run](../internal/backend/graalgo-sync-run), [tools/gate1/](../tools/gate1/README.md) |
-| v1-driven | `fuzz/replay.py` of [test/differential/](../test/differential/README.md) (whose snapshot, conformance and typeparam gates run the new path since m3-plan D1/D2) |
-| history | [docs/archive/](archive/) (`phases/`, `reviews/`, `spikes/`, `research/`, `spec/`, FEASIBILITY, PHASES, frontend-v1/v2); [research/](../research/); [test/spikes/](../test/spikes/) |
 
 ## Directory tree
 
@@ -51,9 +31,8 @@ directory's README repeats its status.
   ([internal/toolexec/cmd/graalgo-launcher/](../internal/toolexec/cmd/graalgo-launcher/)),
   which `make graalgo` installs ([toolexec/install.sh](../internal/toolexec/install.sh)).
   - [toolexec/](../internal/toolexec/) — separate module (own `go.mod`):
-    the `-toolexec` wrapper of the recovery's per-package compile/link path
-    ([toolexec-design.md](arch/toolexec-design.md)), currently a walking
-    skeleton. [cmd/graalgo-tool/](../internal/toolexec/cmd/graalgo-tool/)
+    the compiler side, the `-toolexec` wrapper of the per-package
+    compile/link path ([toolexec-design.md](arch/toolexec-design.md)). [cmd/graalgo-tool/](../internal/toolexec/cmd/graalgo-tool/)
     is the wrapper `go build -toolexec` runs (shadow gc compile + IR archive
     member, link to stub + bundle, `-V=full` identity, response files,
     `-chain`); [cmd/graalgo-launcher/](../internal/toolexec/cmd/graalgo-launcher/)
@@ -99,88 +78,30 @@ directory's README repeats its status.
     symbol resolution and reachability (toolexec-design §5.3) and the
     link's `-X` settings (§3.6).
     Tested by `make test-toolexec`.
-  - [frontend/](../internal/frontend/) — Go source → IR. Moved here from
-    `phases/phase1/frontend/` (code lane 2, 2026-10-13). The main Go module
-    (own `go.mod`, `package main`) is the `gofrontend` tool:
-    [main.go](../internal/frontend/main.go),
-    [export.go](../internal/frontend/export.go) (AST → wire emission),
-    [diskimport.go](../internal/frontend/diskimport.go) and
-    [mr_disk.go](../internal/frontend/mr_disk.go) (real-stdlib disk imports),
-    [mrdesugar_m5.go](../internal/frontend/mrdesugar_m5.go) (multi-result
-    lowering), the [`synth_*.go`](../internal/frontend/) synthetic stdlib
-    implementations, the `gen_synth_*.py` generators (with
-    [gen_synth_helper/](../internal/frontend/gen_synth_helper/), the
-    declaration extractor they call), the Go test suite and its fixtures in
-    [testdata/](../internal/frontend/testdata/).
-    Built by [build.sh](../internal/frontend/build.sh); see
-    [README.md](../internal/frontend/README.md) and
-    [VENDORING.md](../internal/frontend/VENDORING.md). Sibling trees in the
-    same directory:
-    - [p3frontend/](../internal/frontend/p3frontend/) — separate module (own
-      `go.mod`): the phase-3 importer/loader
-      ([loader.go](../internal/frontend/p3frontend/loader.go),
-      [importer.go](../internal/frontend/p3frontend/importer.go),
-      [flatten.go](../internal/frontend/p3frontend/flatten.go),
-      [export.go](../internal/frontend/p3frontend/export.go),
-      [asm.go](../internal/frontend/p3frontend/asm.go)) with its own test
-      suite.
-    - [go/](../internal/frontend/go/) — vendored pristine go1.27.1
-      `src/go/*`; load-bearing via the `build.sh` overlay, intentional per
-      [VENDORING.md](../internal/frontend/VENDORING.md).
-    - [javatest/](../internal/frontend/javatest/) — `NodeFactoryTest.java`
-      plus `golden_*`/`bad*` fixtures (Java wire-format tests living under
-      the Go module dir).
-    - [tools/](../internal/frontend/tools/) —
-      `validate_frontend_v1.py` (wire-format validation).
-    - [v2/](../internal/frontend/v2/) — separate module (own `go.mod`): the
-      frontend v2 prototype, superseded by the toolexec GIR path
-      ([frontend-v2.md](archive/frontend-v2.md) is historical) (parser → checker → emitter stages plus the
-      Go→Java binary interface in
-      [encode/](../internal/frontend/v2/encode/), decoded by
-      [BinaryDecoder.java](../internal/backend/truffle/src/main/java/graalgo/frontend/v2/BinaryDecoder.java)
-      in the Java backend; wire contract pinned by
-      `TestEncodeIntContract`/`TestEncodeGoldenDoc` on the Go side and
-      `BinaryDecoderTest` on the Java side; `make test-v2` runs its suite).
-  - The IR is the `frontend/v1` JSON wire format: specified in
-    [docs/archive/frontend-v1.md](archive/frontend-v1.md), produced by
-    [gofrontend](../internal/frontend/) (validated by
-    [internal/frontend/tools/validate_frontend_v1.py](../internal/frontend/tools/validate_frontend_v1.py)),
-    consumed by `graalgo.frontend.NodeFactory` in the backend. There is no
-    separate IR package — the format is the contract.
-  - [backend/](../internal/backend/) — IR → Truffle nodes. Two Java
-    modules, each with its own `Makefile` (plain `javac`, `-Werror`); root
-    `make build` builds truffle, then interop against it.
-    - [truffle/](../internal/backend/truffle/) — the core backend module:
-      [src/main/java/](../internal/backend/truffle/src/main/java/) holds
-      v1's Truffle AST nodes and node factories (`graalgo.frontend`, with
-      v1's runtime surface in `graalgo.frontend.runtime`), its value model
-      (`graalgo.values`), and the Go runtime on the JVM
-      (`graalgo.runtime` channels, panics, timers; `graalgo.sched`
-      scheduler and its launcher; `graalgo.jfr`;
-      `graalgo.safepoint`; `graalgo.launcher` — graalgo-run's `Main`), and
-      the Truffle language registration
+  - [backend/](../internal/backend/) — GIR → Truffle nodes and the Go runtime
+    on the JVM. Java modules with their own `Makefile` (plain `javac`,
+    `-Werror`); root `make build` builds truffle, which compiles the GIR codec
+    sources with it.
+    - [truffle/](../internal/backend/truffle/) — the core module, under
+      [src/main/java/](../internal/backend/truffle/src/main/java/): the node
+      package [graalgo/go/](../internal/backend/truffle/src/main/java/graalgo/go/),
+      the syscall executor, the runtime (`graalgo.runtime` channels, select,
+      timers, panics; `graalgo.sched` scheduler; `graalgo.safepoint`;
+      `graalgo.jfr`), the Truffle language registration
       [graalgo.language](../internal/backend/truffle/src/main/java/graalgo/language/)
-      (`GoLanguage`, id `go`; `GoContext`): the product launcher
-      (P3SyncMain) runs every program as `Context.eval` of the
-      frontend/v1 wire document (truffle-design TR-1).
-      Nodes and runtime call each other, so they compile in one javac
-      round. Two test-class registries: `graalgo.test.Runner` (nodes,
-      values, corpus differentials, v1's tests, the linked-program tests
-      over `graalgo.test.Bundles`) and `graalgo.sched.SchedTestRunner`
-      (scheduler/runtime, no v1: also the pin-audit smoke's suite);
-      `make test-java-fast`/`test-java-slow`/`test`
-      run their classes (the module Makefile has no `test` target). Until RECOVERY T0.D (2026-11-18) this was two
-      modules (`truffle/` + `runtime/`) plus 8 phase-1 stub classes whose
-      same-FQN replacements won by classpath order; the stubs are deleted
-      and [check_duplicate_fqn.py](../.github/scripts/check_duplicate_fqn.py)
-      forbids any FQN in two modules. The Truffle jars live in
-      [lib/](../internal/backend/truffle/lib/); the launchers
-      [graalgo-run](../internal/backend/graalgo-run) and
-      [graalgo-sync-run](../internal/backend/graalgo-sync-run) sit alongside.
-      The **new node package** (toolexec W4, decision D12) lives in the same
-      module under
-      [graalgo/go/](../internal/backend/truffle/src/main/java/graalgo/go/)
-      and shares only the runtime library with v1:
+      (`GoLanguage`, id `go`; `GoContext`) and the runners
+      [graalgo.launcher](../internal/backend/truffle/src/main/java/graalgo/launcher/README.md)
+      (truffle-design TR-1). Nodes and runtime call each other, so they compile
+      in one javac round. Two test-class registries: `graalgo.test.Runner`
+      (language, node package, linked-program tests over
+      `graalgo.test.Bundles`) and `graalgo.sched.SchedTestRunner`
+      (scheduler/runtime: also the pin-audit smoke's suite);
+      `make test-java-fast`/`test-java-slow`/`test` run their classes (the
+      module Makefile has no `test` target). The Truffle jars live in
+      [lib/](../internal/backend/truffle/lib/); the runner script
+      [graalgo-bundle-run](../internal/backend/graalgo-bundle-run) sits
+      alongside.
+      The node package (toolexec W4, decision D12):
       [loader/](../internal/backend/truffle/src/main/java/graalgo/go/loader/)
       (bundle, package and lazily decoded function units, generic
       instantiation),
@@ -205,8 +126,8 @@ directory's README repeats its status.
       is the syscall executor (Panama downcalls to libc `syscall(2)` through
       the generated role table; the only package the off-heap gate allows to
       use `java.lang.foreign`). `GoLanguage`
-      parses a linked bundle (`application/x-graalgo-bundle`) with it; the
-      runner of linked executables is
+      parses a linked bundle (`application/x-graalgo-bundle`) with the node
+      package; the runner of linked executables is
       [graalgo-bundle-run](../internal/backend/graalgo-bundle-run)
       (`graalgo.launcher.BundleMain`). Design notes:
       [truffle-design.md §15](arch/truffle-design.md).
@@ -225,46 +146,12 @@ directory's README repeats its status.
       [FastCycleDaemon.java](../internal/backend/fast-cycle/FastCycleDaemon.java)
       plus the [`fast-cycle`](../internal/backend/fast-cycle/fast-cycle)
       wrapper script; wired into the root Makefile `fast-*` targets
-      (`fast-build`, `fast-test`; `fast-run`/`fast-watch` were deleted at
-      m3-plan D3). See
+      (`fast-build`, `fast-test`). See
       [README.md](../internal/backend/fast-cycle/README.md).
-    - [interop/](../internal/backend/interop/) — Go↔Java interop and
-      isolates (also the natural home of Phase 5's privileged runtime
-      surface):
-      [src/main/java/](../internal/backend/interop/src/main/java/) holds
-      phase-3 `graalgo.{iface,p3chan,p3crypto,p3link,p3math,p3net,p3os,
-      p3reflect,p3sync,p3time,p3tls,p3unsafe,p3x509}` (stdlib bindings) plus
-      [`graalgo.rtstack`](../internal/backend/interop/src/main/java/graalgo/rtstack/)
-      (the synthetic `runtime` package's stack-inspection intrinsics:
-      `Callers`/`Caller`/`CallersFrames`/`FuncForPC` and the
-      `Frames`/`Func` methods) plus
-      [`graalgo.rtmemstats`](../internal/backend/interop/src/main/java/graalgo/rtmemstats/)
-      (the synthetic `runtime` package's MemStats-family intrinsics:
-      `ReadMemStats`/`GOROOT`/`Version`/`Stack`, implemented against JVM
-      telemetry) plus
-      [`graalgo.p3log`](../internal/backend/interop/src/main/java/graalgo/p3log/)
-      (shared diagnostic logging for launch-time warnings; backed by
-      `java.util.logging` — raw `System.err` printing is rejected by the
-      interop `check` gate).
-- [stdlib/](../stdlib/) — Go standard library support.
-  - Synthetic package implementations live in
-    [internal/frontend/](../internal/frontend/) (`synth_*.go`, `package main`
-    — part of the `gofrontend` binary, not separable packages). Each one
-    documents **why** it is synthetic and **what unblocks the real one**.
-    The set is frozen (no new `synth_*.go` may be added) and is deleted
-    wholesale at M3 with the v1 frontend (toolexec-design D11); see
-    [bridge-inventory.md](arch/bridge-inventory.md).
-    The 18 generator-produced `synth_*.go` are regenerated by
-    [`make gen-synth`](../Makefile) via
-    [`internal/frontend/run_gen_synth.py`](../internal/frontend/run_gen_synth.py)
-    from the 10 [`gen_synth_*.py`](../internal/frontend/) generators
-    (gc 1.27.1 sources, version-pinned); six files additionally apply a
-    frontend-constraint adaptation patch from
-    [`internal/frontend/gen_synth_adapt/`](../internal/frontend/gen_synth_adapt/).
-    The full generator→output mapping lives in the `GENERATED_SYNTH` block in
-    the [`Makefile`](../Makefile); CI fails on any drift.
-  - [fork/](../stdlib/fork/) — the *replaced* packages of the `-toolexec`
-    path (toolexec-design D8, §5.1): one complete directory per import
+- [stdlib/](../stdlib/) — Go standard library support: graalgo compiles
+  upstream's std source; only what must differ lives here.
+  - [fork/](../stdlib/fork/) — the *replaced* packages
+    (toolexec-design D8, §5.1): one complete directory per import
     path, taking the place of upstream's.
     [fork/runtime/](../stdlib/fork/runtime/) is the facade `runtime`
     (upstream's exported API, declarations and documentation upstream's,
@@ -290,31 +177,29 @@ directory's README repeats its status.
   wrote it.
   - [corpus/](../test/corpus/) — differential corpus programs (moved here
     from `phases/phase3/corpus/`, 2026-10-13).
-    `phase1/`, `phase2/` (frozen v1-era corpora), `wave1/`–`wave3/`
+    `phase1/`, `phase2/` (language and scheduler corpora), `wave1/`–`wave3/`
     (stdlib wave corpora), and topic corpora (`atomic/`, `iface/`, `map/`,
     `slice/`, `sync/`, `timectx/`, `traceback/`, `fastrand/`). Every
-    program that imports a package (486) runs in `make stdlib-gate`
-    (m3-plan D3, manual [stdlib-gate.yml](../.github/workflows/stdlib-gate.yml)):
+    program that imports a package (468) runs in `make stdlib-gate`
+    (manual [stdlib-gate.yml](../.github/workflows/stdlib-gate.yml)):
     test/m1r's runner against gc, judged by
     [std_gate.py](../test/corpus/std_gate.py) (tested by
     [test_std_gate.py](../test/corpus/test_std_gate.py)) against the
     reviewed register [std-register.tsv](../test/corpus/std-register.tsv)
-    (BUG-0033's triage list).
+    (BUG-0033's triage list); `make test-m1r` runs the importing programs of
+    `phase1/` per push.
     - [lifecycle/](../test/corpus/lifecycle/) — program lifecycle and
       panic model vs gc (exit on main return, fatal goroutine panics,
       deadlock detection, panic chains, runtime error values, GOMAXPROCS,
       slot-releasing pipe reads); its import-free programs run in
-      `make test-m1a` (the topic corpora's v1 `run_differential.sh` runners
-      were deleted, m3-plan D0).
+      `make test-m1a`.
   - [differential/](../test/differential/) — the differential harness: run
     each corpus program under graalgo and under `gc`, byte-compare outputs.
-    `make snapshot-check` runs the new path
+    `make snapshot-check` runs the corpus
     ([backends-newpath.json](../test/differential/backends-newpath.json):
     [newpath.sh](../test/differential/newpath.sh) sets up graalgo-tool and
     the fork, [newpath_build.sh](../test/differential/newpath_build.sh)
-    builds each program, the built ones run batched in one JVM); v1's
-    register `corpus-exclusions-v1.yaml` was deleted with the v1 mutation
-    oracle at m3-plan D3.
+    builds each program, the built ones run batched in one JVM).
     Moved here from `tools/diffharness/` (2026-10-13). Reviewed,
     reason-coded expected divergences (SPEC §5.6):
     [corpus-exclusions.yaml](../test/differential/corpus-exclusions.yaml)
@@ -333,8 +218,8 @@ directory's README repeats its status.
     exit-code contract of the shell differential runners (0 pass,
     1 divergence, 2 usage, 3 infrastructure error);
     [toolexec.sh](../test/lib/toolexec.sh) builds graalgo-tool, the stub
-    and the standard-library fork overlay for runners of the `-toolexec`
-    path ([javabundle.sh](../test/lib/javabundle.sh) links programs for the
+    and the standard-library fork overlay for the differential runners
+    ([javabundle.sh](../test/lib/javabundle.sh) links programs for the
     Java tests that run them: `graalgo.test.Bundles`); [gcoracle.sh](../test/lib/gcoracle.sh) replays their gc leg from
     a content-addressed cache; [jvmcds.sh](../test/lib/jvmcds.sh) gives
     their runner JVMs a class-data-sharing archive;
@@ -350,7 +235,7 @@ directory's README repeats its status.
     [duration-baseline.json](../test/duration-baseline.json) (CI's:
     [duration-baseline-ci.json](../test/duration-baseline-ci.json))
     ([test-profile.md](dev/test-profile.md));
-    [coverage_run.sh](../test/lib/coverage_run.sh) measures the new path's
+    [coverage_run.sh](../test/lib/coverage_run.sh) measures
     coverage (`make coverage`) and [coverage.py](../test/lib/coverage.py)
     ratchets it per package against
     [coverage-floors.json](../test/coverage-floors.json)
@@ -363,7 +248,7 @@ directory's README repeats its status.
     through the `-toolexec` path (`make test-m1r`, ~20 s, per-push in `make all`):
     [run.sh](../test/m1r/run.sh) builds each program of
     [programs/](../test/m1r/programs/) against graalgo's fork with
-    `go build -toolexec graalgo-tool`, runs it on the new node package and
+    `go build -toolexec graalgo-tool`, runs it on the node package and
     compares stdout, normalized stderr and exit status with gc (in the
     default carrier goroutine mode; `spawn_parked.go` keeps 20,000
     goroutines parked at once, functional output only);
@@ -395,7 +280,7 @@ directory's README repeats its status.
     [probes/](../test/m1c/probes/) matches gc (another lane's piece landed);
     its mutants are the `M1C-*` entries of
     [tools/mutation/mutants.json](../tools/mutation/mutants.json) (nightly
-    `make mutation`; `test/m1c/mutants.sh` was deleted at m3-plan D3).
+    `make mutation`).
   - [m1d/](../test/m1d/) — the M1d gate (`make test-m1d`, ~15 s, per-push in `make all`):
     hello world and a verb matrix with the real `fmt`, `os` over
     `internal/poll` and the syscall role table, the reflect probe, and the
@@ -404,7 +289,7 @@ directory's README repeats its status.
     `// args:`, `// env:` and `// stdin:` directives of a program;
     its mutants are the `M1D-*` entries of
     [tools/mutation/mutants.json](../tools/mutation/mutants.json) (nightly
-    `make mutation`; `test/m1d/mutants.sh` was deleted at m3-plan D3).
+    `make mutation`).
   - [gotest/](../test/gotest/) — the M2 gate (`make test-gotest`, per-push in
     `make all`): `go test` through graalgo-tool against gc on the module
     [mod/](../test/gotest/mod/) — `-json`, a panic and a `-timeout` dump,
@@ -415,7 +300,7 @@ directory's README repeats its status.
     [std.sh](../test/gotest/std.sh) runs std's own tests the same way over
     [std.txt](../test/gotest/std.txt) (`make test-gotest-std`, weekly with
     `make test`).
-  - [fuzz/](../test/fuzz/) — the differential fuzzer of the new path
+  - [fuzz/](../test/fuzz/) — the differential fuzzer
     (`make fuzz-newpath N= SEED=`, nightly
     [fuzz-newpath.yml](../.github/workflows/fuzz-newpath.yml), not per-push):
     [run.py](../test/fuzz/run.py) builds each program with gc and through
@@ -433,7 +318,7 @@ directory's README repeats its status.
     runs named backend unit-test classes with per-test timing
     (`make test-java-fast` / `test-java-slow`);
     [check_lists.py](../test/java/check_lists.py) keeps the Makefile lists,
-    the module runners and every `*Test.java` consistent;
+    the two test-class registries and every `*Test.java` consistent;
     [quarantine.txt](../test/java/quarantine.txt) lists known-failing slow
     classes, judged by [quarantine_verdict.py](../test/java/quarantine_verdict.py).
   - [e2e/](../test/e2e/) — end-to-end: real published Go modules compiled
@@ -451,14 +336,13 @@ directory's README repeats its status.
   - [jit/](../test/jit/) — JIT regression guard:
     [run_pe_guard.sh](../test/jit/run_pe_guard.sh) builds
     [peguard/main.go](../test/jit/peguard/main.go) through graalgo-tool and
-    runs the bundle on the new path (m3-plan D3) with traced, synchronous
+    runs the bundle with traced, synchronous
     Truffle compilation, in a hot and a CompileImmediately breadth mode; it
     fails on any compilation failure (e.g. a partial evaluation bailout),
     on a hot function or OSR loop that never compiles, or on output that
     differs from gc's, and checks itself with a planted graph-size limit.
     `make test-jit` (part of `make test-ci`). The PE gate over the
-    benchmark set is `make pe-check-m1a` (v1's `run_pe_check.sh` was
-    deleted at D3).
+    benchmark set is `make pe-check-m1a`.
   - [imgcheck/](../test/imgcheck/) — the descriptor-image gate (`make
     test-imgcheck`, per-push; toolexec W9a): [main.go](../test/imgcheck/main.go)
     walks the type descriptors of the generated corpus
@@ -503,7 +387,7 @@ directory's README repeats its status.
     limit and runs the defer programs with every function forced onto the
     chain.
     [bench.sh](../test/m1a/bench.sh) runs the [bench/](../test/bench/)
-    workloads on the new node package, rewritten by
+    workloads on the node package, rewritten by
     [bench.py](../test/m1a/bench.py) to need no standard library
     (`make bench-m1a`), and as the partial-evaluation gate of the new
     nodes (`make pe-check-m1a`, per-push: zero failed compilations);
@@ -512,15 +396,14 @@ directory's README repeats its status.
     ([pe/stdhot.go](../test/m1a/pe/stdhot.go)) and plants a violation.
   - [bench/](../test/bench/) — gc vs graalgo steady-state micro-benchmarks
     (fib, loops, slices, maps, structs, interface dispatch, string builder,
-    channel ping-pong), run by `make bench-m1a` and `pe-check-m1a` (v1's
-    `run.sh` runner was deleted at m3-plan D3; `make bench` is
-    `bench-suite`).
+    channel ping-pong), run by `make bench-m1a` and `pe-check-m1a` (`make
+    bench` is `bench-suite`).
     [suite/](../test/bench/suite/) is the benchmark suite of
     [performance.md](arch/performance.md): 27 programs on a shared harness
     ([suite/h](../test/bench/suite/h/): `runtime.nanotime` by linkname,
     `println`), run by [suite.sh](../test/bench/suite.sh) /
-    [suite.py](../test/bench/suite.py) under gc, gc+PGO and graalgo (new
-    path) with results checked against gc, warmup curves, steady-state
+    [suite.py](../test/bench/suite.py) under gc, gc+PGO and graalgo
+    with results checked against gc, warmup curves, steady-state
     medians and JSON (`make bench-suite`; not a gate).
     [realistic/](../test/bench/realistic/README.md) holds whole-workload
     programs (stdlib pipelines, allocation tail latency, goroutine scaling)
@@ -554,7 +437,7 @@ directory's README repeats its status.
 - [docs/](../docs/)
   - [REPO_STRUCTURE.md](../docs/REPO_STRUCTURE.md) — this map.
   - [MAP.md](../docs/MAP.md) — the task-oriented entry point (task →
-    place, data flow, legacy list, naming).
+    place, data flow, naming).
   - [arch/](../docs/arch/) — current architecture documentation:
     [SPEC.md](arch/SPEC.md) (authoritative), consolidated from the
     research-era [PHASES.md](archive/PHASES.md) and
@@ -581,27 +464,23 @@ directory's README repeats its status.
     [PHASES.md](archive/PHASES.md), [frontend-v1.md](archive/frontend-v1.md),
     [frontend-v2.md](archive/frontend-v2.md).
 - [tools/](../tools/) — developer tooling (not the product):
-  [stdlib-fork/](../tools/stdlib-fork/),
+  [stdlib-fork/](../tools/stdlib-fork/) (the pinned release, vendor manifest
+  and exclusion list),
   [stdlib-vendor/](../tools/stdlib-vendor/) (vendors a pinned GOROOT/src
   into `~/dev/graalgo-stdlib/<ver>/` and verifies it against
-  [vendor-manifest.json](../tools/stdlib-fork/vendor-manifest.json)) and
-  [stdlib-linkdiff/](../tools/stdlib-linkdiff/) (stdlib fork/linkname
-  tooling), [stdlib-excl/](../tools/stdlib-excl/) (stdlib exclusion-list
-  validator; v1's `run_stdlib_gate.sh` and `tools/fuzz-soak` were deleted
-  at m3-plan D3: the stdlib gate is `make stdlib-gate`, fuzz-soak.yml's
-  generator is [test/fuzz/gen.py](../test/fuzz/gen.py)),
+  [vendor-manifest.json](../tools/stdlib-fork/vendor-manifest.json)),
+  [stdlib-excl/](../tools/stdlib-excl/) (exclusion-list validator, in `make
+  check`),
   [torture/](../tools/torture/) (scheduler torture),
   [coverage/](../tools/coverage/lib/LIB.md) (the pinned JaCoCo jars of
   `make coverage`),
   [godebug-diff/](../tools/godebug-diff/) (GODEBUG knob parity, gc vs the
-  new path's bundle runner),
-  [mutation/](../tools/mutation/) (plants the new-path mutants of
+  bundle runner),
+  [mutation/](../tools/mutation/) (plants the mutants of
   [mutants.json](../tools/mutation/mutants.json) on a scratch copy and
   requires `snapshot-check` and the m1a/m1r/m1c/m1d/m1w13 gates, narrowed
   to each mutant's kill programs, to go red; `make mutation`, nightly
-  [mutation.yml](../.github/workflows/mutation.yml)),
-  [gate1/](../tools/gate1/) (`go test` trial harness; [shim/](../tools/gate1/shim/)
-  is the minimal `testing.T` replacement its drivers import), and
+  [mutation.yml](../.github/workflows/mutation.yml)), and
   [req/](../tools/req/) (requirements CLI; `tools/req lint` runs in
   `make check`).
 - [requirements/](../requirements/) — live requirements registry
@@ -627,20 +506,15 @@ new locations.
 
 | Today | Becomes |
 |---|---|
-| `phases/phase1/frontend/` | [internal/frontend/](../internal/frontend/) |
-| `phases/phase1/src/main/java/{nodes,values,frontend}/` | [internal/backend/truffle/src/main/java/](../internal/backend/truffle/src/main/java/) |
 | `phases/phase1/src/main/java/{runtime,launcher,safepoint}/` | [internal/backend/truffle/src/main/java/](../internal/backend/truffle/src/main/java/) (via the `runtime/` module, merged into truffle by T0.D) |
 | the 8 same-FQN shadow classes (`graalgo/runtime/` × 7, `graalgo/safepoint/Safepoint`) | deleted by T0.D (2026-11-18); the phase-2 implementations are the only copies, in [internal/backend/truffle/src/main/java/](../internal/backend/truffle/src/main/java/) |
 | `phases/phase2/src/main/java/{sched,jfr,runtime,safepoint}/` | [internal/backend/truffle/src/main/java/](../internal/backend/truffle/src/main/java/) (scheduler keeps package `graalgo.sched`) |
-| `phases/phase3/src/main/java/{iface,p3*}/` | [internal/backend/interop/src/main/java/](../internal/backend/interop/src/main/java/) |
 | `phases/phase1/lib/` (Truffle jars) | [internal/backend/truffle/lib/](../internal/backend/truffle/lib/) |
-| `phases/phase1/graalgo-run`, `phases/phase3/graalgo-sync-run` | [internal/backend/](../internal/backend/) |
-| `phases/phase3/stdlib-fork/` + synthetics | [stdlib/](../stdlib/) |
+| `phases/phase3/stdlib-fork/` | [stdlib/](../stdlib/) |
 | `phases/phase3/corpus/` | [test/corpus/](../test/corpus/) (landed 2026-10-13) |
 | `tools/diffharness/` | [test/differential/](../test/differential/) (landed 2026-10-13) |
-| `phases/phase3/src/p3frontend/` | [internal/frontend/p3frontend/](../internal/frontend/p3frontend/) (landed 2026-10-14) |
 | `phases/phase3/stdlib-fork/` (tooling) | [tools/stdlib-fork/](../tools/stdlib-fork/) (landed 2026-10-14) |
-| `phases/phase3/fuzzing/` | `tools/fuzz-soak/` (landed 2026-10-14; deleted at m3-plan D3, its generator lives on as [test/fuzz/gen.py](../test/fuzz/gen.py)) |
+| `phases/phase3/fuzzing/` | [test/fuzz/gen.py](../test/fuzz/gen.py) |
 | `phases/phase1/corpus/`, `phases/phase2/corpus/` | [test/corpus/phase1/](../test/corpus/phase1/), [test/corpus/phase2/](../test/corpus/phase2/) (landed 2026-10-14) |
 | `phases/phase2/tools/torture/` | [tools/torture/](../tools/torture/) (landed 2026-10-14) |
 | `modprobe/` | [test/e2e/](../test/e2e/) (landed 2026-10-14; harness, uuid cases, bug log) |
@@ -665,10 +539,10 @@ new locations.
 3. **No research debris ships.** Experiment logs, wave reports, scratch
    files → commit messages or deleted. If it does not serve the tool, it does
    not stay in the tree.
-4. **Stdlib honesty.** Every synthetic package implementation (in
-   [internal/frontend/](../internal/frontend/) as `synth_*.go`) names the root cause that keeps
-   the real stdlib source from compiling, and what fixes it. A synthetic
-   without that note is a placeholder and gets treated as one.
+4. **Stdlib honesty.** The standard library is compiled from upstream's
+   source and never reimplemented; a package that cannot compile gets a fix in
+   the backend, a facade in [stdlib/fork/](../stdlib/fork/) or a diff in
+   [stdlib/patches/](../stdlib/patches/).
 5. **Tests prove the tool.** [test/](../test/) is organized by what each
    suite proves (corpus programs, differential comparison, end-to-end
    modules), never by authorship.
@@ -685,9 +559,8 @@ new locations.
   ([test_worktrees_ignored.py](../.github/scripts/test_worktrees_ignored.py)).
 - **Local scratch (`.tmp/`)** — gitignored per-host caches and logs (CDS
   archives, gc-oracle cache, gate logs).
-- **Build artifacts** — `out/` directories, `*.err` logs, compiled binaries,
-  the gofrontend binary and `overlay.json`. Regenerated by `make all` from
-  sources; covered by [.gitignore](../.gitignore).
+- **Build artifacts** — `out/` directories, `*.err` logs, compiled binaries.
+  Regenerated by `make all` from sources; covered by [.gitignore](../.gitignore).
 - **Experiment logs (`hidden_files/`)** — per-run evidence belongs in commit
   messages (which are permanent and searchable), not in untracked scratch
   directories. Must never reappear (see [AGENTS.md](../AGENTS.md)).

@@ -1,4 +1,4 @@
-# intrinsics — the intrinsic registry (status: **new**)
+# intrinsics — the intrinsic registry
 
 [registry.txt](registry.txt) lists every Go symbol the backend implements in
 Java: `intrinsic` (no Go body: assembly, runtime linkname, facade
@@ -11,8 +11,6 @@ reachable body-less function without an entry fails the link — and
 **Add an intrinsic:** add the line (grammar in the file header), implement
 the static method in the named `graalgo.go.intrinsics` class, `make
 generate`, add a program to [test/m1r/programs/](../../../test/m1r/programs/).
-
-**Not here:** v1's `graalgo.frontend.runtime.Intrinsics` (legacy, deleted at M3).
 
 **Test:** `cd internal/toolexec && go test ./intrinsics` (incl.
 `TestTemporaryEntries`), `make test-m1r`.

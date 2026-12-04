@@ -6,7 +6,9 @@ Pinned 2026-10-03; host layout updated 2026-11-18 for the current box.
   (`export PATH=~/tools/go/bin:$PATH`; Makefiles honor `GO=`).
 - GraalVM: `~/tools/graalvm-jdk-25` — Oracle GraalVM 25.0.4+7.1 (JDK 25 LTS, JVMCI)
   (`export JAVA_HOME=~/tools/graalvm-jdk-25; export PATH=$JAVA_HOME/bin:$PATH`;
-  Makefiles honor `GRAALVM_HOME=`).
+  Makefiles honor `GRAALVM_HOME=`). This is the pin record of the
+  distribution; the Truffle jars of the same release are pinned by checksum
+  in [lib/](../../internal/backend/truffle/lib/) (GG-0027).
   - Downloaded from `https://download.oracle.com/graalvm/25/latest/graalvm-jdk-25_linux-x64_bin.tar.gz`
   - sha256 `76007c309f821aaf435bce63162ea0395587fc77350801c81643fe7feea37276`
     (verified against the published `.sha256`; note it is a bare hash, not `sha256sum -c` format)
@@ -18,7 +20,7 @@ Pinned 2026-10-03; host layout updated 2026-11-18 for the current box.
   ([tools/stdlib-vendor/](../../tools/stdlib-vendor/)).
 - Requirements CLI: [tools/req/](../../tools/req/) (`cd tools/req && go run . lint`;
   it walks up to find [requirements/](../../requirements/); `make check` runs it).
-- Resource limits on this shared host: see [AGENTS.md](../../AGENTS.md) §6.
+- Resource limits on this shared host: see [AGENTS.md](../../AGENTS.md) §7.
 
 ## Host defect: lost bytes in large copies under load (BUG-0012)
 
@@ -26,7 +28,8 @@ The dev host (WSL2, AMD Ryzen 7 9700X) occasionally **loses one byte of a
 large memory copy** when the machine is heavily loaded: after the copy the
 byte at offset 28 of a 64-byte cache line holds 0 (or a stale earlier
 value). It is not a graalgo or Go bug. Evidence (2026-11-24, 113 MB
-copies, load raised to ~24 with `nice -n 19` busy loops):
+copies, load raised to ~24 with `nice -n 19` busy loops; `gofrontend` was
+graalgo's first frontend, whose encoded document exposed the defect):
 
 | Program | Load | Corrupted / runs |
 |---|---|---|
@@ -51,19 +54,12 @@ buffer with Go's `copy`, compare, repeat for a minute under `nice -n 19`
 busy loops on every core); expect 0 corruptions. Until then:
 
 - keep host load moderate (`make -j2`, one JVM per lane, AGENTS.md §7):
-  the rate is ~0 below load ~12 and climbs steeply above ~20 (but on
-  2026-11-25 gofrontend's detection fired at load ~13, 25 minutes after
-  the PC hard-crashed and rebooted overnight — treat any load as exposed);
-- `gofrontend` scans its encoded document for NUL bytes (and treats a
-  syntax error in encoding/json's re-scan of its own output alike) and
-  exits **3** (infrastructure failure, `ErrHostCorruption`) instead of
-  handing the backend a corrupted program. A stale byte that leaves the
-  JSON valid is not detected there (a minority of the hits), nor is one
-  hit in a later copy by the reader (seen live: two `internal/frontend`
-  tests failed `make check` with `unmarshal doc: invalid character '\x00'`
-  at load ~27). A flake that surfaces as a JSON parse error, an exit 3
-  from `gofrontend` or a one-off divergence that does not reproduce is
-  this defect until shown otherwise;
+  the rate is ~0 below load ~12 and climbs steeply above ~20 (but a hit was
+  seen at load ~13, 25 minutes after the PC hard-crashed and rebooted
+  overnight — treat any load as exposed);
+- a flake that surfaces as a parse error of data the host just copied, or a
+  one-off divergence that does not reproduce, is this defect until shown
+  otherwise; the test caches verify a sha256 manifest on load;
 - any program on this host is exposed (the JVM, `go build`, `git`), not only
   graalgo: never trust a single run on a loaded host as evidence of a
   product bug — reproduce it at low load.

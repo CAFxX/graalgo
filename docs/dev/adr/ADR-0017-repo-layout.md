@@ -17,16 +17,16 @@ The owner: "it's always difficult to know where things are". Measured on
 1. **Two pipelines interleaved.** The product path (`internal/toolexec` →
    GIR → `graalgo.go.*` → `graalgo-bundle-run`) and the v1 path
    (`internal/frontend`, the v1 driver and its packages (deleted, m3-plan D4),
-   `internal/backend/interop`, `graalgo.{frontend,values}`) share
+   internal/backend/interop, `graalgo.{frontend,values}`) share
    `internal/` and one Java module, [truffle/](../../../internal/backend/truffle/README.md),
    with no visual cue. The product's compiler sits under a directory named
    after a mechanism (`toolexec`), its node package under a module named after
    a framework (`truffle`), and the word "frontend" means the v1 path.
-2. **The v1 path is ~490k lines** that go at M3: `internal/frontend`
+2. **The v1 path is ~490k lines** that go at M3: internal/frontend
    426k (vendored `go/` 99k, 140 `synth_*.go` 167k, `p3frontend` 16k, `v2`
    4k), `interop` 34k, v1 Java in truffle ~26k (`frontend` 21k, `values`
    3k, `sched.launcher` 1k), the v1 vet 5k and driver packages,
-   `tools/gate1`, two launchers. About half the tree.
+   tools/gate1, two launchers. About half the tree.
 3. **Test directories are named after milestones** (`m1a`, `m1r`, `m1c`,
    `m1w13`), which say when a gate was written, not what it proves; the
    v1-era `test/corpus` holds the stderr normalizer every new-path gate
@@ -116,7 +116,7 @@ churn, low value; reconsider only after M3 if `graalgo.go` reads oddly.
 | 0 | **done now** (this lane) | [MAP.md](../../MAP.md), README with status per directory, status labels in REPO_STRUCTURE | nothing | `make check-repo` |
 | 1 | **done** 2026-11-25 (m3-plan D0; accepted by the coordinator) | `git mv` the archive docs (`phases/`, `reviews/`, `spikes/`, `research/`, FEASIBILITY, PHASES, frontend-v1/v2, and `docs/spec`, now moved) into [docs/archive/](../../archive/); the lifecycle corpus's `normalize.py` → [test/lib/](../../../test/lib/normalize.py) (moved) | links in live docs (SPEC, toolexec-design, abi-spike, ADR-0003/0011/0013, freeze-stub); `ARCHIVED` in [check_doc_paths.py](../../../.github/scripts/check_doc_paths.py); `HISTORICAL` in [check_gg_ids.py](../../../.github/scripts/check_gg_ids.py); normalize.py's 6 callers (test/m1a,m1r,m1c,m1w13 `run.sh`, test/fuzz/setup.sh, girinterp `harness_test.go`) | `make check-repo`; `make test-m1a test-m1r`; `git diff -M --stat` = pure renames + path edits |
 | 2 | **at M3 (W11)** | §9.1 deletions **plus** the item-5 gaps above (re-point or delete each); the launcher replaces the v1 driver (done, m3-plan D4: built from internal/toolexec until stage 3a moves it) | Makefile targets `gen-synth`, `test-v2`, `test-p3frontend`, `gate1*`, `graalgo`, `test-ci`/`test-jit`, `bench`, `fast-run`, `snapshot-check` (backend config); workflows `fuzz-soak.yml`, `stdlib-gate.yml`, `mutation.yml`, `conformance.yml` (path filters); allowlists and budgets of §9.1 | `make all` green; the M3 gate of toolexec-design §8 |
-| 3a | right after M3 | `internal/toolexec` → `compiler/` + `cmd/` | ~40 code files name `internal/toolexec` (Makefile, `test/lib/toolexec.sh`, every `test/*/run.sh`, `go generate` output paths, [check_layering.py](../../../.github/scripts/check_layering.py), `conformance.yml`), the module path `graalgo-toolexec` | `make all`; `git status` clean after it |
+| 3a | right after M3 | `internal/toolexec` → `compiler/` + `cmd/` | ~40 code files name `internal/toolexec` (Makefile, `test/lib/toolexec.sh`, every `test/*/run.sh`, `go generate` output paths, check_layering.py, `conformance.yml`), the module path `graalgo-toolexec` | `make all`; `git status` clean after it |
 | 3b | after 3a | `internal/backend/{truffle,gir}` + `graalgo-bundle-run` → `runtime/` | ~22 code files (Makefile, the stub's runner lookup, `intrinsics/gen` and `syscalls/gen` output paths, `check_offheap`/`check_duplicate_fqn`/layering scripts, `large_files_allowlist.txt`, `ratchet_budget.json` keys, pinned-jar checksum gate) | `make all`; ratchet budgets unchanged after `--update` |
 | 3c | after 3b | test renames (table above) | Makefile targets (`test-m1a` → `test-lang` …, old names kept one release as aliases), `M1A_PROGRAMS`-style variables, AGENTS.md §2, `known.txt`/exclusion paths, `.github/workflows/ci.yml` | same pass counts per gate before and after |
 | 4 | later | `research/` → archive when Phase-5 work closes; drop `internal/` if empty | doc links | `make check-repo` |
@@ -132,7 +132,7 @@ second fixes the path strings, so review sees renames as renames.
 - Every directory of the new path and every mixed one has a README whose
   first line states **new**, **shared**, **v1** or **mixed**; v1-era READMEs
   carry a status banner.
-- The boundary stays mechanical: [check_layering.py](../../../.github/scripts/check_layering.py)
+- The boundary stays mechanical: check_layering.py
   and [check_no_bridges.py](../../../.github/scripts/check_no_bridges.py).
 - Optional gate (proposed, not built): every directory listed in MAP.md has
   a README whose first heading carries a status word, with a planted-violation

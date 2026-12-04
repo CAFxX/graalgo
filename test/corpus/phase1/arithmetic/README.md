@@ -1,8 +1,9 @@
 # Arithmetic corpus (M3)
 
 Differential corpus for the WS C/D expression surface: every program is a
-single `func main` with no imports, exercised both by stock gc (the oracle)
-and by `gofrontend` → `NodeFactory`.
+single `func main` with no imports.
+Run vs gc by `make test-m1a` (the import-free programs; its
+[transform.py](../../../m1a/transform.py) prints the `// observe:` variables).
 
 ## Scope
 
@@ -29,7 +30,7 @@ and by `gofrontend` → `NodeFactory`.
 - Shift counts ≥ width at every width (Go: `<<`→0, unsigned `>>`→0,
   signed `>>`→sign extension — Java's count masking must never leak).
 
-`string↔[]byte` conversions are NOT covered (no slices in v1 scope — WS D).
+`string↔[]byte` conversions are NOT covered (outside the straight-line scope of WS D).
 NaN cannot be produced without imports, so NaN comparison semantics are
 not covered (documented gap; the nodes implement IEEE semantics, matching
 gc by construction).
@@ -40,46 +41,6 @@ Same base conventions as `corpus/straightline/README.md`: gofmt-clean,
 `// observe:` trailer (last line), every variable used (`x = x` no-op
 idiom), deterministic, `GOTOOLCHAIN=local GOMAXPROCS=1`.
 
-## Oracle encoding (type-aware)
-
-`ArithmeticCorpusTest` builds one `println(...)` over all observed vars
-(injected before `func main`'s closing brace, as in M2) and parses the
-single stderr line positionally, per the variable's Go kind:
-
-| Kind | Oracle expression | Parse |
-|---|---|---|
-| int widths | `println(v)` | signed decimal |
-| uint widths | `println(v)` | unsigned decimal |
-| float32 | `println(math.Float32bits(v))` | uint → IEEE bits |
-| float64 | `println(math.Float64bits(v))` | ulong → IEEE bits |
-| complex64 | `println(strconv.FormatUint(uint64(math.Float32bits(real(v))),16)+":"+strconv.FormatUint(uint64(math.Float32bits(imag(v))),16))` | `hex(re):hex(im)` |
-| complex128 | `println(strconv.FormatUint(math.Float64bits(real(v)),16)+":"+strconv.FormatUint(math.Float64bits(imag(v)),16))` | `hex(re):hex(im)` |
-| bool | `println(v)` | `true`/`false` |
-| string | `println(hex.EncodeToString([]byte(v)))` | hex → bytes |
-
-`import "math"` / `import "encoding/hex"` / `import "strconv"` are injected into the **oracle
-copy only** (the corpus files stay import-free, in frontend scope).
-Bit-exact float comparison needs the real bits — Go's builtin `println`
-formats floats lossily (`println(0.1+0.2)` prints `0.3`), so it cannot be
-the oracle channel for floats.
-
-The graalgo side reads frame slots per kind (`getInt`/`getLong`/
-`getFloat`/`getDouble`/`getBoolean`/`getObject`→`GoString` bytes) and
-asserts bit-identical values.
-
-## Red-green / mutation story
-
-- Red run (test+corpus written before the WS C/D implementation):
-  `hidden_files/m3_red1.log` — factory rejects float/string/etc. types
-  (`no TypeDecoder handles type id …`), conversions fail at export.
-- Mutant A (operator mapping): float `SUB`→`ADD` in `BinaryOpNode` —
-  caught by `ar10`/`ar11` (`hidden_files/m3_mutantA_red.log`).
-- Mutant B (conversion): `float64→int64` uses Java's saturating cast
-  instead of the gc mirror — caught by `ar13` out-of-range cases
-  (`hidden_files/m3_mutantB_red.log`).
-- Green: `hidden_files/m3_green.log` (55/55; `m3_green2.log` re-green
-  after mutant revert).
-
 ## Edge cases pinned
 
 - `ar13`: `w := float64(-(1 << 70))` — an untyped constant wider than 64
@@ -89,9 +50,7 @@ asserts bit-identical values.
   children, and `parseGoIntConst` rejecting >64-bit magnitudes.
 - `ar14`: `q := string(-(1 << 70))` — gc accepts it (→ U+FFFD); the
   conversion must not truncate the magnitude to 64 bits first.
-- `ValuesTest.testGoConvertIntToFloat`: `float32(2^24+1)` rounds
-  half-even to `2^24` (gc-verified); an earlier draft of the test
-  asserted the wrong direction and was corrected against the gc probe.
+- `float32(2^24+1)` rounds half-even to `2^24` (gc-verified).
 
 ## Files
 

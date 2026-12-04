@@ -100,14 +100,8 @@ input.
 
 ## 5. Boundary: what this check is NOT
 
-"Compile unchanged against the frontend + intrinsic surface" is strictly
-stronger than the pure-Go check: it requires the gofrontend package-dir
-compile (P3-M1 `ExportDir`) plus the GG-0020 intrinsic surface to accept
-every pure dir with zero changes. **M6 delivers the pure-Go check + per-dir
-reason; the compile claim is re-verified per wave in M7–M9**, where each
-wave's `go test` run either confirms a pure dir compiles unchanged or moves
-it into the fork with a recorded diff. A pure verdict here is therefore a
-*triage input*, not a compile certificate.
+"Compiles unchanged" is a strictly stronger claim than the pure-Go check: a
+pure verdict here is a *triage input*, not a compile certificate.
 
 ## 6. Exclusion list v1 (same milestone)
 

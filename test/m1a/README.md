@@ -1,8 +1,8 @@
-# test/m1a — the language gate of the new path (status: **new**, per-push)
+# test/m1a — the language gate (per-push)
 
 Named after toolexec milestone **M1a** (the whole language, no std). Each
 program is built by stock `go build -toolexec graalgo-tool`, run as a linked
-bundle on the new node package, and compared with gc on stdout, normalized
+bundle on the node package, and compared with gc on stdout, normalized
 stderr and exit status.
 
 - [run.sh](run.sh) — runs every [test/corpus/](../corpus/) program that

@@ -1,9 +1,8 @@
 # corpus/builtins — builtin function tests (WS G)
 
-Differential tests for Go builtins, vs stock gc 1.27.1. Each program is
-run with `go run` (expected outputs below, captured 2026-10-04) and, once
-the frontend pipeline supports builtins (NodeFactory.buildCall dispatch +
-gofrontend builtin emission, WS B/G), through graalgo for comparison.
+Differential tests for Go builtins vs gc (`make test-m1a` for the
+import-free programs, `make test-m1r` for the importing ones). Expected
+outputs below were captured with stock gc 1.27.1 on 2026-10-04.
 
 ## Programs
 
@@ -145,26 +144,3 @@ v: two ok: true
 n: 3 dst: 1 2 3
 n2: 5 len: 10
 ```
-
-## Red-green / mutation story (SPEC §5.2)
-
-Two mutants were run against the fmt matrix and builtin logic; logs in
-`../hidden_files/ws-g/`:
-
-1. **append tail-copy drop** (`Intrinsics.growslice`: guarded the memmove
-   with `if (false && ...)`): append(0..19) sum becomes 19 (not 190).
-   Killed by bi01 logic.
-2. **verb `%x` on strings uppercased** (`Fmt.fmtString`: `LDIGITS` →
-   `UDIGITS` for case 'x'): `Sprintf("%x", "é")` gives `"C3A9"`, gc
-   expects `"c3a9"`. Killed by the matrix.
-
-## Wiring status
-
-- `NodeFactory.buildCall` (WS G): dispatches `builtin` names to the
-  `*Node` classes in `graalgo.frontend` (LenNode, CapNode, MakeNode,
-  NewNode, AppendNode, CopyNode, DeleteNode, ComplexNode, PrintNode,
-  PanicNode, FmtCallNode). **Pending**: frontend worker owns NodeFactory;
-  integration after they stabilize.
-- gofrontend builtin emission (WS B): `call.fields.builtin` must be set
-  for builtin calls. **Pending**.
-- `fmt` import overlay (WS B/G): `fmtcall` wire node. **Pending**.

@@ -1,4 +1,4 @@
-# test/m1c — sync, time and syscalls on the new path (status: **new**, per-push)
+# test/m1c — sync, time and syscalls (per-push)
 
 Named after toolexec milestone **M1c**: `sync`'s semaphores and notify
 lists, `internal/bytealg`, `time` and the syscall executor, with the

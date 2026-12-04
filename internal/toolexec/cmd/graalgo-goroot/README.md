@@ -1,4 +1,4 @@
-# graalgo-goroot — apply the stdlib fork (status: **new**)
+# graalgo-goroot — apply the stdlib fork
 
 Command over package [../../fork/](../../fork/): applies graalgo's
 standard-library fork ([stdlib/](../../../../stdlib/README.md)) to an

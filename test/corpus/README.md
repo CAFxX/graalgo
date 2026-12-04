@@ -17,7 +17,7 @@ Frozen in spirit: new programs go to `test/m1*/programs/`.
   [map/](map/), [slice/](slice/), [sync/](sync/), [timectx/](timectx/),
   [traceback/](traceback/)
 - [lifecycle/](lifecycle/README.md) — exit, fatal panics, deadlock detection
-  vs gc; the stderr normalizer it introduced, every new-path gate's, is now
+  vs gc; the stderr normalizer it introduced, every differential gate's, is
   [test/lib/normalize.py](../lib/normalize.py)
 
 **Not here:** the snapshot corpus of `make snapshot-check`

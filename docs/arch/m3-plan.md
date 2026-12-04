@@ -2,10 +2,11 @@
 
 **Date:** 2026-11-25. **Status:** plan of record for M3 (toolexec-design
 §8, W11). Lane `m3-readiness` (`wt/m3/readiness`, base master `04e68ec5`).
-Planning and measurement only: no code was deleted in this lane.
+Planning and measurement only: no code was deleted in this lane. Steps D0–D7
+are done (2026-12-04, §4); §0–§3 are the readiness evidence as measured.
 
-M3 is the cutover: the v1 pipeline (~497k tracked lines: `internal/frontend`
-426k, interop 34k, v1 Java in the truffle module 22k, the v1 vet 5k and
+M3 is the cutover: the v1 pipeline (~497k tracked lines when measured: v1's
+frontend 426k, interop 34k, v1 Java in the truffle module 22k, the v1 vet 5k and
 driver 4k packages (deleted at D4), `tools/gate1`, two launchers, their
 tests) is deleted. Everything the v1 path still covers must either be
 covered by the new path (`-toolexec` → GIR → `graalgo.go`) or be dropped on
@@ -306,14 +307,34 @@ baselined gate costs of [test/duration-baseline.json](../../test/duration-baseli
 | **D3** ✅ | **re-point or delete the v1-driven tools** (**done** 2026-11-25, lane `m3-d3`): `test-jit`'s `peguard` on the new path (bundle runner, planted graph-size violation; `pe-check` and `run_pe_check.sh` deleted); `make bench` = `bench-suite` (`test/bench/run.sh` deleted); `fast-run`/`fast-watch` and truffle `run`/`run-sched`/`smoke`/`pin-audit` deleted; fuzz-soak 4a on the new path's generator, v1's fuzz-soak tool deleted; the 76 wave runners, the `run_wave*.sh` and `run_stdlib_gate.sh` deleted, `stdlib-gate.yml` → `make stdlib-gate` with [std-register.tsv](../../test/corpus/std-register.tsv) (BUG-0033); `tools/godebug-diff` on bundles; G6's mutant set in `tools/mutation`, `corpus-exclusions-v1.yaml` deleted | D1 | test-jit ~30 → ~8 s wall (measured 7 s; v1's frontend JSON build gone); `check-repo` +~1 s (mutant-set validation, `test_std_gate.py`) | fuzz-soak 4a's runner time unchanged (deadline-bound), now on the new path; mutation.yml 1056 s wall locally at 1 job (CI: 4 jobs) |
 | **D4** ✅ | **the launcher is `graalgo`** (ADR-0017 stage 2 head; **done** 2026-12-04, lane `m3-d4d5`): `make graalgo` ([install.sh](../../internal/toolexec/install.sh)) assembles a development `GRAALGO_HOME` (`out/graalgo`: `bin/graalgo` = [graalgo-launcher](../../internal/toolexec/cmd/graalgo-launcher/), `libexec/compile`, the stub, a link to the runner, the forked `goroot/`, `lib/MANIFEST.sha256`); graalgo-tool's link records the sibling runner when `GRAALGO_RUNNER` is unset. The v1 driver and its `driver`/`vet` packages are deleted (the source of the launcher moves to `cmd/` at ADR-0017 stage 3a). `test-regression` tests through the installation with a planted failure; its last package, `tls-wrap-hang`, is [tls-version-mismatch](../../test/regression/tls-version-mismatch/mismatch_test.go) over `net.Pipe` (the new path links `net` and `crypto/tls`; only sockets wait for M4), which closes G5 and BUG-0053. `test/e2e` builds with `graalgo build` (uuid 8/8); `jvmcds.sh`'s v1 `sync` mode and `infra_setup_graalgo` deleted | G5 (closed) | test-regression 25 s / 59 CPU s → 11 s / 24 CPU s warm (measured, load ~11; 21 s / 60 CPU s with std cold for the installed GOROOT) | – |
 | **D5** ✅ | **the shared code is cut loose from v1** (**done** 2026-12-04, lane `m3-d4d5`; RECOVERY "Layering debt"): the language builds bundles and hands other sources to a `GoFrontend` on the class path (v1's `WireFrontend`); `Intrinsics`, the runtime helpers' v1 adapters and v1's panic (`ValuePanic`) are `graalgo.frontend.runtime`; the shared core keeps `PanicException`, `SliceGrowth`, `GoTraceback`; `SchedulerCore` references no v1 type; the 12 tests of §2.2 are retargeted or moved into v1; the runtime/scheduler lists, `java-test-classes`, the pin-audit smoke and `test-goroutine-modes` need no interop classes (v1's slow classes run as `JAVA_SLOW_V1` on `JT_V1_CP`, interop's test classes build in `java-test-classes-interop`); `layering_allowlist.txt` is empty (38 → 0 edges). Fixed on the way: BUG-0140. Left to D6: [toolexec-design §9.1](toolexec-design.md) (v1-only classes still in `graalgo.runtime`; BUG-0141) | D1 | measured (dev host): test-pin-smoke 181 → 39 CPU s (35 s wall; the baseline predates this lane); test-java-fast 40 CPU s (39); test-m1r +3 programs, about +1 CPU s warm; weekly: `GcDifferentialTest` 13 s on linked programs (v1's took ~41 s on CI), `GodebugBundleTest` +4 s, `BundleOsArgsTest` +6 s | `GcDifferentialTest` retargeted; `GoDebugTest`'s subject is v1's registry (kept, v1), new-path `GodebugTest`/`GodebugBundleTest` |
-| **D6** | **the delete** (toolexec-design §9.1 in full): `internal/frontend`, `internal/backend/interop`, `graalgo.frontend`/`frontend.v2`/`values`/`sched.launcher`/`launcher.Main`, both v1 launchers, `tools/gate1`, the v1 Makefile targets and `generate` steps, v1 Java tests and quarantine lines, `check_mr_table_subset.py`, the v1 halves of `check` (gofrontend `build.sh check`, interop `check` — **moving** its stdlib-excl validate gate to the root `check` first), `check_no_bridges.py`'s grandfather list and the bridge inventory entries, `check_offheap.py`'s `GRANDFATHERED`, `check_duplicate_fqn.py`'s `interop` module, the `internal/frontend/go/` skips in `check_doc_paths.py`/`check_makefile.py`/`check_ratchets.py`, `ratchet_budget.json` regenerated, `large_files_allowlist.txt` entries, the duration-baseline rows | **G1–G4** (or §5 decision 2), D1–D5 | test-p3frontend −60 s / −80 s, test-v2 −1 s, `generate` −(gofrontend + 18 synth; ~25 s CPU cold on CI), `build` −interop javac (~15 s CPU est.), `check` −(gofrontend suite 1.4 s cached / 47 s uncached, mr-table, interop check), test-java-fast −~15 s CPU est. (21 v1 classes) | weekly: the remaining v1 slow classes (`MainTest`, `PanicCorpusTest`, `GenericsCorpusTest`, `VarsCorpusTest`, `BuiltinsCorpusTest`, `LinknameEndToEndTest`, `RangeConcurrentRegressionTest` with its 8 GB heap): together with D2 the 437 s |
-| **D7** | docs: MAP (no legacy section), REPO_STRUCTURE, AGENTS.md §2/§6, test-profile.md, toolexec-design §9.1 marked done, bugs.md (BUG-0001/0002/0003/0012/0014/0015/0032/0036/0051/0053 closed with the code they describe, the rest re-stated on the new path); then ADR-0017 stages 3a–3c as their own lanes | D6 | 0 | 0 |
+| **D6** ✅ | **the delete** (**done** 2026-12-04, lane `m3-d6`; [toolexec-design §9.1](toolexec-design.md#91-m3-delete-inventory-w11)): v1's frontend tree, the interop module, v1's Java and runtime classes in the truffle module, both v1 launchers, the Gate-1 harness, the linkname-diff tool, the assembly inventory, the v1 gates, Makefile targets, tests, corpus artifacts and diffharness modes; the stdlib exclusion-list validation moved into the root `check-repo`; the 21 importing `test/corpus/phase1` programs run in `test-m1r`; fixed on the way: BUG-0170; found: BUG-0171 (coverage left behind below) | G1–G4 (or §5 decision 2), D1–D5 | – | – |
+| **D7** ✅ | docs (**done** 2026-12-04, lane `m3-d6`): MAP, REPO_STRUCTURE, AGENTS.md §2/§6, the READMEs, test-standards.md, test-profile.md, toolexec-design §9.1 marked done, the bridge inventory removed, bugs.md rows of deleted v1 code closed and the rest re-stated | D6 | 0 | 0 |
 
 **Total per-push saving, D1–D6:** about −550 s wall and −900 s CPU on
 the dev host out of `make pre-land`'s ~950 s / ~1700 s (est. ~50 % of the
 CPU), and the snapshot-check shard stops being CI's floor (CI −725 s CPU
 from D1 alone). Weekly: −437 s of the 608 s full suite, minus what the
 replacement typeparam run costs (162 s wall at 1 job, measured).
+
+### D6 coverage left behind
+
+- **BUG-0171** (open): v1's launcher preloaded its classes; under file
+  descriptor exhaustion the first lazy class load of the node package's runner
+  fails.
+- **BUG-0141** (open, WP-GODEBUG): v1's `GODEBUG` registry,
+  `schedtrace`/`gctrace` and the unsupported-knob startup failure went with
+  `SchedMain` and its tests.
+- **GG-0021's linkname diff**: the tool was deleted (its provided set was
+  v1's); WP-UPG1 rebuilds it on the intrinsic registry.
+- Where v1-hosted tests went:
+
+| v1-hosted tests | Covered by now |
+|---|---|
+| the Java Go `sync` primitives' tests | died with the classes; the new path runs upstream `sync` (`make test-m1c`, [atomic_contention.go](../../test/m1r/programs/atomic_contention.go)) |
+| `PanicRenderingTest` | [test/corpus/lifecycle/](../../test/corpus/lifecycle/README.md) `lc15`, `lc16`, `lc18`; [repanic_pointer.go](../../test/m1a/programs/repanic_pointer.go) |
+| `LifecycleTest`'s `Error()`-during-report cases | BUG-0170's programs; `lc27`, `lc28` |
+| v1's corpus Java classes | `make test-m1a` (import-free programs), `make test-m1r` (the importing `phase1/` programs) |
+| `StackDepthLimitTest`, `CallPathWarmupTest` | [test/m1r/stack.sh](../../test/m1r/stack.sh) (the new path bounds recursion itself) |
 
 ## 5. Decisions for the owner
 
@@ -339,8 +360,8 @@ replacement typeparam run costs (162 s wall at 1 job, measured).
 | the 9 topic `run_differential.sh` of [test/corpus/](../../test/corpus/) (`atomic`, `fastrand`, `iface`, `lifecycle`, `map`, `slice`, `sync`, `timectx`, `traceback`) | `git grep run_differential.sh` outside test/corpus matches only docs; the `.go` programs stay (`test-m1a` reads them) |
 | `internal/frontend/tools/probe/main.go` (deleted) | zero references outside docs |
 
-`tools/stdlib-linkdiff` and `tools/stdlib-vendor` have no caller either, but
-WP-UPG1 may reuse them (ADR-0017): kept until that lane decides.
+Two tools without a caller were kept at D0: `tools/stdlib-vendor`, and
+the linkname diff, deleted at D6 (its provided set was v1's).
 
 ## Decisions (coordinator, 2026-11-25)
 

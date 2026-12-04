@@ -1,4 +1,4 @@
-# syscalls — the syscall role table (status: **new**)
+# syscalls — the syscall role table
 
 [table.txt](table.txt) says, per linux/amd64 syscall number, what each
 argument word is (value, C string, buffer, pointer to a typed struct, …) and

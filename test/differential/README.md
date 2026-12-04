@@ -1,12 +1,5 @@
 # diffharness — differential-vs-gc smoke harness
 
-> **Status: shared harness, mixed gates.** `make snapshot-check` runs the
-> **new path** ([backends-newpath.json](backends-newpath.json), m3-plan D1);
-> `make mutation` runs the new path since m3-plan D3;
-> `run_conformance.sh` (`srctest`) and `make test-typeparam` (`typeparam`)
-> since m3-plan D2. Only `fuzz/replay.py` still names v1's `graalgo-run`
-> ([backends.json](backends.json)); it goes with v1 at D6.
-
 The conformance net for graalgo (SPEC §5.1/§5.5): compile and run the same
 corpus programs under gc and graalgo, compare observables, report
 divergences.
@@ -14,7 +7,7 @@ divergences.
 Gates built on it (current):
 
 - `make snapshot-check` (per push, in `make all`): every corpus program
-  on the new path vs **gc's** committed snapshot
+  on graalgo vs **gc's** committed snapshot
   ([../snapshots/](../snapshots/)): [newpath.sh](newpath.sh) sets up
   graalgo-tool, the stub and the standard-library fork once
   (`test/lib/toolexec.sh`), [newpath_build.sh](newpath_build.sh) builds each
@@ -27,9 +20,7 @@ Gates built on it (current):
 - `make mutation` (nightly): mutates graalgo itself
   ([../../tools/mutation/](../../tools/mutation/)) and requires the
   snapshot gate (and the m1a/m1r/m1c/m1d/m1w13 gates, narrowed to each
-  mutant's kill programs) to go red — the oracle validation of SPEC §5.7,
-  on the new path since m3-plan D3 (v1's mutant set and its register
-  `corpus-exclusions-v1.yaml` were deleted then).
+  mutant's kill programs) to go red — the oracle validation of SPEC §5.7.
 - `run_conformance.sh` (layer 2): GOROOT/test via the `srctest` adapter,
   expected divergences in [srctest-exclusions.yaml](srctest-exclusions.yaml).
 - `run.sh` (CI): harness self-test on gc-vs-gc only (the `validate`
@@ -51,10 +42,9 @@ toolchain root, or rely on `~/tools/go`, or on `go` in `PATH`.
 - `cmd/diffharness/` — the harness CLI (`run`, `mutate`, `validate`)
 - `internal/harness/` — config, backend runner, normalizer, comparator, corpus
 - `internal/mutate/` — AST mutation generator (oracle validation)
-- `corpus/` — 45 small Go programs covering the language surface
-- `backends-newpath.json` — every gate's backends (gc-a, gc-b, the new
-  path: snapshot-check, conformance, typeparam, mutation); `backends.json`
-  — v1's (`fuzz/replay.py` only)
+- `corpus/` — small Go programs covering the language surface
+- `backends-newpath.json` — every gate's backends (gc-a, gc-b, graalgo:
+  snapshot-check, conformance, typeparam, mutation)
 - `mutations.txt` — mutation-validation manifest (`CLASS TARGET` lines)
 - `testdata/` — fixtures for harness unit tests
 
@@ -84,8 +74,7 @@ backends[0] (the reference); `run` compares every backend against the first.
 |---|---|---|---|
 | `gc-a` | `{GO}/bin/go build -o {BIN} {SRC}` | `{BIN}` | reference backend |
 | `gc-b` | same as gc-a | `{BIN}` | oracle twin for green/mutation runs |
-| `graalgo` | `newpath_build.sh {BIN} {SRC}` | `{BIN}` | [backends-newpath.json](backends-newpath.json): the new path (`go build -toolexec graalgo-tool`, graalgo-bundle-run), batched |
-| `graalgo` (v1) | `{GRAALGO_RUN} --check {SRC}` | `{GRAALGO_RUN} {SRC}` | [backends.json](backends.json): phase-1 `graalgo-run` (`fuzz/replay.py` only; deleted at D6) |
+| `graalgo` | `newpath_build.sh {BIN} {SRC}` | `{BIN}` | [backends-newpath.json](backends-newpath.json): `go build -toolexec graalgo-tool`, run by graalgo-bundle-run, batched |
 
 `GRAALGO_BACKEND_DIR` defaults to `<repo>/internal/backend` in the Makefile and
 scripts. JVM backends declare `noiseSets: ["jvm"]`: one harness-owned
