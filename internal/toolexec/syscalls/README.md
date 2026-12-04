@@ -7,6 +7,8 @@ whether it may block, so the executor
 can marshal Go handles to native memory via Panama. [gen/](gen/) generates
 `SyscallTable.java`; [scan.go](scan.go) derives roles from std's own call
 sites and [check.go](check.go) compares them with the table.
+An `enosys` entry has no roles: the executor answers `ENOSYS` without
+entering the kernel (only for calls whose std callers handle that).
 **A wrong entry is memory-unsafe** (risk R15,
 [toolexec-design.md](../../../docs/arch/toolexec-design.md) §5.6, §10).
 

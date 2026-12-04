@@ -233,8 +233,12 @@ quarantined with the rest of MainTest until M3.
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses
   ([table.txt](../../internal/toolexec/syscalls/table.txt)): sockets,
-  `writev`, `sendmsg`, `ioctl`, the `fcntl` lock commands, `mmap`. Starting a process (`os/exec`, `os.StartProcess`) is such an error
-  (`pidfd_open`, BUG-0111) until the spawn helper of GG-0064.
+  `writev`, `sendmsg`, `ioctl`, the `fcntl` lock commands, `mmap`. A call
+  the table marks `enosys` (`pidfd_open`) answers `ENOSYS` instead, as an
+  older kernel would.
+- **Processes:** starting one (`os/exec`, `os.StartProcess`) returns an
+  error, `fork/exec ...: function not implemented`, until the spawn helper
+  of GG-0064 (BUG-0015); `os.FindProcess` works without process handles.
 - **SIGPIPE:** a write to a broken stdout/stderr pipe ends the process with
   exit status 141, the status a shell reports for death by SIGPIPE; the
   process does not die of the signal.

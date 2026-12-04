@@ -54,6 +54,9 @@ public final class Executor {
                 Linker.Option.firstVariadicArg(1), Linker.Option.captureCallState("errno"));
     }
 
+    /** linux's errno of a system call that is not implemented. */
+    public static final long ENOSYS = 38;
+
     /** A write of at most this many bytes to a writable pipe does not wait (POSIX PIPE_BUF on linux). */
     private static final long PIPE_BUF = 4096;
     static final short POLLIN = 0x1;
@@ -104,6 +107,9 @@ public final class Executor {
         if (e == null) {
             throw GoProcess.get(node).fatal("graalgo: system call " + nr
                     + " is not in the syscall role table (internal/toolexec/syscalls/table.txt)");
+        }
+        if (e.enosys) {
+            return new Object[] {-1L, 0L, ENOSYS};
         }
         long[] a = {a1, a2, a3, a4, a5, a6};
         long[] w = a.clone();

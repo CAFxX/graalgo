@@ -91,14 +91,17 @@ func (r Role) String() string {
 
 // Entry is one system call.
 type Entry struct {
-	Nr       int
-	Name     string
+	Nr   int
+	Name string
+	// ENOSYS: graalgo does not implement the call; the executor answers it
+	// with errno ENOSYS without entering the kernel. The entry has no roles.
+	ENOSYS   bool
 	MayBlock bool
 	// Ready: for a may-block call on the descriptor a1, the readiness that
 	// makes it return without waiting — 'r' (readable) or 'w' (writable);
 	// 0 when the entry names none.
 	Ready byte
-	Roles    []Role
+	Roles []Role
 }
 
 // Table is a parsed role table, sorted by number.
@@ -159,8 +162,13 @@ func Parse(text string) (*Table, error) {
 			e.MayBlock = true
 			e.Ready = f[2][0]
 		case "-":
+		case "enosys":
+			if len(f) != 3 {
+				return nil, bad("%s: an enosys entry declares no roles", e.Name)
+			}
+			e.ENOSYS = true
 		default:
-			return nil, bad("BLOCK is %q, want block, rd, wr or -", f[2])
+			return nil, bad("BLOCK is %q, want block, rd, wr, - or enosys", f[2])
 		}
 		if len(f)-3 > 6 {
 			return nil, bad("more than six roles")
