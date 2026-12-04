@@ -51,7 +51,8 @@ only rise.
   *unverifiable* warning, never a failure — only 404/410/NXDOMAIN fail), `test-diffharness` (ci.yml's harness self-test),
   `test-conformance-affected` (below) and `make coverage` (ci.yml's coverage
   job), then CI's drift check. A run that passes all of it on a clean tree
-  whose HEAD did not move, unnarrowed and without `make -i`, writes the stamp
+  whose HEAD did not move, unnarrowed (none of the variables [tools/land.sh](tools/land.sh) lists as
+  narrowing is set, `$GATE_BASE` included) and without `make -i`, writes the stamp
   `.tmp/preland-ok` (the HEAD sha) that landing requires (§4). The gates run
   through
   [test/lib/gates.py](test/lib/gates.py), which times every gate (wall +

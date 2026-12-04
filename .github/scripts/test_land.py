@@ -24,8 +24,9 @@ class Land(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, "Makefile"), self.main)
         self.write(self.main, ".gitignore", ".tmp/\n.worktrees/\n")
         self.env = {k: v for k, v in os.environ.items()
-                    if not (k.endswith("_PROGRAMS") or k == "M1A_BENCH"
-                            or k.startswith(("GIT_", "MAKE", "MFLAGS", "GATE_", "COVERAGE_")))}
+                    if not (k.endswith("_PROGRAMS") or k in ("M1A_BENCH", "IMGCHECK_ARGS")
+                            or k.startswith(("GIT_", "MAKE", "MFLAGS", "GATE_", "COVERAGE_", "THREAD_MODE_",
+                                             "JAVA_FAST_", "JAVA_SLOW_", "JAVA_COV_")))}
         self.env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
         self.git(self.main, "init", "-q", "-b", "master")
@@ -97,6 +98,8 @@ class Land(unittest.TestCase):
 
     def test_a_narrowed_run_leaves_no_stamp(self):
         for kw in ({"args": ("SNAPSHOT_PROGRAMS=x",)}, {"args": ("M1A_BENCH=x",)}, {"env": {"M1D_PROGRAMS": "x"}},
+                   {"args": ("IMGCHECK_ARGS=--no-mutants",)}, {"args": ("JAVA_FAST_TRUFFLE=x",)},
+                   {"args": ("THREAD_MODE_M1R=x",)},
                    {"env": {"GATE_SHARD": "1/4"}}, {"env": {"GATE_BASE": "HEAD"}},
                    {"env": {"COVERAGE_CHECK": "off"}}, {"env": {"COVERAGE_GATES": "test-m1a"}}):
             self.assertEqual(self.pre_land().returncode, 0)  # an older green stamp
