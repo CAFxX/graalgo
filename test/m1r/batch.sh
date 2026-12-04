@@ -73,13 +73,16 @@ for id in "${order[@]}"; do
     batch_add "$id" "$TMP/p/${PROG[$id]}" ./prog "${IN[$id]}" "$TMP/$id.out" "$TMP/$id.err" "${TO[$id]}" "${args[@]}"
 done
 # crash.go's killer: SIGKILL the process that runs it (the batch JVM), once.
+# It waits as long as the batch runs: a fixed count gave up on a slow host
+# before the batch reached crash.go.
 (
     d="$TMP/p/crash"
-    for _ in $(seq 600); do [ -s "$d/pid" ] && break; sleep 0.1; done
+    until [ -s "$d/pid" ] || [ -e "$TMP/batch.done" ] || [ ! -d "$TMP" ]; do sleep 0.05; done
     [ -s "$d/pid" ] && touch "$d/killed" && kill -KILL "$(cat "$d/pid")"
 ) &
 killer=$!
 batch_run "$RUNNER" proc 2>"$TMP/batch.msg"
+touch "$TMP/batch.done"
 wait "$killer"
 
 fail=0
