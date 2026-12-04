@@ -52,8 +52,8 @@
    "class": "biased select case choice",
    "file": "internal/backend/truffle/src/main/java/graalgo/runtime/SelectOp.java",
    "description": "When several select cases are ready the lowest-index one always wins (gc picks uniformly at random).",
-   "old": "int chosen = ready.get(ThreadLocalRandom.current().nextInt(ready.size()));",
-   "new": "int chosen = ready.get(0);",
+   "old": "int j = rng.nextInt(i + 1);\n            order[i] = order[j];\n            order[j] = i;",
+   "new": "order[i] = i;",
    "kill": [
     "m1r:test/m1r/programs/nondeterminism.go"
    ]
@@ -63,8 +63,8 @@
    "class": "lost wakeup (channel close)",
    "file": "internal/backend/truffle/src/main/java/graalgo/runtime/GoChan.java",
    "description": "close(ch) dequeues plain receivers parked on ch and hands them (zero,false) but never unparks them: every goroutine blocked in <-ch / range ch at close time sleeps forever.",
-   "old": "                    rw.ok = false;\n                    sched.unpark(rw.handle);\n                    rit.remove();",
-   "new": "                    rw.ok = false;\n                    rit.remove();",
+   "old": "                    rw.ok = false;\n                } else {",
+   "new": "                    rw.ok = false;\n                    continue;\n                } else {",
    "kill": [
     "m1r:test/m1r/programs/spawn_parked.go",
     "m1a:test/m1a/programs/concurrency.go"
