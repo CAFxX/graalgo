@@ -13,7 +13,8 @@
 # a class-data-sharing archive can map (test/lib/jvmcds.sh; CDS refuses a
 # non-empty directory on the class path).
 set -euo pipefail
-HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# An installation links this script into its libexec/ (internal/toolexec/install.sh).
+HERE="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
 CP="${GRAALGO_TRUFFLE_CLASSES:-$HERE/truffle/out/classes}"
 for jar in "$HERE"/truffle/lib/*.jar; do

@@ -46,7 +46,7 @@ and is **deleted at the M3 cutover** — never build on it.
    |
    v
  graalgo-launcher           internal/toolexec/cmd/graalgo-launcher  (+ launcher/, argv/, release/)
-   | execs stock `go` with -toolexec graalgo-tool and the stdlib fork overlay
+   | execs graalgo's GOROOT's `go` (stock + stdlib fork) with -toolexec graalgo-tool
    v
  stock cmd/go  ── per package ──>  graalgo-tool compile     internal/toolexec/cmd/graalgo-tool
    |                                 1. stock gc compile (export data, build ID)
@@ -71,8 +71,6 @@ and is **deleted at the M3 cutover** — never build on it.
 Authoritative list: [toolexec-design.md §9.1](arch/toolexec-design.md#91-m3-delete-inventory-w11);
 the measured readiness, gaps and ordered deletion steps: [m3-plan.md](arch/m3-plan.md).
 
-- [cmd/graalgo/](../cmd/graalgo/) (v1 driver; becomes the launcher at M3),
-  [internal/driver/](../internal/driver/), [internal/vet/](../internal/vet/)
 - [internal/frontend/](../internal/frontend/) whole: `gofrontend`, 140
   `synth_*.go`, generators, vendored [go/](../internal/frontend/go/),
   [p3frontend/](../internal/frontend/p3frontend/), [v2/](../internal/frontend/v2/)
@@ -89,9 +87,9 @@ the measured readiness, gaps and ordered deletion steps: [m3-plan.md](arch/m3-pl
   [frontend-v2.md](archive/frontend-v2.md) (historical),
   [bridge-inventory.md](arch/bridge-inventory.md) (the frozen list)
 
-Still **v1-driven** today but not in §9.1 (they must be re-pointed at M3,
-see ADR-0017): [test/regression/](../test/regression/) (only
-`tls-wrap-hang` is left: its TCP listener needs `net`, M4), [test/e2e/](../test/e2e/).
+Re-pointed to the installed launcher at m3-plan D4:
+[test/regression/](../test/regression/) (`make test-regression`),
+[test/e2e/](../test/e2e/README.md).
 Re-pointed to the new path at m3-plan D1/D2: [test/differential/](../test/differential/README.md)'s
 snapshot, conformance (`run_conformance.sh`) and typeparam (`make test-typeparam`) oracles.
 Re-pointed to the new path at m3-plan D3: [test/jit/](../test/jit/) (`make

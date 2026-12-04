@@ -16,7 +16,7 @@ The owner: "it's always difficult to know where things are". Measured on
 
 1. **Two pipelines interleaved.** The product path (`internal/toolexec` →
    GIR → `graalgo.go.*` → `graalgo-bundle-run`) and the v1 path
-   (`internal/frontend`, `cmd/graalgo`, `internal/{driver,vet}`,
+   (`internal/frontend`, the v1 driver and its packages (deleted, m3-plan D4),
    `internal/backend/interop`, `graalgo.{frontend,values}`) share
    `internal/` and one Java module, [truffle/](../../../internal/backend/truffle/README.md),
    with no visual cue. The product's compiler sits under a directory named
@@ -25,7 +25,7 @@ The owner: "it's always difficult to know where things are". Measured on
 2. **The v1 path is ~490k lines** that go at M3: `internal/frontend`
    426k (vendored `go/` 99k, 140 `synth_*.go` 167k, `p3frontend` 16k, `v2`
    4k), `interop` 34k, v1 Java in truffle ~26k (`frontend` 21k, `values`
-   3k, `sched.launcher` 1k), `internal/vet` 5k, `internal/driver`,
+   3k, `sched.launcher` 1k), the v1 vet 5k and driver packages,
    `tools/gate1`, two launchers. About half the tree.
 3. **Test directories are named after milestones** (`m1a`, `m1r`, `m1c`,
    `m1w13`), which say when a gate was written, not what it proves; the
@@ -53,8 +53,8 @@ The owner: "it's always difficult to know where things are". Measured on
    (`GcDifferentialTest`, `ChannelDifferentialTest`, `TimerDifferentialTest`,
    `launcher.Differential`); `sched.nodes`/`sched.audit`/`launcher.ToolPaths`
    (reached only from `SchedMain`/`Main`). Tests that call the built `graalgo` binary
-   ([test/regression/](../../../test/regression/)) switch by themselves when
-   `cmd/graalgo` becomes the launcher.
+   ([test/regression/](../../../test/regression/)) were re-pointed to the
+   installed launcher at m3-plan D4.
 
 ## Decision (proposed)
 
@@ -62,7 +62,7 @@ The owner: "it's always difficult to know where things are". Measured on
 
 | Target (planned) | Contents | From |
 |---|---|---|
-| cmd/graalgo | the launcher | internal/toolexec/cmd/graalgo-launcher |
+| cmd/graalgo (planned) | the launcher | internal/toolexec/cmd/graalgo-launcher |
 | cmd/graalgo-tool, cmd/graalgo-stub, cmd/graalgo-goroot | the wrapper, the executable stub, the fork applier | internal/toolexec/cmd/* |
 | compiler/ (Go module; or the root module) | emit, ir, link, bundle, archive, argv, launcher, release, fork, intrinsics (registry), syscalls (table), girinterp (test-only) | internal/toolexec/* minus cmd |
 | runtime/ (one javac module) | `graalgo.go.*` (language, nodes, values, types, loader, intrinsics), scheduler, safepoint, jfr, syscall executor, GIR codec, pinned jars, `bin/graalgo-bundle-run` | internal/backend/{truffle,gir}, graalgo-bundle-run |
@@ -82,7 +82,7 @@ refer to the migration table below; "=" means unchanged):
 | Today | After | Stage |
 |---|---|---|
 | .github/scripts, .github/workflows | = (path strings updated) | 1, 2, 3 |
-| cmd/graalgo (v1 driver) | cmd/graalgo = the launcher | 2 |
+| cmd/graalgo (v1 driver, deleted) | cmd/graalgo = the launcher (planned) | 2 (delete: done), 3a (move) |
 | docs/REPO_STRUCTURE.md, docs/MAP.md, docs/dev | = | — |
 | docs/arch | current docs stay; history → docs/archive | 1 |
 | docs/spec | docs/archive/spec | 1 |
@@ -90,7 +90,7 @@ refer to the migration table below; "=" means unchanged):
 | internal/backend/truffle, internal/backend/gir, internal/backend/graalgo-bundle-run | runtime/ | 3b |
 | internal/backend/fast-cycle | runtime/dev (its `run` re-pointed to bundles) | 2, 3b |
 | internal/backend/interop, graalgo-run, graalgo-sync-run | deleted | 2 |
-| internal/frontend, internal/driver, internal/vet | deleted | 2 |
+| internal/frontend, the v1 driver and vet packages | deleted (driver, vet: done) | 2 |
 | requirements | = | — |
 | research/phase5-opt-survey | docs/archive/research | 4 |
 | stdlib/fork, stdlib/patches | = | — |
@@ -115,7 +115,7 @@ churn, low value; reconsider only after M3 if `graalgo.go` reads oddly.
 |---|---|---|---|---|
 | 0 | **done now** (this lane) | [MAP.md](../../MAP.md), README with status per directory, status labels in REPO_STRUCTURE | nothing | `make check-repo` |
 | 1 | **done** 2026-11-25 (m3-plan D0; accepted by the coordinator) | `git mv` the archive docs (`phases/`, `reviews/`, `spikes/`, `research/`, FEASIBILITY, PHASES, frontend-v1/v2, and `docs/spec`, now moved) into [docs/archive/](../../archive/); the lifecycle corpus's `normalize.py` → [test/lib/](../../../test/lib/normalize.py) (moved) | links in live docs (SPEC, toolexec-design, abi-spike, ADR-0003/0011/0013, freeze-stub); `ARCHIVED` in [check_doc_paths.py](../../../.github/scripts/check_doc_paths.py); `HISTORICAL` in [check_gg_ids.py](../../../.github/scripts/check_gg_ids.py); normalize.py's 6 callers (test/m1a,m1r,m1c,m1w13 `run.sh`, test/fuzz/setup.sh, girinterp `harness_test.go`) | `make check-repo`; `make test-m1a test-m1r`; `git diff -M --stat` = pure renames + path edits |
-| 2 | **at M3 (W11)** | §9.1 deletions **plus** the item-5 gaps above (re-point or delete each); `cmd/graalgo` ← the launcher | Makefile targets `gen-synth`, `test-v2`, `test-p3frontend`, `gate1*`, `graalgo`, `test-ci`/`test-jit`, `bench`, `fast-run`, `snapshot-check` (backend config); workflows `fuzz-soak.yml`, `stdlib-gate.yml`, `mutation.yml`, `conformance.yml` (path filters); allowlists and budgets of §9.1 | `make all` green; the M3 gate of toolexec-design §8 |
+| 2 | **at M3 (W11)** | §9.1 deletions **plus** the item-5 gaps above (re-point or delete each); the launcher replaces the v1 driver (done, m3-plan D4: built from internal/toolexec until stage 3a moves it) | Makefile targets `gen-synth`, `test-v2`, `test-p3frontend`, `gate1*`, `graalgo`, `test-ci`/`test-jit`, `bench`, `fast-run`, `snapshot-check` (backend config); workflows `fuzz-soak.yml`, `stdlib-gate.yml`, `mutation.yml`, `conformance.yml` (path filters); allowlists and budgets of §9.1 | `make all` green; the M3 gate of toolexec-design §8 |
 | 3a | right after M3 | `internal/toolexec` → `compiler/` + `cmd/` | ~40 code files name `internal/toolexec` (Makefile, `test/lib/toolexec.sh`, every `test/*/run.sh`, `go generate` output paths, [check_layering.py](../../../.github/scripts/check_layering.py), `conformance.yml`), the module path `graalgo-toolexec` | `make all`; `git status` clean after it |
 | 3b | after 3a | `internal/backend/{truffle,gir}` + `graalgo-bundle-run` → `runtime/` | ~22 code files (Makefile, the stub's runner lookup, `intrinsics/gen` and `syscalls/gen` output paths, `check_offheap`/`check_duplicate_fqn`/layering scripts, `large_files_allowlist.txt`, `ratchet_budget.json` keys, pinned-jar checksum gate) | `make all`; ratchet budgets unchanged after `--update` |
 | 3c | after 3b | test renames (table above) | Makefile targets (`test-m1a` → `test-lang` …, old names kept one release as aliases), `M1A_PROGRAMS`-style variables, AGENTS.md §2, `known.txt`/exclusion paths, `.github/workflows/ci.yml` | same pass counts per gate before and after |

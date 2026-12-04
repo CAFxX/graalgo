@@ -105,10 +105,10 @@ class LayeringTest(unittest.TestCase):
         self.assertIn("needs a '# owner: split plan' comment", out)
 
     def test_toolexec_go_import_fails(self):
-        src = ('package emit\n\nimport (\n\t"fmt"\n\t"github.com/CAFxX/graalgo/internal/vet/x"\n)\n')
+        src = ('package emit\n\nimport (\n\t"fmt"\n\t"github.com/CAFxX/graalgo/internal/frontend/x"\n)\n')
         rc, out = run(repo({"internal/toolexec/emit/a.go": src}))
         self.assertEqual(rc, 1)
-        self.assertIn("internal/toolexec/emit/a.go -> github.com/CAFxX/graalgo/internal/vet/x", out)
+        self.assertIn("internal/toolexec/emit/a.go -> github.com/CAFxX/graalgo/internal/frontend/x", out)
         single = 'package emit\n\nimport fe "graalgo-frontend/wire"\n'
         self.assertEqual(run(repo({"internal/toolexec/b.go": single}))[0], 1)
 

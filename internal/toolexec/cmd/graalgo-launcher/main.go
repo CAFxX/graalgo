@@ -1,8 +1,8 @@
 // Command graalgo-launcher is the graalgo launcher of
 // docs/arch/toolexec-design.md §1 (decision D1): it execs the stock go
 // command of graalgo's GOROOT with graalgo-tool injected as -toolexec. It
-// reimplements no go command. Installed as GRAALGO_HOME/bin/graalgo; it
-// replaces the cmd/graalgo driver at the M3 cutover (§8).
+// reimplements no go command. Installed as GRAALGO_HOME/bin/graalgo
+// (`make graalgo`, ../../install.sh).
 //
 // Because the launcher execs go (execve), go's exit status and signal
 // disposition are the launcher's. The one exception is a bare

@@ -14,9 +14,10 @@ data flow: [docs/MAP.md](../../docs/MAP.md).
 - [fork/](fork/) — applies [stdlib/](../../stdlib/README.md) to an upstream GOROOT
 - [argv/](argv/), [launcher/](launcher/), [release/](release/) — command lines, launcher env, tracked Go release
 - [girinterp/](girinterp/) — test-only reference interpreter of GIR (never ships)
+- [install.sh](install.sh) — `make graalgo`: assembles a development `GRAALGO_HOME` (launcher, wrapper, stub, runner link, forked GOROOT)
 
 **Not here:** the JVM backend ([internal/backend/](../backend/README.md)); v1
-code — this module must not import `internal/{frontend,driver,vet}`
+code — this module must not import `internal/frontend`
 ([check_layering.py](../../.github/scripts/check_layering.py)).
 
 **Test:** `make test-toolexec` (`go vet ./... && go test ./...` here); end

@@ -25,9 +25,8 @@ toolexec_build() {  # the fake program dumps the archive ArchiveClassesAtExit na
     chmod +x "$1"
 }
 GRAALGO_JAVA_OPTS="-Xmx1g"
-jvm_cds_setup ${KIND:-bundle} /runner
+jvm_cds_setup bundle /runner
 echo "classes=${GRAALGO_TRUFFLE_CLASSES:-none}"
-echo "interop=${GRAALGO_INTEROP_CLASSES:-none}"
 echo "opts=$GRAALGO_JAVA_OPTS"
 """
 
@@ -48,13 +47,6 @@ class JvmCdsTest(unittest.TestCase):
             f.write(FAKE_JAR)
         os.chmod(os.path.join(self.jdk, "bin/jar"), 0o755)
         self.count = os.path.join(self.d, "count")
-        os.makedirs(os.path.join(self.root, "internal/backend/interop/out/classes"))
-        sync = os.path.join(self.root, "internal/backend/graalgo-sync-run")
-        with open(sync, "w") as f:  # dumps the archive like the fake program
-            f.write('#!/bin/bash\nf=$(printf "%s" "$GRAALGO_JAVA_OPTS" | '
-                    'sed -n "s/.*ArchiveClassesAtExit=\\([^ ]*\\).*/\\1/p")\n'
-                    '[ -n "$f" ] && [ -n "$GRAALGO_INTEROP_CLASSES" ] && echo jsa > "$f"\nexit 0\n')
-        os.chmod(sync, 0o755)
 
     def tearDown(self):
         subprocess.call(["rm", "-rf", self.d])
@@ -67,7 +59,6 @@ class JvmCdsTest(unittest.TestCase):
         out = subprocess.run(["bash", "-c", DRIVER], env=e, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         lines = dict(l.split("=", 1) for l in out.stdout.splitlines())
-        self.interop = lines["interop"]
         return lines["classes"], lines["opts"]
 
     def jars(self):
@@ -92,19 +83,6 @@ class JvmCdsTest(unittest.TestCase):
         classes2, _ = self.setup_cds()
         self.assertNotEqual(classes, classes2)
         self.assertEqual(self.jars(), 2)
-
-    def test_sync_kind(self):
-        classes, opts = self.setup_cds(KIND="sync")
-        self.assertTrue(self.interop.endswith("/interop.jar") and os.path.exists(self.interop))
-        self.assertIn("/sync-", classes)
-        self.assertIn("sync.jsa", opts)
-        b_classes, _ = self.setup_cds()
-        self.assertNotEqual(os.path.dirname(b_classes), os.path.dirname(classes))  # kinds never share
-        env = dict(os.environ, GRAALGO_ROOT=self.root, GRAALVM_HOME=self.jdk, COUNT=self.count)
-        out = subprocess.run(["bash", os.path.join(HERE, "jvmcds.sh"), "sync-env"], env=env,
-                             capture_output=True, text=True)
-        self.assertIn("export GRAALGO_INTEROP_CLASSES=", out.stdout)
-        self.assertIn("export GRAALGO_JAVA_OPTS=", out.stdout)
 
     def test_corrupt_entry_is_remade(self):
         # BUG-0012: a damaged archive or jar is never mapped: the setup

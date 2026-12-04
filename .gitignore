@@ -28,8 +28,6 @@ research/**/.t4-wave2-cache/
 # built harness binary (rebuilt by tests from source)
 test/differential/diffharness
 
-# graalgo driver binary (built by `make graalgo`)
-/graalgo
 
 # fuzzer runtime state (journal, scratch programs, resume state)
 .gocache/

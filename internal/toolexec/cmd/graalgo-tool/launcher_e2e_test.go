@@ -161,6 +161,17 @@ func TestLauncherBuildAndRun(t *testing.T) {
 	if exitCode(err) != 1 || !strings.Contains(out, "runner ") || !strings.Contains(out, " x -toolexec=y\n") || !strings.Contains(out, "exit status 7") {
 		t.Errorf("graalgo run: exit %v\n%s", err, out)
 	}
+	// Without GRAALGO_RUNNER, link records the runner the installed layout
+	// ships next to graalgo-tool (and the link identity covers it, so the
+	// cached link of the runs above is not reused).
+	installed := filepath.Join(h.dir, "libexec", runnerName)
+	if err := os.WriteFile(installed, []byte("#!/bin/sh\necho \"installed runner\"\nexit 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err = h.graalgo([]string{"GRAALGO_RUNNER="}, "run", ".")
+	if exitCode(err) != 1 || !strings.Contains(out, "installed runner") || !strings.Contains(out, "exit status 5") {
+		t.Errorf("graalgo run on the installed runner: exit %v\n%s", err, out)
+	}
 	// A compile error exits 1 with gc's diagnostics.
 	h.write("lib/bad.go", "package lib\n\nvar _ int = \"s\"\n")
 	out, err = h.graalgo(nil, "build", "-o", exe, ".")

@@ -57,10 +57,10 @@
 #               the fast backend Java unit tests (~30 s); the slow ones are
 #               test-java-slow (weekly; quarantine in test/java/quarantine.txt)
 #     test-regression
-#               regression tests for fixed PKGs
-#               ([test/regression/](test/regression/)) that need
-#               `go test` (the rest are test/m1r/programs/regress_*.go):
-#               each dir runs through the v1 driver + backend. Per-push.
+#               `go test` regressions ([test/regression/](test/regression/))
+#               through the installed launcher (`make graalgo`, then
+#               `graalgo test`), planted failure included; the self-contained
+#               repros are test/m1r/programs/regress_*.go. Per-push.
 #     test-m1a  the new path's differential gate (~2.5 min): import-free
 #               corpus programs, test/m1a/programs, multi-package modules
 #               and girinterp's programs built through graalgo-tool and run
@@ -266,10 +266,12 @@ build:
 	$(MAKE) -C internal/backend/truffle main
 	$(MAKE) -C internal/backend/interop main
 
-# The graalgo driver binary (Phase-4): `alias go=graalgo`.
-# Builds cmd/graalgo into ./graalgo.
-graalgo:
-	$(GO) build -o graalgo ./cmd/graalgo/
+# A graalgo installation (GRAALGO_HOME) assembled from this tree: the launcher
+# $(GRAALGO_OUT)/bin/graalgo (`alias go=graalgo`), graalgo-tool, the stub and
+# the forked GOROOT (internal/toolexec/install.sh). Needs `build`.
+GRAALGO_OUT ?= $(CURDIR)/out/graalgo
+graalgo: build
+	GO="$(GO)" internal/toolexec/install.sh "$(GRAALGO_OUT)"
 
 check:
 	$(MAKE) -C internal/backend/truffle check
@@ -434,36 +436,13 @@ test-jit: build
 # the partial-evaluation gate over the benchmark set is pe-check-m1a).
 bench: bench-suite
 
-# Regression tests for fixed PKGs ([test/regression/](test/regression/)):
-# each test/regression/<pkg>/ directory is a Go test package run through
-# the graalgo driver + backend (`graalgo test`). In `all` (hence per-push
-# CI): a re-break of a fixed bug fails the gate loudly. Only packages that
-# need `go test` live here (m3-plan decision 3); self-contained repros are
-# test/m1r/programs/regress_*.go on the new path.
-# /tmp is a 512M tmpfs shared with other work and routinely full: keep the
-# JVM and driver temp files on the persistent disk (same pattern as the
-# snapshot targets). test/regression/.tmp is gitignored.
-# `timeout 600` is the failability mechanism for hang regressions: no
-# in-test watchdog is possible (timers do not fire under graalgo, PKG-048),
-# so a reintroduced hang is killed here and fails the gate instead of
-# hanging CI. Post-fix the suite passes in ~75s.
-# A directory's optional `jvm.opts` file adds JVM flags after the caller's
-# GRAALGO_JAVA_OPTS (so it can raise a heap cap): tls-wrap-hang's test binary
-# (crypto/tls and its dependencies) is a ~300 MB v1 JSON wire document, held
-# several times over while the v1 runner builds its AST (~1.5 GB live at the
-# peak), so the 2 GB cap of AGENTS.md §7 and CI's full-suite job is an OOM
-# there. v1-only (the new path loads a binary GIR bundle), deleted at M3:
-# BUG-0053.
-REGRESSION_TEST_DIRS := $(wildcard test/regression/*/)
-REGRESSION_TMP := $(CURDIR)/test/regression/.tmp
-test-regression: generate build graalgo
-	@test -n "$(strip $(REGRESSION_TEST_DIRS))" || { echo "TEST-REGRESSION: no test/regression/*/ dirs (zero cases is not a pass)"; exit 1; }
-	mkdir -p $(REGRESSION_TMP) && \
-	export TMPDIR="$(REGRESSION_TMP)" GOTMPDIR="$(REGRESSION_TMP)"; \
-	eval "$$(bash test/lib/jvmcds.sh sync-env)"; \
-	for d in $(REGRESSION_TEST_DIRS); do \
-	  GRAALGO_JAVA_OPTS="$${GRAALGO_JAVA_OPTS:-} $$(cat $${d}jvm.opts 2>/dev/null)" timeout 600 ./graalgo test ./$$d || exit 1; \
-	done
+# Regressions that need `go test` ([test/regression/](test/regression/)),
+# tested by the installed launcher — `graalgo test`, as a user runs it — with
+# a planted failure (test/regression/run.sh). It is the gate of the
+# installation `make graalgo` assembles. Self-contained repros are
+# test/m1r/programs/regress_*.go instead.
+test-regression: build graalgo
+	GO="$(GO)" test/regression/run.sh "$(GRAALGO_OUT)"
 
 # p3frontend drift tests: the phase-3 importer/loader module's own test
 # suite, including the synthetic-surface drift tests that the

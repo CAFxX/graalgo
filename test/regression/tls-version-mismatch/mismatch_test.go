@@ -1,31 +1,13 @@
-// Regression test for REVIEW-2026-11-03-07 NEW P1 (tls-wrap-hang):
-// (*Conn).Handshake spun forever — or, for a transiently failing wrap,
-// reported success — when the Java SSLEngine.wrap() threw mid-handshake.
+// Regression (REVIEW-2026-11-03-07 P1, tls-wrap-hang): a failed TLS version
+// negotiation must fail on both sides, promptly — a v1 defect made the
+// server's Handshake spin, or report success. Kept as the `go test` over a
+// heavy std dependency (crypto/tls, crypto/x509) of the installed launcher.
 //
-// Root cause: TlsRuntime.wrap() returns null on failure, but Handshake's
-// engineNeedWrap case only tested len(out) > 0, so a nil wrap result was
-// treated exactly like the documented transitional state (NEED_WRAP with
-// an empty wrap) — sleep 1ms and retry, unbounded. The fix checks
-// out == nil and returns "tls: wrap failed", mirroring __tlsConnWrite.
-//
-// This test forces a wrap failure without any test hook: a TLS 1.3-only
-// client against a TLS 1.2-only server makes the server's SSLEngine.wrap()
-// throw SSLHandshakeException on the mismatch flight (verified against
-// stock GraalVM JDK 25 engines, and against the unfixed graalgo driver).
-// Pre-fix, the server's Handshake() returned nil: the throwing wrap
-// yielded null, the loop slept, the next wrap sent the fatal alert,
-// status went NOT_HANDSHAKING, and the server's verifyPeer is a no-op —
-// a failed negotiation reported as success. Post-fix it returns
-// "tls: wrap failed" promptly, before the alert/sleep path.
-// The client must error either way (no peer certificates), proving the
-// handshake genuinely failed rather than succeeding end-to-end.
+// A TLS 1.3-only client against a TLS 1.2-only server, over net.Pipe: the
+// backend has no sockets yet (m3-plan G7). A reintroduced hang is a deadlock
+// or runs into test-regression's -timeout.
 // Cert fixtures copied verbatim from test/corpus/wave3/crypto/tls/01_handshake.go.
-//
-// No in-test timeout is possible (timers do not fire under graalgo,
-// PKG-048): a reintroduced hang blocks this test until test-regression's
-// per-directory `timeout 600` kills it and fails the gate, the
-// established pattern for hang regressions.
-package tlswraphang
+package tlsversionmismatch
 
 import (
 	"crypto/tls"
@@ -132,33 +114,16 @@ func clientConfig() *tls.Config {
 }
 
 func TestVersionMismatchHandshakeFails(t *testing.T) {
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", serverConfig())
-	if err != nil {
-		t.Fatalf("tls.Listen: %v", err)
-	}
-	defer ln.Close()
+	cli, srv := net.Pipe()
+	defer cli.Close()
+	defer srv.Close()
 	serverErr := make(chan error, 1)
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			serverErr <- err
-			return
-		}
-		defer conn.Close()
-		serverErr <- conn.(*tls.Conn).Handshake()
-	}()
-	conn, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatalf("net.Dial: %v", err)
+	go func() { serverErr <- tls.Server(srv, serverConfig()).Handshake() }()
+	err := tls.Client(cli, clientConfig()).Handshake()
+	if err == nil || !strings.Contains(err.Error(), "protocol version not supported") {
+		t.Errorf("client Handshake() = %v, want the server's protocol version alert", err)
 	}
-	defer conn.Close()
-	tlsConn := tls.Client(conn, clientConfig())
-	if err := tlsConn.Handshake(); err == nil {
-		t.Fatalf("client Handshake() = nil, want error (version mismatch)")
-	}
-	if err := <-serverErr; err == nil {
-		t.Fatalf("server Handshake() = nil, want error (pre-fix: failed negotiation reported as success)")
-	} else if !strings.Contains(err.Error(), "wrap failed") {
-		t.Fatalf("server Handshake() = %v, want error containing %q", err, "wrap failed")
+	if err := <-serverErr; err == nil || !strings.Contains(err.Error(), "unsupported versions") {
+		t.Errorf("server Handshake() = %v, want an unsupported versions error", err)
 	}
 }

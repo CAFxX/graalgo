@@ -22,7 +22,8 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   (truffle + interop Java modules), `snapshot-check`, `check`,
   `test-pin-smoke` (the scheduler/runtime suite in thread mode under
   `jdk.VirtualThreadPinned`), the module tests `test-v2`, `test-toolexec`, `test-gir`, `test-p3frontend`, then
-  `test-ci` (smoke + `test-jit`, the JIT guard on the new path), `test-java-fast`, `test-regression`,
+  `test-ci` (smoke + `test-jit`, the JIT guard on the new path), `test-java-fast`, `test-regression`
+  (`go test` through the installed launcher, `make graalgo`),
   and the new path's gates `test-m1a` (import-free corpus vs gc through
   the `-toolexec` path), `pe-check-m1a`, `test-m1w13`, `test-imgcheck`,
   `test-m1r`, `test-m1c` and `test-m1d` (std from upstream's source vs gc:

@@ -256,11 +256,10 @@ func toolHash(name string) string {
 	}
 	h := sha256.New()
 	if name == "link" {
-		// Link-time settings read from the environment change the output
-		// without changing any input cmd/go hashes.
-		for _, k := range []string{"GRAALGO_RUNNER", "GRAALGO_RACE"} {
-			fmt.Fprintf(h, "%s=%q\n", k, os.Getenv(k))
-		}
+		// Link-time settings read from the environment or the layout change
+		// the output without changing any input cmd/go hashes.
+		fmt.Fprintf(h, "runner=%q\n", runnerPath())
+		fmt.Fprintf(h, "GRAALGO_RACE=%q\n", os.Getenv("GRAALGO_RACE"))
 	}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -287,6 +286,27 @@ func stubPath() string {
 		return p
 	}
 	return filepath.Join(filepath.Dir(selfPath()), "graalgo-stub")
+}
+
+// runnerName is the runner an installed layout ships next to graalgo-tool.
+const runnerName = "graalgo-bundle-run"
+
+// runnerPath is the runner link records in the program: $GRAALGO_RUNNER,
+// else the graalgo-bundle-run next to this executable, else "" (the stub
+// then needs GRAALGO_RUNNER at run time).
+func runnerPath() string {
+	return findRunner(os.Getenv("GRAALGO_RUNNER"), filepath.Dir(selfPath()))
+}
+
+func findRunner(env, toolDir string) string {
+	if env != "" {
+		return env
+	}
+	p := filepath.Join(toolDir, runnerName)
+	if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+		return p
+	}
+	return ""
 }
 
 // flags is the subset of a tool's command line the wrapper interprets.
@@ -591,7 +611,7 @@ func link(args []string) {
 	// -X settings (the user's -ldflags and cmd/go's own, e.g.
 	// runtime.godebugDefault) and the module build info travel in the
 	// bundle; the backend applies them (design §3.6).
-	b := &bundle.Bundle{Runner: os.Getenv("GRAALGO_RUNNER"), X: fl.multi["X"], ModInfo: modinfo}
+	b := &bundle.Bundle{Runner: runnerPath(), X: fl.multi["X"], ModInfo: modinfo}
 	// cmd/link's own settings after the flags' (ld.Main): the toolchain's
 	// GOROOT, which runtime.GOROOT reports (cmd/go clears GOROOT under
 	// -trimpath, and then there is none), its version (runtime.Version),

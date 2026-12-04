@@ -398,3 +398,10 @@ anchors (`compare-signed`, `index-misses-last-position`).
 - **test-typeparam** (weekly): 196 compared, 140-159 s wall / 70-78 CPU s
   at `TYPEPARAM_JOBS=1`; it replaces `TypeparamDifferentialTest`, one of
   the two v1 classes of the weekly job.
+
+## m3-plan D4 (2026-12-04, lane m3-d4d5)
+
+- **test-regression** runs `graalgo test` from an installation (`make
+  graalgo`): 11.5 s wall / 24 CPU s warm, 21 s / 60 CPU s with std cold for
+  the installed GOROOT (load ~11), the installation and the planted-failure
+  run included; recorded baseline before: 25 / 59 (v1).

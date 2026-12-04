@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs reflectprobe one check per process under gc and under graalgo (v1
-# disk-import path, verbatim GOROOT reflect) and reports per-check agreement.
-# Usage: run.sh [outdir]   (needs ./graalgo built at the repo root: make build graalgo)
+# Runs reflectprobe one check per process under gc and under graalgo and
+# reports per-check agreement.
+# Usage: run.sh [outdir]   (needs an installed graalgo: make graalgo)
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../../.." && pwd)"
@@ -10,7 +10,7 @@ mkdir -p "$out"
 GO="${GO:-go}"
 cd "$here"
 "$GO" build -o "$out/probe.gc" . || exit 2
-JAVA_TOOL_OPTIONS=-Xmx2g nice -n 19 "$root/graalgo" build -o "$out/probe.gg" . || exit 2
+JAVA_TOOL_OPTIONS=-Xmx2g nice -n 19 "$root/out/graalgo/bin/graalgo" build -o "$out/probe.gg" . || exit 2
 n="$("$out/probe.gc" count 2>&1)"
 : > "$out/gc.txt"; : > "$out/gg.txt"; : > "$out/result.txt"
 pass=0

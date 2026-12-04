@@ -14,10 +14,9 @@ nothing the new path needs may live in, or reach into, v1 code):
         imports, static imports, fully qualified names in code, and simple
         names of classes in the same package (comments and string literals
         are ignored).
-  go    No Go file of internal/toolexec may import internal/frontend,
-        internal/driver or internal/vet (by the root module path or the
-        frontend modules' own paths), and its go.mod may not require or
-        replace them.
+  go    No Go file of internal/toolexec may import internal/frontend (by
+        the root module path or the frontend modules' own paths), and its
+        go.mod may not require or replace them.
 
 A violation is an edge "<class> -> <v1 class>" whose source is reachable
 from graalgo.go.* (or "<go file> -> <import path>"). The current
@@ -44,7 +43,7 @@ NEW_PATH = "graalgo.go"
 V1_PACKAGES = re.compile(r"^graalgo\.(frontend|values|p3[A-Za-z0-9_]*|iface|rtstack|rtmemstats)(\.|$)")
 TOOLEXEC = "internal/toolexec"
 GO_FORBIDDEN = re.compile(
-    r"^(github\.com/CAFxX/graalgo/internal/(frontend|driver|vet)|graalgo-frontend(-v2)?)(/|$)")
+    r"^(github\.com/CAFxX/graalgo/internal/frontend|graalgo-frontend(-v2)?)(/|$)")
 
 COMMENT_OR_STRING = re.compile(
     r'//[^\n]*|/\*.*?\*/|"""(?:.|\n)*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',

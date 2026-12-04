@@ -2,20 +2,21 @@
 # Module probe: differential runner for published Go modules via graalgo.
 #
 # Usage: run_module.sh <probe-dir> [case...]
-#   probe-dir: contains go.mod (for the gc leg) and one subdir per case,
-#              each a package-main program (caseNN/main.go).
-#   Compares `go run` (gc 1.27.1) vs graalgo P3SyncMain --gmp=1 and --gmp=4:
+#   probe-dir: contains go.mod and one subdir per case, each a package-main
+#   program (caseNN/main.go). Each case is built with gc's `go build` and with
+#   `graalgo build` (the installed launcher), both run at GOMAXPROCS=1 and 4:
 #   byte-identical stdout and equal exit codes. Panic programs: the first
 #   stderr line is compared (wave3 convention).
 #
 # Environment (set by caller or defaults; see test/lib/infra.sh):
 #   GO                gc toolchain (default ~/tools/go/bin/go)
-#   GRAALGO_SYNC_RUN  graalgo launcher (default: this repo's product launcher)
-#   GRAALVM_HOME      JDK for the launcher (default ~/tools/graalvm-jdk-25)
+#   GRAALGO_HOME      graalgo installation (default <repo>/out/graalgo,
+#                     `make graalgo`)
+#   GRAALVM_HOME      JDK of the runner (default ~/tools/graalvm-jdk-25)
 #   TMPDIR            scratch (default <probe-dir>/.tmp, created)
 #
 # Exit: 0 every case passes every leg; 1 a divergence; 3 infrastructure
-# error (launcher/backend/toolchain missing, JVM class-load failure).
+# error (installation or toolchain missing, JVM class-load failure).
 # Prints a per-case table.
 set -uo pipefail
 
@@ -24,7 +25,9 @@ shift
 # shellcheck source=../lib/infra.sh
 . "$(dirname "$0")/../lib/infra.sh"
 infra_setup_go
-infra_setup_graalgo
+GRAALGO="${GRAALGO_HOME:-$GRAALGO_ROOT/out/graalgo}/bin/graalgo"
+[ -x "$GRAALGO" ] || infra_die "no graalgo launcher at $GRAALGO (run \`make graalgo\`)"
+PROBE_DIR="$(cd -- "$PROBE_DIR" && pwd)" || infra_die "no probe dir"
 TMPDIR="${TMPDIR:-$PROBE_DIR/.tmp}"
 export TMPDIR
 mkdir -p "$TMPDIR"
@@ -51,38 +54,27 @@ declare -a rows
 for c in "${cases[@]}"; do
     casedir="$PROBE_DIR/$c"
     [ -f "$casedir/main.go" ] || { echo "SKIP $c: no main.go"; skip=$((skip+1)); continue; }
-    # gc leg (module-aware; module cache supplies deps, no network)
+    # both legs module-aware; the module cache supplies deps, no network
     ( cd "$PROBE_DIR" && GOFLAGS=-mod=mod "$GO" build -o "$TMPDIR/$c.gcbin" "./$c" ) \
         || { rows+=("FAIL $c [gc build failed]"); fail=$((fail+1)); continue; }
-    "$TMPDIR/$c.gcbin" > "$TMPDIR/$c.gc.out" 2> "$TMPDIR/$c.gc.err"
-    gc_exit=$?
-    # graalgo legs
-    for gmp in 1 4; do
-        "${GRAALGO_RUN[@]}" --gmp="$gmp" "$casedir/main.go" \
-            > "$TMPDIR/$c.gr$gmp.out" 2> "$TMPDIR/$c.gr$gmp.err"
-        eval "gr${gmp}_exit=$?"
-        eval "infra_check_run \"$c@gmp$gmp\" \"\$gr${gmp}_exit\" \"$TMPDIR/$c.gr$gmp.err\""
-    done
+    ( cd "$PROBE_DIR" && GOFLAGS=-mod=mod "$GRAALGO" build -o "$TMPDIR/$c.grbin" "./$c" ) \
+        || { rows+=("FAIL $c [graalgo build failed]"); fail=$((fail+1)); continue; }
     ok=1; why=""
     for gmp in 1 4; do
-        eval "ge=\$gr${gmp}_exit"
-        if ! cmp -s "$TMPDIR/$c.gc.out" "$TMPDIR/$c.gr$gmp.out"; then
-            ok=0; why="$why stdout@gmp$gmp;"
-        fi
-        if [ "$ge" != "$gc_exit" ]; then
-            ok=0; why="$why exit$gmp($ge!=$gc_exit);"
+        GOMAXPROCS=$gmp "$TMPDIR/$c.gcbin" > "$TMPDIR/$c.gc.out" 2> "$TMPDIR/$c.gc.err"
+        gc_exit=$?
+        GOMAXPROCS=$gmp "$TMPDIR/$c.grbin" > "$TMPDIR/$c.gr.out" 2> "$TMPDIR/$c.gr.err"
+        gr_exit=$?
+        infra_check_run "$c@gmp$gmp" "$gr_exit" "$TMPDIR/$c.gr.err"
+        cmp -s "$TMPDIR/$c.gc.out" "$TMPDIR/$c.gr.out" || { ok=0; why="$why stdout@gmp$gmp;"; }
+        [ "$gr_exit" = "$gc_exit" ] || { ok=0; why="$why exit@gmp$gmp($gr_exit!=$gc_exit);"; }
+        # panic programs: compare first stderr line (wave3 convention)
+        if [ "$gc_exit" -ne 0 ]; then
+            gc_line="$(filter_stderr < "$TMPDIR/$c.gc.err" | head -1)"
+            gr_line="$(filter_stderr < "$TMPDIR/$c.gr.err" | head -1)"
+            [ "$gc_line" = "$gr_line" ] || { ok=0; why="$why stderr@gmp$gmp;"; }
         fi
     done
-    # panic programs: compare first stderr line (wave3 convention)
-    if [ "$gc_exit" -ne 0 ]; then
-        gc_line="$(filter_stderr < "$TMPDIR/$c.gc.err" | head -1)"
-        for gmp in 1 4; do
-            gr_line="$(filter_stderr < "$TMPDIR/$c.gr$gmp.err" | head -1)"
-            if [ "$gc_line" != "$gr_line" ]; then
-                ok=0; why="$why stderr$gmp;"
-            fi
-        done
-    fi
     if [ "$ok" = 1 ]; then
         pass=$((pass+1)); rows+=("PASS $c")
     else

@@ -32,8 +32,8 @@ directory's README repeats its status.
 |---|---|
 | new | [internal/toolexec/](../internal/toolexec/README.md), [internal/backend/gir/](../internal/backend/gir/README.md), `graalgo.go.*` + `graalgo.syscall` in [internal/backend/truffle/](../internal/backend/truffle/README.md), [graalgo-bundle-run](../internal/backend/graalgo-bundle-run), [stdlib/](../stdlib/README.md), [test/m1a/](../test/m1a/README.md), [test/m1r/](../test/m1r/README.md), [test/m1c/](../test/m1c/README.md), [test/m1w13/](../test/m1w13/README.md), [test/imgcheck/](../test/imgcheck/), [test/fuzz/](../test/fuzz/README.md), [test/bench/suite/](../test/bench/suite/), [test/bench/realistic/](../test/bench/realistic/README.md), [test/jit/](../test/jit/), [tools/mutation/](../tools/mutation/), [tools/godebug-diff/](../tools/godebug-diff/) (re-pointed at m3-plan D3) |
 | shared | the runtime packages of [internal/backend/truffle/](../internal/backend/truffle/README.md) (`sched`, `runtime`, `safepoint`, `jfr`, `language`), [test/corpus/](../test/corpus/README.md), [test/lib/](../test/lib/), [test/java/](../test/java/), [test/snapshots/](../test/snapshots/README.md), [tools/req/](../tools/req/README.md), [tools/torture/](../tools/torture/), [requirements/](../requirements/), [.github/](../.github/) |
-| v1 | [cmd/graalgo/](../cmd/graalgo/README.md) (becomes the launcher), [internal/frontend/](../internal/frontend/README.md), [internal/driver/](../internal/driver/), [internal/vet/](../internal/vet/README.md), [internal/backend/interop/](../internal/backend/interop/README.md), `graalgo.{frontend,values,sched.launcher}` + `launcher.Main` in truffle, [graalgo-run](../internal/backend/graalgo-run), [graalgo-sync-run](../internal/backend/graalgo-sync-run), [tools/gate1/](../tools/gate1/README.md) |
-| v1-driven | [test/regression/](../test/regression/) (`tls-wrap-hang` only), [test/e2e/](../test/e2e/README.md), `fuzz/replay.py` of [test/differential/](../test/differential/README.md) (whose snapshot, conformance and typeparam gates run the new path since m3-plan D1/D2) |
+| v1 | [internal/frontend/](../internal/frontend/README.md), [internal/backend/interop/](../internal/backend/interop/README.md), `graalgo.{frontend,values,sched.launcher}` + `launcher.Main` in truffle, [graalgo-run](../internal/backend/graalgo-run), [graalgo-sync-run](../internal/backend/graalgo-sync-run), [tools/gate1/](../tools/gate1/README.md) |
+| v1-driven | `fuzz/replay.py` of [test/differential/](../test/differential/README.md) (whose snapshot, conformance and typeparam gates run the new path since m3-plan D1/D2) |
 | history | [docs/archive/](archive/) (`phases/`, `reviews/`, `spikes/`, `research/`, `spec/`, FEASIBILITY, PHASES, frontend-v1/v2); [research/](../research/); [test/spikes/](../test/spikes/) |
 
 ## Directory tree
@@ -45,15 +45,11 @@ directory's README repeats its status.
 - [Makefile](../Makefile) — root build entry point. `make all` regenerates
   all generated artifacts and runs the per-push suite; CI then runs
   `git diff --exit-code` — drift fails the build.
-- [cmd/](../cmd/)
-  - [graalgo/](../cmd/graalgo/) — the **v1** driver: a custom
-    5-command reimplementation (`build`, `run`, `test`, `vet`, `fmt`) over
-    the v1 JSON pipeline. Pending replacement at M3 by the `-toolexec`
-    launcher ([internal/toolexec/cmd/graalgo-launcher/](../internal/toolexec/cmd/graalgo-launcher/),
-    SPEC GG-0011).
 - [internal/](../internal/) — private implementation. Nothing outside the
   module imports it (Go `internal` convention); everything user-facing flows
-  through [cmd/graalgo/](../cmd/graalgo/).
+  through the launcher
+  ([internal/toolexec/cmd/graalgo-launcher/](../internal/toolexec/cmd/graalgo-launcher/)),
+  which `make graalgo` installs ([toolexec/install.sh](../internal/toolexec/install.sh)).
   - [toolexec/](../internal/toolexec/) — separate module (own `go.mod`):
     the `-toolexec` wrapper of the recovery's per-package compile/link path
     ([toolexec-design.md](arch/toolexec-design.md)), currently a walking
@@ -62,7 +58,7 @@ directory's README repeats its status.
     member, link to stub + bundle, `-V=full` identity, response files,
     `-chain`); [cmd/graalgo-launcher/](../internal/toolexec/cmd/graalgo-launcher/)
     is the thin `graalgo` launcher that execs stock `go` with graalgo-tool
-    injected (replaces [cmd/graalgo/](../cmd/graalgo/) at the M3 cutover);
+    injected (`alias go=graalgo`, SPEC GG-0011);
     [cmd/graalgo-stub/](../internal/toolexec/cmd/graalgo-stub/) is the
     launcher stub prepended to linked programs;
     [argv/](../internal/toolexec/argv/) holds response files, cmd/go's
@@ -247,14 +243,6 @@ directory's README repeats its status.
       (shared diagnostic logging for launch-time warnings; backed by
       `java.util.logging` — raw `System.err` printing is rejected by the
       interop `check` gate).
-  - [driver/](../internal/driver/) — artifact emission for `graalgo build`:
-    takes the frontend-validated wire JSON and produces a real executable
-    binary that embeds it
-    ([artifact.go](../internal/driver/artifact.go),
-    [artifact_test.go](../internal/driver/artifact_test.go)).
-  - [vet/](../internal/vet/) — (v1 driver) static analyzers for `graalgo vet`:
-    `go vet`-style checks (printf, unreachable, copylocks, etc.) implemented
-    against the parsed AST and type information.
 - [stdlib/](../stdlib/) — Go standard library support.
   - Synthetic package implementations live in
     [internal/frontend/](../internal/frontend/) (`synth_*.go`, `package main`
@@ -442,13 +430,12 @@ directory's README repeats its status.
     **gc** (`go1.27.1.json`); `make snapshot-check` fails when graalgo
     diverges from gc outside the reviewed expected-divergence list. See
     [test/snapshots/README.md](../test/snapshots/README.md).
-  - [regression/](../test/regression/) — regression tests for fixed
-    package-level bugs that need `go test`: only
-    [tls-wrap-hang/](../test/regression/tls-wrap-hang/) (a TCP listener,
-    v1's SSLEngine error text; BUG-0053) is left, run through the v1
-    driver via `make test-regression` (per push): M2's `go test` runs on
-    the new path, but this package needs `net` (m3-plan G5). The six self-contained repros became
-    `test/m1r/programs/regress_*.go` (m3-plan decision 3, `make test-m1r`).
+  - [regression/](../test/regression/) — regressions that need `go test`,
+    tested by the installed launcher (`graalgo test`,
+    [run.sh](../test/regression/run.sh), planted failure included) via
+    `make test-regression` (per push): the gate of the installation `make
+    graalgo` assembles. Self-contained repros are
+    `test/m1r/programs/regress_*.go` (`make test-m1r`) instead.
   - [jit/](../test/jit/) — JIT regression guard:
     [run_pe_guard.sh](../test/jit/run_pe_guard.sh) builds
     [peguard/main.go](../test/jit/peguard/main.go) through graalgo-tool and
@@ -657,9 +644,9 @@ new locations.
 
 1. **Function, not phase.** Directory names describe what the code does, not
    which milestone produced it. Scaffolding is not architecture.
-2. **One binary, one entry point.** Today [cmd/graalgo/](../cmd/graalgo/)
-   (v1); from M3 the toolexec launcher. [internal/](../internal/) exists to
-   serve it.
+2. **One binary, one entry point.** The toolexec launcher
+   ([internal/toolexec/cmd/graalgo-launcher/](../internal/toolexec/cmd/graalgo-launcher/));
+   [internal/](../internal/) exists to serve it.
 3. **No research debris ships.** Experiment logs, wave reports, scratch
    files → commit messages or deleted. If it does not serve the tool, it does
    not stay in the tree.
