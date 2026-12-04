@@ -147,6 +147,7 @@ fails only there is still a failure, and a wall-clock assumption to remove.
 | Java unit classes of `java-full` (217 tests) | 34.4 s, 19 s user | JaCoCo: 35.1 s, 22 s |
 | the eight differential gates of `java-full` | their own run on every push | 321 s wall, one gate at a time |
 | `make coverage` | — | about 6 min at `COVERAGE_JOBS=1` |
+| `test-conformance` (`CONFORMANCE_JOBS=1`; not in `java-full`) | 179 s wall ([test-profile.md](test-profile.md)) | 282 s wall, 382 s CPU |
 
 So `go-unit` is checked inside `test-toolexec` at no cost, and everything
 else is its own CI job (`coverage` in
@@ -157,6 +158,12 @@ Per gate, what only it reaches (lines / branches): `test-m1r` 766 / 353,
 `test-m1d` 268 / 117, `test-m1a` 195 / 153, `test-m1w13` 85 / 80, `test-m1c`
 81 / 22, `test-gotest` 67 / 42, `test-goroutine-modes` 48 / 57 (most of the
 thread-mode scheduler), `test-imgcheck` 22 / 71; the unit tests 1377 / 596.
+
+Conformance (GOROOT/test vs gc) would add about 85 lines and 80 branches
+outside `graalgo.syscall` (0.5 and 0.8 points) for 282 s: not in
+`java-full`. Its programs that alone reach something are the cheaper thing to
+move: into the `test/m1*` programs, or into a coverage shard once programs
+are sharded (step 3 below).
 
 ## CI: from 3.6–7.7 minutes to under one
 
@@ -171,16 +178,19 @@ wall at 2 per runner: `test-pin-smoke` 127 s, `check` 100, `test-p3frontend`
 `test-java-fast` 32.
 
 The `coverage` job is not yet measured on a runner: estimated 5–6 min at
-`COVERAGE_JOBS=2`, longer than any shard.
+`COVERAGE_JOBS=2`, longer than any shard. The path-filtered
+[conformance.yml](../../.github/workflows/conformance.yml) job takes 224 s
+(`generate build` 25 s, the differential 167 s) beside them, and
+`make pre-land` runs it when the change touches its paths.
 
 Expected longest job (estimates, in order of work):
 
 | Step | Change | Expected longest job |
 |---|---|---|
-| 0 | today | 216 s |
+| 0 | today | 224 s (conformance), shards 216 s |
 | 1 | M3 deletes v1: `test-p3frontend`, `test-regression`, `test-v2`, the gofrontend half of `check` (about 180 s of gate wall) | ~165 s |
 | 2 | overhead: a prebuilt image with JDK and Go, a shallow checkout plus the base commit, build outputs restored from a source-keyed cache, caches saved by one job | ~130 s (overhead ~25 s) |
-| 3 | split by recorded duration into 12–16 jobs: `test-pin-smoke` by class over 4 processes, `check` into its sub-gates, `test-m1a` and `test-goroutine-modes` by program shard (`gates.py --shard` learns sub-gate units) | ~75 s |
+| 3 | split by recorded duration into 16–20 jobs: `test-pin-smoke` by class over 4 processes, `check` into its sub-gates, `test-m1a`, `test-goroutine-modes` and conformance (4 shards of about 45 s) by program shard (`gates.py --shard` learns sub-gate units) | ~75 s |
 | 4 | initialize once: one runner JVM for all differential programs of a job running contexts in parallel, a shared polyglot engine, a cached JDK AOT cache | ~55 s |
 | 5 | sleeps out of `test-pin-smoke` (property 7); coverage collected by the same program shards, merged and checked by one short job | ~50 s |
 | 6 | queue time: only paid or larger runners remove it — **owner decides** | — |
