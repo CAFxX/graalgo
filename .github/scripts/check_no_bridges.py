@@ -2,29 +2,19 @@
 """
 No-bridges check (2026-10-15, his direct order).
 
-Fails if the diff introduces new bridges:
-- New synth_*.go files
-- New package-name conditionals in frontend/backend
+Fails if the diff introduces a special case in place of a structural fix:
+- New synth_*.go files (synthetic stand-ins for the standard library)
+- New package-name conditionals
 - New panic stubs
-- New wire node kinds for stdlib functions
-- New synthetic function registrations
 
-Existing bridges are grandfathered (they're in the removal queue — see
-docs/arch/bridge-inventory.md). This check only looks at ADDED lines in the diff.
+This check only looks at ADDED lines in the diff.
 
-Two exemptions keep the gate from misfiring on bridge RETIREMENTS:
-- Rule 2 (package-name conditionals) is narrowing-aware: an added
-  conditional line is not a new special case when the same hunk removes a
-  conditional line mentioning the same (kind, package) pair — the edit
-  only shrinks or reshuffles a pre-existing conditional. Widening (adding
-  a package the removed lines never mentioned) still flags.
-- Rule 5 (synthetic registrations) exempts test files, like Rule 2
-  already did: a drift test calling a pre-existing synthetic builder pins
-  the inventoried mirror against the live source; it registers no new
-  synthetic package, and test files are never shipped code.
-Both are pinned by .github/scripts/test_check_no_bridges.py (fixtures
-taken from the p3fmt-stub branch diff, 16547f17, which the old script
-failed with 3 false positives).
+Rule 2 (package-name conditionals) is narrowing-aware: an added
+conditional line is not a new special case when the same hunk removes a
+conditional line mentioning the same (kind, package) pair — the edit
+only shrinks or reshuffles a pre-existing conditional. Widening (adding
+a package the removed lines never mentioned) still flags. Test files are
+exempt. Pinned by .github/scripts/test_check_no_bridges.py.
 
 Diff sources, in order:
   1. --base SHA / $GATE_BASE  (CI: the push's `before` sha, or the
@@ -51,42 +41,6 @@ import os
 import re
 import subprocess
 import sys
-
-# Adjudicated real implementations (NOT bridges): additions the mechanical
-# checks below flag by pattern, but an independent reviewer cleared as
-# genuine implementations. Narrowly scoped to the exact adjudicated symbols —
-# do NOT broaden an entry or add one without a fresh independent review.
-# Inventory record: docs/arch/bridge-inventory.md ("Adjudicated non-bridges").
-ADJUDICATED_WIRE_NODES = {
-    # (file substring, wire node kind)
-    # PKG-023 (commit 1d4e7964, 2026-10-16; independent review CLEAN, no
-    # veto): "runtimenumgoroutine" is a real implementation following the
-    # runtimenumcpu precedent (backend NumGoroutineNode on the scheduler's
-    # live-goroutine counter), not a new bridge.
-    ("internal/frontend/export.go", "runtimenumgoroutine"),
-    # PKG-040 (lane commit 19786941 + coordinator adjudication, 2026-10-16;
-    # independent review CLEAN, no veto): "runtimegosched" is a real implementation
-    # following the runtimenumgoroutine precedent (backend GoschedNode on
-    # the scheduler's voluntary-yield primitive SchedulerCore.yieldCurrent),
-    # not a new bridge.
-    ("internal/frontend/export.go", "runtimegosched"),
-}
-ADJUDICATED_REGISTRATIONS = {
-    # (file substring, addFunc'd symbol name)
-    # PKG-023 (commit 1d4e7964, 2026-10-16; independent review CLEAN, no
-    # veto): addFunc("NumGoroutine", ...) declares genuine stdlib surface in
-    # the synthetic runtime package; the backend implements it for real.
-    ("internal/frontend/export.go", "NumGoroutine"),
-    # PKG-040 (lane commit 19786941 + coordinator adjudication, 2026-10-16;
-    # independent review CLEAN, no veto): the Gosched overlay declaration (provided by
-    # PKG-038 on master; the lane's duplicate declaration was dropped at
-    # integration) is genuine stdlib surface — gc 1.27.1 src/runtime/proc.go
-    # — and the backend implements it for real via GoschedNode. The
-    # registerStmtKind("runtimegosched", ...) P3 registrations are the
-    # public register-kind hook (no Phase-1 factory change), not synthetic
-    # stdlib logic.
-    ("internal/frontend/export.go", "Gosched"),
-}
 
 ZERO_SHA = re.compile(r"^0+$")
 
@@ -140,8 +94,7 @@ def get_diff(base=None):
 
 def _is_test_file(fname):
     """Test files and test harnesses: never shipped code, so a pattern
-    that is only meaningful in shipped code does not apply there.
-    (Same predicate Rule 2 already used; Rule 5 now shares it.)"""
+    that is only meaningful in shipped code does not apply there."""
     return "/test" in fname or "test_" in fname or "_test." in fname
 
 
@@ -176,10 +129,7 @@ def check_no_bridges(diff):
         elif line.startswith(" ") and current_hunk is not None:
             current_hunk[1].append((" ", line[1:]))
 
-    # 1. New synth_*.go files. Only genuinely NEW files count (the --- line
-    #    is /dev/null); modifying a grandfathered synth_*.go is not a new
-    #    bridge — without this, every master push touching a synthetic file
-    #    would fail the gate.
+    # 1. New synth_*.go files (the --- line is /dev/null).
     new_synth = set()
     prev_was_devnull = False
     for line in diff.split("\n"):
@@ -233,7 +183,7 @@ def check_no_bridges(diff):
     # the punctuation every case-list line carries. The fallback
     # covers a widening appended to a deep continuation whose `case`
     # line falls outside the hunk's 3-line context window
-    # (loader.go's list wraps across 7 lines). The punctuation guard
+    # (such lists wrap over many lines). The punctuation guard
     # is load-bearing: a bare `"os"` line — an import-block addition
     # — is NOT a continuation, so this never fires on imports (the
     # stateless reading of "every pure-quoted-string line is a
@@ -261,8 +211,7 @@ def check_no_bridges(diff):
         if not fname or not (fname.endswith(".go") or fname.endswith(".java")):
             continue
         # Allow in test files and docs. ("_test." covers *_test.go
-        # harnesses, e.g. drift-test importers that resolve synthetic
-        # import paths like the pre-existing `if path == "bytes"` stubs.)
+        # harnesses.)
         if _is_test_file(fname):
             continue
         # Pairs the hunk's removed lines already conditioned on: an added
@@ -316,41 +265,6 @@ def check_no_bridges(diff):
             if re.search(pat, line, re.I):
                 errors.append(f"PANIC STUB in {fname}: {line.strip()[:80]}")
                 break
-
-    # 4. New wire node kinds for stdlib
-    for fname, line in added_lines:
-        if not fname or "export.go" not in fname:
-            continue
-        m = re.search(r'e\.node\s*\(\s*"([^"]+)"', line)
-        if m:
-            node_kind = m.group(1)
-            # Flag runtime*/fmt*/sync*/etc. node kinds (stdlib-specific)
-            if re.match(r'^(runtime|fmt|sync|os|net)[a-z]', node_kind):
-                # Adjudicated real implementations are not bridges.
-                if any(f_sub in fname and nk == node_kind
-                       for f_sub, nk in ADJUDICATED_WIRE_NODES):
-                    continue
-                errors.append(f"SUSPICIOUS WIRE NODE in {fname}: {node_kind}")
-
-    # 5. New synthetic function registrations
-    for fname, line in added_lines:
-        if not fname or not fname.endswith(".go"):
-            continue
-        # Test files are not shipped code: a drift test calling a
-        # pre-existing synthetic builder (e.g. syntheticIoPackage()) pins
-        # the inventoried mirror against the live source; it registers no
-        # new synthetic package. Same exemption as Rule 2.
-        if _is_test_file(fname):
-            continue
-        if re.search(r'addFunc\s*\(|synthetic.*Package\s*\(|registerSynthetic', line):
-            # Allow in existing synth files (grandfathered), flag in new contexts
-            if "synth_" not in fname:
-                # Adjudicated real implementations are not bridges.
-                m = re.search(r'addFunc\s*\(\s*"([^"]+)"', line)
-                if m and any(f_sub in fname and sym == m.group(1)
-                             for f_sub, sym in ADJUDICATED_REGISTRATIONS):
-                    continue
-                errors.append(f"SYNTHETIC REGISTRATION in {fname}: {line.strip()[:80]}")
 
     return errors
 

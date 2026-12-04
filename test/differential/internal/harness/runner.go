@@ -95,14 +95,6 @@ func RunProgram(cfg *Config, b *Backend, prog Program, workRoot string) Outcome 
 	return runBuilt(cfg, b, prog, workRoot, oc)
 }
 
-// RunSkippingBuild runs prog under b without its build step, as if the
-// build had succeeded with an empty log. Only for a backend whose run
-// command needs no build product (Backend.LazyBuild: the launcher takes
-// the source).
-func RunSkippingBuild(cfg *Config, b *Backend, prog Program, workRoot string) Outcome {
-	return runBuilt(cfg, b, prog, workRoot, Outcome{Program: prog.Name, Backend: b.Name, BuildOK: true})
-}
-
 func runBuilt(cfg *Config, b *Backend, prog Program, workRoot string, oc Outcome) Outcome {
 	runDir, err := os.MkdirTemp("", "diffharness-run-*")
 	if err != nil {
@@ -251,7 +243,7 @@ func runEnv(overrides map[string]string) []string {
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.Getenv("HOME"),
 	}
-	// The graalgo backend's launcher (graalgo-run) needs GRAALVM_HOME to
+	// The graalgo backend's launcher (graalgo-bundle-run) needs GRAALVM_HOME to
 	// find java; without it the script falls back to a local-only default
 	// and fails with 127 in CI. Pass it through when set.
 	if gh := os.Getenv("GRAALVM_HOME"); gh != "" {

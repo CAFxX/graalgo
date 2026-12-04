@@ -8,9 +8,9 @@ import (
 )
 
 func TestLoadConfig(t *testing.T) {
-	cfg, err := LoadConfig("../../backends.json")
+	cfg, err := LoadConfig("../../backends-newpath.json")
 	if err != nil {
-		t.Fatalf("load backends.json: %v", err)
+		t.Fatalf("load backends-newpath.json: %v", err)
 	}
 	if len(cfg.Backends) != 3 {
 		t.Fatalf("want 3 backends, got %d", len(cfg.Backends))

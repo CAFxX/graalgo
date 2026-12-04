@@ -29,7 +29,7 @@ export GOTOOLCHAIN=local
 
 # Only gc runs here (gc-a vs gc-b: the comparator's self-test); graalgo is
 # never built or run, so nothing of the backend is a precondition (m3-plan
-# D1 dropped the old graalgo-sync-run/interop checks).
+# D1 dropped the old launcher checks).
 OUTDIR="${OUTDIR:-./.tmp/test-results}"
 mkdir -p "$OUTDIR"
 

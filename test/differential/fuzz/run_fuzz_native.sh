@@ -9,9 +9,7 @@
 # 2. replay.py materializes every corpus entry as a single-file program.
 # 3. test/fuzz/run.py (the new path's differential runner, `make
 #    fuzz-newpath`) builds and runs every replay program under gc and
-#    under `go build -toolexec graalgo-tool` and compares them. (Until
-#    2026-11-23 this step ran diffharness on the v1 product launcher
-#    graalgo-sync-run, which M3 deletes.)
+#    under `go build -toolexec graalgo-tool` and compares them.
 #
 # A divergence is a graalgo bug: the functions are pure and the inputs
 # are identical on both legs.

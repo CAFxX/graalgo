@@ -7,7 +7,7 @@
 #         binaries (GRAALGO_TOOL_COVERDIR): suite go-full. The gates' own
 #         graalgo-tool is not instrumented: it added 0.1 points and 5 minutes
 #         of cold standard-library compiles.
-#   Java  the unit classes that stay after M3 (`make coverage-java-unit`) and
+#   Java  the unit classes (`make coverage-java-unit`) and
 #         every JVM of the differential gates under the pinned JaCoCo agent
 #         (tools/coverage/): suite java-full
 #
@@ -44,7 +44,7 @@ mkdir -p "$OUT" || infra_die "cannot create $OUT"
 OUT="$(cd "$OUT" && pwd)"
 infra_mktemp coverage-work
 W="$TMP"
-mkdir -p "$W/covdata" "$W/exec" "$W/scope" || infra_die "cannot create $W"
+mkdir -p "$W/covdata" "$W/exec" || infra_die "cannot create $W"
 # The gates get their own scratch directories: not under this one's TMPDIR.
 unset TMPDIR
 
@@ -86,9 +86,8 @@ step gates env GRAALGO_CDS=off \
 report() {
     "$GO" tool covdata textfmt -i="$W/covdata" -o="$W/e2e.cov" \
         && python3 "$HERE/coverage.py" go "$W/unit.cov" "$W/e2e.cov" --json "$OUT/go-full.json" \
-        && python3 "$HERE/coverage.py" java-scope "$ROOT/internal/backend/truffle/out/classes" "$W/scope" \
         && "$GRAALVM_HOME/bin/java" -Xmx1g -jar "${CLI[0]}" report "$W"/exec/*.exec --quiet \
-            --classfiles "$W/scope" --sourcefiles "$ROOT/internal/backend/truffle/src/main/java" \
+            --classfiles "$ROOT/internal/backend/truffle/out/classes" --sourcefiles "$ROOT/internal/backend/truffle/src/main/java" \
             --xml "$OUT/java.xml" \
         && python3 "$HERE/coverage.py" java "$OUT/java.xml" --json "$OUT/java-full.json"
 }

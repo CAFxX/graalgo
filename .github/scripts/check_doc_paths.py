@@ -46,7 +46,7 @@ import sys
 from pathlib import Path
 
 ARCHIVED = (
-    "docs/archive/", "research/", "internal/frontend/go/",
+    "docs/archive/", "research/",
     "test/corpus/",  # per-wave run logs of the research era
 )
 EXEMPT = {

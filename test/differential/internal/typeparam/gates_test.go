@@ -20,7 +20,7 @@ func TestCheckErrorcheck(t *testing.T) {
 		"built ok":     {harness.Outcome{BuildOK: true}, true},
 		"no output":    {harness.Outcome{BuildOK: false}, true},
 		"jvm crash":    {harness.Outcome{BuildOK: false, BuildLog: "Exception in thread \"main\" java.lang.NullPointerException\n\tat graalgo.X"}, true},
-		"internal err": {harness.Outcome{BuildOK: false, BuildLog: "graalgo-run: internal error building AST: boom"}, true},
+		"internal err": {harness.Outcome{BuildOK: false, BuildLog: "graalgo: internal error building AST: boom"}, true},
 	} {
 		var msgs []string
 		checkErrorcheck(rejected, c.alt, func(f string, a ...any) { msgs = append(msgs, f) })
@@ -95,10 +95,10 @@ func TestBatchedAltVerdicts(t *testing.T) {
 
 func TestScrubOutcomeIsMachineIndependent(t *testing.T) {
 	ref := &harness.Backend{Name: "gc", Vars: map[string]string{"GO": "/opt/go"}}
-	alt := &harness.Backend{Name: "gg", Vars: map[string]string{"GRAALGO_RUN": "/ci/repo/internal/backend/graalgo-sync-run"}}
+	alt := &harness.Backend{Name: "gg", Vars: map[string]string{"GRAALGO_RUN": "/ci/repo/internal/backend/graalgo-bundle-run"}}
 	o := harness.Outcome{
 		Stderr:   "\t/tmp/tp-work-123/src/a.go/main.go:15",
-		BuildLog: "build [/ci/repo/internal/backend/graalgo-sync-run --check /tmp/tp-work-123/src/a.go/main.go] failed; /opt/go/src/x",
+		BuildLog: "build [/ci/repo/internal/backend/graalgo-bundle-run --check /tmp/tp-work-123/src/a.go/main.go] failed; /opt/go/src/x",
 	}
 	got := scrubOutcome(o, "/tmp/tp-work-123", ref, alt)
 	if got.Stderr != "\t{WORK}/src/a.go/main.go:15" {

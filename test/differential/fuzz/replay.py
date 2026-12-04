@@ -4,9 +4,9 @@
 Reads FuzzXxx/ corpus files (grown by `go test -fuzz` in
 $GOCACHE/fuzz/<import path>/; failing inputs in testdata/fuzz/),
 materializes each entry as a single-file Go program calling the target
-stdlib function, and writes a diffharness corpus directory. The caller
-then runs `diffharness run -config backends.json -corpus <dir>` for the
-gc-vs-graalgo differential.
+stdlib function, and writes a corpus directory. The caller
+(run_fuzz_native.sh) runs it through test/fuzz/run.py for the gc-vs-graalgo
+differential.
 
 Usage: replay.py --fuzzdir DIR [--fuzzdir DIR ...] --out DIR [--max-per-target N]
 """

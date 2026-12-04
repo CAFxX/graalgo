@@ -33,10 +33,6 @@
 //	    program, then runs the built ones in at most -jobs batch JVMs, a
 //	    fresh context each (harness.RunBatch; GRAALGO_BATCH=off: one
 //	    process each); verdicts as for per-process runs.
-//	    A backend with "lazyBuild" (v1's graalgo) runs each program without its
-//	    build step first and re-runs only a diverging one with build+run
-//	    (whose outcome is the verdict); diverging without the build step
-//	    but matching with it counts against -retry-budget (a flake).
 //	    With -verify-ref, the reference backend is re-run too and any
 //	    difference from the snapshot is REF-DRIFT (upstream behavior
 //	    change or an unrecorded corpus edit) -> fail.
@@ -195,7 +191,7 @@ func baseSnapshotFlags(fs *flag.FlagSet, mode string) *snapshotFlags {
 
 // reGraalgoRun scrubs the launcher path out of recorded text: the absolute
 // checkout path is environmental, not behavioral.
-var reGraalgoRun = regexp.MustCompile(`\S*/graalgo(-sync)?-run`)
+var reGraalgoRun = regexp.MustCompile(`\S*/graalgo-bundle-run`)
 
 // scrubEnvPaths replaces machine-specific paths with stable tokens so a
 // snapshot recorded on one checkout verifies on another.
@@ -214,9 +210,7 @@ func scrubEnvPaths(s, corpusRoot string) string {
 }
 
 // reInfra matches failures that are about the test infrastructure, not the
-// program: JVM class-loading/launch failures and a corrupted frontend
-// export (observed: gofrontend emitting a stray NUL byte under heavy host
-// load, then the launcher's JSON parse fails).
+// program: JVM class-loading/launch failures and a corrupted JSON export.
 var reInfra = regexp.MustCompile(`JSON parse error|JSON encoding failed|ClassNotFoundException|NoClassDefFoundError|Could not find or load main class|Could not create the Java Virtual Machine|Could not reserve enough space|insufficient memory for the Java Runtime`)
 
 func isInfra(e SnapshotEntry) bool {
@@ -510,12 +504,6 @@ func cmdSnapshotCheck(args []string) error {
 			}
 		}
 	}
-	// A LazyBuild backend runs without its build step first; a program
-	// that then diverges is re-run with the build (the verdict's outcome).
-	first := harness.RunProgram
-	if b.LazyBuild {
-		first = harness.RunSkippingBuild
-	}
 	var outs []harness.Outcome
 	switch {
 	case sf.failFast:
@@ -523,29 +511,18 @@ func cmdSnapshotCheck(args []string) error {
 		// built programs in one JVM each batch (fresh context per program)
 		outs = harness.RunBatch(cfg, b, live, workRoot, sf.jobs, os.Stdout)
 	default:
-		outs = runAll(cfg, b, live, workRoot, sf.jobs, first)
+		outs = runAll(cfg, b, live, workRoot, sf.jobs, harness.RunProgram)
 	}
 	for i, p := range live {
 		var oc harness.Outcome
 		if sf.failFast {
-			oc = first(cfg, b, p, workRoot)
+			oc = harness.RunProgram(cfg, b, p, workRoot)
 		} else {
 			oc = outs[i]
 		}
 		got := entryFromOutcome(p, oc, corpusRoot)
 		d := diffBehavior(want[p.Name], got)
 		retried := false
-		if d != "" && b.LazyBuild {
-			full := entryFromOutcome(p, harness.RunProgram(cfg, b, p, workRoot), corpusRoot)
-			if fd := diffBehavior(want[p.Name], full); fd == "" {
-				// diverged without the build step, matched with it: a flake
-				// (or a build-step dependence), never silently a pass
-				fmt.Printf("RETRY %-28s run without the build step diverged, build+run matched: %s\n", p.Name, d)
-				retried = true
-			}
-			got = full
-			d = diffBehavior(want[p.Name], got)
-		}
 		for try := 0; d != "" && isInfra(got) && try < sf.retries; try++ {
 			fmt.Printf("RETRY %-28s infrastructure signature: %s\n", p.Name, d)
 			retried = true
@@ -570,9 +547,8 @@ func cmdSnapshotCheck(args []string) error {
 
 // checkRetryBudget fails the check when more programs than budget passed
 // only after an infrastructure retry (global review G6): a failure that a
-// retry makes disappear is a flake, and in practice a product flake (the
-// gofrontend's intermittent NUL byte in its JSON output) — retrying it away
-// silently hid the bug.
+// retry makes disappear is a flake, and in practice a product flake —
+// retrying it away silently hid a bug.
 func checkRetryBudget(retriedAway []string, budget int) error {
 	if len(retriedAway) == 0 {
 		return nil

@@ -233,8 +233,7 @@ func defaultSrcRoot(stderr io.Writer) (string, error) {
 }
 
 // resolveStdlibTree implements the canonical stdlib-tree resolution rule
-// shared by validate and measure (tools/stdlib-linkdiff implements the
-// same rule; the two copies are documented as twins -- keep in sync):
+// shared by validate and measure:
 //
 //  1. Vendored tree when present: $HOME/dev/graalgo-stdlib/<ver>/,
 //     where <ver> is tools/stdlib-fork/pinned-version.txt. The

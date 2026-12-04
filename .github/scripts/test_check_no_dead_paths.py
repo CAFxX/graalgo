@@ -30,7 +30,7 @@ def tree(files):
 
 class Gate(unittest.TestCase):
     def test_clean_tree_passes(self):
-        d = tree({"tools/x/run.sh": "#!/bin/bash\nexec internal/backend/graalgo-sync-run \"$@\"\n",
+        d = tree({"tools/x/run.sh": "#!/bin/bash\nexec internal/backend/graalgo-bundle-run \"$@\"\n",
                   "Makefile": "all:\n\techo ok\n"})
         self.assertEqual(g.scan(d), [])
         self.assertEqual(g.main(["x", str(d)]), 0)
@@ -61,20 +61,19 @@ class Gate(unittest.TestCase):
         self.assertEqual(g.scan(d), [])
 
 
-    def test_widened_scope_java_json_frontend_cmd(self):
-        # G9: .java/.json files and the internal/frontend, cmd trees were
-        # not scanned; javadoc stays a comment.
+    def test_widened_scope_java_json_cmd(self):
+        # G9: .java/.json files and the cmd tree were not scanned; javadoc
+        # stays a comment.
         for rel, content in {
-            "internal/frontend/x.go": f'const p = "{DEAD}"\n',
             "cmd/graalgo/main.go": f'var p = "{BANNED}"\n',
             "internal/backend/truffle/src/main/java/A.java": f'String p = "{DEAD}";\n',
             "test/differential/backends.json": f'{{"run": "{DEAD}"}}\n',
         }.items():
             d = tree({rel: content})
             self.assertEqual(len(g.scan(d)), 1, rel)
-        d = tree({"internal/backend/truffle/src/main/java/B.java": f"/**\n * see {DEAD}\n */\nclass B {{}}\n",
-                  "internal/frontend/go/types/api.go": f'const p = "{DEAD}"\n'})
+        d = tree({"internal/backend/truffle/src/main/java/B.java": f"/**\n * see {DEAD}\n */\nclass B {{}}\n"})
         self.assertEqual(g.scan(d), [])
+
 
 if __name__ == "__main__":
     unittest.main()

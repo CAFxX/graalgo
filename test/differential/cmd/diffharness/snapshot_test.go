@@ -57,7 +57,7 @@ func TestDiffEntries_BuildLogSameBackend(t *testing.T) {
 }
 
 func TestScrubEnvPaths(t *testing.T) {
-	in := "build [/home/u/c/internal/backend/graalgo-sync-run --check /home/u/c/test/differential/corpus/13_x/main.go] failed"
+	in := "build [/home/u/c/internal/backend/graalgo-bundle-run --check /home/u/c/test/differential/corpus/13_x/main.go] failed"
 	got := scrubEnvPaths(in, "/home/u/c/test/differential/corpus")
 	if strings.Contains(got, "/home/u/c") {
 		t.Fatalf("machine paths not scrubbed: %q", got)

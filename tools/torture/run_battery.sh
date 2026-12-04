@@ -23,7 +23,7 @@ JAVA="$GRAALVM_HOME/bin/java"
 [ -f out/test-classes/graalgo/sched/torture/TortureBattery.class ] \
   || { echo "INFRA: test classes not built (make -C internal/backend/truffle out/test-classes/.built)" >&2; exit 3; }
 # Same classpath as the truffle module's SCHED_TEST_CP.
-CP="out/test-classes:out/classes:../interop/out/classes"
+CP="out/test-classes:out/classes"
 for jar in lib/*.jar; do CP="$CP:$jar"; done
 mkdir -p "$ROOT/.tmp"
 OUTDIR="${TORTURE_LOG_DIR:-$(mktemp -d "$ROOT/.tmp/torture.XXXXXX")}"

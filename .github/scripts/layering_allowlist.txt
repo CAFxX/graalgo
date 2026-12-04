@@ -1,6 +1,0 @@
-# Layering gate allow-list (check_layering.py): v1 dependencies reachable
-# from the new node package (graalgo.go.*). EMPTY since M3 D5 (2026-12-04):
-# the shared code is cut loose from v1, and the list stays empty.
-# SHRINK-ONLY: a new edge fails the gate, and an edge that no longer occurs
-# fails until its line is removed. Each line: <from> -> <to>  # owner: plan.
-# How the edges were cut: docs/arch/RECOVERY.md "Layering debt".

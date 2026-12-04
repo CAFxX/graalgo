@@ -77,23 +77,6 @@ class Measure(Files):
     def test_nothing_measured_is_an_error(self):
         self.assertEqual(self.main("go", self.write("a", "mode: set\n"))[0], 2)
 
-    def test_java_scope(self):
-        classes = ["graalgo/go/nodes/Add", "graalgo/go/nodes/Add$Inner", "graalgo/runtime/Shared",
-                   "graalgo/runtime/Deeper", "graalgo/runtime/V1Only", "graalgo/frontend/Old",
-                   "graalgo/runtime/BehindV1"]
-        for c in classes:
-            self.write(f"classes/{c}.class", "x")
-        edges = {"graalgo.go.nodes.Add": {"graalgo.runtime.Shared", "graalgo.frontend.Old"},
-                 "graalgo.runtime.Shared": {"graalgo.runtime.Deeper"},
-                 "graalgo.frontend.Old": {"graalgo.runtime.BehindV1"},
-                 "graalgo.runtime.V1Only": {"graalgo.runtime.Shared"}}
-        out = os.path.join(self.dir.name, "scope")
-        scope = cov.java_scope(os.path.join(self.dir.name, "classes"), out, edges)
-        self.assertEqual(scope, {"graalgo.go.nodes.Add", "graalgo.runtime.Shared", "graalgo.runtime.Deeper"})
-        self.assertTrue(os.path.exists(os.path.join(out, "graalgo/go/nodes/Add$Inner.class")))
-        self.assertFalse(os.path.exists(os.path.join(out, "graalgo/runtime/V1Only.class")))
-
-
 class Gate(Files):
     def check(self, m):
         floors = self.write("floors.json", json.dumps(FLOORS))

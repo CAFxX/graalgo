@@ -33,8 +33,7 @@ Enforces the exclusion-list contract; rejects (exit 1) when:
 7. an entry's package path is not a directory in the stdlib tree — a stale
    entry.
 
-`--src` default -- canonical stdlib-tree resolution (shared with
-`stdlib-linkdiff`; the two implementations are documented as twins):
+`--src` default -- canonical stdlib-tree resolution:
 1. the vendored tree for the pinned version,
    `~/dev/graalgo-stdlib/<ver>/` (flat layout -- the target dir
    IS the src root, no `src/` subdir), used only when the committed

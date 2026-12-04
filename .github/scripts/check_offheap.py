@@ -11,13 +11,8 @@ goroutine I/O must go through the slot-releasing scheduler path
 The recovery's syscall boundary (abi-spike P2, ADR-0009: Panama syscall
 table, the GG-0063 epoll poller and the GG-0064 spawn helper) needs exactly
 this surface, so it is confined to ONE designated package:
-`graalgo.syscall` (`internal/backend/*/src/main/java/graalgo/syscall/`,
-planned — toolexec W8/M4). Everywhere else under internal/backend it is
-forbidden.
-
-GRANDFATHERED lists the frozen v1 Java std reimplementations that already
-use NIO channels (deleted at M3 with the bridge inventory, B-8). The list
-may only shrink: an entry that no longer matches fails as stale.
+`graalgo.syscall` (`internal/backend/*/src/main/java/graalgo/syscall/`).
+Everywhere else under internal/backend it is forbidden.
 
 Usage: check_offheap.py [repo-root]
 """
@@ -29,34 +24,17 @@ from pathlib import Path
 PATTERN = re.compile(r"java\.nio\.channels|java\.lang\.foreign|\bMemorySegment\b|\bArena\b|"
                      r"\ballocateDirect\b|\ballocateMemory\b")
 ALLOWED_PKG = re.compile(r"^internal/backend/[^/]+/src/main/java/graalgo/syscall/")
-GRANDFATHERED = {
-    # v1 os/net reimplementations (bridge-inventory B-8), deleted at M3.
-    "internal/backend/interop/src/main/java/graalgo/p3os/GoOs.java",
-    "internal/backend/interop/src/main/java/graalgo/p3net/GoNet.java",
-    # the v1 NIO-Selector netpoller, superseded by GG-0063's epoll poller
-    "internal/backend/interop/src/main/java/graalgo/p3net/GoNetpoll.java",
-    "internal/backend/interop/src/test/java/graalgo/p3os/GoOsErrnoTest.java",
-}
-
 
 def scan(root):
     root = Path(root)
-    errors, used = [], set()
+    errors = []
     for p in sorted((root / "internal/backend").rglob("*.java")):
         rel = p.relative_to(root).as_posix()
         if "/src/" not in rel or ALLOWED_PKG.match(rel):
             continue
-        hits = [(n, l.strip()) for n, l in enumerate(p.read_text(errors="replace").splitlines(), 1)
-                if PATTERN.search(l)]
-        if not hits:
-            continue
-        if rel in GRANDFATHERED:
-            used.add(rel)
-            continue
-        for n, l in hits:
-            errors.append(f"{rel}:{n}: {l}")
-    for g in sorted(GRANDFATHERED - used):
-        errors.append(f"stale GRANDFATHERED entry (no longer matches; delete it): {g}")
+        errors.extend(f"{rel}:{n}: {l.strip()}"
+                      for n, l in enumerate(p.read_text(errors="replace").splitlines(), 1)
+                      if PATTERN.search(l))
     return errors
 
 

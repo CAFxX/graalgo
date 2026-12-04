@@ -5,8 +5,6 @@ test/coverage-floors.json (docs/dev/test-standards.md).
     coverage.py go PROFILE... [--json FILE]
         statement and line coverage per Go package, the union of the profiles
         (`go test -coverprofile`, `go tool covdata textfmt`)
-    coverage.py java-scope CLASSES OUT_DIR
-        copies the in-scope class files (below) of CLASSES into OUT_DIR
     coverage.py java XML [--json FILE]
         line and branch coverage per Java package of a JaCoCo XML report
     coverage.py check SUITE MEASURED.json [--floors FILE]
@@ -29,10 +27,8 @@ a `reason` entry ("<suite>/<package>") added or changed in the same change.
 
 Go measures basic blocks ("statements"), not branches: an `if` without `else`
 has no counter for the false edge. Java is measured with JaCoCo (line and
-branch). Java scope: every class of graalgo.go.* and graalgo.gir, and every
-shared-runtime class they, the language or the bundle launchers reach (jdeps),
-the walk not entering the v1 packages; what is not reached is v1-only and is
-deleted at M3 (toolexec-design 9.1).
+branch), over every class of the truffle module's build (which compiles the GIR
+sources).
 
 Exit: 0 ok, 1 a floor violated, 2 usage or unreadable input.
 """
@@ -41,7 +37,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -52,10 +47,6 @@ METRICS = {"go-unit": ("stmt", "line"), "go-full": ("stmt", "line"), "java-full"
 # Packages that are never measured: code generators (run by `make generate`,
 # whose drift check is their test).
 GO_EXCLUDED = re.compile(r"/gen$")
-# v1, deleted at M3: the reachability walk does not enter these.
-V1_PREFIXES = ("graalgo.frontend.", "graalgo.values.", "graalgo.sched.launcher.", "graalgo.iface.",
-               "graalgo.p3", "graalgo.rtstack.", "graalgo.rtmemstats.")
-JAVA_ROOTS = re.compile(r"^graalgo\.(go\.|gir\.|language\.GoLanguage$|launcher\.Bundle|launcher\.GoPolyglot$)")
 
 
 def pct(covered, total):
@@ -108,53 +99,6 @@ def java_coverage(xml_path):
             "line": pct(lc, lc + lm), "branch": pct(bc, bc + bm),
             "line_total": lc + lm, "line_missed": lm, "branch_total": bc + bm, "branch_missed": bm}
     return out
-
-
-def top_class(name):
-    return name.split("$", 1)[0]
-
-
-def reachable(edges, classes):
-    """The in-scope top-level classes: the roots and what they reach outside v1."""
-    seen = {c for c in classes if JAVA_ROOTS.match(c)}
-    todo = list(seen)
-    while todo:
-        for dep in edges.get(todo.pop(), ()):
-            if dep in classes and dep not in seen and not dep.startswith(V1_PREFIXES):
-                seen.add(dep)
-                todo.append(dep)
-    return seen
-
-
-def class_edges(classes_dir):
-    jdeps = os.path.join(os.environ.get("GRAALVM_HOME") or os.path.expanduser("~/tools/graalvm-jdk-25"),
-                         "bin", "jdeps")
-    lib = os.path.join(ROOT, "internal", "backend", "truffle", "lib")
-    cp = ":".join(os.path.join(lib, j) for j in sorted(os.listdir(lib)) if j.endswith(".jar"))
-    out = subprocess.run([jdeps, "-J-Xmx1g", "--multi-release", "25", "-verbose:class", "-filter:none",
-                          "-cp", cp, classes_dir], capture_output=True, text=True, check=True).stdout
-    edges = {}
-    for line in out.splitlines():
-        f = line.split()
-        if len(f) >= 3 and f[1] == "->" and f[2].startswith("graalgo."):
-            edges.setdefault(top_class(f[0]), set()).add(top_class(f[2]))
-    return edges
-
-
-def java_scope(classes_dir, out_dir, edges=None):
-    files = {}
-    for dirpath, _, names in os.walk(classes_dir):
-        for n in names:
-            if n.endswith(".class"):
-                rel = os.path.relpath(os.path.join(dirpath, n), classes_dir)
-                files.setdefault(top_class(rel[:-len(".class")].replace(os.sep, ".")), []).append(rel)
-    scope = reachable(class_edges(classes_dir) if edges is None else edges, set(files))
-    for c in scope:
-        for rel in files[c]:
-            dst = os.path.join(out_dir, rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(os.path.join(classes_dir, rel), dst)
-    return scope
 
 
 def check(floors, suite, measured):
@@ -278,9 +222,6 @@ def main(argv):
     p = sub.add_parser("java")
     p.add_argument("xml")
     p.add_argument("--json")
-    p = sub.add_parser("java-scope")
-    p.add_argument("classes")
-    p.add_argument("out")
     for name in ("check", "record"):
         p = sub.add_parser(name)
         p.add_argument("suite", choices=sorted(METRICS))
@@ -290,9 +231,6 @@ def main(argv):
             p.add_argument("--reason")
     a = ap.parse_args(argv)
     try:
-        if a.cmd == "java-scope":
-            print(f"java scope: {len(java_scope(a.classes, a.out))} top-level classes")
-            return 0
         if a.cmd in ("go", "java"):
             measured = go_coverage(a.profile) if a.cmd == "go" else java_coverage(a.xml)
             if not measured:
