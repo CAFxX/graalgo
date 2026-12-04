@@ -37,6 +37,12 @@ SRC_GIR := $(shell find ../gir/src/main/java -name '*.java')
 SRC_RES := $(shell find src/main/resources -type f 2>/dev/null)
 SRC_TEST := $(shell find src/test/java -name '*.java')
 SRC_SMOKE := $(shell find src/smoke -name '*.java')
+# The source directories are prerequisites too, and every compile starts from
+# an empty class directory: removing a source changes only its directory, and
+# a kept class would pass here and fail on a clean tree (BUG-0211).
+DIRS_MAIN := $(shell find src/main ../gir/src/main -type d)
+DIRS_TEST := $(shell find src/test -type d)
+DIRS_SMOKE := $(shell find src/smoke -type d)
 OUT_MAIN := out/classes
 OUT_TEST := out/test-classes
 OUT_SMOKE := out/smoke-classes
@@ -52,7 +58,8 @@ JAVAC_FLAGS := -Xlint:deprecation -Werror --add-exports java.base/jdk.internal.v
 all: main
 
 main: $(OUT_MAIN)/.built
-$(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) lib/SHA256SUMS.txt
+$(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) $(DIRS_MAIN) lib/SHA256SUMS.txt
+	rm -rf $(OUT_MAIN)
 	mkdir -p $(OUT_MAIN)
 	$(JAVAC) -version
 	$(JAVAC) $(JAVAC_FLAGS) -cp "$(CP)" -processorpath "$(CP)" \
@@ -65,7 +72,8 @@ $(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) lib/SHA256SUMS.txt
 smoke-test: $(OUT_SMOKE)/.built
 	$(JAVA) $(JAVA_FLAGS) -cp "$(OUT_SMOKE):$(CP)" Smoke
 	$(JAVA) $(JAVA_FLAGS) -cp "$(OUT_SMOKE):$(CP)" DslSmoke
-$(OUT_SMOKE)/.built: $(SRC_SMOKE) lib/SHA256SUMS.txt
+$(OUT_SMOKE)/.built: $(SRC_SMOKE) $(DIRS_SMOKE) lib/SHA256SUMS.txt
+	rm -rf $(OUT_SMOKE)
 	mkdir -p $(OUT_SMOKE)
 	$(JAVAC) $(JAVAC_FLAGS) -cp "$(CP)" -processorpath "$(CP)" -d $(OUT_SMOKE) $(SRC_SMOKE)
 	touch $(OUT_SMOKE)/.built
@@ -73,7 +81,8 @@ $(OUT_SMOKE)/.built: $(SRC_SMOKE) lib/SHA256SUMS.txt
 # The module runners (graalgo.test.Runner, graalgo.sched.SchedTestRunner)
 # are class registries: the top-level `make test-java-fast` /
 # `test-java-slow` / `test` run their classes on the right classpaths.
-$(OUT_TEST)/.built: $(SRC_TEST) $(OUT_MAIN)/.built
+$(OUT_TEST)/.built: $(SRC_TEST) $(DIRS_TEST) $(OUT_MAIN)/.built
+	rm -rf $(OUT_TEST)
 	mkdir -p $(OUT_TEST)
 	$(JAVAC) $(JAVAC_FLAGS) -cp "$(RUN_CP)" -d $(OUT_TEST) $(SRC_TEST)
 	touch $(OUT_TEST)/.built

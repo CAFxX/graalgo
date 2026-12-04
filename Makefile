@@ -214,7 +214,9 @@ GRAALGO_OUT ?= $(CURDIR)/out/graalgo
 graalgo: build
 	GO="$(GO)" internal/toolexec/install.sh "$(GRAALGO_OUT)"
 
-check:
+# java-test-classes first: the module's own check would otherwise compile the
+# class directories (which a compile empties) beside a parallel gate's build.
+check: java-test-classes
 	$(MAKE) -C internal/backend/truffle check
 	# dead-path gate: no executable reference to the deleted per-phase
 	# tree or the banned scratch dir (a dead path makes a harness report

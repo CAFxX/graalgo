@@ -19,12 +19,14 @@ GIR_EXTRA ?=
 
 MAIN_SRC := $(wildcard src/main/java/graalgo/gir/*.java)
 TEST_SRC := $(wildcard src/test/java/graalgo/gir/*.java)
+# prerequisites too: removing a source changes only its directory (BUG-0211)
+SRC_DIRS := $(shell find src -type d)
 
 .PHONY: build test clean
 
 build: $(OUT)/.stamp
 
-$(OUT)/.stamp: $(MAIN_SRC) $(TEST_SRC)
+$(OUT)/.stamp: $(MAIN_SRC) $(TEST_SRC) $(SRC_DIRS)
 	rm -rf $(OUT)/classes
 	mkdir -p $(OUT)/classes
 	$(JAVAC) -Xlint:all -Werror -d $(OUT)/classes $(MAIN_SRC) $(TEST_SRC)
