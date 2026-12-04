@@ -24,7 +24,8 @@ class Land(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, "Makefile"), self.main)
         self.write(self.main, ".gitignore", ".tmp/\n.worktrees/\n")
         self.env = {k: v for k, v in os.environ.items()
-                    if not (k.endswith("_PROGRAMS") or k.startswith(("GIT_", "MAKE", "MFLAGS", "GATE_")))}
+                    if not (k.endswith("_PROGRAMS") or k == "M1A_BENCH"
+                            or k.startswith(("GIT_", "MAKE", "MFLAGS", "GATE_", "COVERAGE_")))}
         self.env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
         self.git(self.main, "init", "-q", "-b", "master")
@@ -95,7 +96,10 @@ class Land(unittest.TestCase):
             self.assertFalse(self.stamped(), flag)
 
     def test_a_narrowed_run_leaves_no_stamp(self):
-        for kw in ({"args": ("SNAPSHOT_PROGRAMS=x",)}, {"env": {"M1D_PROGRAMS": "x"}}, {"env": {"GATE_SHARD": "1/4"}}):
+        for kw in ({"args": ("SNAPSHOT_PROGRAMS=x",)}, {"args": ("M1A_BENCH=x",)}, {"env": {"M1D_PROGRAMS": "x"}},
+                   {"env": {"GATE_SHARD": "1/4"}}, {"env": {"GATE_BASE": "HEAD"}},
+                   {"env": {"COVERAGE_CHECK": "off"}}, {"env": {"COVERAGE_GATES": "test-m1a"}}):
+            self.assertEqual(self.pre_land().returncode, 0)  # an older green stamp
             p = self.pre_land(*kw.get("args", ()), env=kw.get("env"))
             self.assertNotEqual(p.returncode, 0, kw)
             self.assertIn("narrowed", p.stderr)
@@ -125,8 +129,22 @@ class Land(unittest.TestCase):
         p = self.land(self.lane)
         self.assertEqual(p.returncode, 1)
         self.assertIn("integration checkout", p.stderr)
+        self.write(self.main, "scratch", "x\n")
+        self.refused("not clean")
+        os.remove(os.path.join(self.main, "scratch"))
+        self.git(self.main, "checkout", "-q", "-b", "other")
+        self.refused("not on master")
+        self.git(self.main, "checkout", "-q", "master")
         self.commit(self.main, "diverged")
         self.refused("cannot fast-forward")
+
+    def test_a_branch_nobody_has_checked_out(self):
+        self.assertEqual(self.pre_land().returncode, 0)
+        self.git(self.lane, "checkout", "-q", "--detach")
+        self.refused("no worktree has")
+        p = self.run_in(self.main, "tools/land.sh", "no/such/branch")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("no branch", p.stderr)
 
 
 if __name__ == "__main__":

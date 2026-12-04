@@ -7,12 +7,15 @@
 #                           branch's worktree holds the pre-land stamp of
 #                           exactly the branch's HEAD
 #   tools/land.sh --begin   first line of `make pre-land`: drop the stamp,
-#                           refuse a dirty tree, remember HEAD
+#                           refuse a dirty tree or a variable that narrows a
+#                           gate, remember HEAD
 #   tools/land.sh --stamp   last line of `make pre-land`: write the stamp
 #                           .tmp/preland-ok (the HEAD sha) if HEAD is the one
-#                           --begin saw, the tree is clean and nothing
-#                           narrowed a gate or ignored a failure
+#                           --begin saw, the tree is clean and no failure was
+#                           ignored
 #
+# Env (--begin): none of NARROWING may be set (make exports its command-line
+# variables to the recipe).
 # Env (--stamp): MAKE_WORD, the first word of "-$(MAKEFLAGS)".
 # Exit: 0 done, 1 refused, 2 usage.
 set -euo pipefail
@@ -23,6 +26,9 @@ top=$(git rev-parse --show-toplevel) || die "not in a git work tree"
 cd "$top"
 stamp=.tmp/preland-ok
 start=.tmp/preland-start
+# Variables that make a gate do less than the whole: program, benchmark, shard
+# and coverage selections, and a forward-only base other than the default.
+NARROWING='[A-Z0-9_]+_PROGRAMS|M1A_BENCH|GATE_SHARD|GATE_BASE|COVERAGE_CHECK|COVERAGE_GATES'
 
 require_clean() {
     local dirt
@@ -34,6 +40,8 @@ $dirt"
 case "$1" in
 --begin)
     rm -f "$stamp" "$start"
+    narrowed=$(env | grep -E "^($NARROWING)=." | cut -d= -f1 | tr '\n' ' ') || true
+    [ -z "$narrowed" ] || die "no stamp: the run would be narrowed by $narrowed"
     require_clean "pre-land needs the commit it vouches for, a clean tree"
     mkdir -p .tmp
     git rev-parse HEAD >"$start"
@@ -43,8 +51,6 @@ case "$1" in
     --*) ;;
     *i*) die "no stamp: make runs with -i (failures ignored)" ;;
     esac
-    narrowed=$(env | grep -E '^([A-Z0-9_]+_PROGRAMS|GATE_SHARD)=.' | cut -d= -f1 | tr '\n' ' ') || true
-    [ -z "$narrowed" ] || die "no stamp: the run was narrowed by $narrowed"
     [ -f "$start" ] || die "no stamp: not at the end of a \`make pre-land\`"
     head=$(git rev-parse HEAD)
     [ "$(cat "$start")" = "$head" ] || die "no stamp: HEAD moved during the run"
