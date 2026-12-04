@@ -158,8 +158,14 @@ final class Carriers {
     private final AtomicInteger alive = new AtomicInteger();
     /** Carriers blocked under a goroutine (blocking system call, pinned park). */
     private final AtomicInteger blocked = new AtomicInteger();
-    /** Every carrier thread started and not yet retired (terminate joins them). */
+    /** The carriers started whose loop has not ended. */
     private final java.util.Set<Thread> threads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /**
+     * The carriers whose loop has ended but whose thread may still run: {@link #stop} returns
+     * them too, for a closing context requires terminated threads (BUG-0105). Pruned of the
+     * terminated ones as carriers leave; guarded by {@link #lifecycle}.
+     */
+    private final List<Thread> leaving = new ArrayList<>();
     private volatile boolean stopped;
     /** Orders carrier starts against {@link #stop} (see {@link #startCarrier}). */
     private final Object lifecycle = new Object();
@@ -389,7 +395,7 @@ final class Carriers {
             try {
                 t.start();
             } catch (RuntimeException | Error e) {
-                leave(t);
+                threads.remove(t); // never ran: nothing to join
                 alive.decrementAndGet();
                 throw e;
             }
@@ -397,7 +403,7 @@ final class Carriers {
     }
 
     private void loop(Thread self) {
-        // Registered by startCarrier (stop() joins the members), removed when it ends.
+        // Registered by startCarrier; leave() when the loop ends.
         Carrier c = new Carrier(self, slots == null ? null : slots.get());
         CURRENT.set(c);
         try {
@@ -450,17 +456,21 @@ final class Carriers {
         }
     }
 
-    /** Removes a carrier that runs no more; the stopped pool's last one tells the scheduler. */
+    /** A carrier's loop ends (on thread {@code t}); the stopped pool's last one tells the scheduler. */
     private void leave(Thread t) {
-        threads.remove(t);
+        synchronized (lifecycle) {
+            threads.remove(t);
+            leaving.removeIf(left -> !left.isAlive());
+            leaving.add(t);
+        }
         if (gone()) {
             sched.carriersGone();
         }
     }
 
     /**
-     * The pool is stopped and its last carrier has left: no goroutine runs any more (and no
-     * carrier starts after a stop). Final once true.
+     * The pool is stopped and its last carrier has left its loop: no goroutine runs any more (and
+     * no carrier starts after a stop). Final once true. The threads may still be terminating.
      */
     boolean gone() {
         return stopped && threads.isEmpty();
@@ -566,18 +576,20 @@ final class Carriers {
 
     /**
      * Stops the pool (scheduler teardown): idle carriers exit, a carrier running or blocked under
-     * a goroutine exits once that goroutine yields or ends. Returns the carrier threads.
+     * a goroutine exits once that goroutine yields or ends. Returns the carrier threads that may
+     * still run, those that left their loop included: the caller joins them.
      */
     List<Thread> stop() {
-        List<Thread> all;
         synchronized (lifecycle) {
             stopped = true;
-            all = new ArrayList<>(threads);
+            for (int i = threads.size(); i > 0; i--) {
+                runq.offer(STOP);
+            }
+            List<Thread> all = new ArrayList<>(threads);
+            leaving.removeIf(left -> !left.isAlive());
+            all.addAll(leaving);
+            return all;
         }
-        for (int i = 0; i < all.size(); i++) {
-            runq.offer(STOP);
-        }
-        return all;
     }
 
     /** Carriers alive now (tests). */

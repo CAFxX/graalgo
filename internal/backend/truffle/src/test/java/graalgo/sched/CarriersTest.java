@@ -378,6 +378,55 @@ public final class CarriersTest {
     }
 
     /**
+     * BUG-0105: a carrier that has left its loop is not yet a terminated thread, and a closing
+     * context requires terminated ones ("the language did not complete all polyglot threads").
+     * The gate holds every carrier between the two: teardown must report it, and join it once it
+     * ends. Mutation: forget a carrier when it leaves its loop — terminate reports nothing, red.
+     */
+    public void testTeardownJoinsCarriersThatLeftButStillRun() throws Exception {
+        CountDownLatch left = new CountDownLatch(1);
+        CountDownLatch gate = new CountDownLatch(1);
+        List<Thread> created = java.util.Collections.synchronizedList(new ArrayList<>());
+        SchedulerCore s = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS, r -> {
+            Thread t = Thread.ofPlatform().unstarted(() -> {
+                r.run();
+                left.countDown();
+                try {
+                    gate.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            created.add(t);
+            return t;
+        }, null, true);
+        s.start();
+        SchedulerCore prev = SchedulerCore.install(s);
+        try {
+            s.spawn(() -> { });
+            awaitTrue(() -> !created.isEmpty(), "a carrier started");
+        } finally {
+            SchedulerCore.install(prev);
+        }
+        try {
+            s.carriersForTest().stop();
+            assertTrue(left.await(20, TimeUnit.SECONDS), "a carrier left its loop");
+            awaitTrue(() -> s.carriersForTest().gone(), "the pool is gone");
+            List<Thread> stuck = s.terminate(50);
+            assertTrue(!stuck.isEmpty() && created.containsAll(stuck), "teardown reports the running carriers: "
+                    + stuck + " of " + created);
+        } finally {
+            gate.countDown();
+        }
+        assertTrue(s.terminate(10_000).isEmpty(), "carriers joined once they end");
+        synchronized (created) {
+            for (Thread t : created) {
+                assertTrue(!t.isAlive(), "carrier alive after teardown: " + t);
+            }
+        }
+    }
+
+    /**
      * BUG-0055: a waker that read PINNED, then lost the CPU while the pinned goroutine took its
      * permit without its wake (a spurious return, or a sampler's thread-local action interrupting
      * the Truffle-blocked park), ran to completion and had {@code run()} clear {@code carrier},
