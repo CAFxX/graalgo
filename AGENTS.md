@@ -17,6 +17,15 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
 
 ## 2. Build & test
 
+**Standing test orders** (owner, 2026-12-04; baseline, gaps and plan:
+[docs/dev/test-standards.md](docs/dev/test-standards.md)): branch and line
+coverage as close to 100% as possible; tests in parallel as much as possible;
+general and property-based whenever possible; never tautological; resource
+efficient and fast; never flaky (wait on conditions, never on a guessed
+duration); a whole test run under 1 minute is the goal — reshape the
+implementation for testability when that is what it takes. Coverage floors
+only rise.
+
 - `make all` — the per-push gate, in order: `generate` (gofrontend,
   overlay, the 18 generated `synth_*.go`, the GIR Go/Java codecs), `build`
   (truffle + interop Java modules), `snapshot-check`, `check`,
@@ -41,9 +50,9 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   before reporting done**: `make all`, then `check-links-external` (the
   markdown-links workflow: every external URL, network; local `make
   check` skips them; a 403/429/5xx/timeout that survives the retries is an
-  *unverifiable* warning, never a failure — only 404/410/NXDOMAIN fail), `test-diffharness` (ci.yml's harness self-test)
-  and `test-conformance-affected` (below),
-  then CI's drift check — run through
+  *unverifiable* warning, never a failure — only 404/410/NXDOMAIN fail), `test-diffharness` (ci.yml's harness self-test),
+  `test-conformance-affected` (below) and `make coverage` (ci.yml's coverage
+  job), then CI's drift check — the gates run through
   [test/lib/gates.py](test/lib/gates.py), which times every gate (wall +
   CPU) and prints the table; `GATE_JOBS=N` runs N gates at once (default
   1 on this shared host; CI uses 2; the network-bound
@@ -86,6 +95,21 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
   differential gates; minutes, never landing evidence); CI off master runs
   only the docs tier for a Markdown-only change; master, `make all` and
   `make pre-land` always run everything.
+- `make coverage` (~6 min) — coverage of the new path (CI: its own
+  `coverage` job, beside the four shards): `internal/toolexec`'s tests (their
+  end-to-end tests building `-cover` binaries), and the Java unit classes that
+  stay after M3 plus the differential gates (all but `snapshot-check`) under
+  the pinned JaCoCo agent
+  ([tools/coverage/lib/](tools/coverage/lib/LIB.md)); per-package floors in
+  [test/coverage-floors.json](test/coverage-floors.json) (suites `go-full`:
+  statement and line; `java-full`: line and branch). Results in
+  `.tmp/coverage/` (`java.xml`, `report.txt`, `*-full.json`). `test-toolexec`
+  checks the free `go-unit` floors on every `make all`.
+  A package below its floor, a new package without one, or a floor without a
+  package fails; `python3 test/lib/coverage.py record <suite> <measured.json>`
+  raises floors (the minimum over the given runs, minus the suite's slack);
+  lowering or removing one needs `--reason` and `check-repo` enforces that
+  against the git base.
 - `make check` — the static gates: pinned-jar checksums; placeholder,
   debug-leftover, v1-netpoller, off-heap/NIO (only `graalgo.syscall` may use
   `MemorySegment`/`Arena`/`java.nio.channels`) and pin-surface grep gates;
@@ -223,6 +247,12 @@ current plan of record is [docs/arch/RECOVERY.md](docs/arch/RECOVERY.md);
 
 ## 5. Correctness contract
 
+- **Test standards** (§2's standing orders;
+  [test-standards.md](docs/dev/test-standards.md)): a change ships with tests
+  that reach its new lines and branches; prefer a property over an example
+  (a reference model, gc as oracle, a round trip), with a fixed or printed
+  seed; a test waits on the condition it needs, never on a guessed duration;
+  no coverage floor is lowered to make room for untested code.
 - Observable behavior is defined by `gc`. Any change that can alter
   behavior runs the differential probe for the affected area (a
   `SNAPSHOT_PROGRAMS=` slice of `make snapshot-check`, the relevant corpus

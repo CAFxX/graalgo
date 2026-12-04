@@ -61,7 +61,8 @@ MOD="$TMP/mod"
 # The go test cases: id, then the arguments.
 CMD_CASES=(
     "json -json -count=1 -skip TestParallel ./calc ./fail"
-    "panic -count=1 -timeout 2s ./boom ./hang"
+    "panic -count=1 ./boom"
+    "timeout -count=1 -timeout 2s ./hang"
 )
 # The test binary cases: id, package, then the arguments ('|' as in
 # -test.run: no field holds a space).

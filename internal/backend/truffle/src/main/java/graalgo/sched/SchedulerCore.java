@@ -1332,7 +1332,7 @@ public final class SchedulerCore {
                 + "fatal error: stack overflow\n\ngoroutine " + (h != null ? h.id : 1) + " [running]:\n");
         System.err.flush();
         if (PROCESS_OWNED.get()) {
-            Runtime.getRuntime().halt(2);
+            ProcessHalt.halt(2);
         }
         requestExit(2);
     }

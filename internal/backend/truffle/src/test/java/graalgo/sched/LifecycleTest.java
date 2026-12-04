@@ -602,8 +602,11 @@ public final class LifecycleTest {
                     }
                 });
             }
-            // Main parks (sleep) so both spinners can be admitted at once.
-            graalgo.runtime.Timers.sleep(200_000_000L);
+            // Main parks (sleeps) until both spinners are admitted at once.
+            long deadline = System.nanoTime() + 10_000_000_000L;
+            while (s.maxInflightObserved() < 2 && System.nanoTime() < deadline) {
+                graalgo.runtime.Timers.sleep(1_000_000L);
+            }
             if (s.maxInflightObserved() < 2) {
                 failure.set("cap raise not applied: maxInflight=" + s.maxInflightObserved());
             }

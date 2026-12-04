@@ -46,6 +46,12 @@ entry for that target added or changed in the change (gates.py
 `unreasoned_rises`; `gates.py record --reason`), so a re-record cannot
 silently launder a regression into the baseline.
 
+The coverage floors (test/coverage-floors.json, test/lib/coverage.py) only
+rise: a floor lowered or removed against the git base (or a wider slack)
+needs a `reason` entry added or changed in the change (coverage.py
+`unreasoned_drops`; `coverage.py record --reason`); the file may not be
+deleted.
+
 Usage: check_ratchets.py [--update] [repo-root]
 """
 
@@ -58,6 +64,7 @@ from pathlib import Path
 
 BUDGET = Path(".github/scripts/ratchet_budget.json")
 DURATION = re.compile(r"^test/duration-baseline[\w-]*\.json$")
+FLOORS = "test/coverage-floors.json"
 SKIP = ("internal/frontend/go/", "docs/arch/", "docs/archive/", "research/")
 
 COUNTERS = {
@@ -189,6 +196,19 @@ def duration_errors(root, base):
     return errors
 
 
+def coverage_errors(root, base):
+    """Lowered or removed coverage floors vs the base, without a reason."""
+    text = git(root, "show", f"{base}:{FLOORS}")
+    if not text:
+        return []
+    if not (root / FLOORS).is_file():
+        return [f"coverage: {FLOORS} was deleted"]
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test" / "lib"))
+    import coverage  # the rule's single definition
+    return [f"coverage: {FLOORS}: {e}" for e in
+            coverage.unreasoned_drops(json.loads(text), json.loads((root / FLOORS).read_text()))]
+
+
 def main(argv):
     update = "--update" in argv
     args = [a for a in argv[1:] if not a.startswith("--")]
@@ -221,6 +241,7 @@ def main(argv):
         if text:
             errors += compare_base(budget, json.loads(text))
         errors += duration_errors(root, base)
+        errors += coverage_errors(root, base)
     if errors:
         print(f"RATCHET GATE FAILED ({BUDGET}):")
         for e in errors:

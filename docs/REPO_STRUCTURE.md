@@ -350,6 +350,11 @@ directory's README repeats its status.
     [duration-baseline.json](../test/duration-baseline.json) (CI's:
     [duration-baseline-ci.json](../test/duration-baseline-ci.json))
     ([test-profile.md](dev/test-profile.md));
+    [coverage_run.sh](../test/lib/coverage_run.sh) measures the new path's
+    coverage (`make coverage`) and [coverage.py](../test/lib/coverage.py)
+    ratchets it per package against
+    [coverage-floors.json](../test/coverage-floors.json)
+    ([test-standards.md](dev/test-standards.md));
     [pathfilter.py](../test/lib/pathfilter.py) runs a gate only when the
     change touches the paths a CI workflow is filtered on (`make
     test-conformance-affected`, in `make pre-land`); `test_*.py` are their
@@ -562,7 +567,8 @@ directory's README repeats its status.
     stdlib fork boundary, measured intrinsic surface, milestones).
     [traceback-normalization.md](arch/traceback-normalization.md) defines
     what "same caller frames and tracebacks as gc" compares (GG-0070).
-  - [dev/](../docs/dev/) — environment ([ENV.md](dev/ENV.md)), the bug
+  - [dev/](../docs/dev/) — the test standards and coverage baseline
+    ([test-standards.md](dev/test-standards.md)), environment ([ENV.md](dev/ENV.md)), the bug
     register cited by exclusions and quarantines ([bugs.md](dev/bugs.md)),
     and architecture decision records (ADRs; research-era ones moved here from
     [docs/dev/adr/](../docs/dev/adr/)).
@@ -585,6 +591,8 @@ directory's README repeats its status.
   at m3-plan D3: the stdlib gate is `make stdlib-gate`, fuzz-soak.yml's
   generator is [test/fuzz/gen.py](../test/fuzz/gen.py)),
   [torture/](../tools/torture/) (scheduler torture),
+  [coverage/](../tools/coverage/lib/LIB.md) (the pinned JaCoCo jars of
+  `make coverage`),
   [godebug-diff/](../tools/godebug-diff/) (GODEBUG knob parity, gc vs the
   new path's bundle runner),
   [mutation/](../tools/mutation/) (plants the new-path mutants of

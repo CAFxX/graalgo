@@ -349,9 +349,11 @@ public final class TimerDifferentialTest {
                 } catch (InterruptedException ie) {
                     // ignore
                 }
+                // t0 before reset: a preemption between the two would
+                // otherwise shorten a fresh tick into a "STALE" one.
+                long t0 = System.nanoTime();
                 tk.reset(150_000_000L);
                 out.append("reset\n");
-                long t0 = System.nanoTime();
                 ChanOps.recv(tk.channel());
                 long dt = System.nanoTime() - t0;
                 out.append(dt > 75_000_000L ? "fresh tick\n" : "STALE tick\n");

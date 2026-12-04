@@ -171,20 +171,20 @@ public final class SchedulerCoreTest {
         SchedulerCore.install(sched);
         try {
             CountDownLatch resumed = new CountDownLatch(1);
+            CountDownLatch unparked = new CountDownLatch(1);
             GoroutineHandle h = sched.spawn(() -> {
                 // Park AFTER the unpark below: must still resume.
-                try {
-                    Thread.sleep(200);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                }
+                awaitUninterrupted(unparked);
                 sched.parkCurrent(null);
                 resumed.countDown();
             });
             // Unpark before the goroutine parks: the drainer stashes it.
             sched.unpark(h);
+            unparked.countDown();
             assertTrue(resumed.await(5, TimeUnit.SECONDS),
                     "unpark-before-park was not lost");
+            assertTrue(sched.wakeProvenance().contains("stashed=1 "),
+                    "the unpark arrived before the park: " + sched.wakeProvenance());
             sched.awaitQuiescence();
         } finally {
             SchedulerCore.install(null);
@@ -489,12 +489,9 @@ public final class SchedulerCoreTest {
             AtomicBoolean actionRan = new AtomicBoolean();
             AtomicReference<GoroutineHandle> actionGoroutine = new AtomicReference<>();
             CountDownLatch resumed = new CountDownLatch(1);
+            CountDownLatch unparked = new CountDownLatch(1);
             GoroutineHandle h = sched.spawn(() -> {
-                try {
-                    Thread.sleep(200);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                }
+                awaitUninterrupted(unparked);
                 sched.parkCurrent(() -> {
                     actionRan.set(true);
                     actionGoroutine.set(sched.currentGoroutine());
@@ -502,7 +499,10 @@ public final class SchedulerCoreTest {
                 resumed.countDown();
             });
             sched.unpark(h); // before the goroutine parks
+            unparked.countDown();
             assertTrue(resumed.await(5, TimeUnit.SECONDS), "resumed after early unpark");
+            assertTrue(sched.wakeProvenance().contains("stashed=1 "),
+                    "the unpark arrived before the park: " + sched.wakeProvenance());
             assertTrue(actionRan.get(), "wake action ran (dropped pre-fix)");
             assertTrue(actionGoroutine.get() == h, "wake action ran on the woken goroutine");
             sched.awaitQuiescence();
@@ -674,6 +674,15 @@ public final class SchedulerCoreTest {
             sched.awaitQuiescence();
         } finally {
             SchedulerCore.install(null);
+        }
+    }
+
+    /** Blocks a goroutine on a latch the test thread releases. */
+    private static void awaitUninterrupted(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
         }
     }
 }

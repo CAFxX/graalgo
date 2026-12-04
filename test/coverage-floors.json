@@ -1,0 +1,228 @@
+{
+ "_about": "Per-package coverage floors of the new path (test/lib/coverage.py; docs/dev/test-standards.md). Forward-only: lowering or removing a floor needs `coverage.py record --reason`, checked against the git base by check_ratchets.py. First recorded 2026-12-04 on the dev host.",
+ "reason": {},
+ "slack": {
+  "go-full": 0.2,
+  "go-unit": 0.2,
+  "java-full": 0.5
+ },
+ "slack_items": {
+  "java-full": 3
+ },
+ "suites": {
+  "go-full": {
+   "graalgo-toolexec/archive": {
+    "line": 74.8,
+    "stmt": 83.4
+   },
+   "graalgo-toolexec/argv": {
+    "line": 91.8,
+    "stmt": 94.3
+   },
+   "graalgo-toolexec/bundle": {
+    "line": 82.7,
+    "stmt": 87.6
+   },
+   "graalgo-toolexec/cmd/girstat": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/cmd/graalgo-goroot": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/cmd/graalgo-launcher": {
+    "line": 66.4,
+    "stmt": 71.2
+   },
+   "graalgo-toolexec/cmd/graalgo-stub": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/cmd/graalgo-tool": {
+    "line": 72.5,
+    "stmt": 80.4
+   },
+   "graalgo-toolexec/emit": {
+    "line": 91.4,
+    "stmt": 93.0
+   },
+   "graalgo-toolexec/fork": {
+    "line": 81.5,
+    "stmt": 87.8
+   },
+   "graalgo-toolexec/girinterp": {
+    "line": 84.6,
+    "stmt": 86.0
+   },
+   "graalgo-toolexec/intrinsics": {
+    "line": 92.3,
+    "stmt": 93.9
+   },
+   "graalgo-toolexec/ir": {
+    "line": 84.5,
+    "stmt": 87.2
+   },
+   "graalgo-toolexec/ir/schema": {
+    "line": 89.8,
+    "stmt": 93.0
+   },
+   "graalgo-toolexec/launcher": {
+    "line": 87.8,
+    "stmt": 92.5
+   },
+   "graalgo-toolexec/link": {
+    "line": 90.1,
+    "stmt": 93.6
+   },
+   "graalgo-toolexec/release": {
+    "line": 99.8,
+    "stmt": 99.8
+   },
+   "graalgo-toolexec/syscalls": {
+    "line": 89.9,
+    "stmt": 92.6
+   }
+  },
+  "go-unit": {
+   "graalgo-toolexec/archive": {
+    "line": 74.8,
+    "stmt": 83.4
+   },
+   "graalgo-toolexec/argv": {
+    "line": 90.4,
+    "stmt": 93.4
+   },
+   "graalgo-toolexec/bundle": {
+    "line": 82.7,
+    "stmt": 87.6
+   },
+   "graalgo-toolexec/cmd/girstat": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/cmd/graalgo-goroot": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/cmd/graalgo-launcher": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/cmd/graalgo-stub": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/cmd/graalgo-tool": {
+    "line": 0.0,
+    "stmt": 0.0
+   },
+   "graalgo-toolexec/emit": {
+    "line": 90.5,
+    "stmt": 92.3
+   },
+   "graalgo-toolexec/fork": {
+    "line": 81.5,
+    "stmt": 87.8
+   },
+   "graalgo-toolexec/girinterp": {
+    "line": 84.6,
+    "stmt": 86.0
+   },
+   "graalgo-toolexec/intrinsics": {
+    "line": 92.3,
+    "stmt": 93.9
+   },
+   "graalgo-toolexec/ir": {
+    "line": 84.5,
+    "stmt": 87.2
+   },
+   "graalgo-toolexec/ir/schema": {
+    "line": 89.8,
+    "stmt": 93.0
+   },
+   "graalgo-toolexec/launcher": {
+    "line": 87.8,
+    "stmt": 92.5
+   },
+   "graalgo-toolexec/link": {
+    "line": 80.8,
+    "stmt": 84.4
+   },
+   "graalgo-toolexec/release": {
+    "line": 99.8,
+    "stmt": 99.8
+   },
+   "graalgo-toolexec/syscalls": {
+    "line": 89.9,
+    "stmt": 92.6
+   }
+  },
+  "java-full": {
+   "graalgo.gir": {
+    "branch": 85.8,
+    "line": 89.9
+   },
+   "graalgo.go.build": {
+    "branch": 90.1,
+    "line": 95.2
+   },
+   "graalgo.go.intrinsics": {
+    "branch": 65.5,
+    "line": 77.4
+   },
+   "graalgo.go.loader": {
+    "branch": 80.5,
+    "line": 93.3
+   },
+   "graalgo.go.nodes": {
+    "branch": 83.0,
+    "line": 94.7
+   },
+   "graalgo.go.runtime": {
+    "branch": 75.0,
+    "line": 88.5
+   },
+   "graalgo.go.types": {
+    "branch": 86.7,
+    "line": 93.8
+   },
+   "graalgo.go.values": {
+    "branch": 87.3,
+    "line": 96.5
+   },
+   "graalgo.jfr": {
+    "branch": 64.2,
+    "line": 92.1
+   },
+   "graalgo.language": {
+    "branch": 34.5,
+    "line": 51.6
+   },
+   "graalgo.launcher": {
+    "branch": 50.0,
+    "line": 66.6
+   },
+   "graalgo.runtime": {
+    "branch": 32.7,
+    "line": 50.0
+   },
+   "graalgo.runtime.sync": {
+    "branch": 0.0,
+    "line": 50.0
+   },
+   "graalgo.safepoint": {
+    "branch": 60.0,
+    "line": 79.1
+   },
+   "graalgo.sched": {
+    "branch": 72.6,
+    "line": 83.7
+   },
+   "graalgo.syscall": {
+    "branch": 56.4,
+    "line": 77.4
+   }
+  }
+ }
+}
