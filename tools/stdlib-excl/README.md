@@ -48,8 +48,8 @@ Enforces the exclusion-list contract; rejects (exit 1) when:
 An explicit `--src` always wins. There are no silent fallbacks: every
 resolution announces where the tree came from.
 
-Wired into `make check` (root Makefile → `internal/backend/interop` `check`,
-stdlib exclusion-list gate), run by CI via `make all`.
+Wired into `make check` (root Makefile `check-repo`: the tool's tests, then
+`validate`), run by CI via `make all`.
 
 ## measure
 

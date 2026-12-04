@@ -341,6 +341,9 @@ check-repo:
 	  PATH="$(dir $(GO)):$$PATH" $(GO) run ./cmd/diffharness registers -bugs ../../docs/dev/bugs.md \
 	  -unsigned ../../tools/stdlib-fork/exclusions.yaml \
 	  corpus-exclusions.yaml srctest-exclusions.yaml typeparam-exclusions.yaml
+	# the stdlib fork's exclusion list: the validator's own tests, then the list
+	cd tools/stdlib-excl && GOTOOLCHAIN=local GO="$(GO)" PATH="$(dir $(GO)):$$PATH" $(GO) test ./... && \
+	  GOTOOLCHAIN=local GO="$(GO)" PATH="$(dir $(GO)):$$PATH" $(GO) run . validate
 	# the mutant set of the nightly mutation oracle stays applicable (anchors
 	# occur exactly once, kill programs exist), and the tool's own tests.
 	cd tools/mutation && PATH="$(dir $(GO)):$$PATH" $(GO) test .
