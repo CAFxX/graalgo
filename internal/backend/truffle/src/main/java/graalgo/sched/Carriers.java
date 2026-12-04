@@ -65,6 +65,10 @@ final class Carriers {
         }
     }
 
+    /** The first and the longest wait before a goroutine whose stack was too big tries again. */
+    private static final long YIELD_RETRY_MIN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+    private static final long YIELD_RETRY_MAX_NANOS = TimeUnit.SECONDS.toNanos(30);
+
     /** How long a spare carrier (above {@link #target}) idles before it retires. */
     private static final long SPARE_IDLE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
@@ -186,12 +190,13 @@ final class Carriers {
         }
         Carrier c = h.carrier;
         RUN_STATE.setVolatile(h, PARKING);
-        if (Continuation.yield(SCOPE)) {
+        if (tryYield(h)) {
             // Resumed by a carrier (possibly another one) after an unpark.
             PERMIT.setVolatile(h, false);
             return;
         }
-        // Pinned: the continuation cannot unmount. Block the carrier, with a spare in its place.
+        // The continuation cannot unmount (pinned, or its stack is too deep to freeze). Block
+        // the carrier, with a spare in its place.
         pinnedParks.incrementAndGet();
         GoroutineHandle n = c.next;
         if (n != null) {
@@ -213,6 +218,36 @@ final class Carriers {
         } finally {
             RUN_STATE.setVolatile(h, RUNNING);
             endBlocking();
+        }
+    }
+
+    /**
+     * Yields the continuation; false when it stays mounted. A deep stack cannot be unmounted: the
+     * JVM freezes it into one heap object and refuses, by throwing from the yield, one that G1
+     * would call humongous (over half a heap region) or whose walk would itself overflow the
+     * thread's stack. Goroutine stacks grow to gc's limit ({@link
+     * SchedulerCore#GOROUTINE_STACK_BYTES}), so such a goroutine parks on its carrier instead. A
+     * refused freeze walks the whole stack first (hundreds of milliseconds for the deepest), so
+     * the goroutine backs off, doubling, before it tries again.
+     */
+    private static boolean tryYield(GoroutineHandle h) {
+        long backoff = h.yieldBackoffNanos;
+        if (backoff != 0 && System.nanoTime() - h.yieldRetryNanos < 0) {
+            return false;
+        }
+        try {
+            boolean yielded = Continuation.yield(SCOPE);
+            if (yielded && backoff != 0) {
+                h.yieldBackoffNanos = 0;
+            }
+            return yielded;
+        } catch (StackOverflowError tooDeep) {
+            // The continuation is untouched: nothing was frozen. A stack that is really
+            // exhausted overflows again in the pinned park.
+            backoff = backoff == 0 ? YIELD_RETRY_MIN_NANOS : Math.min(2 * backoff, YIELD_RETRY_MAX_NANOS);
+            h.yieldBackoffNanos = backoff;
+            h.yieldRetryNanos = System.nanoTime() + backoff;
+            return false;
         }
     }
 
@@ -477,6 +512,7 @@ final class Carriers {
         if (s != null) {
             s.state = h.savedState;
             s.g = h.savedG;
+            s.stackBytes = h.savedStackBytes;
         }
     }
 
@@ -486,8 +522,10 @@ final class Carriers {
         GoThreadSlot s = c.slot;
         if (s != null) {
             h.savedG = s.g;
+            h.savedStackBytes = s.stackBytes;
             s.state = null;
             s.g = null;
+            s.stackBytes = 0;
         }
         sched.unmountLocals();
     }

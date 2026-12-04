@@ -127,6 +127,71 @@ public final class CarriersTest {
         }
     }
 
+    private static long recurseThenPark(SchedulerCore s, int depth) {
+        if (depth == 0) {
+            s.parkCurrent(null);
+            return 0;
+        }
+        long a = depth;
+        long b = a * 3;
+        long below = recurseThenPark(s, depth - 1);
+        return below + a + b;
+    }
+
+    /**
+     * A goroutine parked deep in a recursion: the JVM refuses to freeze so large a stack (it
+     * would be one humongous heap object), so the goroutine parks on its carrier, a spare runs
+     * the waker, and the recursion returns intact. Mutation: the yield's error is not caught —
+     * red (the goroutine dies with StackOverflowError).
+     */
+    public void testDeepStackParkBlocksItsCarrier() throws Exception {
+        SchedulerCore s = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS,
+                r -> Thread.ofPlatform().stackSize(SchedulerCore.CARRIER_STACK_BYTES).unstarted(r), null, true);
+        s.start();
+        SchedulerCore prev = SchedulerCore.install(s);
+        try {
+            // Far over half of any heap region of a test JVM, interpreted or compiled.
+            int depth = 200_000;
+            java.util.concurrent.atomic.AtomicLong sum = new java.util.concurrent.atomic.AtomicLong();
+            GoroutineHandle deep = s.spawn(() -> sum.set(recurseThenPark(s, depth)));
+            awaitTrue(() -> s.carriersForTest().pinnedParks.get() >= 1 || s.crashed(), "the deep park");
+            assertTrue(!s.crashed(), "a deep park crashed the goroutine");
+            s.spawn(() -> s.unpark(deep));
+            s.awaitQuiescence();
+            assertTrue(sum.get() == 2L * depth * (depth + 1), "the recursion returned intact: " + sum.get());
+        } finally {
+            SchedulerCore.install(prev);
+            assertTrue(s.terminate(10_000).isEmpty(), "carriers stopped");
+        }
+    }
+
+    /**
+     * A goroutine at its stack bound, in a JVM that is not its program's own (the gates' batch
+     * runner, embedders): unwound without running on, gc's two lines, exit status 2.
+     */
+    public void testExhaustedStackIsFatal() throws Exception {
+        SchedulerCore s = carrierScheduler(1);
+        SchedulerCore prev = SchedulerCore.install(s);
+        java.io.PrintStream err = System.err;
+        java.io.ByteArrayOutputStream report = new java.io.ByteArrayOutputStream();
+        try {
+            System.setErr(new java.io.PrintStream(report, true));
+            s.spawn(() -> {
+                throw SchedulerCore.stackExhausted();
+            });
+            int status = s.awaitExit();
+            System.setErr(err);
+            assertTrue(status == 2, "exit status " + status);
+            assertTrue(report.toString().startsWith("runtime: goroutine stack exceeds "
+                    + SchedulerCore.GOROUTINE_STACK_BYTES + "-byte limit\nfatal error: stack overflow\n"),
+                    "report: " + report);
+        } finally {
+            System.setErr(err);
+            SchedulerCore.install(prev);
+            s.terminate(10_000);
+        }
+    }
+
     /**
      * Goroutines blocked in a system call ({@code ioEnter}…{@code ioExit}) each hold their
      * carrier; spares keep the pool able to run the goroutine that releases them. Mutation: the pool

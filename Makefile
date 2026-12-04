@@ -84,10 +84,10 @@
 #               the way internal/reflectlite reads them; the walker is
 #               checked against gc's reflect, and five seeded builder
 #               errors must each be detected ([test/imgcheck/](test/imgcheck/))
-#     test-m1r  the standard-library differential gate (~15 s): programs
+#     test-m1r  the standard-library differential gate (~20 s): programs
 #               importing std packages (upstream's source on graalgo's
-#               fork) through graalgo-tool on the node package vs live gc
-#               ([test/m1r/](test/m1r/))
+#               fork) through graalgo-tool on the node package vs live gc,
+#               and deep and runaway recursion ([test/m1r/](test/m1r/))
 #     test-m1c  the M1c gate (~15 s): sync's semaphores, internal/bytealg,
 #               time and the syscall executor, the same way
 #               ([test/m1c/](test/m1c/))
@@ -618,6 +618,7 @@ PE_REPORT_ARGS ?=
 # test/m1r/run.sh. M1R_PROGRAMS narrows the run to the given programs.
 test-m1r: build
 	GO="$(GO)" test/m1r/run.sh $(M1R_PROGRAMS)
+	GO="$(GO)" test/m1r/stack.sh
 M1R_PROGRAMS ?=
 
 # The M1c gate (per-push in `make all`): sync's semaphores and notify lists,

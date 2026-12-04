@@ -28,7 +28,10 @@ once (functional output only); that their creation does not slow down with the
 live count is a wall-clock property, checked in the benchmark tier by
 [spawn_flat.go](../bench/scaling/spawn_flat.go) (`make bench-spawn-flat`,
 weekly), never here. `make test-goroutine-modes` reruns a few programs in the
-opt-in thread-per-goroutine mode. [cancel.sh](cancel.sh) builds [cancel/probe.go](cancel/probe.go)
+opt-in thread-per-goroutine mode. [stack.sh](stack.sh) (`make test-m1r`) builds
+[stack/probe.go](stack/probe.go): a deep recursion that parks at the bottom succeeds
+interpreted, and runaway recursion dies with gc's fatal stack overflow (BUG-0130).
+[cancel.sh](cancel.sh) builds [cancel/probe.go](cancel/probe.go)
 (goroutines parked and spinning) and cancels it with
 `Context.close(true)` in both modes: bounded, cancelled, no thread left.
 [tools.sh](tools.sh) runs Truffle tools on [tools/probe.go](tools/probe.go) in

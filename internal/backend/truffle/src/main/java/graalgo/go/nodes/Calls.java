@@ -41,8 +41,10 @@ import graalgo.go.values.Env;
 import graalgo.go.values.Flat;
 import graalgo.go.values.Iface;
 import graalgo.language.GoLanguage;
+import graalgo.language.GoThreadSlot;
 import graalgo.runtime.Goexit;
 import graalgo.safepoint.Safepoint;
+import graalgo.sched.SchedulerCore;
 import java.util.function.Supplier;
 
 /**
@@ -84,6 +86,7 @@ public final class Calls {
             this.body = new Body(body);
             this.result = result;
             this.poll = calls(body) || calls(result) || callsAny(prologue);
+            this.stackCost = 200 + 16 * descriptor.getNumberOfSlots();
         }
 
         @Override
@@ -177,14 +180,88 @@ public final class Calls {
             return poll;
         }
 
+        /**
+         * What a compiled call of this function adds to its goroutine's stack estimate, in bytes;
+         * an interpreted one adds {@link #INTERPRETED_FRAMES} times as much (measured: compiled
+         * recursions need at most the estimate, interpreted ones up to 3.5 times it, and the
+         * carrier has twice the bound). Counted are the functions that call (every recursion cycle
+         * passes through one), in compiled code only at the compilation root: calls inlined into
+         * it are in its machine frame. gc bounds a goroutine's stack at 1 GB; bounding the estimate
+         * by the same figure ends runaway recursion before the thread's stack does
+         * ({@link graalgo.sched.StackExhausted}).
+         */
+        private final int stackCost;
+
+        private static final int INTERPRETED_FRAMES = 3;
+
         @Override
         public Object execute(VirtualFrame frame) {
-            if (poll) {
-                Safepoint.poll(this);
+            if (!poll) {
+                enter(frame);
+                runBody(frame);
+                return result(frame);
             }
+            GoThreadSlot slot = pollEntry();
+            int below = pushCall(slot);
             enter(frame);
             runBody(frame);
-            return result(frame);
+            Object r = result(frame);
+            popCall(slot, below);
+            return r;
+        }
+
+        /** The safepoint poll of a function's entry; the thread's slot, null outside a context. */
+        final GoThreadSlot pollEntry() {
+            GoLanguage language = getLanguage(GoLanguage.class);
+            if (language == null) {
+                Safepoint.poll(this);
+                return null;
+            }
+            GoThreadSlot slot = language.threadSlot();
+            Safepoint.poll(slot);
+            return slot;
+        }
+
+        /**
+         * Counts this call against the goroutine's bound, unless compiled code inlined it; the
+         * estimate to restore when it returns, or -1.
+         */
+        final int pushCall(GoThreadSlot slot) {
+            if (!(CompilerDirectives.inInterpreter() || CompilerDirectives.inCompilationRoot())) {
+                return -1;
+            }
+            return countCall(slot);
+        }
+
+        /**
+         * Counts this call, inlined or not. A deferring function does: an unwinding panic leaves
+         * the estimate high, and the frame that recovers it restores its own.
+         */
+        final int countCall(GoThreadSlot slot) {
+            if (slot == null) {
+                return -1;
+            }
+            int below = slot.stackBytes;
+            if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY,
+                    below >= SchedulerCore.GOROUTINE_STACK_BYTES)) {
+                CompilerDirectives.transferToInterpreter();
+                throw SchedulerCore.stackExhausted();
+            }
+            slot.stackBytes = below + (CompilerDirectives.inInterpreter() ? INTERPRETED_FRAMES * stackCost : stackCost);
+            return below;
+        }
+
+        /** The estimate while this call is the innermost one again (a panic caught here). */
+        final void resumeCall(GoThreadSlot slot, int below) {
+            if (below >= 0) {
+                slot.stackBytes = below + stackCost;
+            }
+        }
+
+        static void popCall(GoThreadSlot slot, int below) {
+            if (below >= 0) {
+                slot.stackBytes = below;
+            }
         }
 
         @ExplodeLoop
@@ -388,7 +465,8 @@ public final class Calls {
 
         @Override
         public Object execute(VirtualFrame frame) {
-            Safepoint.poll(this);
+            GoThreadSlot slot = pollEntry();
+            int below = countCall(slot);
             G g = G.current(this);
             G.Defer mark = g.defers;
             RuntimeException cur = null;
@@ -398,6 +476,7 @@ public final class Calls {
             } catch (GoPanic | Goexit p) {
                 panicked.enter();
                 cur = p;
+                resumeCall(slot, below);
             }
             while (g.defers != mark) {
                 G.Defer d = g.defers;
@@ -416,7 +495,9 @@ public final class Calls {
             if (cur != null) {
                 throw cur;
             }
-            return result(frame);
+            Object r = result(frame);
+            popCall(slot, below);
+            return r;
         }
     }
 
@@ -448,7 +529,8 @@ public final class Calls {
 
         @Override
         public Object execute(VirtualFrame frame) {
-            Safepoint.poll(this);
+            GoThreadSlot slot = pollEntry();
+            int below = countCall(slot);
             frame.setIntStatic(bitsSlot, 0);
             RuntimeException cur = null;
             try {
@@ -457,12 +539,15 @@ public final class Calls {
             } catch (GoPanic | Goexit p) {
                 panicked.enter();
                 cur = p;
+                resumeCall(slot, below);
             }
             cur = runDefers(frame, cur);
             if (cur != null) {
                 throw cur;
             }
-            return result(frame);
+            Object r = result(frame);
+            popCall(slot, below);
+            return r;
         }
 
         @ExplodeLoop

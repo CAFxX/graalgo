@@ -217,8 +217,10 @@ public final class GoContext {
      */
     private Function<Runnable, Thread> goroutineThreads() {
         if (carrierMode) {
-            // Carriers: platform polyglot threads, a handful per program (Carriers).
-            return body -> env.newTruffleThreadBuilder(body).virtual(false).build();
+            // Carriers: platform polyglot threads, a handful per program (Carriers). A goroutine
+            // runs on its carrier's stack, so that stack holds the deepest one gc allows.
+            return body -> env.newTruffleThreadBuilder(body).virtual(false)
+                    .stackSize(SchedulerCore.CARRIER_STACK_BYTES).build();
         }
         return body -> env.newTruffleThreadBuilder(body).virtual(virtualThreads).build();
     }

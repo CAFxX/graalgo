@@ -16,4 +16,6 @@ public final class GoThreadSlot {
     public int pollEpoch = -1;
     /** The goroutine state of the bundle node package (graalgo.go), created on first use. */
     public graalgo.go.runtime.G g;
+    /** The estimated stack bytes of the goroutine running on this thread (graalgo.go's bound). */
+    public int stackBytes;
 }

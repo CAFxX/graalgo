@@ -76,7 +76,11 @@ public final class Safepoint {
             pollBoundary();
             return;
         }
-        graalgo.language.GoThreadSlot slot = lang.threadSlot();
+        poll(lang.threadSlot());
+    }
+
+    /** {@link #poll(com.oracle.truffle.api.nodes.Node)} with the thread's slot in hand. */
+    public static void poll(graalgo.language.GoThreadSlot slot) {
         int epoch = graalgo.sched.SchedulerCore.pollEpoch();
         if (com.oracle.truffle.api.CompilerDirectives.injectBranchProbability(
                 com.oracle.truffle.api.CompilerDirectives.FASTPATH_PROBABILITY, slot.pollEpoch == epoch)) {

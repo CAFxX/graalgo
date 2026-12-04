@@ -56,10 +56,18 @@ public final class GoroutineHandle {
      * only by the thread the goroutine parks on.
      */
     boolean parkInterrupted;
+    /**
+     * {@code Carriers.tryYield}: the current wait before a stack refused by a freeze is tried
+     * again (0: none) and the {@code nanoTime} it ends at. Touched only by the goroutine.
+     */
+    long yieldBackoffNanos;
+    long yieldRetryNanos;
     /** The goroutine's {@code GoroutineState} holder value while unmounted. */
     graalgo.runtime.GoroutineState savedState;
     /** The goroutine's node-package {@code G} while unmounted. */
     graalgo.go.runtime.G savedG;
+    /** The goroutine's {@code GoThreadSlot.stackBytes} while unmounted. */
+    int savedStackBytes;
     /** The scheduler's live list (carrier mode; guarded by its quiescence lock). */
     GoroutineHandle liveNext;
     GoroutineHandle livePrev;

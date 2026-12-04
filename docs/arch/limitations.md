@@ -127,31 +127,42 @@ in gc's `checkptr` wording (exit status 2) — never a wrong result:
 - Re-test trigger: W9a/W8a (descriptor images, syscall `Bytes` roles) and
   every std package admitted to `make test-m1r`.
 
-## Stack depth (M10 self-attack)
+## Stack depth
 
-Guest-language recursion burns host (JVM) stack: each Go call frame costs
-several JVM frames through Truffle dispatch. With the pinned `-Xss32m`
-(M5 stance), measured 2026-10-05: depths 1k/5k/10k/15k run clean (exit 0);
-20k/30k/100k report `graalgo-run: stack overflow` on stderr, exit 2
-(the original run log was research scratch and was not kept; the regression test below re-checks the 100k case). No JVM trace leaks.
+**`-toolexec` path, carrier mode (the default; BUG-0130).** A goroutine
+runs on its carrier's thread stack, reserved at 2 GB and committed only as
+deep as goroutines go. As in gc a goroutine may grow to 1 GB, but what is
+bounded is an estimate: each active call of a function that calls adds
+`200 + 16 * frame slots` bytes (three times that interpreted; calls inlined
+into compiled code add nothing, except of deferring functions). Reaching the bound is gc's fatal error
+(`runtime: goroutine stack exceeds ...`, `fatal error: stack overflow`,
+exit status 2, no deferred call runs), without the runtime frames and
+goroutine traceback gc adds. Measured: `count` over 3,000,000 list nodes
+runs; gc reaches roughly three times deeper. Deviations and costs:
 
-gc grows goroutine stacks dynamically, so very deep recursion that gc
-accepts is rejected here. This is an interpreter-architecture limit, not
-a semantic divergence: no program produces a wrong result, it fails fast.
+- a launched program halts at the bound; an embedded one (the gates' batch
+  runner) unwinds first, which deoptimizes a deep compiled stack frame by
+  frame (about 20 µs a call: a minute or two for the default bound);
+- the first return through a deep compiled stack deoptimizes the same way
+  (ADR-0018, "mass deoptimization": 1,000,000 calls take about 10 s once);
+- a function whose compiled frames outgrew twice the estimate, or an
+  interpreter-only run of one outgrowing six times it, would reach the
+  thread's end instead, where Truffle's walk of the stack costs gigabytes
+  (BUG-0130);
+- a goroutine with more than half a heap region (16 MB) of stack cannot be
+  unmounted: its parks block its carrier (a spare takes over);
+- `runtime/debug.SetMaxStack` does not change the bound;
+  `-Dgraalgo.sched.maxStackBytes` does;
+- thread mode (opt-in) keeps `-Xss32m` stacks (BUG-0131).
 
-- Re-test trigger: Phase 4 (JIT) owns the stack strategy (explicit stack
-  / segmented stacks / deeper host stack). Re-measure the depth limit
-  when the execution model changes.
-- Regression (product launcher, P3SyncMain):
-  [StackDepthLimitTest](../../internal/backend/interop/src/test/java/graalgo/p3sync/launcher/StackDepthLimitTest.java)
-  (`make test-java-fast`) — runs a 100k-deep recursion and asserts a
-  non-zero exit, a `stack overflow` stderr line, no stdout, and no JVM
-  stack trace. Measured 2026-11-18 on the product launcher: exit 1,
-  `graalgo-run: fatal stack overflow in goroutine: java.lang.StackOverflowError: ...`
-  (gc's own overflow is `fatal error: stack overflow`, exit 2 — a
-  remaining message/exit-code divergence). The v1 graalgo-run check
-  (`MainTest.testDeepRecursionReportsCleanStackOverflow`, exit 2) is
-  quarantined with the rest of MainTest until M3.
+**v1 path (M10 self-attack).** Guest recursion burns the pinned `-Xss32m`;
+measured 2026-10-05: depths up to 15k run, 20k and more report
+`stack overflow` on stderr and a non-zero exit.
+[StackDepthLimitTest](../../internal/backend/interop/src/test/java/graalgo/p3sync/launcher/StackDepthLimitTest.java)
+(`make test-java-fast`) pins the 100k case: non-zero exit, a `stack
+overflow` stderr line, no stdout, no JVM stack trace. The v1 graalgo-run
+check (`MainTest.testDeepRecursionReportsCleanStackOverflow`) is
+quarantined with the rest of MainTest until M3.
 
 ## Type descriptors and `runtime.Caller` (`-toolexec` path; toolexec W9a)
 

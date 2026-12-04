@@ -1,6 +1,7 @@
 package graalgo.launcher;
 
 import graalgo.language.GoLanguage;
+import graalgo.sched.SchedulerCore;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -26,6 +27,7 @@ public final class BundleMain {
             fail("usage: graalgo-bundle-run <linked executable> <argv[0]> [program arguments]");
         }
         byte[] bundle = readBundle(args[0]);
+        SchedulerCore.ownProcess();
         int status;
         try (Context context = GoPolyglot.newContext(gomaxprocs(),
                 java.util.Arrays.copyOfRange(args, 1, args.length), java.util.List.of())) {
