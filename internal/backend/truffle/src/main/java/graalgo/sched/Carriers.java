@@ -231,24 +231,34 @@ final class Carriers {
      * the goroutine backs off, doubling, before it tries again.
      */
     private static boolean tryYield(GoroutineHandle h) {
-        long backoff = h.yieldBackoffNanos;
-        if (backoff != 0 && System.nanoTime() - h.yieldRetryNanos < 0) {
+        // The clock is read only while a refusal is remembered.
+        if (h.yieldBackoffNanos != 0 && yieldDeferred(h, System.nanoTime())) {
             return false;
         }
         try {
             boolean yielded = Continuation.yield(SCOPE);
-            if (yielded && backoff != 0) {
+            if (yielded) {
                 h.yieldBackoffNanos = 0;
             }
             return yielded;
         } catch (StackOverflowError tooDeep) {
             // The continuation is untouched: nothing was frozen. A stack that is really
             // exhausted overflows again in the pinned park.
-            backoff = backoff == 0 ? YIELD_RETRY_MIN_NANOS : Math.min(2 * backoff, YIELD_RETRY_MAX_NANOS);
-            h.yieldBackoffNanos = backoff;
-            h.yieldRetryNanos = System.nanoTime() + backoff;
+            yieldRefused(h, System.nanoTime());
             return false;
         }
+    }
+
+    /** Whether a refused yield's backoff still runs at {@code now} ({@code nanoTime}). */
+    static boolean yieldDeferred(GoroutineHandle h, long now) {
+        return h.yieldBackoffNanos != 0 && now - h.yieldRetryNanos < 0;
+    }
+
+    /** A yield refused at {@code now}: the next try waits, twice as long as the last wait. */
+    static void yieldRefused(GoroutineHandle h, long now) {
+        long last = h.yieldBackoffNanos;
+        h.yieldBackoffNanos = last == 0 ? YIELD_RETRY_MIN_NANOS : Math.min(2 * last, YIELD_RETRY_MAX_NANOS);
+        h.yieldRetryNanos = now + h.yieldBackoffNanos;
     }
 
     /**
@@ -508,24 +518,32 @@ final class Carriers {
     private void mount(Carrier c, GoroutineHandle h) {
         sched.mountLocals(h);
         GoroutineState.swapHolder(h.savedState);
-        GoThreadSlot s = c.slot;
-        if (s != null) {
-            s.state = h.savedState;
-            s.g = h.savedG;
-            s.stackBytes = h.savedStackBytes;
+        if (c.slot != null) {
+            load(c.slot, h);
         }
+    }
+
+    /** Puts {@code h}'s per-goroutine values into its carrier's context thread-local. */
+    static void load(GoThreadSlot s, GoroutineHandle h) {
+        s.state = h.savedState;
+        s.g = h.savedG;
+        s.stackBytes = h.savedStackBytes;
+    }
+
+    /** Takes {@code h}'s per-goroutine values back out ({@code state} is the holder's). */
+    static void store(GoThreadSlot s, GoroutineHandle h) {
+        h.savedG = s.g;
+        h.savedStackBytes = s.stackBytes;
+        s.state = null;
+        s.g = null;
+        s.stackBytes = 0;
     }
 
     /** Saves the carrier's goroutine-local values into {@code h}. */
     private void unmount(Carrier c, GoroutineHandle h) {
         h.savedState = GoroutineState.swapHolder(null);
-        GoThreadSlot s = c.slot;
-        if (s != null) {
-            h.savedG = s.g;
-            h.savedStackBytes = s.stackBytes;
-            s.state = null;
-            s.g = null;
-            s.stackBytes = 0;
+        if (c.slot != null) {
+            store(c.slot, h);
         }
         sched.unmountLocals();
     }

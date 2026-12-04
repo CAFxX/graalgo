@@ -147,8 +147,8 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   (ADR-0018, "mass deoptimization": 1,000,000 calls take about 10 s once);
 - a function whose compiled frames outgrew twice the estimate, or an
   interpreter-only run of one outgrowing six times it, would reach the
-  thread's end instead, where Truffle's walk of the stack costs gigabytes
-  (BUG-0130);
+  thread's end instead (reported on stderr before gc's lines), where
+  Truffle's walk of the stack costs gigabytes (BUG-0130);
 - a goroutine with more than half a heap region (16 MB) of stack cannot be
   unmounted: its parks block its carrier (a spare takes over);
 - `runtime/debug.SetMaxStack` does not change the bound;

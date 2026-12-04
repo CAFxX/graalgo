@@ -247,14 +247,18 @@ public final class Calls {
                 CompilerDirectives.transferToInterpreter();
                 throw SchedulerCore.stackExhausted();
             }
-            slot.stackBytes = below + (CompilerDirectives.inInterpreter() ? INTERPRETED_FRAMES * stackCost : stackCost);
+            slot.stackBytes = below + charge();
             return below;
+        }
+
+        private int charge() {
+            return CompilerDirectives.inInterpreter() ? INTERPRETED_FRAMES * stackCost : stackCost;
         }
 
         /** The estimate while this call is the innermost one again (a panic caught here). */
         final void resumeCall(GoThreadSlot slot, int below) {
             if (below >= 0) {
-                slot.stackBytes = below + stackCost;
+                slot.stackBytes = below + charge();
             }
         }
 

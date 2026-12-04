@@ -215,19 +215,18 @@ public final class GoContext {
      * carriers (carrier mode, the default), else one virtual thread per
      * goroutine unless {@code go.GoroutineThreads=platform}.
      */
-    private Function<Runnable, Thread> goroutineThreads() {
+    private Function<Runnable, Thread> goroutineThreads(long carrierStack) {
         if (carrierMode) {
-            // Carriers: platform polyglot threads, a handful per program (Carriers). A goroutine
-            // runs on its carrier's stack, so that stack holds the deepest one gc allows.
-            return body -> env.newTruffleThreadBuilder(body).virtual(false)
-                    .stackSize(SchedulerCore.CARRIER_STACK_BYTES).build();
+            // Carriers: platform polyglot threads, a handful per program (Carriers).
+            return body -> env.newTruffleThreadBuilder(body).virtual(false).stackSize(carrierStack).build();
         }
         return body -> env.newTruffleThreadBuilder(body).virtual(virtualThreads).build();
     }
 
     /** A new scheduler for this context's goroutines. */
-    private SchedulerCore newScheduler(int gomaxprocs) {
-        SchedulerCore s = new SchedulerCore(gomaxprocs, SchedulerCore.DEFAULT_QUANTUM_NANOS, goroutineThreads(),
+    private SchedulerCore newScheduler(int gomaxprocs, long carrierStack) {
+        SchedulerCore s = new SchedulerCore(gomaxprocs, SchedulerCore.DEFAULT_QUANTUM_NANOS,
+                goroutineThreads(carrierStack),
                 carrierMode ? language.threadSlot::get : null, carrierMode);
         s.bindContext(this::closing);
         return s;
@@ -283,7 +282,8 @@ public final class GoContext {
             if (gmp <= 0) {
                 gmp = Runtime.getRuntime().availableProcessors();
             }
-            SchedulerCore sched = newScheduler(gmp);
+            // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
+            SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
             scheduler = sched;
             graalgo.go.runtime.GoProcess p =
                     new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
@@ -382,7 +382,8 @@ public final class GoContext {
             // gc's default: one P per CPU.
             gmp = Runtime.getRuntime().availableProcessors();
         }
-        SchedulerCore sched = newScheduler(gmp);
+        // v1 (deleted at M3) has no stack bound: its carriers keep the JVM's -Xss (size 0).
+        SchedulerCore sched = newScheduler(gmp, 0);
         scheduler = sched;
         SchedulerCore prev = SchedulerCore.install(sched);
         sched.start();
