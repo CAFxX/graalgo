@@ -1,8 +1,5 @@
 package graalgo.runtime;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-
 import graalgo.sched.GoroutineHandle;
 import graalgo.sched.SchedulerCore;
 import graalgo.jfr.ChannelOp;
@@ -66,8 +63,8 @@ public class GoChan implements ChanOps.Chan {
     /** The element zero value, for recv-on-closed-drained. */
     private final Object zeroValue;
 
-    private final Deque<ChanWaiter> sendWaiters = new ArrayDeque<>();
-    private final Deque<ChanWaiter> recvWaiters = new ArrayDeque<>();
+    private final WaiterQueue sendWaiters = new WaiterQueue();
+    private final WaiterQueue recvWaiters = new WaiterQueue();
 
     /**
      * @param capacity buffer capacity (0 = unbuffered)
@@ -128,6 +125,10 @@ public class GoChan implements ChanOps.Chan {
     /** A goroutine parked on this channel (plain or select case). */
     abstract static class ChanWaiter {
         final GoroutineHandle handle;
+        /** The links of the {@link WaiterQueue} holding this waiter; all null when none does. */
+        WaiterQueue queue;
+        ChanWaiter prev;
+        ChanWaiter next;
 
         ChanWaiter(GoroutineHandle handle) {
             this.handle = handle;
@@ -218,7 +219,7 @@ public class GoChan implements ChanOps.Chan {
      * Dequeues the first waiter this waker claims ({@link ChanWaiter#claim}), dropping the
      * dead ones before it; null if there is none.
      */
-    private static ChanWaiter dequeue(Deque<ChanWaiter> q) {
+    private static ChanWaiter dequeue(WaiterQueue q) {
         ChanWaiter w;
         do {
             w = q.pollFirst();
