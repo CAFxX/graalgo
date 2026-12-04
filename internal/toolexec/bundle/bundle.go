@@ -7,7 +7,7 @@
 //	stub ELF | bundle | trailer
 //	trailer := bundle offset (8 bytes LE) | bundle length (8 bytes LE) | "GGB1"
 //	bundle  := "GGBN" | version | runner | main package | count | x* | modinfo
-//	           | resolution | count | package*
+//	           | goroot | resolution | count | package*
 //	x       := "importpath.name=value" (a link -X setting)
 //	resolution := registry version | registry hash | count | func* | count | var*
 //	func    := package | name | intrinsic | target package | target name
@@ -29,7 +29,7 @@ import (
 const (
 	bundleMagic  = "GGBN"
 	trailerMagic = "GGB1"
-	version      = 3
+	version      = 4
 	trailerLen   = 8 + 8 + len(trailerMagic)
 )
 
@@ -54,6 +54,12 @@ type Bundle struct {
 	// ModInfo is the main module's build info (importcfg.link "modinfo"),
 	// what debug.ReadBuildInfo reports.
 	ModInfo string
+	// Goroot is the link's GOROOT, what replaces the "$GOROOT" that the
+	// compiler records in the file names of standard-library positions, as
+	// cmd/link does (ld.expandGoroot); "" under -trimpath. cmd/go's build
+	// cache shares one compiled std package between GOROOTs, so only the
+	// link knows the name.
+	Goroot string
 	// Resolution is the link's symbol resolution (design §5.3).
 	Resolution Resolution
 	Packages   []Package
@@ -102,6 +108,7 @@ func Encode(b *Bundle) []byte {
 		out = appendBytes(out, []byte(x))
 	}
 	out = appendBytes(out, []byte(b.ModInfo))
+	out = appendBytes(out, []byte(b.Goroot))
 	r := &b.Resolution
 	out = binary.AppendUvarint(out, r.RegistryVersion)
 	out = appendBytes(out, []byte(r.RegistryHash))
@@ -197,6 +204,7 @@ func Decode(data []byte) (*Bundle, error) {
 		b.X = append(b.X, string(d.bytes()))
 	}
 	b.ModInfo = string(d.bytes())
+	b.Goroot = string(d.bytes())
 	b.Resolution.RegistryVersion = d.uvarint()
 	b.Resolution.RegistryHash = string(d.bytes())
 	nf := d.uvarint()

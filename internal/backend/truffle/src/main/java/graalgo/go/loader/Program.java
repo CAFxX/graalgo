@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * "undefined" error, at run time.
  *
  * <p>Bundle wire format ({@code internal/toolexec/bundle}): {@code "GGBN" | version | runner |
- * main package | count | x* | modinfo | resolution | count | (import path | GIR)*} with
+ * main package | count | x* | modinfo | goroot | resolution | count | (import path | GIR)*} with
  * {@code resolution := registry version | registry hash | count | (package | name | intrinsic |
  * target package | target name)* | count | (package | name | target package | target name)*},
  * unsigned varints and length-prefixed bytes.
@@ -67,6 +67,9 @@ public final class Program {
 
     private String godebugDefault = "";
 
+    /** The link's GOROOT ("" under -trimpath): {@link #expandGoroot}. */
+    private String goroot = "";
+
     /** The link's {@code -X runtime.godebugDefault} ("" when cmd/go set none). */
     public String godebugDefault() {
         return godebugDefault;
@@ -81,8 +84,8 @@ public final class Program {
         }
         pos[0] = 4;
         long version = uvarint(bundle, pos);
-        if (version != 3) {
-            throw new IllegalArgumentException("bundle version " + version + ", this runtime reads 3");
+        if (version != 4) {
+            throw new IllegalArgumentException("bundle version " + version + ", this runtime reads 4");
         }
         bytes(bundle, pos);
         String mainPath = new String(bytes(bundle, pos), StandardCharsets.UTF_8);
@@ -96,6 +99,7 @@ public final class Program {
             }
         }
         bytes(bundle, pos);
+        p.goroot = string(bundle, pos);
         long registryVersion = uvarint(bundle, pos);
         String registryHash = string(bundle, pos);
         if (registryVersion != IntrinsicTable.VERSION || !registryHash.equals(IntrinsicTable.HASH)) {
@@ -307,7 +311,8 @@ public final class Program {
         if (name == null || name.isEmpty()) {
             return null;
         }
-        return sources.computeIfAbsent(name, n -> {
+        return sources.computeIfAbsent(name, recorded -> {
+            String n = expandGoroot(recorded, goroot);
             Source.LiteralBuilder b = Source.newBuilder(GoLanguage.ID, "", n).content(Source.CONTENT_NONE)
                     .internal(n.startsWith("<")).cached(false);
             if (n.startsWith("/")) {
@@ -315,6 +320,23 @@ public final class Program {
             }
             return b.build();
         });
+    }
+
+    /**
+     * cmd/link's {@code expandGoroot}: gc's compiler records a standard-library file as
+     * {@code $GOROOT/...} and the linker puts its own GOROOT there; without one (-trimpath) the
+     * name stays.
+     */
+    public static String expandGoroot(String file, String goroot) {
+        final String prefix = "$GOROOT/";
+        if (goroot.isEmpty() || !file.startsWith(prefix)) {
+            return file;
+        }
+        int end = goroot.length();
+        while (end > 0 && goroot.charAt(end - 1) == '/') {
+            end--;
+        }
+        return goroot.substring(0, end) + file.substring(prefix.length() - 1);
     }
 
     public void run(GoProcess process) {

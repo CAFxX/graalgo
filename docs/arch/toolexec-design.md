@@ -556,9 +556,10 @@ output := ELF launcher stub (prebuilt, static, gc-compiled)
           | bundle
           | trailer (bundle offset, length, "GGB1")
 bundle := manifest | per-package GIR files, concatenated, uncompressed
-          (as built: bundle/ format version 2 carries runner, main package,
-          the link -X settings and the main module's modinfo, then the
-          package table)
+          (as built: bundle/ format version 4 carries runner, main package,
+          the link -X settings, the main module's modinfo, the link's
+          GOROOT (cmd/link's "$GOROOT" expansion in std file names,
+          BUG-0190), the resolved table and the package table)
 manifest := format version, runtime manifest hash, GOOS/GOARCH,
             main package, package table (import path -> offset, length),
             init order, -X assignments,
@@ -1294,7 +1295,7 @@ type of the link has a method of that name. gc also matches the signature
 and requires the conversion itself; the rule only over-approximates. (A
 first version reached every method whose name any interface declares; it
 failed the link of an M1a program whose interface has a `Name` method,
-through `runtime.(*Func).Name`.) The bundle (format version 3) carries the
+through `runtime.(*Func).Name`.) The bundle (format version 4) carries the
 registry version and hash and the resolved table; the loader applies it and
 resolves nothing itself (`Program.bound`, `PackageUnit.global`), refuses a
 bundle of another registry, and initializes `runtime` first. A build against

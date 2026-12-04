@@ -13,6 +13,7 @@ func TestRoundTripThroughExecutable(t *testing.T) {
 		Main:    "main",
 		X:       []string{"main.version=v1", "runtime.godebugDefault=panicnil=1"},
 		ModInfo: "path\tmain\n",
+		Goroot:  "/usr/local/go",
 		Resolution: Resolution{
 			RegistryVersion: 7, RegistryHash: "00ff",
 			Funcs: []FuncBinding{
@@ -41,7 +42,8 @@ func TestRoundTripThroughExecutable(t *testing.T) {
 	if !reflect.DeepEqual(got.Resolution, want.Resolution) {
 		t.Fatalf("resolution: got %+v, want %+v", got.Resolution, want.Resolution)
 	}
-	if got.Runner != want.Runner || got.Main != want.Main || len(got.Packages) != 2 ||
+	if got.Runner != want.Runner || got.Main != want.Main || got.ModInfo != want.ModInfo ||
+		got.Goroot != want.Goroot || !reflect.DeepEqual(got.X, want.X) || len(got.Packages) != 2 ||
 		got.Packages[0].ImportPath != "example.com/m/lib" || !reflect.DeepEqual(got.Packages[0].IR, []byte{1, 2, 3}) ||
 		got.Packages[1].ImportPath != "main" || len(got.Packages[1].IR) != 0 {
 		t.Fatalf("round trip mismatch: %+v", got)

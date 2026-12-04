@@ -76,6 +76,24 @@ public final class SourcesTest {
         check(root(positions("main.T.M-fm", true), stmt(1)).isInternal(), "a wrapper is internal");
     }
 
+    /** cmd/link's expandGoroot (BUG-0190); end to end: test/m1d/programs/std_source_paths.go. */
+    public void testGorootExpansion() {
+        String[][] cases = {
+            // recorded name, the link's GOROOT, the program's name
+            {"$GOROOT/src/sort/slice.go", "/usr/local/go", "/usr/local/go/src/sort/slice.go"},
+            {"$GOROOT/src/sort/slice.go", "/usr/local/go//", "/usr/local/go/src/sort/slice.go"},
+            {"$GOROOT/src/sort/slice.go", "/", "/src/sort/slice.go"},
+            {"$GOROOT/src/sort/slice.go", "", "$GOROOT/src/sort/slice.go"},
+            {"$GOROOTX/src/a.go", "/usr/local/go", "$GOROOTX/src/a.go"},
+            {"$GOROOT", "/usr/local/go", "$GOROOT"},
+            {"/src/$GOROOT/a.go", "/usr/local/go", "/src/$GOROOT/a.go"},
+            {"sort/slice.go", "/usr/local/go", "sort/slice.go"},
+        };
+        for (String[] c : cases) {
+            eq(graalgo.go.loader.Program.expandGoroot(c[0], c[1]), c[2], c[0] + " in " + c[1]);
+        }
+    }
+
     public void testStatementSections() {
         Stmt a = stmt(2);
         Stmt b = stmt(3);

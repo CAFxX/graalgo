@@ -611,7 +611,8 @@ func link(args []string) {
 	// -X settings (the user's -ldflags and cmd/go's own, e.g.
 	// runtime.godebugDefault) and the module build info travel in the
 	// bundle; the backend applies them (design §3.6).
-	b := &bundle.Bundle{Runner: runnerPath(), X: fl.multi["X"], ModInfo: modinfo}
+	b := &bundle.Bundle{Runner: runnerPath(), X: fl.multi["X"], ModInfo: modinfo,
+		Goroot: os.Getenv("GOROOT")}
 	// cmd/link's own settings after the flags' (ld.Main): the toolchain's
 	// GOROOT, which runtime.GOROOT reports (cmd/go clears GOROOT under
 	// -trimpath, and then there is none), its version (runtime.Version),
