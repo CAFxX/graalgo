@@ -1700,7 +1700,9 @@ Gate: [test/gotest/](../../test/gotest/run.sh) (`make test-gotest`,
 per-push). Std's own tests as the oracle:
 [std.sh](../../test/gotest/std.sh) over the list
 [std.txt](../../test/gotest/std.txt) (`make test-gotest-std`, weekly with
-`make test`): each excluded test names its reason and must still fail.
+`make test`): each excluded test names its reason and must still fail in
+the way its line pins ([std_excl.py](../../test/gotest/std_excl.py):
+a hash of what it said; BUG-0203).
 What remains of M2's row (§8):
 
 - cmd/go's test-protocol txtar scripts;

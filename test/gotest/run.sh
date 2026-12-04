@@ -43,7 +43,6 @@ RUNNER="$ROOT/internal/backend/graalgo-bundle-run"
 [ -f "$ROOT/internal/backend/truffle/out/classes/graalgo/launcher/BundleMain.class" ] \
     || infra_die "backend not built (BundleMain missing) — run \`make build\` at the repo root"
 command -v python3 >/dev/null || infra_die "python3 not found"
-python3 "$HERE/test_norm.py" -q || { echo "gotest: norm.py's own tests failed"; exit 1; }
 infra_mktemp gotest
 TIMEOUT="${GOTEST_TIMEOUT:-300}"
 export TOOLEXEC_TEST_TIMEOUT="$TIMEOUT"

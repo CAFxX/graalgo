@@ -302,7 +302,9 @@ Related: [Makefile](../Makefile) (root build entry point),
     [norm.py](../test/gotest/norm.py) ([its tests](../test/gotest/test_norm.py)).
     [std.sh](../test/gotest/std.sh) runs std's own tests the same way over
     [std.txt](../test/gotest/std.txt) (`make test-gotest-std`, weekly with
-    `make test`).
+    `make test`), each excluded test failing as its line pins
+    ([std_excl.py](../test/gotest/std_excl.py),
+    [its tests](../test/gotest/test_std_excl.py)).
   - [fuzz/](../test/fuzz/) — the differential fuzzer
     (`make fuzz-newpath N= SEED=`, nightly
     [fuzz-newpath.yml](../.github/workflows/fuzz-newpath.yml), not per-push):

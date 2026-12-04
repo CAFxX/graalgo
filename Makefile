@@ -37,7 +37,7 @@
 #               GATE_BASE or the merge-base), the exclusion-register
 #               gate (bug id + signature per deferred-parity entry), the
 #               stdlib fork's exclusion list (tools/stdlib-excl), every
-#               .github/scripts/test_*.py, markdown links, `tools/req`'s
+#               gate directory's test_*.py, markdown links, `tools/req`'s
 #               tests + `lint`); vet-spikes (go vet of the test/spikes/abi
 #               probe modules)
 #     test-pin-smoke
@@ -247,7 +247,7 @@ check-repo:
 	# ##[error] annotation through setup-go's problem matcher (the top
 	# annotation of a red run pointed at test_check_ratchets.py's planted
 	# tools/b.go). A self-test's output is shown only when it fails.
-	@set -e; for t in .github/scripts/test_*.py test/java/test_*.py test/lib/test_*.py test/corpus/test_*.py; do \
+	@set -e; for t in .github/scripts/test_*.py test/java/test_*.py test/lib/test_*.py test/corpus/test_*.py test/gotest/test_*.py; do \
 	  if out=$$(python3 $$t 2>&1); then echo "== $$t: ok"; \
 	  else echo "== $$t: FAILED"; echo "$$out"; exit 1; fi; done
 	python3 .github/scripts/check_tracked_files.py
