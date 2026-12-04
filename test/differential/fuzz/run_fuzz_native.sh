@@ -65,7 +65,7 @@ for target in FuzzStringsToUpper FuzzStringsToLower FuzzStringsTrimSpace \
     FuzzStringsCount FuzzStringsReplaceAll FuzzStrconvAtoi FuzzStrconvItoa \
     FuzzBytesToUpper; do
   echo "--- $target ---"
-  go test -run=NONE -fuzz="$target" -fuzztime="${FUZZTIME}s" . 2>&1 | tail -2
+  go test -fuzz="$target" -run=NONE -fuzztime="${FUZZTIME}s" . 2>&1 | tail -2
 done
 
 echo "== [2/4] replay: materialize differential corpus =="

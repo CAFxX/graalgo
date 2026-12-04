@@ -156,8 +156,9 @@ Evaluated and not taken: `-XX:TieredStopAtLevel=1` (bundle JVM: -31% CPU,
 same wall; it changes the host JIT the runtime's concurrency is tested
 under); `-XX:+UseSerialGC` (no gain); the JDK 25 AOT cache
 (`-XX:AOTCacheOutput` produced no usable cache with the JVMCI-enabled
-launch; dynamic CDS stays); go test caching for test-toolexec (its tests
-exec `go build`/the backend, whose inputs go test cannot hash).
+launch; dynamic CDS stays); go test result caching for any gate (their
+tests read files outside their module and exec `go build`/the backend,
+whose inputs go test cannot hash: BUG-0210).
 
 Next levers (round 3): a batch BundleMain (programs in fresh Contexts of
 one JVM, process isolation kept for exit/deadlock/signal programs) for the
@@ -283,8 +284,8 @@ reboot), so they read lower than the same gates under the usual 10–20 load.
    batch runner (programs in fresh polyglot Contexts of one warm JVM, with
    process isolation kept for exit/deadlock/signal programs) — needs
    BundleMain support.
-2. **test-toolexec** (40 s): Go-cached when unchanged (locally, and in CI
-   through the restored cache).
+2. **test-toolexec** (40 s): runs on every call (`-count=1`, BUG-0210);
+   only compilation is cached.
 3. **test-java-fast** (41 s): fixed `Thread.sleep`/stress windows in the
    scheduler tests; replace sleeps with condition waits where the test is
    about ordering.
@@ -304,7 +305,7 @@ mutant anchors (`compare-signed`, `index-misses-last-position`).
   excludes the package variable initializers (`init·vars`): compiled
   eagerly, unicode's tables alone take > 100 s of partial evaluation.
 - **check-repo** gains `tools/mutation`'s `go test` (every mutant anchor
-  applies exactly once, every kill program exists; < 1 s, cached) and
+  applies exactly once, every kill program exists; < 1 s) and
   `test/corpus/test_std_gate.py` (< 0.1 s).
 - **Per-push programs added**: `test/m1a/programs/loopvar_range.go`,
   `test/m1r/programs/nondeterminism.go`, `test/m1c/programs/goexit_timer.go`

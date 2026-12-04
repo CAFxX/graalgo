@@ -60,9 +60,9 @@ MOD="$TMP/mod"
 
 # The go test cases: id, then the arguments.
 CMD_CASES=(
-    "json -json -count=1 -skip TestParallel ./calc ./fail"
-    "panic -count=1 ./boom"
-    "timeout -count=1 -timeout 2s ./hang"
+    "json -json -skip TestParallel ./calc ./fail"
+    "panic ./boom"
+    "timeout -timeout 2s ./hang"
 )
 # The test binary cases: id, package, then the arguments ('|' as in
 # -test.run: no field holds a space).
@@ -123,7 +123,7 @@ check() { # <id>
 # --- go test -----------------------------------------------------------
 gc_cmd() {
     local st=0
-    ( cd "$MOD" && timeout "$TIMEOUT" "$GO" test -tags=purego "${args[@]}" ) >"$w/gc.raw" 2>&1 || st=$?
+    ( cd "$MOD" && timeout "$TIMEOUT" "$GO" test -count=1 -tags=purego "${args[@]}" ) >"$w/gc.raw" 2>&1 || st=$?
     scrub "$w/gc.raw" "$w/gc.out"
     : > "$w/gc.err"
     echo "$st" > "$w/gc.status"
@@ -152,6 +152,7 @@ touch -d '1 hour ago' "$TMP/cachemod/calc/testdata/words.txt"
 w="$TMP/w/cache"
 mkdir -p "$w"
 st=0
+# go-test-cache: this case compares the two legs' caching; the module is new in every run
 ( cd "$TMP/cachemod" && timeout "$TIMEOUT" "$GO" test -tags=purego ./calc \
     && timeout "$TIMEOUT" "$GO" test -tags=purego ./calc ) >"$w/gc.raw" 2>&1 || st=$?
 scrub "$w/gc.raw" "$w/gc.out"
@@ -159,7 +160,8 @@ scrub "$w/gc.raw" "$w/gc.out"
 echo "$st" > "$w/gc.status"
 grep -q '(cached)$' "$w/gc.out" || infra_die "gc did not cache the test result: $(cat "$w/gc.out")"
 st=0
-( cd "$TMP/cachemod" && toolexec_test "$RUNNER" ./calc && toolexec_test "$RUNNER" ./calc ) >"$w/gg.out" 2>&1 || st=$?
+# go-test-cache: the graalgo leg of the same case
+( cd "$TMP/cachemod" && toolexec_test_cached "$RUNNER" ./calc && toolexec_test_cached "$RUNNER" ./calc ) >"$w/gg.out" 2>&1 || st=$?
 : > "$w/gg.err"
 echo "$st" > "$w/gg.status"
 check cache
@@ -174,7 +176,7 @@ mkdir -p "$TMP/gcbin" "$TMP/ggbin" "$TMP/plantbin"
 gc_bin() {
     local st=0
     if [ ! -x "$TMP/gcbin/$pkg.test" ]; then
-        ( cd "$MOD" && timeout "$TIMEOUT" "$GO" test -tags=purego -c -o "$TMP/gcbin/$pkg.test" "./$pkg" ) \
+        ( cd "$MOD" && timeout "$TIMEOUT" "$GO" test -c -tags=purego -o "$TMP/gcbin/$pkg.test" "./$pkg" ) \
             >"$w/gc.build" 2>&1 || infra_die "gc cannot build the tests of $pkg: $(head -5 "$w/gc.build")"
     fi
     ( cd "$MOD/$pkg" && timeout "$TIMEOUT" "$TMP/gcbin/$pkg.test" "${args[@]}" ) >"$w/gc.raw" 2>"$w/gc.rawerr" </dev/null || st=$?

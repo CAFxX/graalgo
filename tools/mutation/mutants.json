@@ -266,10 +266,10 @@
   {
    "id": "M-LOWER-03",
    "class": "lowering: loop-variable semantics (range)",
-   "file": "internal/backend/truffle/src/main/java/graalgo/go/build/NodeFactory.java",
-   "description": "for k, v := range loops store every iteration into one shared variable instead of a fresh one (pre-Go 1.22 semantics): closures and pointers taken in the body all see the last value. (Replaces an emitter mutant of the GIR Range.PerIter flag, which the node package never reads: equivalent.)",
-   "old": "        return storeTo(target, r.define() ? r.fresh() : null, v, null);",
-   "new": "        return storeTo(target, null, v, null);",
+   "file": "internal/toolexec/emit/body.go",
+   "description": "range loops are emitted with GIR's Range.PerIter unset, so every iteration stores into one shared variable (pre-Go 1.22 semantics): closures and pointers taken in the body all see the last value.",
+   "old": "\t\tst.PerIter = fs.perIteration(s.Pos())",
+   "new": "\t\tst.PerIter = false",
    "kill": [
     "m1a:test/m1a/programs/loopvar_range.go",
     "m1c:test/m1c/programs/time_timers.go"
