@@ -190,16 +190,28 @@ public final class GoProcess {
     }
 
     private void fatalPanic(GoPanic top) {
+        // A returning main waits for the report (gc runningPanicDefers); it ends in requestExit.
+        sched.beginPanicReport();
+        try {
+            reportPanic(top);
+        } finally {
+            sched.endPanicReport();
+        }
+    }
+
+    private void reportPanic(GoPanic top) {
         // gc preprintpanics: every Error()/String() runs before anything prints; a method that
         // panics turns the report into the throw "panic while printing panic value".
         String chain;
         try {
             chain = renderChain(top);
         } catch (GoPanic inner) {
-            writeErr(("fatal error: panic while printing panic value: " + throwValueText(inner.value)
-                    + "\n\ngoroutine " + sched.currentGoroutine().id + " [running]:\n")
-                    .getBytes(StandardCharsets.UTF_8));
-            sched.requestExit(2);
+            panicWhilePrinting(throwValueText(inner.value));
+            return;
+        } catch (graalgo.runtime.Goexit g) {
+            // gc recovers nothing from a Goexit here and its runtime then crashes ("fatal error:
+            // unknown pc", a gc defect); the panic stays fatal and the cause is named.
+            panicWhilePrinting("runtime.Goexit called");
             return;
         }
         StringBuilder sb = new StringBuilder(chain);
@@ -217,6 +229,13 @@ public final class GoProcess {
             otherGoroutines(sb);
         }
         writeErr(sb.toString().getBytes(StandardCharsets.UTF_8));
+        sched.requestExit(2);
+    }
+
+    private void panicWhilePrinting(String cause) {
+        writeErr(("fatal error: panic while printing panic value: " + cause
+                + "\n\ngoroutine " + sched.currentGoroutine().id + " [running]:\n")
+                .getBytes(StandardCharsets.UTF_8));
         sched.requestExit(2);
     }
 

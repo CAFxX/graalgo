@@ -10,6 +10,10 @@
 #    counted. The bound is lowered to 8 MB, so the run takes seconds; the message is gc's first
 #    two lines, with that figure.
 #
+# 3. runtime.Goexit in the Error() of an uncaught panic's value, in a goroutine while main
+#    blocks: still fatal, exit status 2, the cause named (gc crashes there with "fatal error:
+#    unknown pc", so no differential program can hold it).
+#
 # Env: as test/m1r/run.sh. Exit: the infra.sh contract.
 set -uo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,6 +64,10 @@ runtime: goroutine stack exceeds 8000000-byte limit
 fatal error: stack overflow
 
 goroutine 1 [running]:"
+run goexit "" goexit-in-panic-report
+check goexit 2 "fatal error: panic while printing panic value: runtime.Goexit called
+
+goroutine 2 [running]:"
 
 [ "$fail" -eq 0 ] || exit "$DIVERGENCE_EXIT"
 echo "m1r stack: pass"
