@@ -21,8 +21,8 @@ public final class ProcessHalt {
     }
 
     /** {@code org.jacoco.agent.rt.RT.getAgent().dump(false)}, reflectively: the agent is not a
-     * compile-time dependency. A failed dump is loud: the coverage run must not silently measure
-     * less than it ran. */
+     * compile-time dependency. A failed dump throws, ending the JVM with the exception instead of
+     * the program's status: the coverage run must not silently measure less than it ran. */
     private static void dumpCoverage() {
         try {
             Object agent = Class.forName("org.jacoco.agent.rt.RT", true, ClassLoader.getSystemClassLoader())
@@ -30,8 +30,7 @@ public final class ProcessHalt {
             Class.forName("org.jacoco.agent.rt.IAgent", true, ClassLoader.getSystemClassLoader())
                     .getMethod("dump", boolean.class).invoke(agent, false);
         } catch (ReflectiveOperationException e) {
-            System.err.println("graalgo: coverage dump failed: " + e);
-            System.err.flush();
+            throw new IllegalStateException("graalgo: coverage dump failed", e);
         }
     }
 }
