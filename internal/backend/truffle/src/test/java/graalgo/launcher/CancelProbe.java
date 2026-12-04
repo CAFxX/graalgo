@@ -154,7 +154,7 @@ public final class CancelProbe {
         ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
         PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8);
         Context context = GoPolyglot.newContextBuilder(4,
-                new String[] {exe, ready.toString(), scenario, Integer.toString(parked)}, List.of())
+                new String[] {exe, ready.toString(), scenario, Integer.toString(parked)})
                 .err(err).build();
         Source source = Source.newBuilder(GoLanguage.ID, ByteSequence.create(bundle), exe)
                 .mimeType(GoLanguage.BUNDLE_MIME).buildLiteral();

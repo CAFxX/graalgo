@@ -86,8 +86,8 @@ public final class GcTortureTest {
             });
 
             Thread.sleep(500);
-            GcInterop.gc();
-            GcInterop.gc();
+            System.gc();
+            System.gc();
             assertTrue(weak.get() != null,
                     "channel-parked goroutine's graph was collected (root under-enumeration!)");
 
@@ -95,7 +95,7 @@ public final class GcTortureTest {
             h.graph = null; // drop; closure ref dies with goroutine
 
             for (int i = 0; i < 20 && weak.get() != null; i++) {
-                GcInterop.gc();
+                System.gc();
             }
             assertTrue(weak.get() == null,
                     "graph not collected after goroutine exit (over-retention!)");
@@ -113,19 +113,19 @@ public final class GcTortureTest {
                 if (size == 0) {
                     throw new AssertionError("graph empty");
                 }
-                Timers.sleep(2_000_000_000L);
+                SchedulerCore.current().sleep(2_000_000_000L);
             });
 
             Thread.sleep(500);
-            GcInterop.gc();
-            GcInterop.gc();
+            System.gc();
+            System.gc();
             assertTrue(weak.get() != null,
                     "timer-parked goroutine's graph was collected (root under-enumeration!)");
 
             Thread.sleep(2500);
             h.graph = null;
             for (int i = 0; i < 20 && weak.get() != null; i++) {
-                GcInterop.gc();
+                System.gc();
             }
             assertTrue(weak.get() == null,
                     "graph not collected after goroutine exit (over-retention!)");
@@ -149,8 +149,8 @@ public final class GcTortureTest {
             });
 
             Thread.sleep(500);
-            GcInterop.gc();
-            GcInterop.gc();
+            System.gc();
+            System.gc();
             assertTrue(weak.get() != null,
                     "quantum-parked goroutine's graph was collected (root under-enumeration!)");
 
@@ -158,7 +158,7 @@ public final class GcTortureTest {
             Thread.sleep(500);
             h.graph = null;
             for (int i = 0; i < 20 && weak.get() != null; i++) {
-                GcInterop.gc();
+                System.gc();
             }
             assertTrue(weak.get() == null,
                     "graph not collected after goroutine exit (over-retention!)");

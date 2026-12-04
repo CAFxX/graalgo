@@ -17,8 +17,7 @@ import java.util.function.Predicate;
  * The Truffle coding conventions (truffle-design.md §16) over the compiled new node package
  * ({@code graalgo.go.*}), the shared runtime ({@code graalgo.sched.*}, {@code graalgo.syscall.*},
  * {@code graalgo.safepoint.*}) and the classes of {@code graalgo.runtime} and
- * {@code graalgo.language} they reference directly. v1's packages are not scanned (deleted at
- * M3; check_layering.py keeps them out of the new path).
+ * {@code graalgo.language} they reference directly.
  *
  * <p>Every finding must be in {@link #ALLOWLIST} (rule, location, reason), and every allowlist
  * entry must still be a finding: an entry the code no longer needs fails as stale, so the list
@@ -29,9 +28,8 @@ import java.util.function.Predicate;
 public final class NodeConventionsTest {
     static final String ALLOWLIST = "internal/backend/truffle/src/test/java/graalgo/conventions/allowlist.txt";
 
-    /** graalgo.sched.nodes is v1's {@code go} statement node (deleted at M3, toolexec-design §9.1). */
     private static final Predicate<String> SCOPE = n -> n.startsWith("graalgo.go.")
-        || (n.startsWith("graalgo.sched.") && !n.startsWith("graalgo.sched.nodes."))
+        || n.startsWith("graalgo.sched.")
         || n.startsWith("graalgo.syscall.") || n.startsWith("graalgo.safepoint.");
     private static final Predicate<String> SHARED = n -> n.startsWith("graalgo.runtime.")
         || n.startsWith("graalgo.language.");

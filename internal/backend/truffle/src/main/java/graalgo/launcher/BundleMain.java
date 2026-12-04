@@ -31,7 +31,7 @@ public final class BundleMain {
         SchedulerCore.ownProcess();
         int status;
         try (Context context = GoPolyglot.newContext(gomaxprocs(),
-                java.util.Arrays.copyOfRange(args, 1, args.length), java.util.List.of())) {
+                java.util.Arrays.copyOfRange(args, 1, args.length))) {
             Source source = Source.newBuilder(GoLanguage.ID, ByteSequence.create(bundle), args[0])
                     .mimeType(GoLanguage.BUNDLE_MIME).buildLiteral();
             status = context.eval(source).asInt();

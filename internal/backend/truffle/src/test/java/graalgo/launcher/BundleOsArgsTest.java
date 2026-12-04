@@ -12,7 +12,7 @@ import java.util.Map;
  * The process view of linked programs: {@code os.Args} is what gc's is (the {@code argv[0]} the
  * program was invoked with, then every argument verbatim), both in a process of its own and in
  * the batch runner's shared JVM, where nothing of one program's environment reaches the next
- * (B-02 on the new path; v1's launcher: {@link LauncherOsArgsTest}).
+ * (B-02).
  */
 public final class BundleOsArgsTest {
 

@@ -236,7 +236,7 @@ public final class SchedulerCore {
         SchedulerCore sc = installed;
         if (sc == null) {
             throw new IllegalStateException(
-                    "graalgo.sched: no SchedulerCore installed (SchedMain installs one; "
+                    "graalgo.sched: no SchedulerCore installed (a GoContext run installs one; "
                     + "plain Phase-1 runs must not reach scheduler entry points)");
         }
         return sc;
@@ -356,10 +356,6 @@ public final class SchedulerCore {
         // which parks while pinned; doing it lazily on a goroutine carrier
         // emits jdk.VirtualThreadPinned on the conformance corpus.
         JfrEvents.ensureRegistered();
-        // Same reason: GoroutineState.install consults the Go context
-        // holder on every goroutine start; initialize its class here, not
-        // first on a goroutine carrier (class-init waits pin).
-        graalgo.language.GoContext.activeOrNull();
         this.drainer = new Drainer(this);
         this.timerHeap = new graalgo.runtime.TimerHeap(this);
     }
@@ -412,8 +408,7 @@ public final class SchedulerCore {
     }
 
     /**
-     * Enter blocking I/O (P2-M3, GG-0063/GG-SCHED-0006 — v1 netpoller
-     * deletion): releases the goroutine's in-flight slot synchronously
+     * Enter blocking I/O (P2-M3, GG-0063/GG-SCHED-0006): releases the goroutine's in-flight slot synchronously
      * (returns only after the drainer has released it), so the slot is
      * immediately available to other goroutines. The vthread then blocks
      * in the real syscall; Loom unmounts it, freeing the carrier.
@@ -591,6 +586,24 @@ public final class SchedulerCore {
     }
 
     /**
+     * gc's {@code timeSleep}: parks the calling goroutine on a sleep timer; {@code ns <= 0}
+     * returns at once.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    public void sleep(long ns) {
+        if (ns <= 0) {
+            return;
+        }
+        long deadline = System.nanoTime() + ns;
+        if (deadline < 0) {
+            deadline = Long.MAX_VALUE;
+        }
+        // Registered before the park: an early fire's UNPARK is kept by the drainer.
+        timerHeap.addSleep(deadline, currentGoroutine());
+        parkCurrent(null, ParkReason.TIMER, "sleep");
+    }
+
+    /**
      * Park the current goroutine indefinitely. When the goroutine is
      * re-admitted via {@link #unpark(GoroutineHandle)}, {@code onWake}
      * runs on the goroutine's own vthread immediately after resume
@@ -620,7 +633,7 @@ public final class SchedulerCore {
      * {@code goroutine N [reason]:} header of a deadlock dump.
      *
      * <p>{@link ParkReason#NETPOLL} parks are woken by the netpoller's
-     * selector thread, not by a goroutine: they mark the goroutine
+     * thread, not by a goroutine: they mark the goroutine
      * externally wakeable, so they never count toward deadlock.
      */
     public void parkCurrent(Runnable onWake, ParkReason reason, String waitReason) {
@@ -630,9 +643,6 @@ public final class SchedulerCore {
         h.wakeAction.set(onWake);
         h.waitReason = waitReason;
         h.externalWake = reason == ParkReason.NETPOLL;
-        // The Go stack a deadlock dump renders: the state live NOW (the
-        // program root installs its own GoroutineState for main).
-        h.state = GoroutineState.current();
         GoroutineHandle next = h.runnext;
         if (next != null && exiting) {
             // Process exit stops the world: no admission, handoffs included.
@@ -992,17 +1002,6 @@ public final class SchedulerCore {
             // (unparking them from a platform thread) never trip it.
             mainSpawned = true;
         }
-        // "created by" provenance for tracebacks: the spawning goroutine
-        // and its innermost Go frame (the go statement's function).
-        GoroutineHandle parent = currentHandle.get();
-        if (parent != null) {
-            h.creatorId = parent.id;
-            GoroutineState ps = GoroutineState.current();
-            if (ps != null && ps.goStack() != null && !ps.goStack().isEmpty()) {
-                h.creatorFunc = ps.goStack().funcName();
-                h.creatorSection = ps.goStack().section();
-            }
-        }
         long t = armPark(h);
         Runnable run = () -> {
             if (carriers == null) {
@@ -1010,9 +1009,7 @@ public final class SchedulerCore {
                 GOROUTINE_SCHEDULER.set(this);
                 h.thread = Thread.currentThread();
             }
-            GoroutineState state = new GoroutineState();
-            h.state = state;
-            GoroutineState prev = GoroutineState.install(state);
+            GoroutineState prev = GoroutineState.install(new GoroutineState());
             try {
                 // Wait for the drainer's first admission.
                 awaitAck(h, t);
@@ -1078,7 +1075,7 @@ public final class SchedulerCore {
                 flushRunnext(h);
                 // P2-M6: every start gets an end, before the EXIT token.
                 JfrEvents.goroutineEnd(h, System.nanoTime() - h.startNanos);
-                GoroutineState.restore(prev);
+                GoroutineState.install(prev);
                 if (carriers == null) {
                     currentHandle.remove();
                     GOROUTINE_SCHEDULER.remove();
@@ -1169,85 +1166,23 @@ public final class SchedulerCore {
     private final AtomicInteger crashCount = new AtomicInteger();
 
     /**
-     * An uncaught Go panic is fatal to the whole process, in any
-     * goroutine (gc {@code gopanic} → {@code preprintpanics} →
-     * {@code fatalpanic}): render the panic chain, then print it and this
-     * goroutine's traceback and exit 2 — other goroutines are frozen,
-     * never awaited.
-     *
-     * <p>Rendering runs Go {@code Error()}/{@code String()} methods with
-     * the world still running, exactly like gc's {@code preprintpanics}:
-     * they may sleep, lock, use channels and other goroutines. Only once
-     * the text exists does the fatal report claim the process
-     * ({@link #beginFatal}) and stop the world. A method that panics
-     * yields gc's {@code fatal error: panic while printing panic value};
-     * every path ends in {@link #requestExit} (no hang).
+     * An uncaught panic of the runtime itself (a Java body: the program's own panics are
+     * reported by its front end, {@link graalgo.go.runtime.GoProcess}) is fatal to the whole
+     * process, in any goroutine: gc's panic line, the goroutine header, exit status 2. Other
+     * goroutines are frozen, never awaited.
      */
     private void recordPanic(graalgo.runtime.PanicException pe) {
         panicCount.incrementAndGet();
-        synchronized (lifecycleLock) {
-            if (exiting) {
-                return; // exit/another fatal already owns the process
-            }
-            panicsRendering++;
-        }
-        String header = null;
-        String throwText = null;
-        Throwable crash = null;
-        Throwable overflow = null;
-        try {
-            header = graalgo.runtime.PanicRendering.renderPanicChain(pe);
-        } catch (graalgo.runtime.PanicException inner) {
-            throwText = "panic while printing panic value: " + panicWhilePrintingValue(inner);
-        } catch (graalgo.runtime.Goexit g) {
-            // gc's preprintpanics recovers nothing from a Goexit and its
-            // runtime then crashes ("fatal error: unknown pc"); graalgo
-            // reports the cause instead (still a fatal error, exit 2).
-            throwText = "panic while printing panic value: runtime.Goexit called";
-        } catch (GoroutineTerminated gt) {
-            throw gt;
-        } catch (StackExhausted e) {
-            overflow = e;
-        } catch (RuntimeException | StackOverflowError e) {
-            crash = e;
-        } finally {
-            synchronized (lifecycleLock) {
-                panicsRendering--;
-            }
-        }
-        if (overflow != null) {
-            recordStackOverflow(currentHandle.get(), overflow);
-            return;
-        }
-        if (crash != null) {
-            recordCrash("internal error", crash);
-            return;
-        }
         if (!beginFatal()) {
-            return; // exit/another fatal won while rendering: nothing prints
+            return; // exit/another fatal won: nothing prints
         }
-        StringBuilder sb = new StringBuilder();
-        if (throwText != null) {
-            // gc throw(): "fatal error: <text>", then the traceback.
-            sb.append("fatal error: ").append(throwText).append('\n');
-        } else {
-            sb.append(header);
-            Object v = pe.goValue();
-            if (v instanceof graalgo.runtime.GoErrorValue e && e.signalSegv()) {
-                sb.append("[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x0]\n");
-            }
-        }
-        sb.append('\n');
-        com.oracle.truffle.api.source.SourceSection throwSec = null;
-        if (pe.throwSite() != null && pe.throwSite().getSourceSection() != null) {
-            throwSec = pe.throwSite().getSourceSection();
+        graalgo.runtime.GoErrorValue value = pe.value();
+        StringBuilder sb = new StringBuilder("panic: ").append(value.errorString()).append('\n');
+        if (value.signalSegv()) {
+            sb.append("[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x0]\n");
         }
         GoroutineHandle h = currentHandle.get();
-        long gid = h != null ? h.id : 1;
-        sb.append(graalgo.runtime.GoTraceback.renderGoStack(gid, "running", pe.stackTop(), throwSec));
-        if (h != null) {
-            sb.append(createdBy(h));
-        }
+        sb.append("\ngoroutine ").append(h != null ? h.id : 1).append(" [running]:\n");
         System.out.flush();
         System.err.print(sb);
         System.err.flush();
@@ -1255,16 +1190,22 @@ public final class SchedulerCore {
     }
 
     /**
-     * gc preprintpanics' recover: a {@code string} value prints as is,
-     * anything else as {@code type <dynamic type>}.
+     * The front end starts rendering an uncaught panic's report, which runs program code
+     * ({@code Error()}/{@code String()}, gc {@code preprintpanics}) with the world running: until
+     * {@link #endPanicReport}, a returning main yields to it ({@link #mainReturned}, gc
+     * {@code runningPanicDefers}). Request the exit before ending the report.
      */
-    private static String panicWhilePrintingValue(graalgo.runtime.PanicException inner) {
-        String plain = inner.plainString();
-        if (plain != null) {
-            return plain;
+    public void beginPanicReport() {
+        synchronized (lifecycleLock) {
+            panicsRendering++;
         }
-        String type = inner.typeName();
-        return "type " + (type != null ? type : "?");
+    }
+
+    /** Ends {@link #beginPanicReport}. */
+    public void endPanicReport() {
+        synchronized (lifecycleLock) {
+            panicsRendering--;
+        }
     }
 
     private void recordCrash(String what, Throwable t) {
@@ -1279,10 +1220,10 @@ public final class SchedulerCore {
         // error" would send operators hunting a phantom graalgo bug —
         // name the resource instead.
         if (isClassLoadingFailure(t) && fdExhausted()) {
-            System.err.println("graalgo-run: fatal fd exhaustion in goroutine: " + t
+            System.err.println("graalgo: fatal fd exhaustion in goroutine: " + t
                     + " (too many open files)");
         } else {
-            System.err.println("graalgo-run: fatal " + what + " in goroutine: " + t);
+            System.err.println("graalgo: fatal " + what + " in goroutine: " + t);
         }
         System.err.flush();
         requestExit(1);
@@ -1812,11 +1753,8 @@ public final class SchedulerCore {
         StringBuilder sb = new StringBuilder();
         sb.append("fatal error: all goroutines are asleep - deadlock!\n");
         for (GoroutineHandle h : user) {
-            sb.append('\n');
             String reason = h.waitReason != null ? h.waitReason : "semacquire";
-            graalgo.runtime.GoStackFrame top = h.state != null ? h.state.goStack() : null;
-            sb.append(graalgo.runtime.GoTraceback.renderGoStack(h.id, reason, top, null));
-            sb.append(createdBy(h));
+            sb.append("\ngoroutine ").append(h.id).append(" [").append(reason).append("]:\n");
         }
         System.out.flush();
         System.err.print(sb);
@@ -1849,21 +1787,6 @@ public final class SchedulerCore {
         }
         others.sort(java.util.Comparator.comparingLong(GoroutineStatus::id));
         return others;
-    }
-
-    /** gc's {@code created by F in goroutine N} trailer (empty for main). */
-    private static String createdBy(GoroutineHandle h) {
-        if (h.isMain || h.creatorId == 0 || h.creatorFunc == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append("created by ").append(graalgo.runtime.GoTraceback.goFrameName(h.creatorFunc))
-          .append(" in goroutine ").append(h.creatorId).append('\n');
-        if (h.creatorSection != null) {
-            sb.append('\t').append(graalgo.runtime.GoTraceback.sourcePath(h.creatorSection))
-              .append(':').append(h.creatorSection.getStartLine()).append('\n');
-        }
-        return sb.toString();
     }
 
     private static boolean isClassLoadingFailure(Throwable t) {

@@ -16,8 +16,10 @@ import jdk.jfr.consumer.RecordedFrame;
 import jdk.jfr.consumer.RecordingFile;
 
 /**
- * P2-M7 pinning audit (WS G, GG-0057): runs the conformance corpus with the
- * {@code jdk.VirtualThreadPinned} JFR event enabled and classifies every pin.
+ * P2-M7 pinning audit (WS G, GG-0057): runs the scheduler/runtime suite
+ * ({@code graalgo.sched.SchedTestRunner}) in a child JVM in thread-per-goroutine
+ * mode with the {@code jdk.VirtualThreadPinned} JFR event enabled and
+ * classifies every pin.
  *
  * <p>Background: under option C a pinned carrier only transiently consumes
  * dumb-pool capacity (fairness is drainer-owned), so this audit is the
@@ -28,40 +30,27 @@ import jdk.jfr.consumer.RecordingFile;
  * in {@code make check}), so the expected set is currently empty: any pin
  * on a {@code goroutine-*} thread is UNEXPECTED and fails the audit.
  *
- * <p>Usage:
+ * <p>Usage (needs {@code -Dpinaudit.test.cp}, the test class path):
  * <pre>
- *   PinAudit --corpus &lt;dir&gt;... [--gmp N] [--tests] [--allow &lt;file&gt;] [--out &lt;report.md&gt;]
+ *   PinAudit [--allow &lt;file&gt;] [--out &lt;report.md&gt;]
  * </pre>
- * <ul>
- *   <li>{@code --corpus}: Go source dirs; every {@code *.go} is run through
- *       {@code graalgo.sched.launcher.SchedMain} in a child JVM with the pin
- *       event enabled. Programs that fail to build/run are reported as
- *       SKIPPED (their pin count is still collected — a crash before any
- *       pin is 0 pins, not a pass).</li>
- *   <li>{@code --tests}: additionally run the phase-2 unit/differential
- *       suite ({@code graalgo.sched.SchedTestRunner}) in a child JVM with
- *       the pin event enabled. This covers the channel/select/timer/GC
- *       paths that have no Go-source form yet (Java-translated corpus).</li>
- *   <li>{@code --allow}: allowlist file, one {@code &lt;thread-prefix&gt;|&lt;frame-substring&gt;}
- *       per line. A pin matching an entry is EXPECTED (budgeted). The
- *       default (no file) allows nothing.</li>
- * </ul>
- * Exit 0 iff zero unexpected pins; exit 1 otherwise (or on tool error).
- * The JFR plumbing uses inline {@code -XX:StartFlightRecording} event
- * settings — a bare custom .jfc silently enables nothing (P2-M7 spike).
+ * {@code --allow}: allowlist file, one {@code &lt;thread-prefix&gt;|&lt;frame-substring&gt;}
+ * per line. A pin matching an entry is EXPECTED (budgeted). The default (no
+ * file) allows nothing.
  *
- * <p>Diagnosability (2026-11-04, red-master pin-smoke failure): a child
- * JVM's stdout/stderr used to be discarded, so when the {@code --tests}
- * leg failed, the audit report named no failing test and the CI log
- * (which tails only the report) could not identify the cause. Every
- * child now writes its output to {@code <label>.child.log} next to its
- * JFR recording in the audit work dir, and when the tests leg fails the
- * audit prints a CHILD_RESULT/CHILD_FAIL summary block as its LAST
- * lines: the failing test names (and, on a child timeout, the last
- * completed test, pointing at the hung one). The work dir is cleaned
- * only on success, so on failure the child logs survive for local
- * inspection; in CI the summary block is the channel that survives,
- * via the Makefile's widened tail of the smoke log.
+ * <p>Exit 0 iff the suite passed and there are zero unexpected pins; exit 1
+ * otherwise (or on tool error). The JFR plumbing uses inline
+ * {@code -XX:StartFlightRecording} event settings — a bare custom .jfc
+ * silently enables nothing (P2-M7 spike).
+ *
+ * <p>Diagnosability (2026-11-04, red-master pin-smoke failure): the child
+ * JVM's stdout/stderr go to {@code tests.child.log} next to its JFR recording
+ * in the audit work dir, and when the suite fails the audit prints a
+ * CHILD_RESULT/CHILD_FAIL summary block as its LAST lines: the failing test
+ * names (and, on a child timeout, the last completed test, pointing at the
+ * hung one). The work dir is cleaned only on success, so on failure the child
+ * log survives for local inspection; in CI the summary block is the channel
+ * that survives, via the Makefile's widened tail of the smoke log.
  */
 public final class PinAudit {
 
@@ -76,23 +65,14 @@ public final class PinAudit {
     }
 
     public static void main(String[] args) throws Exception {
-        List<Path> corpusDirs = new ArrayList<>();
-        boolean runTests = false;
         Path allowFile = null;
         Path outFile = null;
-        int gmp = 2;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
-                case "--corpus" -> corpusDirs.add(Paths.get(args[++i]));
-                case "--tests" -> runTests = true;
                 case "--allow" -> allowFile = Paths.get(args[++i]);
                 case "--out" -> outFile = Paths.get(args[++i]);
-                case "--gmp" -> gmp = Integer.parseInt(args[++i]);
                 default -> throw new IllegalArgumentException("unknown arg: " + args[i]);
             }
-        }
-        if (corpusDirs.isEmpty() && !runTests) {
-            throw new IllegalArgumentException("nothing to audit: pass --corpus and/or --tests");
         }
         List<String> allow = allowFile == null ? List.of()
                 : Files.readAllLines(allowFile, StandardCharsets.UTF_8).stream()
@@ -100,110 +80,33 @@ public final class PinAudit {
                         .toList();
 
         Path work = Files.createTempDirectory("pinaudit");
-        List<Pin> pins = new ArrayList<>();
-        List<String> skipped = new ArrayList<>();
-        List<String> unreadable = new ArrayList<>();
-        int programs = 0;
-        // P2-M10 reviewer P1-2: count units with goroutine-spawn evidence
-        // (≥1 goroutine-<id> VirtualThreadStart), so the report does not
-        // overstate coverage with units that exited before spawning.
-        int withEvidence = 0;
-
-        List<Path> programsList = new ArrayList<>();
-        for (Path dir : corpusDirs) {
-            try (Stream<Path> s = Files.walk(dir)) {
-                s.filter(p -> p.toString().endsWith(".go")).sorted().forEach(programsList::add);
-            }
+        Path jfr = work.resolve("tests.jfr");
+        ChildResult child = runChild(jfr);
+        // A non-zero exit means the suite did not run clean, so a PASS would be
+        // vacuous (the suite is the pin-relevant coverage).
+        boolean testsFailed = child.exit() != 0;
+        AuditResult result = new AuditResult();
+        String unreadable = null;
+        try {
+            result = readPins(jfr, "<SchedTestRunner>", allow);
+        } catch (IOException e) {
+            // Unreadable JFR means "pin count unknown", not "0 pins".
+            unreadable = e.getMessage();
         }
-        for (Path prog : programsList) {
-            programs++;
-            Path jfr = work.resolve("p" + programs + ".jfr");
-            ChildResult child = runChild(jfr, gmp,
-                    new String[]{"--gmp=" + gmp, prog.toString()},
-                    "p" + programs);
-            if (child.exit() != 0) {
-                skipped.add(prog + (child.timedOut()
-                        ? " (timeout after " + CHILD_TIMEOUT_MINUTES + "m)"
-                        : " (exit " + child.exit() + ")"));
-            }
-            try {
-                AuditResult r = readPins(jfr, prog.toString(), allow);
-                pins.addAll(r.pins);
-                if (r.goroutineStarts > 0) {
-                    withEvidence++;
-                }
-            } catch (IOException e) {
-                // Corrupt/unreadable recording: do not fail the whole audit,
-                // but record it separately (pin count unknown, not zero).
-                unreadable.add(prog + " (unreadable JFR: " + e.getMessage() + ")");
-            }
-            Files.deleteIfExists(jfr);
-        }
-        boolean testsUnreadable = false;
-        boolean testsFailed = false;
-        boolean testsTimedOut = false;
-        int testsExit = 0;
-        Path testsChildLog = null;
-        if (runTests) {
-            programs++;
-            Path jfr = work.resolve("tests.jfr");
-            ChildResult child = runChild(jfr, gmp, new String[]{"__TESTS__"},
-                    "tests");
-            testsChildLog = child.childLog();
-            testsExit = child.exit();
-            testsTimedOut = child.timedOut();
-            if (child.exit() != 0) {
-                skipped.add("SchedTestRunner ("
-                        + (child.timedOut() ? "timeout after " + CHILD_TIMEOUT_MINUTES + "m"
-                                : "exit " + child.exit())
-                        + ")");
-                // Reviewer1 P1-1: the --tests leg is the pin-relevant
-                // coverage; a non-zero exit means the suite did not run
-                // clean, so PASS would be vacuous.
-                testsFailed = true;
-            }
-            try {
-                AuditResult r = readPins(jfr, "<SchedTestRunner>", allow);
-                pins.addAll(r.pins);
-                if (r.goroutineStarts > 0) {
-                    withEvidence++;
-                }
-            } catch (IOException e) {
-                unreadable.add("SchedTestRunner (unreadable JFR: " + e.getMessage() + ")");
-                testsUnreadable = true;
-            }
-            Files.deleteIfExists(jfr);
-        }
-
+        Files.deleteIfExists(jfr);
+        List<Pin> pins = result.pins;
         long unexpected = pins.stream().filter(p -> !p.expected()).count();
-        long expected = pins.size() - unexpected;
-
-        // P2-M7 reviewer P2-2 / reviewer1 P1-1: fail closed on systemic
-        // recording failure AND on a failed tests leg. Unreadable JFR means
-        // "pin count unknown", not "0 pins"; a failed suite means the
-        // pin-relevant paths were not exercised.
-        boolean infraFail = testsUnreadable || testsFailed
-                || (!unreadable.isEmpty()
-                        && (double) unreadable.size() / programs > 0.05);
+        boolean infraFail = testsFailed || unreadable != null;
 
         StringBuilder md = new StringBuilder();
         md.append("# P2-M7 pinning audit report\n\n");
-        md.append("- Programs run: ").append(programs).append("\n");
-        md.append("- Units with goroutine-spawn evidence (≥1 goroutine-<id> thread started): ")
-                .append(withEvidence).append(" of ").append(programs)
-                .append(" (the rest exited before spawning; their 0-pin count is vacuous)\n");
-        md.append("- Skipped (non-zero exit, pin count still collected): ")
-                .append(skipped.size()).append("\n");
-        for (String s : skipped) {
-            md.append("  - ").append(s).append("\n");
-        }
-        md.append("- Unreadable recordings (pin count UNKNOWN, not zero): ")
-                .append(unreadable.size()).append("\n");
-        for (String s : unreadable) {
-            md.append("  - ").append(s).append("\n");
+        md.append("- Goroutine threads started: ").append(result.goroutineStarts).append("\n");
+        if (unreadable != null) {
+            md.append("- Unreadable recording (pin count UNKNOWN, not zero): ")
+                    .append(unreadable).append("\n");
         }
         md.append("- Pin events total: ").append(pins.size())
-                .append(" (expected ").append(expected)
+                .append(" (expected ").append(pins.size() - unexpected)
                 .append(", UNEXPECTED ").append(unexpected).append(")\n\n");
         md.append("## Classification\n\n");
         md.append("Expected = matches an allowlist entry (budgeted off-carrier ")
@@ -221,12 +124,12 @@ public final class PinAudit {
             md.append("\n");
         }
         if (pins.isEmpty()) {
-            md.append("No `jdk.VirtualThreadPinned` events on the conformance corpus.\n");
+            md.append("No `jdk.VirtualThreadPinned` events on the suite.\n");
         }
         String report = md.toString();
         System.out.print(report);
         String verdict = "AUDIT_RESULT=" + (unexpected == 0 && !infraFail ? "PASS" : "FAIL")
-                + " unexpected=" + unexpected + " unreadable=" + unreadable.size();
+                + " unexpected=" + unexpected + " unreadable=" + (unreadable == null ? 0 : 1);
         System.out.println(verdict);
         // Append the verdict to the archived report (reviewer1 P2-6).
         if (outFile != null) {
@@ -237,16 +140,15 @@ public final class PinAudit {
         if (unexpected > 0 || infraFail) {
             if (infraFail) {
                 System.out.println("INFRA_FAIL: testsFailed=" + testsFailed
-                        + " testsUnreadable=" + testsUnreadable
-                        + " unreadable=" + unreadable.size() + "/" + programs);
+                        + " testsUnreadable=" + (unreadable != null));
             }
-            // Last lines on a failed tests leg: name the failing test(s)
-            // (or, on a timeout, the last completed test) so the CI log,
-            // which tails this report, identifies the cause.
+            // Last lines on a failed suite: name the failing test(s) (or, on a
+            // timeout, the last completed test) so the CI log, which tails this
+            // report, identifies the cause.
             if (testsFailed) {
-                printChildSummary(testsExit, testsTimedOut, testsChildLog);
+                printChildSummary(child.exit(), child.timedOut(), child.childLog());
                 System.out.println("CHILD_LOGS: " + work.toAbsolutePath()
-                        + " (per-leg <label>.child.log; work dir kept on failure)");
+                        + " (tests.child.log; work dir kept on failure)");
             }
             System.exit(1);
         }
@@ -321,18 +223,19 @@ public final class PinAudit {
     }
 
     /**
-     * Runs one child JVM with the pin event enabled. {@code mainArgs[0] ==
-     * "__TESTS__"} selects the test runner instead of SchedMain. The
-     * child's stdout/stderr go to {@code <label>.child.log} next to the
-     * JFR recording — never discarded, so a failure stays diagnosable.
+     * Runs the suite in one child JVM with the pin event enabled. The child's
+     * stdout/stderr go to {@code tests.child.log} next to the JFR recording —
+     * never discarded, so a failure stays diagnosable.
      */
-    private static ChildResult runChild(Path jfr, int gmp, String[] mainArgs,
-            String label)
-            throws IOException, InterruptedException {
-        String java = System.getProperty("java.home") + "/bin/java";
-        String cp = System.getProperty("java.class.path");
+    private static ChildResult runChild(Path jfr) throws IOException, InterruptedException {
+        // The test runner lives in out/test-classes, which is not on PinAudit's
+        // own classpath (the pin-smoke Makefile target passes it).
+        String testCp = System.getProperty("pinaudit.test.cp");
+        if (testCp == null || testCp.isEmpty()) {
+            throw new IllegalStateException("pinaudit.test.cp not set");
+        }
         List<String> cmd = new ArrayList<>();
-        cmd.add(java);
+        cmd.add(System.getProperty("java.home") + "/bin/java");
         cmd.add("--enable-native-access=ALL-UNNAMED");
         cmd.add("--add-exports=java.base/jdk.internal.vm=ALL-UNNAMED");
         // jdk.VirtualThreadPinned fires for virtual threads only: the audit runs the
@@ -344,28 +247,13 @@ public final class PinAudit {
         cmd.add("-XX:StartFlightRecording:filename=" + jfr.toAbsolutePath()
                 + ",jdk.VirtualThreadPinned#enabled=true"
                 + ",jdk.VirtualThreadPinned#stackTrace=true"
-                // P2-M10 reviewer P1-2: goroutine-spawn evidence for the
-                // honest coverage line (units that exited before spawning
-                // contribute no pin evidence).
+                // Goroutine-spawn evidence for the report (a suite that spawned
+                // none would make its 0-pin count vacuous).
                 + ",jdk.VirtualThreadStart#enabled=true");
         cmd.add("-cp");
-        if (mainArgs[0].equals("__TESTS__")) {
-            // The test runner lives in out/test-classes, which is not on
-            // PinAudit's own classpath. The caller passes it via
-            // -Dpinaudit.test.cp (see the pin-audit Makefile target).
-            String testCp = System.getProperty("pinaudit.test.cp");
-            if (testCp == null || testCp.isEmpty()) {
-                throw new IllegalStateException(
-                        "pinaudit.test.cp not set (required for --tests)");
-            }
-            cmd.add(testCp);
-            cmd.add("graalgo.sched.SchedTestRunner");
-        } else {
-            cmd.add(cp);
-            cmd.add("graalgo.sched.launcher.SchedMain");
-            cmd.addAll(List.of(mainArgs));
-        }
-        Path childLog = jfr.resolveSibling(label + ".child.log");
+        cmd.add(testCp);
+        cmd.add("graalgo.sched.SchedTestRunner");
+        Path childLog = jfr.resolveSibling("tests.child.log");
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         pb.redirectOutput(childLog.toFile());

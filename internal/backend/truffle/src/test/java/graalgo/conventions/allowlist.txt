@@ -13,18 +13,12 @@ B3-boundary graalgo.go.intrinsics.SyncIntrinsics#runtime_randn | as runtime_rand
 # --- R1: immutable carriers that stay classes
 
 # --- S1: process-wide mutable statics (set once at start-up or by the scheduler)
-S1-static graalgo.language.GoContext#active | the live context (ContextPolicy EXCLUSIVE); GoLanguage/GoContext are §11 S1's named exception
 S1-static graalgo.language.GoContext#runningContext | the context whose program is running, guarded by the class lock; §11 S1's named exception
-S1-static graalgo.sched.SchedTrace#daemon | the GODEBUG=schedtrace daemon thread, started once
 S1-static graalgo.sched.SchedulerCore#exitEpoch | process exit epoch, written under the class lock; read by the full (boundary) poll only
 S1-static graalgo.sched.SchedulerCore#installed | the process's scheduler, installed once per run; read behind boundaries
 S1-static graalgo.sched.SchedulerCore#pollEpoch | the safepoint poll epoch (WP-POLLCOST): one volatile load is the whole poll fast path by design
 S1-static graalgo.sched.SchedulerCore#pollTickNanos | poll-ticker period, written under the class lock when a quantum is configured
 S1-static graalgo.sched.SchedulerCore#pollTicker | the poll-ticker daemon, started once under the class lock
-S1-static graalgo.sched.launcher.GcTrace#listener | the GODEBUG=gctrace GC listener, installed once
-S1-static graalgo.sched.launcher.GoDebug#registryKnobs | lazily loaded GODEBUG registry (immutable once published)
-S1-static graalgo.sched.launcher.GoDebug#registryRemoved | lazily loaded GODEBUG registry (immutable once published)
-S1-static graalgo.sched.launcher.GoDebug#registryVersion | lazily loaded GODEBUG registry version
 S1-static graalgo.syscall.Poller#epfd | the process's epoll descriptor, created on first use (GG-0063)
 
 # --- S2: non-final statics read on a compiled path

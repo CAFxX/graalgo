@@ -139,7 +139,7 @@ public final class BundleBatchMain {
         for (int i = 0; i < e.args().size(); i++) {
             argv[i + 1] = e.args().get(i);
         }
-        Context context = GoPolyglot.newContext(BundleMain.gomaxprocs(), argv, List.of());
+        Context context = GoPolyglot.newContext(BundleMain.gomaxprocs(), argv);
         AtomicBoolean timedOut = new AtomicBoolean();
         CountDownLatch done = new CountDownLatch(1);
         Thread watchdog = Thread.ofPlatform().daemon().name("batch-watchdog").start(() -> {

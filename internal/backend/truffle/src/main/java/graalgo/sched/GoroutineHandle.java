@@ -202,22 +202,6 @@ public final class GoroutineHandle {
     /** True for the program's main goroutine (exit on return). */
     volatile boolean isMain;
 
-    /**
-     * The goroutine's {@link graalgo.runtime.GoroutineState} (set on its
-     * own vthread at start): the deadlock dump reads the Go stack of
-     * parked goroutines through it.
-     */
-    volatile graalgo.runtime.GoroutineState state;
-
-    /** Creator goroutine id (0 when spawned from outside a goroutine). */
-    volatile long creatorId;
-
-    /** Creator's innermost Go frame name at the {@code go} statement, or null. */
-    volatile String creatorFunc;
-
-    /** Creator frame's call-site section, captured at spawn time. */
-    volatile com.oracle.truffle.api.source.SourceSection creatorSection;
-
     /** Body executed by the vthread. */
     final Runnable body;
 

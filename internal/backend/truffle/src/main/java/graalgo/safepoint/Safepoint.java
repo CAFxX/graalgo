@@ -66,7 +66,7 @@ public final class Safepoint {
      * Go context the thread's last-seen epoch lives in its {@code GoThreadSlot} (the language's
      * {@code ContextThreadLocal}): partial evaluation folds the language check and reads the
      * slot inline, so compiled code pays two loads and a compare per poll and calls the
-     * boundary once per epoch move. Language-less roots (no context: unit tests, graalgo-run)
+     * boundary once per epoch move. Language-less roots (no context: unit tests)
      * keep {@link #poll()}.
      */
     public static void poll(com.oracle.truffle.api.nodes.Node node) {

@@ -74,18 +74,7 @@ final class TimeIntrinsics {
     @TruffleBoundary
     static void time_Sleep(Node node, Object duration) {
         // A time.Duration: the generated table passes named types in their carrier, a Long.
-        long d = (Long) duration;
-        if (d <= 0) {
-            return;
-        }
-        SchedulerCore sched = SchedulerCore.current();
-        long deadline = System.nanoTime() + d;
-        if (deadline < 0) {
-            deadline = Long.MAX_VALUE;
-        }
-        // Registered before the park: an early fire's UNPARK is kept by the drainer.
-        sched.timerHeap().addSleep(deadline, sched.currentGoroutine());
-        sched.parkCurrent(null, ParkReason.TIMER, "sleep");
+        SchedulerCore.current().sleep((Long) duration);
     }
 
     // ------------------------------------------------------------------ timers

@@ -58,7 +58,7 @@ public final class ToolsProbe {
     }
 
     private static Context context(String exe, String what, ByteArrayOutputStream out) {
-        return GoPolyglot.newContextBuilder(4, new String[] {exe, what}, List.of())
+        return GoPolyglot.newContextBuilder(4, new String[] {exe, what})
                 .out(new PrintStream(out, true, StandardCharsets.UTF_8)).build();
     }
 

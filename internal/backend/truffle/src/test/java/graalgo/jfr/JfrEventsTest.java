@@ -15,7 +15,6 @@ import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
 
 import graalgo.runtime.ChanOps;
-import graalgo.runtime.Timers;
 import graalgo.sched.SchedulerCore;
 
 /**
@@ -129,7 +128,7 @@ public final class JfrEventsTest {
                     ChanOps.send(ch, "ping");
                 });
                 // g3 sleeps: TIMER park.
-                sched.spawn(() -> Timers.sleep(250_000_000L));
+                sched.spawn(() -> SchedulerCore.current().sleep(250_000_000L));
                 awaitQuiescence(sched, 15000);
             } finally {
                 rec.stop();
@@ -488,7 +487,7 @@ public final class JfrEventsTest {
         for (int i = 0; i < n; i++) {
             sched.spawn(() -> {
                 for (int j = 0; j < yields; j++) {
-                    graalgo.runtime.Scheduler.yield();
+                    SchedulerCore.current().yieldCurrent();
                 }
             });
         }

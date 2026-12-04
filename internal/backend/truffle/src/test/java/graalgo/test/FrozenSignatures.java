@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * The interface-freeze check (GG-0020): each frozen signature exists with the exact parameter
  * types and return type and the public/static shape, each frozen class and constructor is
- * public. Used by the freeze tests of the shared runtime and of v1.
+ * public. Used by the freeze test of the shared runtime.
  */
 public final class FrozenSignatures {
     private FrozenSignatures() {}

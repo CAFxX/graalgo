@@ -7,7 +7,6 @@ import java.nio.file.Paths;
 
 import graalgo.runtime.ChanOps;
 import graalgo.runtime.GoTimer;
-import graalgo.runtime.Timers;
 
 /**
  * P2-M3 timer differential tests (WS C; GG-SCHED-0006).
@@ -23,9 +22,9 @@ import graalgo.runtime.Timers;
  * <p>Translation convention (1:1 syntactic; timing semantics come from
  * the runtime under test, not the translation):
  * <ul>
- *   <li>{@code time.Sleep(d)} → {@code Timers.sleep(d.toNanos())}
+ *   <li>{@code time.Sleep(d)} → {@code SchedulerCore.current().sleep(d.toNanos())}
  *       (nanos literals below)
- *   <li>{@code time.After(d)} → {@code Timers.after(ns)}
+ *   <li>{@code time.After(d)} → {@code GoTimer.after(ns)}
  *   <li>{@code t := time.NewTimer(d)} → {@code GoTimer.newTimer(ns)};
  *       {@code t.Stop()} → {@code t.stop()};
  *       {@code t.Reset(d)} → {@code t.reset(ns)};
@@ -36,12 +35,6 @@ import graalgo.runtime.Timers;
  *   <li>{@code select} → {@code ChanOps.selectGo} + selectRecvValue
  *       ({@code default:} is a null-chan case, chosen index checked)
  * </ul>
- *
- * <p>These .go files double as the future end-to-end corpus: once the
- * exporter lowers the {@code time} package (parent dependency), the
- * same programs run through {@code graalgo-run} and must produce
- * identical output.
- *
  * <p>verifies: GG-SCHED-0006 (differential slice)
  */
 public final class TimerDifferentialTest {
@@ -91,15 +84,15 @@ public final class TimerDifferentialTest {
                 // P1-2: separations ≥300ms; 50ms sat inside the measured
                 // fire-lateness noise band (up to ~69ms) and flaked.
                 sched.spawn(() -> {
-                    Timers.sleep(900_000_000L);
+                    SchedulerCore.current().sleep(900_000_000L);
                     ChanOps.send(done, "slow");
                 });
                 sched.spawn(() -> {
-                    Timers.sleep(300_000_000L);
+                    SchedulerCore.current().sleep(300_000_000L);
                     ChanOps.send(done, "fast");
                 });
                 sched.spawn(() -> {
-                    Timers.sleep(600_000_000L);
+                    SchedulerCore.current().sleep(600_000_000L);
                     ChanOps.send(done, "mid");
                 });
                 for (int i = 0; i < 3; i++) {
@@ -118,7 +111,7 @@ public final class TimerDifferentialTest {
                 ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
                 int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
                         new ChanOps.SelectCase(ch, false, null),
-                        new ChanOps.SelectCase(Timers.after(100_000_000L), false, null),
+                        new ChanOps.SelectCase(GoTimer.after(100_000_000L), false, null),
                 });
                 if (idx == 0) {
                     out.append("value ").append(ChanOps.selectRecvValue()).append('\n');
@@ -135,7 +128,7 @@ public final class TimerDifferentialTest {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
             sched.spawn(() -> {
-                ChanOps.recv(Timers.after(50_000_000L));
+                ChanOps.recv(GoTimer.after(50_000_000L));
                 out.append("fired\n");
             });
         });
@@ -151,7 +144,7 @@ public final class TimerDifferentialTest {
                 out.append("stop: ").append(t.stop()).append('\n');
                 int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
                         new ChanOps.SelectCase(t.channel(), false, null),
-                        new ChanOps.SelectCase(Timers.after(300_000_000L), false, null),
+                        new ChanOps.SelectCase(GoTimer.after(300_000_000L), false, null),
                 });
                 out.append(idx == 0 ? "FIRED (bug)" : "no fire").append('\n');
             });
@@ -166,7 +159,7 @@ public final class TimerDifferentialTest {
         withScheduler(2, () -> {
             sched.spawn(() -> {
                 GoTimer t = GoTimer.newTimer(20_000_000L);
-                Timers.sleep(100_000_000L); // fired, not drained
+                SchedulerCore.current().sleep(100_000_000L); // fired, not drained
                 out.append("stop: ").append(t.stop()).append('\n');
                 int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
                         new ChanOps.SelectCase(t.channel(), false, null),
@@ -198,7 +191,7 @@ public final class TimerDifferentialTest {
         withScheduler(2, () -> {
             sched.spawn(() -> {
                 GoTimer t = GoTimer.newTimer(20_000_000L);
-                Timers.sleep(100_000_000L);
+                SchedulerCore.current().sleep(100_000_000L);
                 ChanOps.recv(t.channel()); // drain
                 out.append("reset: ").append(t.reset(50_000_000L)).append('\n');
                 ChanOps.recv(t.channel());
@@ -215,7 +208,7 @@ public final class TimerDifferentialTest {
         withScheduler(2, () -> {
             sched.spawn(() -> {
                 GoTimer t = GoTimer.newTimer(20_000_000L);
-                Timers.sleep(100_000_000L); // fired, not drained
+                SchedulerCore.current().sleep(100_000_000L); // fired, not drained
                 out.append("reset: ").append(t.reset(50_000_000L)).append('\n');
                 ChanOps.recv(t.channel());
                 out.append("fired\n");
@@ -252,7 +245,7 @@ public final class TimerDifferentialTest {
         withScheduler(2, () -> {
             sched.spawn(() -> {
                 GoTimer tk = GoTimer.newTicker(50_000_000L);
-                Timers.sleep(300_000_000L); // slow receiver
+                SchedulerCore.current().sleep(300_000_000L); // slow receiver
                 int n = 0;
                 for (;;) {
                     int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
@@ -281,7 +274,7 @@ public final class TimerDifferentialTest {
                 ChanOps.send(ch, "fast");
                 int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
                         new ChanOps.SelectCase(ch, false, null),
-                        new ChanOps.SelectCase(Timers.after(100_000_000L), false, null),
+                        new ChanOps.SelectCase(GoTimer.after(100_000_000L), false, null),
                 });
                 if (idx == 0) {
                     out.append("value ").append(ChanOps.selectRecvValue()).append('\n');
@@ -290,7 +283,7 @@ public final class TimerDifferentialTest {
                 }
                 int idx2 = ChanOps.selectGo(new ChanOps.SelectCase[]{
                         new ChanOps.SelectCase(ch, false, null),
-                        new ChanOps.SelectCase(Timers.after(100_000_000L), false, null),
+                        new ChanOps.SelectCase(GoTimer.after(100_000_000L), false, null),
                 });
                 if (idx2 == 0) {
                     out.append("value (bug) ").append(ChanOps.selectRecvValue()).append('\n');
@@ -307,8 +300,8 @@ public final class TimerDifferentialTest {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
             sched.spawn(() -> {
-                Timers.sleep(0);
-                Timers.sleep(-1);
+                SchedulerCore.current().sleep(0);
+                SchedulerCore.current().sleep(-1);
                 out.append("ok\n");
             });
         });
@@ -377,7 +370,7 @@ public final class TimerDifferentialTest {
                 out.append("timer pre-fire: ")
                         .append(ChanOps.len(t.channel())).append(' ')
                         .append(ChanOps.cap(t.channel())).append('\n');
-                Timers.sleep(400_000_000L); // fired, undrained
+                SchedulerCore.current().sleep(400_000_000L); // fired, undrained
                 out.append("timer fired undrained: ")
                         .append(ChanOps.len(t.channel())).append(' ')
                         .append(ChanOps.cap(t.channel())).append('\n');
@@ -386,7 +379,7 @@ public final class TimerDifferentialTest {
                         .append(ChanOps.len(t.channel())).append(' ')
                         .append(ChanOps.cap(t.channel())).append('\n');
                 GoTimer tk = GoTimer.newTicker(20_000_000L);
-                Timers.sleep(400_000_000L); // ticks collapse to 1 buffered
+                SchedulerCore.current().sleep(400_000_000L); // ticks collapse to 1 buffered
                 out.append("ticker fired: ")
                         .append(ChanOps.len(tk.channel())).append(' ')
                         .append(ChanOps.cap(tk.channel())).append('\n');

@@ -20,7 +20,13 @@ CP="${GRAALGO_TRUFFLE_CLASSES:-$HERE/truffle/out/classes}"
 for jar in "$HERE"/truffle/lib/*.jar; do
   CP="$CP:$jar"
 done
-# Flags as in graalgo-sync-run (see there for the reasons), plus
+# --sun-misc-unsafe-memory-access=allow: suppress the JDK 25 "terminally
+# deprecated sun.misc.Unsafe" warnings (Truffle uses Unsafe internally); they
+# would pollute the program's stderr and break byte-identity with gc.
+# -XX:-UsePerfData: no hsperfdata mmap file. With it on, concurrent JVMs
+# sharing a temp dir intermittently print "... hsperfdata ... locked" on
+# stderr. -Djava.io.tmpdir: keep the JVM off /tmp (a full /tmp silently
+# yields empty output with exit 0). Plus
 # -XX:G1HeapRegionSize=32m: a goroutine that parks deep in a recursion has its
 # stack frozen into one heap chunk, which the JVM refuses over half a region:
 # the goroutine then holds its carrier (graalgo.sched.Carriers.tryYield;

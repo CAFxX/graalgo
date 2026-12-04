@@ -16,22 +16,18 @@ import java.util.function.Function;
  * <p>Owns the {@link Env} and runs the program: scheduler with
  * goroutine threads built through the polyglot thread builder, {@code main}
  * as the first goroutine, the exit status. The runtime's process-global
- * statics (the installed scheduler, type/itab tables, GoOs) stay where they
- * are until TR-5 (§2.4); {@link #activate} records the one live context for
- * the static helpers that need to know whether they run inside it.
+ * statics (the installed scheduler, type/itab tables) stay where they
+ * are until TR-5 (§2.4).
  */
 public final class GoContext {
     private static final ContextReference<GoContext> REFERENCE =
             ContextReference.create(GoLanguage.class);
 
-    /** The live context (policy EXCLUSIVE: at most one per process in practice). */
-    private static volatile GoContext active;
-
     /** The scheduler of the last run, torn down when the context closes. */
     private volatile SchedulerCore scheduler;
 
     /**
-     * The context whose {@link #runProgram} executes a program right now, or
+     * The context whose {@link #runBundle} executes a program right now, or
      * null. Claimed and released under the class lock ({@link #claimRun}),
      * so two contexts (or two threads evaluating one context) can never
      * run programs concurrently on the process-global runtime state.
@@ -75,19 +71,6 @@ public final class GoContext {
         return REFERENCE.get(node);
     }
 
-    /**
-     * Makes {@code context} the live one. Until TR-5 the scheduler, type
-     * tables and os surface are process-global, so a second context may not
-     * start while another runs a program (a finished one is replaced: the
-     * launchers never close theirs, see P3SyncMain).
-     */
-    static synchronized void activate(GoContext context) {
-        if (runningContext != null && runningContext != context) {
-            throw oneProgramAtATime();
-        }
-        active = context;
-    }
-
     private static IllegalStateException oneProgramAtATime() {
         return new IllegalStateException("graalgo runs one Go program per process at a "
                 + "time until its runtime state is per-context (truffle-design TR-5); "
@@ -95,41 +78,21 @@ public final class GoContext {
     }
 
     /**
-     * Atomically claims the single program slot for {@code context} and
-     * makes it the live one; fails if any program (another context's, or
-     * a concurrent eval of this one) is running. {@link #activate} alone
-     * is not enough: it runs once, at context initialization, so two
-     * contexts initialized before either evaluates would both pass it.
+     * Atomically claims the single program slot for {@code context}; fails if any program
+     * (another context's, or a concurrent eval of this one) is running. Until TR-5 the
+     * scheduler and type tables are process-global.
      */
     private static synchronized void claimRun(GoContext context) {
         if (runningContext != null) {
             throw oneProgramAtATime();
         }
         runningContext = context;
-        active = context;
     }
 
     private static synchronized void releaseRun(GoContext context) {
         if (runningContext == context) {
             runningContext = null;
         }
-    }
-
-    static synchronized void deactivate(GoContext context) {
-        if (active == context) {
-            active = null;
-        }
-    }
-
-    /** The live Go context, or {@code null} outside any (unit tests, legacy launchers). */
-    public static GoContext activeOrNull() {
-        return active;
-    }
-
-    /** Is a Go context entered on the current thread? */
-    public static boolean isEnteredOnCurrentThread() {
-        GoContext c = active;
-        return c != null && c.isEntered();
     }
 
     /**
@@ -163,38 +126,9 @@ public final class GoContext {
         }
     }
 
-    /** Is this context entered on the current thread? */
-    public boolean isEntered() {
-        return truffleContext.isEntered();
-    }
-
-    /**
-     * Runs {@code body} entered in this context. For runtime threads that
-     * are not polyglot threads but run Go code (the finalizer thread): the
-     * code of language-bound roots reads the thread's context state.
-     */
-    @TruffleBoundary
-    public void runEntered(Runnable body) {
-        if (truffleContext.isEntered()) {
-            body.run();
-            return;
-        }
-        Object prev = truffleContext.enter(null);
-        try {
-            body.run();
-        } finally {
-            truffleContext.leave(null, prev);
-        }
-    }
-
     /** This thread's slot; the context must be entered on the current thread. */
     public GoThreadSlot threadSlot() {
         return language.threadSlot.get();
-    }
-
-    /** The {@code go.SourceFiles} option: a wire document's source files ("" for none). */
-    public String sourceFilesOption() {
-        return env.getOptions().get(GoLanguage.SourceFiles);
     }
 
     /**
@@ -220,51 +154,6 @@ public final class GoContext {
         return s;
     }
 
-    /**
-     * Runs one program: claims the process's program slot, tears a previous run's leftover
-     * goroutines down, makes a scheduler whose carriers have {@code carrierStack} bytes of stack
-     * (0: the JVM's default), runs the body {@code main} returns for it as the first goroutine
-     * and awaits the exit; returns the exit status (T0.A contract: 0 main returned, 2 uncaught
-     * panic / deadlock, n os.Exit(n), 1 internal crash). Other goroutines are abandoned, as gc's
-     * exit abandons them. With {@code processExit}, every exit other than main returning is
-     * Truffle's hard exit of the context ({@link #hardExit}).
-     */
-    @TruffleBoundary
-    public int runProgram(long carrierStack, boolean processExit, Function<SchedulerCore, Runnable> main) {
-        claimRun(this);
-        try {
-            // A previous program of this context exited (gc: its process is
-            // gone): tear its leftover goroutines down before the next run,
-            // or they stay parked forever and the context cannot close.
-            terminatePrevious();
-            int gmp = env.getOptions().get(GoLanguage.Gomaxprocs);
-            if (gmp <= 0) {
-                // gc's default: one P per CPU.
-                gmp = Runtime.getRuntime().availableProcessors();
-            }
-            SchedulerCore sched = newScheduler(gmp, carrierStack);
-            Runnable body = main.apply(sched);
-            scheduler = sched;
-            SchedulerCore prev = SchedulerCore.install(sched);
-            sched.start();
-            try {
-                sched.spawnMain(body);
-                int status = awaitExit(sched);
-                if (processExit && !sched.exitedNaturally()) {
-                    hardExit(status);
-                }
-                return status;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("interrupted while awaiting program exit", e);
-            } finally {
-                SchedulerCore.install(prev);
-            }
-        } finally {
-            releaseRun(this);
-        }
-    }
-
     /** The bundle run of this context (package variables, scheduler adapter), or null. */
     private graalgo.go.runtime.GoProcess process;
 
@@ -279,9 +168,12 @@ public final class GoContext {
     }
 
     /**
-     * Runs a linked bundle (toolexec-design §4.2) on the new node package: package
-     * initialization in order, then {@code main.main} as the first goroutine, with the exit
-     * contract of {@link #runProgram}. A bundle reaches the OS only through its own packages.
+     * Runs a linked bundle (toolexec-design §4.2): package initialization in order, then
+     * {@code main.main} as the first goroutine. Claims the process's program slot, tears a
+     * previous run's leftover goroutines down and awaits the exit. Returns 0 when main returns;
+     * every other exit (uncaught panic or deadlock: 2; {@code os.Exit(n)}; internal crash: 1) is
+     * Truffle's hard exit of the context ({@link #hardExit}). Other goroutines are abandoned, as
+     * gc's exit abandons them. A bundle reaches the OS only through its own packages.
      */
     @TruffleBoundary
     int runBundle(graalgo.go.loader.Program program) {
@@ -290,14 +182,42 @@ public final class GoContext {
             throw new IllegalStateException("the go language makes system calls through native "
                     + "downcalls: build the context with allowNativeAccess(true)");
         }
-        // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
-        return runProgram(SchedulerCore.CARRIER_STACK_BYTES, true, sched -> {
+        claimRun(this);
+        try {
+            // A previous program of this context exited (gc: its process is
+            // gone): tear its leftover goroutines down before the next run,
+            // or they stay parked forever and the context cannot close.
+            terminatePrevious();
+            int gmp = env.getOptions().get(GoLanguage.Gomaxprocs);
+            if (gmp <= 0) {
+                // gc's default: one P per CPU.
+                gmp = Runtime.getRuntime().availableProcessors();
+            }
+            // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
+            SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
             graalgo.go.runtime.GoProcess p =
                     new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
                             program.godebugDefault());
             process = p;
-            return () -> p.run(() -> program.run(p));
-        });
+            scheduler = sched;
+            SchedulerCore prev = SchedulerCore.install(sched);
+            sched.start();
+            try {
+                sched.spawnMain(() -> p.run(() -> program.run(p)));
+                int status = awaitExit(sched);
+                if (!sched.exitedNaturally()) {
+                    hardExit(status);
+                }
+                return status;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while awaiting program exit", e);
+            } finally {
+                SchedulerCore.install(prev);
+            }
+        } finally {
+            releaseRun(this);
+        }
     }
 
     /**

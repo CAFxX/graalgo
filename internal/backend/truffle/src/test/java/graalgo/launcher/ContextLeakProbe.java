@@ -85,7 +85,7 @@ public final class ContextLeakProbe {
             List<Thread> before = runtimeThreads();
             ByteArrayOutputStream err = new ByteArrayOutputStream();
             int status;
-            try (Context context = GoPolyglot.newContextBuilder(4, new String[] {exe}, List.of())
+            try (Context context = GoPolyglot.newContextBuilder(4, new String[] {exe})
                     .out(OutputStream.nullOutputStream())
                     .err(new PrintStream(err, true, StandardCharsets.UTF_8)).build()) {
                 status = context.eval(source).asInt();

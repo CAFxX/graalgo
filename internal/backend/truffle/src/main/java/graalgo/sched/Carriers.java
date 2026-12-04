@@ -517,7 +517,7 @@ final class Carriers {
     /** Installs {@code h}'s goroutine-local values on the carrier. */
     private void mount(Carrier c, GoroutineHandle h) {
         sched.mountLocals(h);
-        GoroutineState.swapHolder(h.savedState);
+        GoroutineState.install(h.savedState);
         if (c.slot != null) {
             load(c.slot, h);
         }
@@ -525,7 +525,6 @@ final class Carriers {
 
     /** Puts {@code h}'s per-goroutine values into its carrier's context thread-local. */
     static void load(GoThreadSlot s, GoroutineHandle h) {
-        s.state = h.savedState;
         s.g = h.savedG;
         s.stackBytes = h.savedStackBytes;
     }
@@ -534,14 +533,13 @@ final class Carriers {
     static void store(GoThreadSlot s, GoroutineHandle h) {
         h.savedG = s.g;
         h.savedStackBytes = s.stackBytes;
-        s.state = null;
         s.g = null;
         s.stackBytes = 0;
     }
 
     /** Saves the carrier's goroutine-local values into {@code h}. */
     private void unmount(Carrier c, GoroutineHandle h) {
-        h.savedState = GoroutineState.swapHolder(null);
+        h.savedState = GoroutineState.install(null);
         if (c.slot != null) {
             store(c.slot, h);
         }

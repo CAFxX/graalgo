@@ -85,7 +85,7 @@ public final class TimerTest {
         AtomicLong counter = new AtomicLong();
         AtomicBoolean stop = new AtomicBoolean();
         withScheduler(1, () -> {
-            sched.spawn(() -> Timers.sleep(800_000_000L));
+            sched.spawn(() -> SchedulerCore.current().sleep(800_000_000L));
             sched.spawn(() -> {
                 while (!stop.get()) {
                     counter.incrementAndGet();
@@ -106,8 +106,8 @@ public final class TimerTest {
         AtomicBoolean done = new AtomicBoolean();
         withScheduler(1, () -> {
             sched.spawn(() -> {
-                Timers.sleep(0);
-                Timers.sleep(-1);
+                SchedulerCore.current().sleep(0);
+                SchedulerCore.current().sleep(-1);
                 done.set(true);
             });
         });
@@ -122,19 +122,19 @@ public final class TimerTest {
         StringBuilder log = new StringBuilder();
         withScheduler(2, () -> {
             sched.spawn(() -> {
-                Timers.sleep(900_000_000L);
+                SchedulerCore.current().sleep(900_000_000L);
                 synchronized (log) {
                     log.append("slow\n");
                 }
             });
             sched.spawn(() -> {
-                Timers.sleep(300_000_000L);
+                SchedulerCore.current().sleep(300_000_000L);
                 synchronized (log) {
                     log.append("fast\n");
                 }
             });
             sched.spawn(() -> {
-                Timers.sleep(600_000_000L);
+                SchedulerCore.current().sleep(600_000_000L);
                 synchronized (log) {
                     log.append("mid\n");
                 }
@@ -147,7 +147,7 @@ public final class TimerTest {
     public void testAfterFires() throws Exception {
         StringBuilder log = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = Timers.after(50_000_000L);
+            ChanOps.Chan ch = GoTimer.after(50_000_000L);
             sched.spawn(() -> {
                 ChanOps.recv(ch);
                 log.append("fired\n");
@@ -286,7 +286,7 @@ public final class TimerTest {
                 try {
                     GoTimer.newTicker(0);
                 } catch (graalgo.runtime.PanicException pe) {
-                    msg.set(((graalgo.runtime.GoErrorValue) pe.goValue()).errorString());
+                    msg.set(pe.value().errorString());
                 }
             });
             sched.awaitQuiescence();
@@ -388,7 +388,7 @@ public final class TimerTest {
                 try {
                     tk.reset(0);
                 } catch (graalgo.runtime.PanicException pe) {
-                    msg.set(((graalgo.runtime.GoErrorValue) pe.goValue()).errorString());
+                    msg.set(pe.value().errorString());
                 }
                 tk.stop();
             });
@@ -421,10 +421,11 @@ public final class TimerTest {
     public void testStartStopTimerFrozen() throws Exception {
         AtomicBoolean fired = new AtomicBoolean();
         withScheduler(1, () -> {
-            long id = Timers.startTimerId(
+            TimerHeap timers = SchedulerCore.current().timerHeap();
+            long id = timers.addCallback(
                     System.nanoTime() + 500_000_000L,
                     () -> fired.set(true));
-            Timers.stopTimer(id);
+            timers.cancel(id);
             Thread.sleep(700);
         });
         assertTrue(!fired.get(), "cancelled startTimer fired");
@@ -435,7 +436,7 @@ public final class TimerTest {
     public void testStartTimerFires() throws Exception {
         AtomicBoolean ran = new AtomicBoolean();
         withScheduler(1, () -> {
-            Timers.startTimer(System.nanoTime() + 50_000_000L,
+            SchedulerCore.current().timerHeap().addCallback(System.nanoTime() + 50_000_000L,
                     () -> ran.set(true));
             Thread.sleep(300);
         });
@@ -447,7 +448,7 @@ public final class TimerTest {
     public void testStartTimerCallbackOnTimerThread() throws Exception {
         AtomicReference<String> threadName = new AtomicReference<>();
         withScheduler(1, () -> {
-            Timers.startTimer(System.nanoTime() + 50_000_000L,
+            SchedulerCore.current().timerHeap().addCallback(System.nanoTime() + 50_000_000L,
                     () -> threadName.set(Thread.currentThread().getName()));
             Thread.sleep(300);
         });
@@ -460,36 +461,13 @@ public final class TimerTest {
     public void testThrowingCallbackDoesNotKillTimerThread() throws Exception {
         AtomicBoolean secondRan = new AtomicBoolean();
         withScheduler(1, () -> {
-            Timers.startTimer(System.nanoTime() + 50_000_000L,
+            SchedulerCore.current().timerHeap().addCallback(System.nanoTime() + 50_000_000L,
                     () -> { throw new RuntimeException("boom"); });
-            Timers.startTimer(System.nanoTime() + 150_000_000L,
+            SchedulerCore.current().timerHeap().addCallback(System.nanoTime() + 150_000_000L,
                     () -> secondRan.set(true));
             Thread.sleep(400);
         });
         assertTrue(secondRan.get(),
                 "timer thread died after throwing callback");
-    }
-
-    // P2-7: Netpoll deletion pin — all five methods throw UOE with the
-    // message citing GG-0063 (v1 has no netpoller; blocking I/O uses ioEnter/ioExit).
-    public void testNetpollDeletion() throws Exception {
-        withScheduler(1, () -> {
-            assertThrowsUoe(() -> Netpoll.init());
-            assertThrowsUoe(() -> Netpoll.open(0, 0));
-            assertThrowsUoe(() -> Netpoll.close(0));
-            assertThrowsUoe(() -> Netpoll.waitForEvents(true));
-            assertThrowsUoe(() -> Netpoll.breakWait());
-        });
-    }
-
-    private static void assertThrowsUoe(Runnable r) {
-        try {
-            r.run();
-        } catch (UnsupportedOperationException uoe) {
-            assertTrue(String.valueOf(uoe.getMessage()).contains("GG-0063"),
-                    "UOE message must cite GG-0063: " + uoe.getMessage());
-            return;
-        }
-        throw new AssertionError("expected UnsupportedOperationException");
     }
 }

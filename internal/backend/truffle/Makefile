@@ -1,27 +1,19 @@
 # graalgo backend — the core backend module (Truffle language + Go runtime)
 #
 # One javac module, one source root (src/main/java):
-#   graalgo.frontend (+ .v2)  AST node classes and the v1/v2 node factories
-#   graalgo.values            the Go value model (GoStruct, GoSlice, ...)
-#   graalgo.runtime (+ .sync) runtime intrinsics: channels, panics, maps,
-#                             timers, GC interop, sync primitives
+#   graalgo.runtime (+ .sync) the shared runtime: channels, select, timers,
+#                             run-time errors, PinLock
 #   graalgo.safepoint         the preemption poll
-#   graalgo.sched (+ ...)     the user-space scheduler, its launcher
-#                             (SchedMain), pin audit and JFR glue
+#   graalgo.sched (+ .audit)  the user-space scheduler, JFR glue, pin audit
 #   graalgo.jfr               JFR event classes
-#   graalgo.launcher          graalgo-run's entry point (Main) and the
-#                             polyglot embedding helper (GoPolyglot)
+#   graalgo.syscall           the syscall boundary (Panama downcalls)
+#   graalgo.launcher          the bundle runners (BundleMain, BundleBatchMain)
+#                             and the polyglot embedding helper (GoPolyglot)
 #   graalgo.language          the Truffle language: GoLanguage (id "go"),
-#                             GoContext, the program root (TR-1)
-#   graalgo.go.*              the new node package (toolexec W4): bundle
-#                             loader, type table, flat value model, node
-#                             factory and nodes that run linked GIR bundles
-#
-# The AST nodes and the runtime call each other (a genuine compile cycle),
-# so they are one module compiled in one javac round. (Until T0.D,
-# 2026-11-18, they were two modules plus 8 same-FQN phase-1 stub classes
-# shadowed by classpath order; see docs/arch/RECOVERY.md.)
-# The interop module (../interop) builds downstream against out/classes.
+#                             GoContext, the bundle root (TR-1)
+#   graalgo.go.*              the node package (toolexec W4): bundle loader,
+#                             type table, flat value model, node factory and
+#                             nodes that run linked GIR bundles
 #
 # Pinned toolchain: Oracle GraalVM 25.0.4.1.1 LTS (Truffle jars in lib/),
 # JDK 25.0.4+7.1 at ~/tools/graalvm-jdk-25 (see lib/LIB.md + lib/SHA256SUMS.txt).
@@ -51,36 +43,15 @@ OUT_SMOKE := out/smoke-classes
 
 RUN_CP := $(OUT_MAIN):$(CP)
 TEST_CP := $(OUT_TEST):$(RUN_CP)
-# gofrontend: the Go frontend service binary. Built from the vendored go/*
-# tree via frontend/build.sh (overlay build; see frontend/VENDORING.md).
-# The launcher locates the binary via GRAALGO_GOFRONTEND (exported by
-# internal/backend/graalgo-run), else by walking up from its own classes
-# dir to internal/frontend/.
-GO_FRONTEND_DIR ?= ../../../internal/frontend
-GOFRONTEND := $(GO_FRONTEND_DIR)/gofrontend
-# P3-M7: the gofrontend binary embeds every non-test frontend/*.go source
-# (synth_*.go, synth_machinery.go, ...). An explicit file list goes stale
-# the moment a new synthetic package lands — a stale binary then silently
-# tests the wrong sources (the errors/sort wave-1 packages hit this).
-GOFRONTEND_SRC := $(wildcard $(GO_FRONTEND_DIR)/*.go) $(GO_FRONTEND_DIR)/build.sh $(GO_FRONTEND_DIR)/go.mod
-$(GOFRONTEND): $(GOFRONTEND_SRC)
-	cd $(GO_FRONTEND_DIR) && PATH="$(GO_BIN_DIR):$$PATH" ./build.sh build
-
-# -Xss32m (M5 stance): guest-language recursion burns host stack — the
-# panic corpus's 10000-deep unwind (pn12) needs ~13-16m (~1.3-1.6KB per
-# nested call through Truffle's exception profiling); 32m is ~2x headroom.
+# -Xss32m: the stack of the smoke and pin-audit JVMs' threads that run guest recursion.
 JAVA_FLAGS := --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m
-# gofrontend location: ToolPaths' walk-up finds internal/frontend/ unaided;
-# the explicit export is a harmless redundancy (a stale env var is skipped
-# via the isExecutable check).
-export GRAALGO_GOFRONTEND := $(CURDIR)/../../../internal/frontend/gofrontend
 JAVAC_FLAGS := -Xlint:deprecation -Werror --add-exports java.base/jdk.internal.vm=ALL-UNNAMED
 
 .PHONY: all main smoke-test clean check pin-smoke torture
 
 all: main
 
-main: $(OUT_MAIN)/.built $(GOFRONTEND)
+main: $(OUT_MAIN)/.built
 $(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) lib/SHA256SUMS.txt
 	mkdir -p $(OUT_MAIN)
 	$(JAVAC) -version
@@ -107,22 +78,16 @@ $(OUT_TEST)/.built: $(SRC_TEST) $(OUT_MAIN)/.built
 	$(JAVAC) $(JAVAC_FLAGS) -cp "$(RUN_CP)" -d $(OUT_TEST) $(SRC_TEST)
 	touch $(OUT_TEST)/.built
 
-# Grep gates (done-gate 5 discipline) and the pin-audit smoke. (The
-# gofrontend check — gofmt/vet/tests/vendoring diff — is the root `make
-# check`'s own step; it ran here too, a second identical ~60 s run.)
+# Grep gates (done-gate 5 discipline).
 #
-# debug-leftover exclusions: the launchers (Main, SchedMain) print usage and
-# diagnostics to stderr by design. SchedulerCore's panic/crash reporting and
+# debug-leftover exclusions: SchedulerCore's panic/crash reporting and
 # Drainer's and Carriers' fatal-halt messages: printing "panic: ..." on an
 # uncaught Go panic is Go parity (gc prints it), and a violated scheduler
 # invariant must be LOUD before halting (P1-4: drainer or carrier death is
-# never silent). TimerHeap's
-# callback-threw message: a throwing timer callback must be loud. GcInterop's
-# finalizer-panicked message: a panicking Go finalizer must be loud (gc
-# crashes the program). SchedTrace's SCHED/SCHED-DETAIL lines and GcTrace's
-# per-cycle lines ARE the GODEBUG=schedtrace/gctrace feature (P2-M5).
-# PinAudit is a reporting tool. DeferPathTrace is GG-0071's test hook (the
-# defer-path trace of test/m1a/defer_path.sh, off unless enabled).
+# never silent). TimerHeap's callback-threw message: a throwing timer
+# callback must be loud. PinAudit is a reporting tool. DeferPathTrace is
+# GG-0071's test hook (the defer-path trace of test/m1a/defer_path.sh, off
+# unless enabled).
 check: main $(OUT_TEST)/.built
 	@echo "== pinned-jar checksum gate (lib/LIB.md) =="
 	@cd lib && sha256sum --quiet --strict -c SHA256SUMS.txt || { echo "PINNED-JAR GATE FAILED: checksum mismatch"; exit 1; }
@@ -133,28 +98,19 @@ check: main $(OUT_TEST)/.built
 		echo "PLACEHOLDER GATE FAILED"; exit 1; fi
 	@echo "placeholder gate clean"
 	@echo "== debug-leftover grep gate (src/main only; launcher output is legitimate) =="
-	@if grep -rn --include='*.java' -E 'System\.(out|err)\.println' src/main/ | grep -v 'src/main/java/graalgo/launcher/Main.java' | grep -v 'src/main/java/graalgo/sched/launcher/SchedMain.java' | grep -v 'src/main/java/graalgo/sched/SchedulerCore.java' | grep -v 'src/main/java/graalgo/sched/Drainer.java' | grep -v 'src/main/java/graalgo/sched/Carriers.java' | grep -v 'src/main/java/graalgo/runtime/TimerHeap.java' | grep -v 'src/main/java/graalgo/runtime/GcInterop.java' | grep -v 'src/main/java/graalgo/sched/SchedTrace.java' | grep -v 'src/main/java/graalgo/sched/launcher/GcTrace.java' | grep -v 'src/main/java/graalgo/sched/audit/PinAudit.java' | grep -v 'src/main/java/graalgo/go/build/DeferPathTrace.java'; then \
+	@if grep -rn --include='*.java' -E 'System\.(out|err)\.println' src/main/ | grep -v 'src/main/java/graalgo/sched/SchedulerCore.java' | grep -v 'src/main/java/graalgo/sched/Drainer.java' | grep -v 'src/main/java/graalgo/sched/Carriers.java' | grep -v 'src/main/java/graalgo/runtime/TimerHeap.java' | grep -v 'src/main/java/graalgo/sched/audit/PinAudit.java' | grep -v 'src/main/java/graalgo/go/build/DeferPathTrace.java'; then \
 		echo "DEBUG-LEFTOVER GATE FAILED"; exit 1; fi
 	@echo "debug-leftover gate clean"
-	@echo "== v1 netpoller-deletion gate (P2-M3; updated P3-M9; GG-0063 poller replaces it in W8) =="
-	@# P3-M9: the netpoller was re-integrated (interop graalgo.p3net.GoNetpoll), so
-	@# the P2-M3 deletion premise no longer holds. This disjunct now guards against
-	@# *code* references to netpoller paths in this module; the ParkReason.java javadoc
-	@# {@code GoNetpoll.pollWait} is documentation of the real interop-module API,
-	@# not a code path, and is excluded.
-	@if grep -rn --include='*.java' -E 'Netpoll\.' src/ | grep -v 'src/main/java/graalgo/runtime/Netpoll.java' | grep -v 'src/test/java' | grep -v 'src/main/java/graalgo/jfr/ParkReason.java'; then \
-		echo "NETPOLLER GATE FAILED: reachable netpoller code path"; exit 1; fi
-	@# Exclusion: ToolPaths (launcher, startup-only, never goroutine-reachable)
-	@# imports java.net.URISyntaxException for code-source URI parsing — not
-	@# network I/O. java.nio.channels is covered repo-wide below.
-	@if grep -rn --include='*.java' -E 'java\.net\.' src/main/ | grep -v 'java\.net\.URISyntaxException'; then \
-		echo "NETPOLLER GATE FAILED: java.net bypassing slot discipline (GG-SCHED-0006)"; exit 1; fi
-	@echo "netpoller-deletion gate clean"
+	@echo "== java.net gate (GG-SCHED-0006) =="
+	@# java.nio.channels is covered repo-wide below.
+	@if grep -rn --include='*.java' 'java\.net\.' src/main/; then \
+		echo "NETWORK GATE FAILED: java.net bypassing slot discipline (GG-SCHED-0006)"; exit 1; fi
+	@echo "java.net gate clean"
 	@echo "== off-heap/NIO/FFM confinement gate (ADR-0002 D3/F3, GG-SCHED-0006; ADR-0009) =="
 	@echo "-- java.nio.channels, java.lang.foreign, MemorySegment, Arena, allocateDirect,"
 	@echo "-- allocateMemory: forbidden in every backend module EXCEPT the designated"
 	@echo "-- syscall-boundary package graalgo.syscall (abi-spike P2, GG-0063/0064);"
-	@echo "-- the frozen v1 p3os/p3net files are grandfathered until M3. Gate + its test:"
+	@echo "-- Gate + its test:"
 	@echo "-- .github/scripts/{check,test_check}_offheap.py"
 	python3 ../../../.github/scripts/test_check_offheap.py
 	python3 ../../../.github/scripts/check_offheap.py ../../..
@@ -164,11 +120,9 @@ check: main $(OUT_TEST)/.built
 	@echo "-- theUnsafe/reflective Unsafe: raw-address access outside barrier discipline"
 	@echo "-- sun.misc/jdk.internal imports + fully-qualified sun.misc.Unsafe:"
 	@echo "--   unvetted barrier-bypass surface (incl. Class.forName evasion)"
-	@# Exclusion: PanicCorpusTest mentions sun.misc.Unsafe in javadoc only
-	@# (it filters the JDK's Unsafe deprecation warning out of stderr).
 	@# Vetted: Carriers' two jdk.internal.vm imports (Continuation,
 	@# ContinuationScope: carrier-mode goroutines, ADR-0018) — no memory access.
-	@if grep -rn --include='*.java' -E 'theUnsafe|import sun\.misc\.|import jdk\.internal|sun\.misc\.Unsafe|Class\.forName\("sun' src/ | grep -v 'src/test/java/graalgo/frontend/PanicCorpusTest.java' | grep -v -E '^src/main/java/graalgo/sched/Carriers\.java:[0-9]+:import jdk\.internal\.vm\.(Continuation|ContinuationScope);$$'; then \
+	@if grep -rn --include='*.java' -E 'theUnsafe|import sun\.misc\.|import jdk\.internal|sun\.misc\.Unsafe|Class\.forName\("sun' src/ | grep -v -E '^src/main/java/graalgo/sched/Carriers\.java:[0-9]+:import jdk\.internal\.vm\.(Continuation|ContinuationScope);$$'; then \
 		echo "OFF-HEAP/BARRIER GATE FAILED"; exit 1; fi
 	@echo "off-heap/barrier gate clean"
 	@echo "== pin-surface grep gate (P2-M7, GG-0057) =="
@@ -203,7 +157,7 @@ pin-smoke: main $(OUT_TEST)/.built
 	TMPDIR="$(CURDIR)/out/test-tmp" GOTMPDIR="$(CURDIR)/out/test-tmp" \
 	$(JAVA) --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m \
 	-Dpinaudit.test.cp="$(TEST_CP)" \
-	-cp "$(RUN_CP)" graalgo.sched.audit.PinAudit --tests --gmp 2 \
+	-cp "$(RUN_CP)" graalgo.sched.audit.PinAudit \
 	> out/test-tmp/pin-smoke.log 2>&1; \
 	rc=$$?; tail -40 out/test-tmp/pin-smoke.log; exit $$rc
 	@# NB: the tail must cover the whole report + the CHILD_FAIL summary block
@@ -216,4 +170,4 @@ torture: main $(OUT_TEST)/.built
 	bash ../../../tools/torture/run_battery.sh
 
 clean:
-	rm -rf out /tmp/smoke-classes /tmp/dsl-classes $(GOFRONTEND) $(GO_FRONTEND_DIR)/overlay.json
+	rm -rf out /tmp/smoke-classes /tmp/dsl-classes

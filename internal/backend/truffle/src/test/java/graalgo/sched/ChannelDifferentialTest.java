@@ -32,11 +32,6 @@ import graalgo.runtime.PanicException;
  *   <li>{@code select} → {@code ChanOps.selectGo} + selectRecvValue/Ok
  *   <li>{@code for v := range ch} → recvOk loop until !ok
  * </ul>
- *
- * <p>These .go files double as the future end-to-end corpus: once the
- * exporter lowering lands (parent dependency), the same programs run
- * through {@code graalgo-run} and must produce identical output.
- *
  * <p>verifies: GG-0074 (differential slice)
  */
 public final class ChannelDifferentialTest {
@@ -245,7 +240,7 @@ public final class ChannelDifferentialTest {
                 try {
                     ChanOps.send(ch, 1L);
                 } catch (PanicException pe) {
-                    panicLine.set(graalgo.runtime.PanicRendering.renderPanicLine(pe));
+                    panicLine.set("panic: " + pe.value().errorString());
                 }
             });
         });
@@ -263,7 +258,7 @@ public final class ChannelDifferentialTest {
                 try {
                     ChanOps.close(ch);
                 } catch (PanicException pe) {
-                    panicLine.set(graalgo.runtime.PanicRendering.renderPanicLine(pe));
+                    panicLine.set("panic: " + pe.value().errorString());
                 }
             });
         });
@@ -284,7 +279,7 @@ public final class ChannelDifferentialTest {
                             new ChanOps.SelectCase(null, false, null),
                     });
                 } catch (PanicException pe) {
-                    panicLine.set(graalgo.runtime.PanicRendering.renderPanicLine(pe));
+                    panicLine.set("panic: " + pe.value().errorString());
                 }
             });
         });

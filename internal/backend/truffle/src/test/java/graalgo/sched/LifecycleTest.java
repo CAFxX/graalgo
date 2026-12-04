@@ -12,7 +12,6 @@ import graalgo.jfr.ParkReason;
 import graalgo.runtime.Goexit;
 import graalgo.runtime.GoErrors;
 import graalgo.runtime.PanicException;
-import graalgo.runtime.PanicRendering;
 
 /**
  * T0.A: Go program lifecycle at the scheduler level — exit when main
@@ -198,102 +197,6 @@ public final class LifecycleTest {
     /** Panics the calling goroutine as the shared runtime does (a gc runtime error). */
     private static void raise(String text) {
         throw PanicException.runtime(GoErrors.plain(text));
-    }
-
-    /** A panic whose value prints through a program method, as a front end's panics do. */
-    private static final class MethodPanic extends PanicException {
-        private final java.util.function.Supplier<String> text;
-
-        MethodPanic(java.util.function.Supplier<String> text) {
-            super(new Object(), null);
-            this.text = text;
-        }
-
-        @Override
-        public String printedValue() {
-            return PanicRendering.printIndented(text.get());
-        }
-    }
-
-    /** A panic whose value is a plain string. */
-    private static final class StringPanic extends PanicException {
-        StringPanic(String text) {
-            super(text, null);
-        }
-
-        @Override
-        public String printedValue() {
-            return plainString();
-        }
-
-        @Override
-        public String plainString() {
-            return (String) goValue();
-        }
-    }
-
-    /** An uncaught panic whose value's Error()/String() text comes from {@code text}. */
-    private static void panicWithText(java.util.function.Supplier<String> text) throws Exception {
-        lastPanicRun = null;
-        lastPanicRun = runAndTerminate(2, s -> {
-            throw new MethodPanic(text);
-        });
-    }
-
-    private static Run lastPanicRun;
-
-    /**
-     * gc preprintpanics: Error() runs with the world running, so it may
-     * sleep (park on a timer) and the report still completes. Before the
-     * fix the report claimed the process first (admissions stopped), the
-     * sleeping goroutine was never re-admitted, and the process hung.
-     */
-    public void testPanicErrorMayBlock() throws Exception {
-        panicWithText(() -> {
-            graalgo.runtime.Timers.sleep(20_000_000L);
-            return "slept";
-        });
-        assertEquals(2, exitOf(lastPanicRun), "exit code");
-        assertTrue(lastPanicRun.stderr().startsWith("panic: slept\n\ngoroutine "),
-                "panic header, got: " + lastPanicRun.stderr());
-    }
-
-    /** Error() panicking: gc's "panic while printing panic value" throw, exit 2. */
-    public void testPanicErrorPanics() throws Exception {
-        panicWithText(() -> {
-            throw new StringPanic("inner");
-        });
-        assertEquals(2, exitOf(lastPanicRun), "exit code");
-        assertTrue(lastPanicRun.stderr().startsWith(
-                "fatal error: panic while printing panic value: inner\n\ngoroutine "),
-                "throw header, got: " + lastPanicRun.stderr());
-    }
-
-    /** Error() panicking with a non-string value: gc names its type instead. */
-    public void testPanicErrorPanicsWithAnError() throws Exception {
-        panicWithText(() -> {
-            raise("inner");
-            return "unreachable";
-        });
-        assertEquals(2, exitOf(lastPanicRun), "exit code");
-        assertTrue(lastPanicRun.stderr().startsWith(
-                "fatal error: panic while printing panic value: type runtime.plainError\n\ngoroutine "),
-                "throw header, got: " + lastPanicRun.stderr());
-    }
-
-    /**
-     * Error() calling runtime.Goexit: still a fatal error with exit 2, no
-     * hang (gc itself crashes with "fatal error: unknown pc" here — a gc
-     * runtime defect graalgo does not reproduce; the cause is named).
-     */
-    public void testPanicErrorGoexits() throws Exception {
-        panicWithText(() -> {
-            Goexit.goexit();
-            return "unreachable";
-        });
-        assertEquals(2, exitOf(lastPanicRun), "exit code");
-        assertTrue(lastPanicRun.stderr().startsWith("fatal error: panic while printing panic value"),
-                "throw header, got: " + lastPanicRun.stderr());
     }
 
     /**
@@ -492,7 +395,7 @@ public final class LifecycleTest {
 
     /** A pending sleep timer is a future waker: no deadlock (gc checkdead). */
     public void testNoDeadlockWhileTimerPending() throws Exception {
-        Run r = run(1, s -> graalgo.runtime.Timers.sleep(300_000_000L));
+        Run r = run(1, s -> SchedulerCore.current().sleep(300_000_000L));
         assertEquals(0, exitOf(r), "sleeping main is not deadlocked");
     }
 
@@ -563,7 +466,7 @@ public final class LifecycleTest {
         CountDownLatch otherDone = new CountDownLatch(1);
         Run r = run(1, s -> {
             s.spawn(() -> {
-                graalgo.runtime.Timers.sleep(100_000_000L);
+                SchedulerCore.current().sleep(100_000_000L);
                 otherDone.countDown();
             });
             Goexit.goexit();
@@ -605,7 +508,7 @@ public final class LifecycleTest {
             // Main parks (sleeps) until both spinners are admitted at once.
             long deadline = System.nanoTime() + 10_000_000_000L;
             while (s.maxInflightObserved() < 2 && System.nanoTime() < deadline) {
-                graalgo.runtime.Timers.sleep(1_000_000L);
+                SchedulerCore.current().sleep(1_000_000L);
             }
             if (s.maxInflightObserved() < 2) {
                 failure.set("cap raise not applied: maxInflight=" + s.maxInflightObserved());
@@ -613,7 +516,7 @@ public final class LifecycleTest {
             if (s.setGomaxprocs(1) != 2) {
                 failure.set("lowering did not return the previous value");
             }
-            graalgo.runtime.Timers.sleep(50_000_000L);
+            SchedulerCore.current().sleep(50_000_000L);
             stop.set(true);
         });
         assertEquals(0, exitOf(r), "exit code (an invariant violation halts the JVM)");

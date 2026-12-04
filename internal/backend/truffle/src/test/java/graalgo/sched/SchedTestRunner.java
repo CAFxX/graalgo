@@ -49,12 +49,9 @@ public final class SchedTestRunner {
         TESTS.add(graalgo.sched.IoSlotsTest.class);
         TESTS.add(graalgo.sched.TimerDifferentialTest.class);
         TESTS.add(graalgo.runtime.TimerTest.class);
-        TESTS.add(graalgo.runtime.FreezeGapTest.class);
         TESTS.add(graalgo.runtime.GcTortureTest.class);
         TESTS.add(graalgo.go.values.GcVisibilityTest.class);
         TESTS.add(graalgo.jfr.JfrEventsTest.class);
-        TESTS.add(graalgo.runtime.sync.SyncStressTest.class);
-        TESTS.add(graalgo.runtime.sync.GoPoolTest.class);
         TESTS.add(graalgo.sched.WakeupModelTest.class);
         TESTS.add(graalgo.sched.WakeupRaceStressTest.class);
         TESTS.add(graalgo.sched.CarriersTest.class);

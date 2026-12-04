@@ -28,7 +28,7 @@ public final class Chans {
 
     @TruffleBoundary
     static RuntimeException convert(GoNode n, PanicException e) {
-        return Panics.of(n, (GoErrorValue) e.goValue());
+        return Panics.of(n, e.value());
     }
 
     public static final class MakeChan extends Ref {

@@ -803,7 +803,7 @@ public final class NodeConventions {
                 if (x instanceof InvokeInstruction ii && classes.containsKey(ii.owner().asInternalName())) {
                     for (String t : targets(ii)) {
                         String to = t.substring(0, t.lastIndexOf('.', t.indexOf('(')));
-                        // v1 code (the interop module, v1 nodes) is not the new path: M3 deletes it
+                        // Calls leaving the scanned classes, or into nodes out of scope, end here.
                         if (!primary.contains(to) || (isNode(to) && !scope.contains(to))) {
                             continue;
                         }

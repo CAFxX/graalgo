@@ -510,7 +510,7 @@ final class ReflectIntrinsics {
     }
 
     private static RuntimeException convert(Node node, PanicException e) {
-        return Panics.of(node, (GoErrorValue) e.goValue());
+        return Panics.of(node, e.value());
     }
 
     /**

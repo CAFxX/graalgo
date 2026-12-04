@@ -3,8 +3,7 @@ import java.lang.reflect.Modifier;
 
 /**
  * Runs the named backend unit-test classes with the same contract as the
- * per-module runners (graalgo.test.Runner, graalgo.sched.SchedTestRunner,
- * graalgo.iface.IfaceTestRunner): every public no-arg method whose name
+ * backend's runners (graalgo.test.Runner, graalgo.sched.SchedTestRunner): every public no-arg method whose name
  * starts with "test" is invoked on a fresh instance. Used by the root
  * Makefile's test-java-fast / test-java-slow targets to split the suites by
  * cost (see the class lists there), with per-test wall-clock timing so the

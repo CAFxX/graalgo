@@ -7,41 +7,39 @@
 # file differently from what's committed, CI fails.
 #
 # Backend layout: [internal/backend/truffle](internal/backend/truffle) (the
-# core module: Truffle AST nodes, value model, and the Go runtime on the JVM
-# — scheduler, channels, maps, timers; one javac round, since nodes and
-# runtime call each other), [internal/backend/interop](internal/backend/interop)
-# (stdlib bindings, built downstream against truffle/out/classes). Each
-# module has its own Makefile; this file orchestrates.
+# Truffle language, node package and Go runtime on the JVM — scheduler,
+# channels, timers, syscalls; one javac round, since nodes and runtime call
+# each other) and [internal/backend/gir](internal/backend/gir) (the program
+# IR codec, compiled into it). Each module has its own Makefile; this file
+# orchestrates.
 #
 # CI SCOPE — honest, not aspirational. Kept in sync with the `all:` rule
 # by .github/scripts/check_makefile.py (part of `make check`).
-#   `make all` = generate build snapshot-check check test-pin-smoke test-v2
-#                test-toolexec test-gir test-p3frontend test-ci test-java-fast
+#   `make all` = generate build snapshot-check check test-pin-smoke
+#                test-toolexec test-gir test-ci test-java-fast
 #                test-regression test-m1a pe-check-m1a test-m1w13
 #                test-imgcheck test-m1r test-m1c test-m1d test-gotest
 #                test-goroutine-modes:
-#     generate  rebuilds the gofrontend binary + overlay.json, the 18
-#               generated synth_*.go, and the GIR Go/Java codecs
-#     build     compiles both backend modules (javac, -Werror)
+#     generate  rebuilds the GIR Go/Java codecs and the intrinsic and
+#               syscall tables
+#     build     compiles the backend (javac, -Werror)
 #     snapshot-check
 #               behavior snapshots (SPEC 5.9): runs the differential
 #               corpus under graalgo and fails on any divergence from gc's
 #               committed snapshot in [test/snapshots/](test/snapshots/)
 #               that is not a reviewed, reason-coded expected divergence,
 #               and on stale expected-divergence entries.
-#     check     static gates: module grep gates (placeholder, debug-leftover,
-#               v1 netpoller, off-heap/NIO, pin surface, pinned jars);
-#               duplicate FQN; dead paths; MR-table
-#               subset; check-repo (tracked-file size/binary, doc paths,
+#     check     static gates: backend grep gates (placeholder, debug-leftover,
+#               java.net, off-heap/NIO, pin surface, pinned jars); dead
+#               paths; check-repo (tracked-file size/binary, doc paths,
 #               GG ids, this Makefile's .PHONY/header, generated-files
-#               list, placeholder + runtime-unimplemented ratchets, the
-#               new-path/v1 layering gate, the no-bridges gate (vs
+#               list, placeholder + stub ratchets, the no-bridges gate (vs
 #               GATE_BASE or the merge-base), the exclusion-register
-#               gate (bug id + signature per deferred-parity entry), every
+#               gate (bug id + signature per deferred-parity entry), the
+#               stdlib fork's exclusion list (tools/stdlib-excl), every
 #               .github/scripts/test_*.py, markdown links, `tools/req`'s
-#               tests + `lint`); and `internal/frontend/build.sh check` (gofmt/vet/
-#               tests, vendoring diff, frontend/v1 wire-format validator);
-#               vet-spikes (go vet of the test/spikes/abi probe modules)
+#               tests + `lint`); vet-spikes (go vet of the test/spikes/abi
+#               probe modules)
 #     test-pin-smoke
 #               the pin-audit smoke (P2-M7, GG-0057; ~1.5 min): the whole
 #               scheduler/runtime suite (SchedTestRunner, fast and slow
@@ -49,9 +47,8 @@
 #               jdk.VirtualThreadPinned; fails on a pin or a failing test.
 #               Was part of `check` until 2026-11-25 (its own gate so CI's
 #               shards balance)
-#     test-v2 / test-toolexec / test-gir / test-p3frontend
-#               the Go/Java module suites (frontend v2, -toolexec wrapper,
-#               GIR Java codec, p3frontend loader)
+#     test-toolexec / test-gir
+#               the Go/Java module suites (-toolexec wrapper, GIR Java codec)
 #     test-ci   truffle smoke tests + test-jit (JIT regression guard)
 #     test-java-fast
 #               the fast backend Java unit tests (~30 s); the slow ones are
@@ -113,8 +110,8 @@
 #
 # EXCLUDED from per-push CI (documented here and in ci.yml, not forgotten):
 #   `make test` — the full suite: test-java-fast + test-java-slow (every
-#   class of graalgo.test.Runner, SchedTestRunner, IfaceTestRunner, on
-#   the right classpaths, judged against test/java/quarantine.txt) +
+#   class of graalgo.test.Runner and SchedTestRunner, judged against
+#   test/java/quarantine.txt) +
 #   test-typeparam (GOROOT/test/typeparam vs gc on the new path, against
 #   test/differential/typeparam-exclusions.yaml). LONG; the weekly CI
 #   full-suite job, not per-push.
@@ -154,33 +151,6 @@
 # Generated artifacts and their generators (standing order: every generated
 # file committed to the repo must list its generator here; `make all`
 # regenerates them and CI fails on drift).
-#   - [internal/frontend/gofrontend](internal/frontend/gofrontend) +
-#     [overlay.json](internal/frontend/overlay.json): regenerated by
-#     `generate` below ([internal/frontend/build.sh](internal/frontend/build.sh)).
-#     Both are gitignored build outputs.
-#   - 18 [internal/frontend/synth_*.go](internal/frontend/) files: regenerated
-#     by `make gen-synth`
-#     ([internal/frontend/run_gen_synth.py](internal/frontend/run_gen_synth.py))
-#     from gc 1.27.1 sources (the driver version-pins go1.27.1). Committed and
-#     drift-gated. Generator -> outputs:
-#       gen_synth_archive_mime.py -> synth_archive_tar.go, synth_archive_zip.go,
-#         synth_mime.go, synth_mime_multipart.go, synth_mime_quotedprintable.go
-#       gen_synth_bufio.py        -> synth_bufio.go (+ gen_synth_adapt/ patch)
-#       gen_synth_compress.py     -> synth_compress_{bzip2,flate,gzip,lzw,zlib}.go
-#         (+ gen_synth_adapt/ patches)
-#       gen_synth_mathbits.py     -> synth_mathbits.go
-#       gen_synth_mathcmplx.py    -> synth_mathcmplx.go
-#       gen_synth_mathrand.py     -> synth_mathrand.go
-#       gen_synth_mathrandv2.py   -> synth_mathrandv2.go
-#       gen_synth_path.py         -> synth_path.go
-#       gen_synth_regexpsyntax.py -> synth_regexpsyntax.go
-#       gen_synth_textscanner.py  -> synth_textscanner.go
-#     The six `+ patch` files additionally apply an adaptation patch from
-#     [internal/frontend/gen_synth_adapt/](internal/frontend/gen_synth_adapt/)
-#     carrying the hand-applied frontend-constraint (WS D/G) adaptations the
-#     verbatim generator does not model; see its README.md.
-#     (The remaining internal/frontend/synth_*.go files are authored or
-#     vendored, not generator outputs.)
 #   - GIR codecs: [internal/toolexec/ir/gir_gen.go](internal/toolexec/ir/gir_gen.go),
 #     [Gir.java](internal/backend/gir/src/main/java/graalgo/gir/Gir.java) and
 #     [GirCodec.java](internal/backend/gir/src/main/java/graalgo/gir/GirCodec.java)
@@ -203,41 +173,17 @@
 #     drift-gated.
 # GENERATED_EXTERNAL: committed generated files whose generator is NOT run
 # by `make all` (run it by hand when its input changes):
-#   - internal/frontend/p3frontend/zz_asm_inventory_gen.go
-#     <- tools/stdlib-fork/gen-asm-inventory.py (input: the vendored stdlib)
 #   - test/imgcheck/corpus.go
 #     <- test/imgcheck/gen.py | gofmt (test/imgcheck/run.sh fails when stale)
 # check_makefile.py fails if a tracked file carrying a "Code generated ...
 # DO NOT EDIT" header is in neither list.
-GENERATED := internal/frontend/gofrontend internal/frontend/overlay.json
-GENERATED_SYNTH := \
-	internal/frontend/synth_archive_tar.go \
-	internal/frontend/synth_archive_zip.go \
-	internal/frontend/synth_mime.go \
-	internal/frontend/synth_mime_multipart.go \
-	internal/frontend/synth_mime_quotedprintable.go \
-	internal/frontend/synth_bufio.go \
-	internal/frontend/synth_compress_bzip2.go \
-	internal/frontend/synth_compress_flate.go \
-	internal/frontend/synth_compress_gzip.go \
-	internal/frontend/synth_compress_lzw.go \
-	internal/frontend/synth_compress_zlib.go \
-	internal/frontend/synth_mathbits.go \
-	internal/frontend/synth_mathcmplx.go \
-	internal/frontend/synth_mathrand.go \
-	internal/frontend/synth_mathrandv2.go \
-	internal/frontend/synth_path.go \
-	internal/frontend/synth_regexpsyntax.go \
-	internal/frontend/synth_textscanner.go
-GENERATED += $(GENERATED_SYNTH)
-GENERATED += internal/toolexec/ir/gir_gen.go \
+GENERATED := internal/toolexec/ir/gir_gen.go \
 	internal/backend/gir/src/main/java/graalgo/gir/Gir.java \
 	internal/backend/gir/src/main/java/graalgo/gir/GirCodec.java \
 	internal/backend/gir/src/main/java/graalgo/gir/GirLocals.java \
 	internal/backend/truffle/src/main/java/graalgo/go/intrinsics/IntrinsicTable.java \
 	internal/backend/truffle/src/main/java/graalgo/syscall/SyscallTable.java
-GENERATED_EXTERNAL := internal/frontend/p3frontend/zz_asm_inventory_gen.go \
-	test/imgcheck/corpus.go
+GENERATED_EXTERNAL := test/imgcheck/corpus.go
 # NOTE: [test/snapshots/](test/snapshots/)/go<VERSION>.json are also generated
 # and committed, but their generator is `make snapshot` (gc's behavior on
 # the corpus: re-record when a corpus program changes or on a toolchain
@@ -246,30 +192,19 @@ GENERATED_EXTERNAL := internal/frontend/p3frontend/zz_asm_inventory_gen.go \
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate gen-synth build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-classes-interop java-test-lists-check test-regression test-p3frontend test-v2 test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot gate1-pilot gate1 test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
+.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
 
-all: generate build snapshot-check check test-pin-smoke test-v2 test-toolexec test-gir test-p3frontend test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
+all: generate build snapshot-check check test-pin-smoke test-toolexec test-gir test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
-# Regenerate the synthetic stdlib sources (internal/frontend/synth_*.go) from
-# gc 1.27.1 (P1-R1-2/P1-R7-7 wiring). The driver version-pins go1.27.1 and
-# fails fast otherwise; CI's `git diff --exit-code` after `make all` fails on
-# any drift between the generators (+ adaptation patches) and the committed
-# files.
-gen-synth:
-	GO="$(GO)" python3 internal/frontend/run_gen_synth.py
-
-# Force-regenerate the gofrontend binary and overlay.json from the
-# vendored frontend sources (internal/frontend/*.go + internal/frontend/go overlay).
-generate: gen-synth
-	cd internal/frontend && ./build.sh build
-	# GIR codecs (Go + Java) from internal/toolexec/ir/schema.txt and the
-	# Java intrinsic table from internal/toolexec/intrinsics/registry.txt and
-	# the syscall role table from internal/toolexec/syscalls/table.txt
+# Regenerate the committed generated sources: the GIR codecs (Go + Java) from
+# internal/toolexec/ir/schema.txt, the Java intrinsic table from
+# internal/toolexec/intrinsics/registry.txt and the syscall role table from
+# internal/toolexec/syscalls/table.txt.
+generate:
 	cd internal/toolexec && PATH="$(dir $(GO)):$$PATH" $(GO) generate ./ir ./intrinsics ./syscalls
 
 build:
 	$(MAKE) -C internal/backend/truffle main
-	$(MAKE) -C internal/backend/interop main
 
 # A graalgo installation (GRAALGO_HOME) assembled from this tree: the launcher
 # $(GRAALGO_OUT)/bin/graalgo (`alias go=graalgo`), graalgo-tool, the stub and
@@ -280,25 +215,13 @@ graalgo: build
 
 check:
 	$(MAKE) -C internal/backend/truffle check
-	$(MAKE) -C internal/backend/interop check
-	python3 .github/scripts/check_duplicate_fqn.py
 	# dead-path gate: no executable reference to the deleted per-phase
 	# tree or the banned scratch dir (a dead path makes a harness report
 	# ClassNotFoundException as a divergence). The gate's own test first.
 	python3 .github/scripts/test_check_no_dead_paths.py
 	python3 .github/scripts/check_no_dead_paths.py
-	GO="$(GO)" python3 .github/scripts/check_mr_table_subset.py
 	$(MAKE) check-repo
 	$(MAKE) vet-spikes
-	# gofrontend gate: gofmt/vet/tests + vendoring diff + frontend/v1
-	# wire-format validation (internal/frontend/build.sh check).
-	# /tmp is a 512M shared tmpfs: keep the fresh-export JSONs on the
-	# persistent disk, OUTSIDE the frontend module (<repo>/.tmp, gitignored):
-	# a TMPDIR inside it made every t.TempDir path a test input, so go test
-	# never cached the frontend suite (~40 s per check).
-	mkdir -p $(CURDIR)/.tmp/frontend-check && \
-	cd internal/frontend && TMPDIR="$(CURDIR)/.tmp/frontend-check" \
-	GOTMPDIR="$(CURDIR)/.tmp/frontend-check" GO="$(GO)" ./build.sh check
 
 # The pin-audit smoke (Makefile header; internal/backend/truffle's
 # pin-smoke): the scheduler/runtime suite in thread mode under
@@ -333,7 +256,6 @@ check-repo:
 	python3 .github/scripts/check_bug_ids.py
 	python3 .github/scripts/check_makefile.py
 	python3 .github/scripts/check_ratchets.py
-	python3 .github/scripts/check_layering.py
 	python3 .github/scripts/check_no_bridges.py
 	# exclusion registers: every deferred-parity entry cites a bugs.md id
 	# and (differential registers) pins a signature; gate tests first.
@@ -462,50 +384,6 @@ bench: bench-suite
 # test/m1r/programs/regress_*.go instead.
 test-regression: build graalgo
 	GO="$(GO)" test/regression/run.sh "$(GRAALGO_OUT)"
-
-# p3frontend drift tests: the phase-3 importer/loader module's own test
-# suite, including the synthetic-surface drift tests that the
-# internal/frontend/synth_*.go omission comments pin on. Runs `go vet`
-# and `go test` in the p3frontend module. Needs the gofrontend binary
-# (built by `generate`); the tests resolve it via GRAALGO_GOFRONTEND or
-# the <repo>/internal/frontend/gofrontend fallback (export.go). Needs
-# the backend too (built by `build`): the differential tests run the
-# merged programs under internal/backend/graalgo-sync-run (P3SyncMain),
-# the successor of the deleted phases/phase2 `make run` entry point.
-#
-# In `all` (hence per-push CI) since review-2026-10-31 P1-1: the four
-# failures that kept it out are fixed in this lane —
-#   TestSyncExportDir, TestSyncFormerScopeErrorsNowCompile (was
-#     TestSyncScopeErrorParity) — re-scoped to the real-sync contract:
-#     synthetic sync was retired in 503608ea, so sync compiles as
-#     ordinary calls and the old M2 scope errors no longer exist.
-#   TestTwoPackageDifferential, TestEmbeddedFieldRebinding — the
-#     differential runner rewired from phases/phase2 to graalgo-sync-run.
-# The same lane also fixed the further drift failures the full run
-# exposed (errors/reflectlite and strings/iter oracle imports, the
-# context Deadline restoration, the strconv strconvError type, and
-# strings SplitSeq landing); see the test comments for each verdict.
-# /tmp is a 512M shared tmpfs: keep go build/test temps on persistent
-# disk, as test-v2 does (p3frontend/.tmp is gitignored).
-P3FRONTEND_TMP := $(CURDIR)/internal/frontend/p3frontend/.tmp
-test-p3frontend: generate build
-	mkdir -p $(P3FRONTEND_TMP) && \
-	cd internal/frontend/p3frontend && TMPDIR="$(P3FRONTEND_TMP)" GOTMPDIR="$(P3FRONTEND_TMP)" $(GO) vet ./... && \
-	TMPDIR="$(P3FRONTEND_TMP)" GOTMPDIR="$(P3FRONTEND_TMP)" $(GO) test ./...
-
-# Frontend v2 module tests: the [internal/frontend/v2](internal/frontend/v2)
-# module (own go.mod) — parser, checker, emitter, and the Go→Java binary
-# encoder, including the byte-exact zigzag wire contract
-# (TestEncodeIntContract) and the cross-language golden document
-# (TestEncodeGoldenDoc, mirrored by BinaryDecoderTest on the Java side).
-# In `all` (hence per-push CI): this module was previously invisible to CI
-# (R5-P1-2) and the R5-P1-1 zigzag corruption had no mechanical backstop.
-# /tmp is a 512M shared tmpfs: keep go build/test temps on persistent disk.
-V2_TMP := $(CURDIR)/internal/frontend/v2/.tmp
-test-v2:
-	mkdir -p $(V2_TMP) && \
-	cd internal/frontend/v2 && TMPDIR="$(V2_TMP)" GOTMPDIR="$(V2_TMP)" $(GO) vet ./... && \
-	TMPDIR="$(V2_TMP)" GOTMPDIR="$(V2_TMP)" $(GO) test ./...
 
 # -toolexec wrapper module tests: [internal/toolexec](internal/toolexec)
 # (own go.mod) — the graalgo-tool walking skeleton of
@@ -709,36 +587,10 @@ goroot:
 	cd internal/toolexec && PATH="$(dir $(GO)):$$PATH" $(GO) run ./cmd/graalgo-goroot \
 		-stdlib "$(CURDIR)/stdlib" -upstream "$$($(GO) env GOROOT)" -o "$(GOROOT_OUT)" -audit
 
-# Gate 1: go test ./... trial harness (Phase-3 Gate 1).
-#   make gate1-pilot  — 5-package pilot (strconv, errors, sort, strings, bytes)
-#   make gate1 PKG=foo — single package trial
-GATE1_PKGS ?= strconv errors sort strings bytes
-# Runs every package (a failure does not stop the loop), then fails if any
-# package failed: a red pilot is never reported as complete.
-gate1-pilot: build
-	@failed=""; for pkg in $(GATE1_PKGS); do \
-		echo "=== gate1 $$pkg ==="; \
-		TMPDIR="$(CURDIR)/tools/gate1/.tmp" GOTMPDIR="$(CURDIR)/tools/gate1/.tmp" \
-		python3 tools/gate1/run.py $$pkg --out tools/gate1/.tmp/$$pkg \
-			--graalgo-run "$(CURDIR)/internal/backend/graalgo-run" || failed="$$failed $$pkg"; \
-	done; \
-	echo "Gate 1 pilot done. See tools/gate1/.tmp/*/verdict.txt"; \
-	if [ -n "$$failed" ]; then echo "GATE1 FAILED:$$failed"; exit 1; fi
-
-gate1: build
-	@test -n "$(PKG)" || (echo "usage: make gate1 PKG=<pkg>"; exit 1)
-	TMPDIR="$(CURDIR)/tools/gate1/.tmp" GOTMPDIR="$(CURDIR)/tools/gate1/.tmp" \
-	python3 tools/gate1/run.py $(PKG) --out tools/gate1/.tmp/$(PKG) \
-		--graalgo-run "$(CURDIR)/internal/backend/graalgo-run"
-
-# Full test suite: every class the module runners register (the union of
-# the fast and slow lists below, enforced by java-test-lists-check), each on
-# its module's correct classpath, with the slow half judged against
-# test/java/quarantine.txt. LONG; weekly CI (full-suite), not per-push.
-# It used to run the module runners directly (graalgo.test.Runner on a
-# classpath WITHOUT interop's ServiceLoader registrations, no quarantine):
-# every fmt-using corpus program failed there with "unsupported expression
-# kind ifacemethod" while passing under test-java-slow.
+# Full test suite: every class the Java runners register (the union of the
+# fast and slow lists below, enforced by java-test-lists-check), with the slow
+# half judged against test/java/quarantine.txt. LONG; weekly CI (full-suite),
+# not per-push.
 test: test-java-fast test-java-slow test-typeparam test-gotest-std
 
 # M2's std oracle (weekly, in `make test`; ~3 min): the standard library's
@@ -765,84 +617,58 @@ test-typeparam: build
 	  -jobs $(TYPEPARAM_JOBS) -timeout 90 -out $(SNAPSHOT_TMP)/typeparam-report.json
 
 # Backend Java unit tests, split by measured cost (SPEC §5.10: fast→slow).
-# The module runners (graalgo.test.Runner, SchedTestRunner, IfaceTestRunner)
-# run everything in `make test` (weekly). Here
+# The runners (graalgo.test.Runner, graalgo.sched.SchedTestRunner) run
+# everything in `make test` (weekly). Here
 # [test/java/ClassListRunner.java](test/java/ClassListRunner.java) runs named
-# classes with each module's own classpath and per-test timing:
+# classes with per-test timing:
 #   test-java-fast  per-push (in `make all`): classes measured fast
-#   test-java-slow  nightly/weekly: the corpus differentials and stress tests
+#   test-java-slow  nightly/weekly: the differentials and stress tests
 # Split measured 2026-11-18 (make test-java-timing, nice 19, -Xmx2g): fast
 # lists total ~30 s of test time (classes <= ~4 s each); slow lists hold the
 # classes > ~4 s. Known failures live ONLY in
 # [test/java/quarantine.txt](test/java/quarantine.txt) (class | reason |
 # owner | expiry): test-java-slow fails on any failure outside it and on a
-# quarantined class that now passes (quarantine_verdict.py). Only v1's own
-# programs need interop's ServiceLoader registrations (wire kinds, OS
-# surface): its slow classes outside the interop module are JAVA_SLOW_V1, on
-# JT_V1_CP (deleted at M3); the shared runtime's and the new path's classes
-# run on the truffle module alone.
+# quarantined class that now passes (quarantine_verdict.py).
 # Re-measure with `make test-java-timing` (all classes, timings printed)
 # before moving a class between lists. A class missing from both lists is
-# caught by `java-test-lists-check` (every class registered in a module
-# runner must be in exactly one list).
+# caught by `java-test-lists-check` (every class registered in a runner must
+# be in exactly one list).
 JT_BK := $(CURDIR)/internal/backend
 JT_JARS := $(subst $(eval) ,:,$(strip $(wildcard $(JT_BK)/truffle/lib/*.jar)))
 JT_RUNNER := $(CURDIR)/test/java/out
 JT_TRUFFLE_CP := $(JT_RUNNER):$(JT_BK)/truffle/out/test-classes:$(JT_BK)/truffle/out/classes:$(JT_JARS)
-JT_V1_CP := $(JT_TRUFFLE_CP):$(JT_BK)/interop/out/classes
-JT_INTEROP_CP := $(JT_RUNNER):$(JT_BK)/interop/out/test-classes:$(JT_BK)/interop/out/classes:$(JT_BK)/truffle/out/classes:$(JT_JARS)
 JT_JAVA := $(or $(GRAALVM_HOME),$(HOME)/tools/graalvm-jdk-25)/bin/java
 JT_FLAGS := --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m $(JAVA_TEST_OPTS)
 JAVA_TEST_OPTS ?=
-# RangeConcurrentRegressionTest runs P3SyncMain 50 times in one JVM and the
-# live set grows ~130 MB per run (measured: 6.4 GB after 50, G1 evacuation
-# failures at 4 GB, "internal error building AST: Java heap space"): it gets
-# its own cap, above CI's global JAVA_TEST_OPTS one (a cap only: the JVM uses
-# what it needs). The retention is v1's launcher by design (BUG-0051): P3SyncMain
-# never closes its context, so each run's carriers, drainer and timer threads
-# stay alive and hold the whole run; v1 is deleted at M3, and the new path's
-# context lifecycle is gated by test/m1r/leak.sh (BUG-0052).
-JT_INTEROP_SLOW_OPTS ?= -Xmx8g
 # run_java_tests <module> <classpath> <classes> <extra JVM flags>; the extra
 # flags come AFTER JAVA_TEST_OPTS so a call can override a global heap cap.
 define run_java_tests
 	cd $(JT_BK)/$(1) && mkdir -p out/test-tmp && \
 	  TMPDIR="$(JT_BK)/$(1)/out/test-tmp" GOTMPDIR="$(JT_BK)/$(1)/out/test-tmp" \
-	  GRAALGO_GOFRONTEND="$(CURDIR)/internal/frontend/gofrontend" GO="$(GO)" \
+	  GO="$(GO)" \
 	  $(JT_JAVA) -Djava.io.tmpdir="$(JT_BK)/$(1)/out/test-tmp" $(JT_FLAGS) $(4) \
 	  -cp "$(2)" ClassListRunner $(3)
 endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
-JAVA_FAST_TRUFFLE := graalgo.frontend.SectionClampTest graalgo.values.ValuesTest graalgo.values.CallSiteProbesTest graalgo.values.CellIdentityTest graalgo.runtime.FreezeSignatureTest graalgo.frontend.WrapInterfaceTest graalgo.frontend.BoxingArrayStorageTest graalgo.frontend.ArrayValueSemanticsTest graalgo.frontend.AtomicCellFieldAddrTest graalgo.frontend.CommaOkLvalueTest graalgo.frontend.v2.BinaryDecoderTest graalgo.frontend.ComplexBinaryOpTest graalgo.runtime.SliceGrowthTest graalgo.frontend.FrontendRobustnessTest graalgo.frontend.StraightLineCorpusTest graalgo.frontend.ArithmeticCorpusTest graalgo.frontend.ControlFlowCorpusTest graalgo.frontend.CompositeCorpusTest graalgo.go.types.LeafTableTest graalgo.go.runtime.HandlesTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.runtime.PanicRenderingTest graalgo.go.runtime.GodebugTest graalgo.frontend.V1FreezeSignatureTest graalgo.frontend.runtime.ValuePanicTest graalgo.frontend.runtime.StructSizeNestedTest graalgo.frontend.runtime.ZeroSizeSliceTest graalgo.frontend.runtime.GcInteropTest graalgo.frontend.runtime.SyncMapTest graalgo.frontend.runtime.AtomicContentionTest graalgo.conventions.NodeConventionsTest
+JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.runtime.FreezeSignatureTest graalgo.go.types.LeafTableTest graalgo.go.runtime.HandlesTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
 JAVA_SLOW_TRUFFLE := graalgo.runtime.GcDifferentialTest graalgo.go.runtime.GodebugBundleTest graalgo.launcher.BundleOsArgsTest
-# v1 programs through v1's launchers, on JT_V1_CP (deleted at M3).
-JAVA_SLOW_V1 := graalgo.launcher.MainTest graalgo.frontend.PanicCorpusTest graalgo.frontend.GenericsCorpusTest graalgo.frontend.VarsCorpusTest graalgo.runtime.BuiltinsCorpusTest graalgo.sched.launcher.GoDebugTest graalgo.launcher.LauncherOsArgsTest
-JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.sched.TimerDifferentialTest graalgo.runtime.FreezeGapTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.runtime.sync.SyncStressTest graalgo.runtime.sync.GoPoolTest graalgo.sched.WakeupModelTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.syscall.BlockingCallTest graalgo.sched.JfrParkCostTest
+JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.sched.TimerDifferentialTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupModelTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.syscall.BlockingCallTest graalgo.sched.JfrParkCostTest
 JAVA_SLOW_RUNTIME := graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
-JAVA_FAST_INTEROP := graalgo.p3sync.launcher.PolyglotEmbeddingTest graalgo.iface.IfaceDispatchNodeTest graalgo.frontend.DescriptorNamesTest graalgo.iface.LinknameTest graalgo.iface.ItabForIntrinsicTest graalgo.p3time.TimeChanLenCapTest graalgo.p3reflect.ReflectTypesTest graalgo.p3link.CondIsolationTest graalgo.rtmemstats.RtMemStatsTest graalgo.frontend.RtMemStatsBuilderTest graalgo.p3unsafe.UnsafeDeriveTest graalgo.p3unsafe.HeaderViewTest graalgo.p3unsafe.PrefixViewTest graalgo.p3unsafe.PrefixParentTest graalgo.p3reflect.AbiNameEncodingTest graalgo.p3reflect.GcMaskTest graalgo.p3reflect.MapKeyHashTest graalgo.iface.IfaceMethodTablesTest graalgo.frontend.ChanBuilderTest graalgo.p3os.GoOsErrnoTest graalgo.p3sync.launcher.StackDepthLimitTest graalgo.p3sync.launcher.CallPathWarmupTest
-JAVA_SLOW_INTEROP := graalgo.p3sync.launcher.LinknameEndToEndTest graalgo.p3sync.launcher.RangeConcurrentRegressionTest
-
 java-test-classes: build
 	$(MAKE) -C internal/backend/truffle out/test-classes/.built
 	mkdir -p $(JT_RUNNER) && $(dir $(JT_JAVA))javac -Werror -d $(JT_RUNNER) test/java/ClassListRunner.java
 
-# v1's tests of the interop module (deleted at M3).
-java-test-classes-interop: java-test-classes
-	$(MAKE) -C internal/backend/interop out/test-classes/.built
-
-# Every class a module runner registers must be in exactly one list.
+# Every class a runner registers must be in exactly one list.
 JAVA_QUARANTINE := test/java/quarantine.txt
-JAVA_SLOW_ALL = $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_V1) $(JAVA_SLOW_RUNTIME) $(JAVA_SLOW_INTEROP)
+JAVA_SLOW_ALL = $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_RUNTIME)
 java-test-lists-check:
 	python3 test/java/check_lists.py --quarantine $(JAVA_QUARANTINE) --slow "$(JAVA_SLOW_ALL)" \
 	  internal/backend/truffle/src/test/java/graalgo/test/Runner.java "$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE) $(JAVA_SLOW_V1)" \
-	  internal/backend/truffle/src/test/java/graalgo/sched/SchedTestRunner.java "$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME)" \
-	  internal/backend/interop/src/test/java/graalgo/iface/IfaceTestRunner.java "$(JAVA_FAST_INTEROP) $(JAVA_SLOW_INTEROP)"
+	  internal/backend/truffle/src/test/java/graalgo/sched/SchedTestRunner.java "$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME)"
 
-test-java-fast: java-test-classes-interop java-test-lists-check
+test-java-fast: java-test-classes java-test-lists-check
 	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS))
 	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_RUNTIME),)
-	$(call run_java_tests,interop,$(JT_INTEROP_CP),$(JAVA_FAST_INTEROP),)
 
 # The goroutine-mode matrix (GG-0074; per-push in `make all`). Carrier mode is
 # the default, so every other gate runs it; this target keeps the opt-in
@@ -878,26 +704,22 @@ test-goroutine-modes: build java-test-classes
 # decides. Logs live under the gitignored out/ dirs. Each run is also
 # streamed (tee) so a hang or a lost runner leaves its progress in the CI
 # log instead of nothing (the CLASS lines carry per-class timings).
-JT_SLOW_LOGS := $(JT_BK)/truffle/out/test-tmp/java-slow-truffle.log $(JT_BK)/truffle/out/test-tmp/java-slow-runtime.log $(JT_BK)/interop/out/test-tmp/java-slow-interop.log $(JT_BK)/truffle/out/test-tmp/java-slow-v1.log
-test-java-slow: java-test-classes-interop java-test-lists-check
+JT_SLOW_LOGS := $(JT_BK)/truffle/out/test-tmp/java-slow-truffle.log $(JT_BK)/truffle/out/test-tmp/java-slow-runtime.log
+test-java-slow: java-test-classes java-test-lists-check
 	rm -f $(JT_SLOW_LOGS)
 	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS)) 2>&1 | tee $(word 1,$(JT_SLOW_LOGS))
 	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_SLOW_RUNTIME),) 2>&1 | tee $(word 2,$(JT_SLOW_LOGS))
-	-$(call run_java_tests,interop,$(JT_INTEROP_CP),$(JAVA_SLOW_INTEROP),$(JT_INTEROP_SLOW_OPTS)) 2>&1 | tee $(word 3,$(JT_SLOW_LOGS))
-	-$(call run_java_tests,truffle,$(JT_V1_CP),$(JAVA_SLOW_V1),$(JT_TRUFFLE_PROPS)) 2>&1 | tee $(word 4,$(JT_SLOW_LOGS))
 	python3 test/java/quarantine_verdict.py $(JAVA_QUARANTINE) "$(JAVA_SLOW_ALL)" $(JT_SLOW_LOGS)
 
 # Coverage of the new path (docs/dev/test-standards.md), ratcheted per package
 # against test/coverage-floors.json: internal/toolexec's tests with the binaries
 # their end-to-end tests build instrumented (suite go-full), and the Java unit
-# classes that stay after M3 plus every differential gate under the pinned
+# classes plus every differential gate under the pinned
 # JaCoCo agent (suite java-full; test/lib/coverage_run.sh). Its own CI job.
 COVERAGE_JOBS ?= 1
 coverage: generate build java-test-classes
 	GO="$(GO)" COVERAGE_JOBS="$(COVERAGE_JOBS)" test/lib/coverage_run.sh
-JAVA_COV_UNIT = $(filter graalgo.go.% graalgo.conventions.% graalgo.jfr.% graalgo.syscall.%,$(JAVA_FAST_TRUFFLE) $(JAVA_FAST_RUNTIME)) \
-  $(filter-out graalgo.sched.audit.% graalgo.sched.launcher.%,$(filter graalgo.sched.%,$(JAVA_FAST_RUNTIME))) \
-  graalgo.runtime.SelectAtomicityTest graalgo.runtime.FreezeGapTest graalgo.runtime.SliceGrowthTest \
+JAVA_COV_UNIT = $(JAVA_FAST_TRUFFLE) $(JAVA_FAST_RUNTIME) \
   graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
 # GirTests runs against the truffle module's compile of the GIR sources: the
 # classes the coverage report describes.
@@ -906,11 +728,9 @@ coverage-java-unit: java-test-classes
 	$(MAKE) -C internal/backend/gir build
 	cd internal/backend/gir && $(JT_JAVA) $(JT_FLAGS) -cp "$(JT_BK)/truffle/out/classes:out/classes" \
 	  graalgo.gir.GirTests -fuzz 300 ../../toolexec/ir/testdata
-test-java-timing: java-test-classes-interop
+test-java-timing: java-test-classes
 	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS))
-	-$(call run_java_tests,truffle,$(JT_V1_CP),$(JAVA_SLOW_V1),$(JT_TRUFFLE_PROPS))
 	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME),)
-	-$(call run_java_tests,interop,$(JT_INTEROP_CP),$(JAVA_FAST_INTEROP) $(JAVA_SLOW_INTEROP),)
 
 # Behavior snapshots (SPEC §5.9, GG-0036). The committed snapshot
 # [test/snapshots/](test/snapshots/)go<VERSION>.json records gc's (the
@@ -1025,4 +845,3 @@ fast-test:
 
 clean:
 	$(MAKE) -C internal/backend/truffle clean
-	$(MAKE) -C internal/backend/interop clean

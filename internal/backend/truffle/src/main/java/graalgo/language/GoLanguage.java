@@ -8,7 +8,6 @@ import com.oracle.truffle.api.TruffleLanguage;
 import com.oracle.truffle.api.instrumentation.ProvidedTags;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.source.Source;
-import java.util.ServiceLoader;
 import org.graalvm.options.OptionCategory;
 import org.graalvm.options.OptionDescriptors;
 import org.graalvm.options.OptionKey;
@@ -19,29 +18,17 @@ import org.graalvm.options.OptionStability;
  * work package TR-1): {@code Context.newBuilder("go")} evaluates a compiled
  * Go program.
  *
- * <p>{@link #parse} never sees Go source text: the frontend ({@code go/types}
- * in a Go process, GG-0069) already produced typed IR. Two byte MIME types
- * are registered:
- * <ul>
- *   <li>{@link #WIRE_MIME} — the v1 frontend/v1 JSON wire document (what
- *       {@code gofrontend} prints), built by the {@link GoFrontend} on the class
- *       path. Temporary: deleted with v1 at toolexec M3 (§2.2).
- *   <li>{@link #BUNDLE_MIME} — the linked bundle of the toolexec design
- *       (§4.2: per-package GIR), loaded by {@code graalgo.go.loader} and run
- *       by the new node package {@code graalgo.go} (toolexec W4).
- * </ul>
+ * <p>{@link #parse} never sees Go source text: the toolexec compiler ({@code go/types} in a Go
+ * process, GG-0069) already produced typed IR. It takes one byte MIME type, {@link #BUNDLE_MIME}:
+ * the linked bundle of the toolexec design (§4.2: per-package GIR), loaded by
+ * {@code graalgo.go.loader} and run by the node package {@code graalgo.go} (toolexec W4).
  *
- * <p>Evaluating a program source initializes and runs it (package init,
- * then {@code main.main} as the first goroutine). A linked bundle's eval
- * returns 0 when {@code main} returns (a natural exit); every other process
- * exit — {@code os.Exit(n)}, an uncaught panic or deadlock (2) — is a Truffle
- * hard exit ({@code TruffleContext.closeExited}): the eval throws a
- * {@code PolyglotException} with {@code isExit()} and the status as
- * {@code getExitStatus()}, and the context is closed (playbook §10,
- * WP-TR-AUDIT-3). The legacy wire-document eval (v1) still returns the
- * status as an {@code int} in every case.
- * {@code Context.parse} builds the AST without running it (the launchers'
- * {@code --check}).
+ * <p>Evaluating a bundle initializes and runs the program (package init, then {@code main.main}
+ * as the first goroutine). The eval returns 0 when {@code main} returns (a natural exit); every
+ * other process exit — {@code os.Exit(n)}, an uncaught panic or deadlock (2) — is a Truffle hard
+ * exit ({@code TruffleContext.closeExited}): the eval throws a {@code PolyglotException} with
+ * {@code isExit()} and the status as {@code getExitStatus()}, and the context is closed
+ * (playbook §10, WP-TR-AUDIT-3). {@code Context.parse} builds the AST without running it.
  *
  * <p>Context policy is {@code EXCLUSIVE} until the context-ification work
  * package TR-5 moves the runtime's process-global statics (scheduler,
@@ -55,30 +42,22 @@ import org.graalvm.options.OptionStability;
         name = "Go",
         implementationName = "graalgo",
         version = "1.27.1",
-        byteMimeTypes = {GoLanguage.WIRE_MIME, GoLanguage.BUNDLE_MIME},
-        defaultMimeType = GoLanguage.WIRE_MIME,
+        byteMimeTypes = GoLanguage.BUNDLE_MIME,
+        defaultMimeType = GoLanguage.BUNDLE_MIME,
         contextPolicy = TruffleLanguage.ContextPolicy.EXCLUSIVE,
         website = "https://go.dev")
-// The new path's statement, call and function-body nodes carry these (graalgo.go.nodes.N.Stmt,
-// N.CallRef, Calls.Body; WP-TR-AUDIT-6); v1's nodes are not instrumentable.
+// The statement, call and function-body nodes carry these (graalgo.go.nodes.N.Stmt, N.CallRef,
+// Calls.Body; WP-TR-AUDIT-6).
 @ProvidedTags({StandardTags.RootTag.class, StandardTags.RootBodyTag.class, StandardTags.StatementTag.class,
         StandardTags.CallTag.class})
 public final class GoLanguage extends TruffleLanguage<GoContext> {
     public static final String ID = "go";
-    /** frontend/v1 JSON wire document (temporary; deleted with v1). */
-    public static final String WIRE_MIME = "application/x-graalgo-wire+json";
-    /** Linked bundle (toolexec design §4.2); reserved. */
+    /** Linked bundle (toolexec design §4.2). */
     public static final String BUNDLE_MIME = "application/x-graalgo-bundle";
 
     @Option(help = "Initial GOMAXPROCS (0: the default, as for an unset GOMAXPROCS).",
             category = OptionCategory.USER, stability = OptionStability.STABLE)
     static final OptionKey<Integer> Gomaxprocs = new OptionKey<>(0);
-
-    @Option(help = "Go source files of the program, separated by the platform path "
-            + "separator, in the order of the wire document's file table (positions "
-            + "and stack traces). Empty: one placeholder source.",
-            category = OptionCategory.USER, stability = OptionStability.STABLE)
-    static final OptionKey<String> SourceFiles = new OptionKey<>("");
 
     @Option(help = "How goroutines run: 'carrier' (default): continuations on a few polyglot "
             + "carrier threads (GG-0074, ADR-0018); or one polyglot thread per goroutine, "
@@ -112,11 +91,6 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
     }
 
     @Override
-    protected void initializeContext(GoContext context) {
-        GoContext.activate(context);
-    }
-
-    @Override
     protected void finalizeContext(GoContext context) {
         context.finalizeContext();
     }
@@ -124,11 +98,6 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
     @Override
     protected void exitContext(GoContext context, ExitMode exitMode, int exitCode) {
         context.exitContext(exitMode == ExitMode.HARD, exitCode);
-    }
-
-    @Override
-    protected void disposeContext(GoContext context) {
-        GoContext.deactivate(context);
     }
 
     @Override
@@ -145,27 +114,11 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
     @Override
     protected CallTarget parse(ParsingRequest request) {
         Source source = request.getSource();
-        String mime = source.getMimeType();
-        if (BUNDLE_MIME.equals(mime)) {
-            if (!source.hasBytes()) {
-                throw new GoParseException("a linked bundle (" + BUNDLE_MIME + ") is a byte source");
-            }
-            return new GoBundleRootNode(this, loadBundle(source)).getCallTarget();
+        if (!BUNDLE_MIME.equals(source.getMimeType()) || !source.hasBytes()) {
+            throw new GoParseException("the go language runs linked bundles (byte sources of "
+                    + BUNDLE_MIME + "), not Go source text; build the program with graalgo");
         }
-        if (!source.hasBytes()) {
-            throw new GoParseException("the go language does not accept Go source text; "
-                    + "build the program with go build / gofrontend and evaluate its "
-                    + WIRE_MIME + " output");
-        }
-        return frontend(mime).parse(this, GoContext.get(null), source).getCallTarget();
-    }
-
-    /** The front end on the class path that builds programs from other sources. */
-    @TruffleBoundary
-    private static GoFrontend frontend(String mime) {
-        return ServiceLoader.load(GoFrontend.class, GoLanguage.class.getClassLoader()).findFirst()
-                .orElseThrow(() -> new GoParseException("no front end on the class path for " + mime
-                        + " sources; the go language runs linked bundles (" + BUNDLE_MIME + ")"));
+        return new GoBundleRootNode(this, loadBundle(source)).getCallTarget();
     }
 
     @TruffleBoundary
@@ -200,18 +153,5 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
     /** The language of the node's (or, for null, the current thread's) Go context. */
     public static GoLanguage get(com.oracle.truffle.api.nodes.Node node) {
         return REFERENCE.get(node);
-    }
-
-    /**
-     * The language of the Go context entered on the current thread, or
-     * {@code null} when none is: root nodes built by unit tests and the
-     * non-polyglot launchers run without a context and keep the
-     * language-less root nodes they had before TR-1.
-     */
-    public static GoLanguage currentOrNull() {
-        if (!GoContext.isEnteredOnCurrentThread()) {
-            return null;
-        }
-        return REFERENCE.get(null);
     }
 }

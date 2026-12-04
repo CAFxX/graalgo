@@ -73,13 +73,13 @@ public final class Panics {
     @TruffleBoundary
     public static GoPanic uncomparable(Node n, GoType t) {
         return of(n, new GoErrorValue("runtime error: comparing uncomparable type " + t.str(), false,
-                "runtime.errorString", null, null));
+                "runtime.errorString"));
     }
 
     @TruffleBoundary
     public static GoPanic unhashable(Node n, GoType t) {
         return of(n, new GoErrorValue("runtime error: hash of unhashable type " + t.str(), false,
-                "runtime.errorString", null, null));
+                "runtime.errorString"));
     }
 
     /**
@@ -94,7 +94,7 @@ public final class Panics {
             Values.hash(keyType, k);
         } catch (Values.Uncomparable u) {
             throw of(n, new GoErrorValue("hash of unhashable type: " + u.type.str(), false,
-                    "maps.unhashableTypeError", null, null));
+                    "maps.unhashableTypeError"));
         }
     }
 

@@ -3,7 +3,6 @@ package graalgo.sched;
 import java.util.concurrent.atomic.AtomicLong;
 
 import graalgo.runtime.GoChan;
-import graalgo.runtime.Timers;
 
 /**
  * P2-M9: JVM-level race stress on the wakeup paths (done-gate 4).
@@ -127,7 +126,7 @@ public final class WakeupRaceStressTest {
             for (int i = 0; i < n; i++) {
                 sched.spawn(() -> {
                     for (int k = 0; k < iters; k++) {
-                        Timers.sleep(1_000_000L + (k % 3) * 1_000_000L);
+                        SchedulerCore.current().sleep(1_000_000L + (k % 3) * 1_000_000L);
                         sleeps.incrementAndGet();
                     }
                 });
