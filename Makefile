@@ -143,7 +143,7 @@
 #   `make mutation` — the new path's mutation oracle (tools/mutation, m3-plan G6):
 #   each mutant of tools/mutation/mutants.json must turn the per-push
 #   differential gates red; nightly (mutation.yml). `make stdlib-gate` —
-#   the 486 test/corpus programs with imports vs gc against
+#   the 468 test/corpus programs with imports vs gc against
 #   test/corpus/std-register.tsv; manual (stdlib-gate.yml, BUG-0033).
 #
 
@@ -373,8 +373,7 @@ test-jit: build
 	TMPDIR="$(CURDIR)/test/jit/.tmp" test/jit/run_pe_guard.sh
 
 # gc-vs-graalgo benchmarks (not a gate): the benchmark suite, bench-suite
-# below (m3-plan D3: v1's test/bench/run.sh and its `pe-check` were deleted;
-# the partial-evaluation gate over the benchmark set is pe-check-m1a).
+# below (the partial-evaluation gate over the benchmark set is pe-check-m1a).
 bench: bench-suite
 
 # Regressions that need `go test` ([test/regression/](test/regression/)),
@@ -815,9 +814,9 @@ mutation: build
 	cd tools/mutation && GO="$(GO)" $(GO) run . -repo $(CURDIR) -jobs $(MUTATION_JOBS) \
 	  $(if $(MUTATION_WORK),-work $(MUTATION_WORK)) $(if $(MUTANTS),-only $(MUTANTS))
 
-# The standard-library corpus gate (SPEC §5.3 layer 3; m3-plan D3, which
-# deleted v1's wave runners; manual: .github/workflows/stdlib-gate.yml): every
-# test/corpus program that imports a package (486; the import-free ones run
+# The standard-library corpus gate (SPEC §5.3 layer 3; manual:
+# .github/workflows/stdlib-gate.yml): every
+# test/corpus program that imports a package (468; the import-free ones run
 # per push in test-m1a) through test/m1r/run.sh against gc, judged by
 # test/corpus/std_gate.py against the reviewed register
 # test/corpus/std-register.tsv (DRIFT, STALE and malformed entries fail).
@@ -832,8 +831,7 @@ stdlib-gate: build
 
 # Fast Java debug cycle (see internal/backend/fast-cycle/fast-cycle).
 # Uses a persistent warm JVM: in-process compilation (~0.5s) and Java test
-# runs without JVM startup (~1s). (Its v1 `run`/`watch` of a Go file lost
-# their targets at m3-plan D3; a Go program runs through graalgo-tool.)
+# runs without JVM startup (~1s).
 #   make fast-build          incremental compile of changed files
 #   make fast-test TEST=com.foo.Bar [METHOD=testX]  compile + run Java test
 fast-build:

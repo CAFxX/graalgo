@@ -1258,7 +1258,7 @@ public final class SchedulerCore {
     /**
      * gc's fatal report of a goroutine whose stack outgrew its limit: no deferred call runs (the
      * host error passes every Go handler), exit status 2. A thread stack that ran out first (the
-     * JVM's error: a bound estimated short, v1, thread mode) is named before it.
+     * JVM's error: a bound estimated short, thread mode) is named before it.
      */
     private void recordStackOverflow(GoroutineHandle h, Throwable end) {
         crashCount.incrementAndGet();

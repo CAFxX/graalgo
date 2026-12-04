@@ -11,8 +11,7 @@ import graalgo.go.values.Ptr;
 /**
  * Adapts an interface's data word to the receiver a method-set entry's function declares:
  * the identity for the common shapes, a private copy for struct value receivers, and for
- * promoted methods a walk along the embedded-field path (replacing v1's embedded redispatch
- * loop at the call site). Used by interface calls, method values and method expressions.
+ * promoted methods a walk along the embedded-field path. Used by interface calls, method values and method expressions.
  */
 public final class Receivers {
     private Receivers() {}

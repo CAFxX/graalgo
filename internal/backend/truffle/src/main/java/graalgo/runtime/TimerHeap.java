@@ -36,7 +36,7 @@ import graalgo.sched.GoroutineHandle;
  * monitor is the leaf: heap → owner → chan.
  *
  * <p>Requirements: GG-SCHED-0006 (timer slice), GG-0063 (I/O deadlines live on this
- * timer heap; v1 has no readiness poller yet)
+ * timer heap)
  */
 public final class TimerHeap {
     /** Callback for channel-timer re-arm/staleness (implemented by GoTimer). */

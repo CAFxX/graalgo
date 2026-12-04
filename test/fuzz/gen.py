@@ -2,8 +2,7 @@
 """test/fuzz/gen.py — seeded generator of random Go programs for the
 differential fuzzer of the -toolexec path (test/fuzz/run.py).
 
-Derived from v1's tools/fuzz-soak generator (deleted at m3-plan D3),
-retargeted to what the new path supports today:
+What it generates follows what graalgo supports today:
   - output through the builtin println only, so every program's
     observable output is its stderr (fmt links since toolexec M1d — the
     hand-written corpus has fmt programs, test/fuzz/corpus/stdlib/fmt_*.go

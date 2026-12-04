@@ -3,9 +3,8 @@
 # per release, both on the new path (`go build -toolexec graalgo-tool`).
 #
 # Cadence: nightly (the overnight per-release soak) plus manual dispatch.
-# 4a: the new path's program generator (test/fuzz/gen.py, derived from v1's
-# tools/fuzz-soak generator, deleted with its graalgo-sync-run harness at
-# m3-plan D3) in batches of 200 seeded programs vs gc (`make fuzz-newpath
+# 4a: the new path's program generator (test/fuzz/gen.py) in batches of 200
+# seeded programs vs gc (`make fuzz-newpath
 # FUZZ_CORPUS=0`) until the deadline, on a seed range disjoint from the
 # nightly fuzz-newpath job's. 4b: the native testing.F targets with
 # differential replay (test/differential/fuzz/run_fuzz_native.sh). A

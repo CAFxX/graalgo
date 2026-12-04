@@ -1,11 +1,10 @@
 # Layer 3 — stdlib per-release gate (SPEC §5.3, GG-0029/GG-0032) on the
 # new path (m3-plan D3): `make stdlib-gate` runs every test/corpus program
 # that imports a package (the wave1/wave2/wave3 corpora, the topic and phase
-# dirs; 486 programs) through graalgo-tool on the node package against gc
+# dirs; 468 programs) through graalgo-tool on the node package against gc
 # (test/m1r/run.sh) and judges the result against the reviewed register
 # test/corpus/std-register.tsv (test/corpus/std_gate.py: an unlisted or
 # re-signed divergence is DRIFT, a listed program that matches gc is STALE).
-# v1's 76 wave run_differential.sh and the run_wave*.sh drivers were deleted.
 #
 # Manual dispatch only (BUG-0033: the register's entries are the measured
 # divergences, not yet triaged into fixes; the schedule comes back with
