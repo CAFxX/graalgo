@@ -16,8 +16,8 @@ The register lists the reviewed divergences, one per line:
   <program>\t<reason-code>\t<BUG-NNNN>\t<signature>\t<detail>
 
 reason-code is SPEC §5.6's closed vocabulary (backend-specific,
-unspecified-behavior, deferred-parity) or corpus-bug (the program tests v1,
-not Go: gc rejects it or it prints nothing; deleted with v1 at m3-plan D6);
+unspecified-behavior, deferred-parity) — a corpus program that is wrong is
+fixed or deleted, never listed;
 every entry cites a bugs.md id that exists; signature is test/m1r/run.sh's
 FAIL reason (the exit-status pair, "stdout differs", "stderr differs", the
 build failure's first line), so a listed program that diverges in another
@@ -31,7 +31,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-CODES = {"backend-specific", "unspecified-behavior", "deferred-parity", "corpus-bug"}
+CODES = {"backend-specific", "unspecified-behavior", "deferred-parity"}
 
 
 def programs(corpus=HERE):

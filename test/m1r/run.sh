@@ -26,7 +26,9 @@
 # on the same feature set — it matters where upstream's assembly has an FMA
 # path (math.Exp).
 #
-# Programs: test/m1r/programs/*.go, one `package main` file each.
+# Programs: test/m1r/programs/*.go, one `package main` file each, and the
+# test/corpus/phase1 programs that import something (the import-free ones are
+# test-m1a's).
 #
 # Usage: test/m1r/run.sh [PROGRAM.go]...
 # Env:   GO, GRAALVM_HOME, GRAALGO_TMP (see test/lib/infra.sh),
@@ -57,7 +59,8 @@ toolexec_setup
 export GODEBUG=cpu.all=off
 
 if [ $# -eq 0 ]; then
-    mapfile -t programs < <(cd "$ROOT" && ls test/m1r/programs/*.go | sort)
+    mapfile -t programs < <(cd "$ROOT" && { ls test/m1r/programs/*.go;
+        grep -lE '^[[:space:]]*import' test/corpus/phase1/*/*.go; } | sort)
 else
     programs=("$@")
 fi

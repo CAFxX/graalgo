@@ -41,25 +41,3 @@ run on the new path in `make test-m1a`.
 Programs are single-goroutine.
 
 ## Scope notes (frontend/v1 WS D, all verified by differential)
-
-- Interface methods are single-result: `io.Writer`'s `(int, error)` is
-  out of scope, so the corpus uses `Write([]byte) int`. The dispatch
-  mechanics are identical.
-- `import "sort"` is out of scope (the importer resolves only the
-  synthetic `fmt`/`sync`/`runtime` overlays) — if02 inlines the
-  interface and the sort.
-- The synthetic `fmt` has the seven D4 symbols only (no `Fprintf`) —
-  if01 composes `Sprintf` + `Write` directly. Calling a user-defined
-  variadic function with packed arguments is out of scope.
-- Method calls needing an implicit address-of/deref on the receiver are
-  out of scope (if00/if08 are written to avoid them).
-- Value-embedded field + pointer-receiver promoted method is rejected
-  with a named P3-M3 scope error at itab build (silently type-unsound
-  otherwise); if08 covers the supported promotion shapes.
-- if06 panic rendering: the message is gc's exact
-  `runtime error: invalid memory address or nil pointer dereference`
-  with exit code 2, but the Phase-2 scheduler prints Go values via
-  `toString`, so the line reads
-  `panic: GoErrorValue{runtime error: ...}` (pre-existing P2 rendering;
-  the Phase-1 launcher renders it gc-exact via `ValueRendering`).
-  Recorded as a scoped divergence in `if06_nil_panic.panic`.

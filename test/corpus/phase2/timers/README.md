@@ -12,10 +12,6 @@ margins are generous (≥300ms separations; 50ms sat inside the measured
 fire-lateness noise band and flaked — P1-2) so scheduling jitter cannot
 reorder events. If a program flakes, widen the sleeps.
 
-These .go files double as the future end-to-end corpus: once the
-exporter lowers the `time` package (parent dependency), the same
-programs run through `graalgo-run` and must produce identical output.
-
 **Resolved divergence (P3-M2a; was P2-1/DIV-M3-1):** gc presents
 timer channels as unbuffered (`len(t.C)` and `cap(t.C)` always 0); the
 implementation now uses the `TimerChan` flavor of `GoChan` (real 1-slot

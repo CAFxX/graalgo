@@ -1,1 +1,0 @@
-panic: reflect: reflect.Value.Pointer: not in M8 scope (uintptr escape traps per v1 D5; no re-test planned)

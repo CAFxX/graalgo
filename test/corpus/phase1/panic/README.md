@@ -14,7 +14,7 @@ both by stock gc (the oracle) and by `gofrontend` → `NodeFactory`.
     compared bit-identically (gc oracle vs graalgo frame-slot reads).
   - `// panic: <expected first stderr line>` — *fatal* programs
     (unrecovered panic, or Goexit in main). Compared: process exit code
-    (graalgo-run exits 2; gc's program exit 2 surfaces as `go run`'s
+    (graalgo exits 2; gc's program exit 2 surfaces as `go run`'s
     `exit status 2` trailer), the normalized panic header block
     (`panic: <value>` plus gc's optional `[signal ...]` line), and the
     presence of the `goroutine 1 [running]:` header. Frame bodies are never

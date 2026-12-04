@@ -13,7 +13,7 @@ BUGS = {"BUG-0033", "BUG-0011"}
 REG = "\n".join([
     "# comment",
     "a.go\tdeferred-parity\tBUG-0033\tstdout differs\tdetail",
-    "b.go\tcorpus-bug\tBUG-0033\tgc rejects the program (corpus bug)\tv1 API",
+    "b.go\tbackend-specific\tBUG-0033\texit status 2, gc 0\tdetail",
 ])
 
 
@@ -23,13 +23,14 @@ def verdicts(report, reg=REG):
 
 
 def main():
-    ok = "FAIL a.go: stdout differs\nFAIL b.go: gc rejects the program (corpus bug)\nPASS c.go\n"
+    ok = "FAIL a.go: stdout differs\nFAIL b.go: exit status 2, gc 0\nPASS c.go\n"
     assert verdicts(ok) == [], verdicts(ok)
     assert verdicts(ok + "FAIL d.go: stderr differs\n") == ["DRIFT"]
     assert verdicts(ok.replace("a.go: stdout differs", "a.go: exit status 2, gc 0")) == ["DRIFT"]
     assert verdicts(ok.replace("FAIL a.go: stdout differs", "PASS a.go")) == ["STALE"]
-    assert verdicts("FAIL b.go: gc rejects the program (corpus bug)\n") == ["STALE"]
-    for bad in ("a.go\tflaky\tBUG-0033\tstdout differs\td",
+    assert verdicts("FAIL b.go: exit status 2, gc 0\n") == ["STALE"]
+    for bad in ("a.go\tcorpus-bug\tBUG-0033\tstdout differs\td",
+                "a.go\tflaky\tBUG-0033\tstdout differs\td",
                 "a.go\tdeferred-parity\tBUG-9999\tstdout differs\td",
                 "a.go\tdeferred-parity\tBUG-0033\tstdout differs",
                 "a.go\tdeferred-parity\tBUG-0033\t \td"):

@@ -1,6 +1,6 @@
 # P3-M5 `time`/`context` corpus
 
-Go programs exercising the P3-M5 synthetic `time` and `context` packages
+Go programs exercising the `time` and `context` packages
 (ADR-0005), differential vs stock gc 1.27.1.
 
 ## Programs

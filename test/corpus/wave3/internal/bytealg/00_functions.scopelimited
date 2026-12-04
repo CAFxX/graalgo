@@ -1,3 +1,0 @@
-reason: external programs cannot import internal/* (go tool restriction); the package is synthetic-only (like internal/reflectlite) — user imports are not admitted by the import allow-list
-retest: n/a — internal packages are never user-importable; re-verify by running this self-checking program under gc against the extracted synthetic source (the research-era tier1d harness that did this was untracked scratch and is gone; it must be rebuilt as tracked tooling)
-nogc: import "internal/bytealg" is rejected by the go tool outside the parent tree of an internal/ directory
