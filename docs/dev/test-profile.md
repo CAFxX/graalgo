@@ -343,6 +343,31 @@ mutant anchors (`compare-signed`, `index-misses-last-position`).
   the installed GOROOT (load ~11), the installation and the planted-failure
   run included.
 
+## m3-plan D6 (2026-12-04, lane m3-d6): v1 deleted
+
+Dev host, `make pre-land` at one gate at a time, warm, load 12–14, against
+the baseline before the delete:
+
+| Per-push gate | wall s | CPU s |
+|---|--:|--:|
+| `test-p3frontend`, `test-v2` (gone) | 60.7 → 0 | 80.9 → 0 |
+| `check` | 58.8 → 25.8 | 74.4 → 21.3 |
+| `build` | 35.9 → 5.1 | 48.3 → 22.0 |
+| `generate` + `java-test-classes` | 23.3 → 3.6 | 24.5 → 13.4 |
+| `test-pin-smoke` (the old number predates D5) | 88.7 → 33.7 | 180.7 → 28.2 |
+| `test-java-fast` (199 tests) | 40.5 → 19.2 | 38.8 → 21.6 |
+| `test-ci` | 27.3 → 9.2 | 38.1 → 18.3 |
+| `test-regression` | 25.2 → 14.8 | 58.8 → 46.7 |
+| `test-m1r` (+21 importing phase1 programs, +2 panic reports) | 30.7 → 40.2 | 40.3 → 56.3 |
+| **all baselined gates** | **655 → 442** | **1104 → 748** |
+
+The other gates moved with the host's load. `make pre-land` as a whole took
+1154 s (conformance 271 s, since the change touches its paths, and
+`coverage` included). Weekly: `test-java-slow` is 5 classes, 46 s wall /
+68 s CPU, none quarantined; v1's slow classes (most of the 437 s of
+[m3-plan.md §4](../arch/m3-plan.md)) are gone. The CI file keeps its
+numbers, less the deleted gates' rows, until a green run re-records it.
+
 ## Coverage (2026-12-04, lane test-standards)
 
 - **test-toolexec** gains `-coverpkg=./... -coverprofile` and the `go-unit`

@@ -54,6 +54,11 @@ floors, [coverage_run.sh](../../test/lib/coverage_run.sh) the full run.
 | Java unit tests alone | line 27.9%, branch 20.7% |
 | `java-full` | line 84.5% (2690 of 17328 missed), branch 75.2% (2459 of 9922) |
 
+After M3 deleted v1 (m3-plan D6, 2026-12-04, load 12–14) Java coverage
+measures every class of the Truffle module: `java-full` line 87.4% (2096
+missed of 16591), branch 78.7% (2010 of 9432); `go-full` unchanged at
+statements 88.0%.
+
 `snapshot-check` is not in `java-full`: it added 0.2 points of lines and of
 branches for 35 s. Instrumenting the gates' own graalgo-tool added 0.1
 points of Go statements and a cold standard-library compile: not done.
@@ -62,16 +67,19 @@ points of Go statements and a cold standard-library compile: not done.
 
 | # | Package (floor suite) | line / branch or stmt | Largest holes (lines, branches missed) | Next step |
 |---|---|---|---|---|
-| 1 | `graalgo.runtime` | 73.0 / 50.8 (floor) | `GoFloatFmt` (141, 153) | property-test float formatting against gc |
+| 1 | `graalgo.runtime` | 73.7 / 51.4 | `GoFloatFmt` | property-test float formatting against gc |
 | 2 | `graalgo.go.intrinsics` | 77.9 / 66.1 | `IntrinsicTable` (329, 64), `ReflectIntrinsics` (107, 114), `AtomicIntrinsics` (53, 54) | a registry-driven differential (property 3) |
 | 3 | `graalgo-toolexec/girinterp` | stmt 86.2 | 311 statements | property 1 |
 | 4 | `graalgo-toolexec/ir` | stmt 87.4 | 239 statements (error paths of the codec) | property 2 plus malformed vectors per error |
 | 5 | `graalgo.sched` | 84.2 / 73.2 | `SchedulerCore` (139, 137) | property 7 |
 | 6 | `graalgo.go.runtime` | 89.1 / 75.5 | `Unsafe` (96, 203) | property 4 |
 | 7 | `graalgo.syscall` | 77.9 / 57.7 | `Poller` (71, 50) | property 9 |
-| 8 | `graalgo.language` | 52.9 / 38.1 | `GoContext` (67, 36) | embedding tests of context close/cancel |
+| 8 | `graalgo.language` | 77.1 / 60.0 | `GoContext` | embedding tests of context close/cancel |
 | 9 | `graalgo.gir` | 90.5 / 86.3 | `Gir` (183, 116) | property 2 |
 | 10 | `graalgo.go.nodes`, `graalgo.go.build` | 95.2 / 83.5, 95.8 / 90.6 | `NodeFactory` (90, 167), `Arith` (51, 63) | property 1 on the JVM side |
+
+`graalgo.sched.audit` (21.1 / 20.6) is the pin-audit tool: its `main` runs
+only in `test-pin-smoke`, which is not a coverage gate.
 
 Also 0%: the commands `girstat`, `graalgo-goroot` (run only by gate scripts)
 and `graalgo-stub` (execs away before the counters are written). Either move
@@ -140,7 +148,7 @@ fails only there is still a failure, and a wall-clock assumption to remove.
 | Measurement (dev host, load 11–14) | plain | with coverage |
 |---|---|---|
 | `internal/toolexec` tests, `-count=1` | 19.2 s wall, 139 s CPU | `-coverpkg=./...`: 19.0 s, 138 s |
-| Java unit classes of `java-full` (217 tests) | 34.4 s, 19 s user | JaCoCo: 35.1 s, 22 s |
+| Java unit classes of `java-full` (217 tests, with v1's) | 34.4 s, 19 s user | JaCoCo: 35.1 s, 22 s |
 | the eight differential gates of `java-full` | their own run on every push | 321 s wall, one gate at a time |
 | `make coverage` | — | about 6 min at `COVERAGE_JOBS=1` |
 | `test-conformance` (`CONFORMANCE_JOBS=1`; not in `java-full`) | 179 s wall ([test-profile.md](test-profile.md)) | 282 s wall, 382 s CPU |
@@ -184,7 +192,7 @@ Expected longest job (estimates, in order of work):
 | Step | Change | Expected longest job |
 |---|---|---|
 | 0 | today | 224 s (conformance), shards 216 s |
-| 1 | M3 deleted v1 (done 2026-12-04): its module gates and its half of `check` (about 180 s of gate wall) | ~165 s |
+| 1 | M3 deleted v1 (done 2026-12-04): measured on the dev host, the per-push gates went from 655 to 442 s of wall ([test-profile.md](test-profile.md)); not yet on a runner | ~165 s |
 | 2 | overhead: a prebuilt image with JDK and Go, a shallow checkout plus the base commit, build outputs restored from a source-keyed cache, caches saved by one job | ~130 s (overhead ~25 s) |
 | 3 | split by recorded duration into 16–20 jobs: `test-pin-smoke` by class over 4 processes, `check` into its sub-gates, `test-m1a`, `test-goroutine-modes` and conformance (4 shards of about 45 s) by program shard (`gates.py --shard` learns sub-gate units) | ~75 s |
 | 4 | initialize once: one runner JVM for all differential programs of a job running contexts in parallel, a shared polyglot engine, a cached JDK AOT cache | ~55 s |
