@@ -45,6 +45,7 @@ public final class SchedTestRunner {
         TESTS.add(graalgo.sched.LifecycleTest.class);
         TESTS.add(graalgo.sched.ChannelTest.class);
         TESTS.add(graalgo.runtime.SelectAtomicityTest.class);
+        TESTS.add(graalgo.runtime.SelectModelTest.class);
         TESTS.add(graalgo.sched.ChannelDifferentialTest.class);
         TESTS.add(graalgo.sched.IoSlotsTest.class);
         TESTS.add(graalgo.sched.TimerDifferentialTest.class);

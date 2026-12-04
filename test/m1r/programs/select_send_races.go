@@ -184,7 +184,34 @@ func multiSelect(chans, receivers, perChan int) (total int, count int) {
 	return total, count
 }
 
+// closedBesideReady: a send on a closed channel panics as soon as the select
+// reaches it, whatever else is ready (BUG-0200): over 200 selects both
+// outcomes happen (but for a chance of 2^-199).
+func closedBesideReady() (panicked, received bool) {
+	closed := make(chan int)
+	close(closed)
+	ready := make(chan int, 200)
+	for i := range 200 {
+		ready <- i
+		func() {
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+			}()
+			select {
+			case closed <- i:
+			case <-ready:
+				received = true
+			}
+		}()
+	}
+	return
+}
+
 func main() {
+	panicked, received := closedBesideReady()
+	println("closed beside ready: panicked", panicked, "received", received)
 	for rep := 0; rep < 10; rep++ {
 		sum, closed := pingPong(32, 300)
 		println("pingpong sum", sum, "closed", closed)

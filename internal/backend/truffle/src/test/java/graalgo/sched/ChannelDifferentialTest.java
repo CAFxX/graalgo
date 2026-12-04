@@ -286,7 +286,8 @@ public final class ChannelDifferentialTest {
         assertEquals(want, panicLine.get() + "\n", "ch11");
     }
 
-    // ch12: poison ignored when another case is ready (gc parity).
+    // ch12: a send on a closed channel beside a ready receive: gc's random poll order takes
+    // either, so the program retries until it receives; the send never succeeds.
     public void testCh12SelectPoisonReady() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
@@ -295,14 +296,18 @@ public final class ChannelDifferentialTest {
             ChanOps.Chan ch2 = ChanOps.makeChan(8, 1, 0L);
             ChanOps.send(ch2, 99L);
             sched.spawn(() -> {
-                int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
-                        new ChanOps.SelectCase(ch1, true, 1L),
-                        new ChanOps.SelectCase(ch2, false, null),
-                });
-                if (idx == 0) {
-                    out.append("sent ch1\n");
-                } else {
-                    out.append("recv ch2 ").append(ChanOps.selectRecvValue()).append('\n');
+                while (out.isEmpty()) {
+                    try {
+                        int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
+                                new ChanOps.SelectCase(ch1, true, 1L),
+                                new ChanOps.SelectCase(ch2, false, null),
+                        });
+                        out.append(idx == 0 ? "sent ch1" : "recv ch2 " + ChanOps.selectRecvValue()).append('\n');
+                    } catch (PanicException pe) {
+                        if (!pe.value().errorString().equals("send on closed channel")) {
+                            throw pe;
+                        }
+                    }
                 }
             });
         });

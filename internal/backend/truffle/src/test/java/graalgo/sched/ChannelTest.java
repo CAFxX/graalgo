@@ -532,31 +532,6 @@ public final class ChannelTest {
     }
 
     /**
-     * Poison is ignored when another case is ready (gc parity: ready
-     * wins, no panic). verifies: GG-0074
-     */
-    public void testSelectPoisonIgnoredWhenReady() throws Exception {
-        AtomicInteger idx = new AtomicInteger(-1);
-        AtomicReference<Object> val = new AtomicReference<>();
-        withScheduler(2, () -> {
-            GoChan ch1 = new GoChan(0, 0L);
-            ChanOps.close(ch1);
-            GoChan ch2 = new GoChan(1, 0L);
-            ChanOps.send(ch2, 99L);
-            sched.spawn(() -> {
-                int i = ChanOps.selectGo(new ChanOps.SelectCase[]{
-                        new ChanOps.SelectCase(ch1, true, 1L),
-                        new ChanOps.SelectCase(ch2, false, null),
-                });
-                idx.set(i);
-                val.set(ChanOps.selectRecvValue());
-            });
-        });
-        assertEquals(1, idx.get(), "ready case wins over poison");
-        assertEquals(99L, val.get(), "value delivered");
-    }
-
-    /**
      * Select with only a send-on-closed case and no default panics.
      * verifies: GG-0074
      */

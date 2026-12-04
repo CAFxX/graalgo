@@ -20,9 +20,9 @@ import graalgo.jfr.ParkReason;
  * <ol>
  *   <li>Lock every channel of the select, in {@link GoChan#channelId} order (selects take
  *       several monitors only here and always in that order, so they cannot deadlock).
- *   <li>With all of them held, try the cases in a uniformly random order; the first that
- *       completes wins (a send on a closed channel is poison: it panics when nothing
- *       completes).
+ *   <li>With all of them held, visit the cases in a uniformly random order; the first that
+ *       is ready decides: it completes, or, a send on a closed channel, panics, however
+ *       many cases after it are ready (gc's {@code selectgo}).
  *   <li>If none completes and a {@code default} case is present (a {@code SelectCase} with
  *       {@code chan == null} — documented convention for the future exporter), return its
  *       index.
@@ -42,7 +42,7 @@ import graalgo.jfr.ParkReason;
 public final class SelectOp {
     /** {@link #lockedPass}: the waiters are enqueued; park. */
     private static final int BLOCKED = -1;
-    /** {@link #lockedPass}: nothing completes and a send case's channel is closed: panic. */
+    /** {@link #lockedPass}: the first ready case is a send on a closed channel: panic. */
     private static final int POISONED = -2;
 
     private static final Comparator<GoChan> LOCK_ORDER = Comparator.comparingLong(c -> c.channelId);
@@ -179,7 +179,6 @@ public final class SelectOp {
             order[j] = i;
         }
         int defaultIndex = -1;
-        boolean poison = false;
         for (int i : order) {
             ChanOps.SelectCase c = cases[i];
             if (c.chan() == null) {
@@ -194,18 +193,11 @@ public final class SelectOp {
                     return i;
                 }
             } else if (ch.isClosed()) {
-                poison = true;
+                return POISONED;
             } else if (ch.trySend(c.sendValue(), sched)) {
                 setResult(i, null, true);
                 return i;
             }
-        }
-        // Poison (send on closed) panics BEFORE default: gc panics for
-        // `select { case closedCh <- v: default: }` (verified p1/p4).
-        // A ready case above already won, so poison is only reached
-        // when nothing is ready.
-        if (poison) {
-            return POISONED;
         }
         if (defaultIndex >= 0) {
             return defaultIndex;
