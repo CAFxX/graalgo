@@ -510,9 +510,10 @@ PE_REPORT_ARGS ?=
 # graalgo's fork ([stdlib/](stdlib/): facade runtime, everything else
 # upstream's source) and run on the node package, compared with gc. See
 # test/m1r/run.sh. M1R_PROGRAMS narrows the run to the given programs.
-test-m1r: build
+test-m1r: build java-test-classes
 	GO="$(GO)" test/m1r/run.sh $(M1R_PROGRAMS)
 	GO="$(GO)" test/m1r/stack.sh
+	GO="$(GO)" test/m1r/env.sh
 M1R_PROGRAMS ?=
 
 # The M1c gate (per-push in `make all`): sync's semaphores and notify lists,
@@ -655,7 +656,7 @@ define run_java_tests
 	  -cp "$(2)" ClassListRunner $(3)
 endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
-JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.runtime.FreezeSignatureTest graalgo.go.types.LeafTableTest graalgo.go.values.ValueEqualityTest graalgo.go.runtime.HandlesTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
+JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.runtime.FreezeSignatureTest graalgo.go.types.LeafTableTest graalgo.go.values.ValueEqualityTest graalgo.go.runtime.HandlesTest graalgo.go.runtime.EnvironTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
 JAVA_SLOW_TRUFFLE := graalgo.runtime.GcDifferentialTest graalgo.go.runtime.GodebugBundleTest graalgo.launcher.BundleOsArgsTest
 JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.sched.TimerDifferentialTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupModelTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.syscall.BlockingCallTest graalgo.sched.JfrParkCostTest
 JAVA_SLOW_RUNTIME := graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest

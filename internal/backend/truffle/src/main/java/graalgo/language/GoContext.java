@@ -197,7 +197,7 @@ public final class GoContext {
             SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
             graalgo.go.runtime.GoProcess p =
                     new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
-                            program.godebugDefault());
+                            program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()));
             process = p;
             scheduler = sched;
             SchedulerCore prev = SchedulerCore.install(sched);

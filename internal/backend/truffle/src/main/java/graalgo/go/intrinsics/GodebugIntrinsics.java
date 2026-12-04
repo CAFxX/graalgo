@@ -32,9 +32,9 @@ final class GodebugIntrinsics {
     /** {@code setUpdate(update)}: registers the hook and calls it with the current setting. */
     @TruffleBoundary
     static void internal_godebug_setUpdate(Node node, Object update) {
-        GoProcess.get(node).godebugUpdate = (Closure) update;
-        String env = System.getenv("GODEBUG");
-        notify(node, env == null || env.isEmpty() ? Str.EMPTY : Str.of(env));
+        GoProcess process = GoProcess.get(node);
+        process.godebugUpdate = (Closure) update;
+        notify(node, SyscallIntrinsics.string(process.environ.value("GODEBUG")));
     }
 
     /**

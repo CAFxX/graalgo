@@ -2,6 +2,7 @@ package graalgo.launcher;
 
 import graalgo.language.GoLanguage;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.EnvironmentAccess;
 
 /**
  * The launchers' polyglot embedding of the Go language (truffle-design §2, TR-1): one
@@ -28,6 +29,8 @@ public final class GoPolyglot {
                 .allowCreateThread(true)
                 // System calls are Panama downcalls (graalgo.syscall).
                 .allowNativeAccess(true)
+                // A program sees its process's environment, as under gc.
+                .allowEnvironmentAccess(EnvironmentAccess.INHERIT)
                 // Virtual polyglot threads are experimental upstream; the
                 // first one would print a warning on the program's stderr.
                 // The switch itself is an experimental engine option.

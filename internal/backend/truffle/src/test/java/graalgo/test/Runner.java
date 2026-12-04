@@ -25,6 +25,7 @@ public final class Runner {
         TESTS.add(graalgo.go.types.LeafTableTest.class);
         TESTS.add(graalgo.go.values.ValueEqualityTest.class);
         TESTS.add(graalgo.go.runtime.HandlesTest.class);
+        TESTS.add(graalgo.go.runtime.EnvironTest.class);
         TESTS.add(graalgo.go.nodes.KeyOpsTest.class);
         TESTS.add(graalgo.go.nodes.EntryPollTest.class);
         TESTS.add(graalgo.go.nodes.StackBoundTest.class);

@@ -265,6 +265,9 @@ Related: [Makefile](../Makefile) (root build entry point),
     (an `ExecutionListener` on statements and roots in both goroutine modes,
     a collecting `CPUSampler`: Go names and file:line, both modes;
     ADR-0020; run by `make test-goroutine-modes`);
+    [env.sh](../test/m1r/env.sh) embeds
+    [env/probe.go](../test/m1r/env/probe.go) under three environment policies
+    (BUG-0202; `make test-m1r`);
     [leak.sh](../test/m1r/leak.sh) runs
     [leak/cycle.go](../test/m1r/leak/cycle.go) in successive contexts of one
     JVM and fails on a leaked thread or live-heap growth (BUG-0052; same

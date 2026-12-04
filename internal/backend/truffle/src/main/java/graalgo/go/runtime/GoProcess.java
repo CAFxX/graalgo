@@ -99,20 +99,26 @@ public final class GoProcess {
     /** gc's {@code debug.panicnil}: 1 makes {@code panic(nil)} panic with a nil value. */
     private volatile int panicNil;
 
+    /** The environment the program starts with. */
+    public final Environ environ;
     /** Whether {@code GOTRACEBACK} asks for every goroutine in fatal reports. */
-    private final boolean envAllTraces = allTraces(System.getenv("GOTRACEBACK"));
+    private final boolean envAllTraces;
 
     /** Whether a fatal panic's report lists every goroutine ({@link #setTraceback}). */
-    private volatile boolean allTraces = envAllTraces;
+    private volatile boolean allTraces;
 
-    public GoProcess(Flat[] globals, SchedulerCore sched, OutputStream err, TypeTable types, String godebugDefault) {
+    public GoProcess(Flat[] globals, SchedulerCore sched, OutputStream err, TypeTable types, String godebugDefault,
+            Environ environ) {
         this.globals = globals;
         this.sched = sched;
         this.err = err;
         this.types = types;
         this.godebugDefault = godebugDefault;
         this.finalizers = new Finalizers(this, sched);
-        this.panicNil = Godebug.startup("panicnil", godebugDefault, System.getenv("GODEBUG"));
+        this.environ = environ;
+        this.panicNil = Godebug.startup("panicnil", godebugDefault, environ.text("GODEBUG"));
+        this.envAllTraces = allTraces(environ.text("GOTRACEBACK"));
+        this.allTraces = envAllTraces;
     }
 
     public int panicNil() {

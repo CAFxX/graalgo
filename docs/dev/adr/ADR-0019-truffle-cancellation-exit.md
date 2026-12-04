@@ -104,9 +104,9 @@ implemented.
   (`openat` of a FIFO, `fsync`) cannot be woken — its goroutine leaves at
   once but the off-pool thread stays until the kernel returns; a write larger
   than `PIPE_BUF` that blocks after `poll` reported room is likewise not
-  interruptible. The environment is still read from `/proc/self/environ`,
-  not `Env.getEnvironment()` (F-10.3 residue: the embedder's environment
-  policy is bypassed). Process-global runtime state (the pin lock, the
+  interruptible. The environment was still read from `/proc/self/environ`,
+  not `Env.getEnvironment()` (F-10.3 residue; fixed since, BUG-0202).
+  Process-global runtime state (the pin lock, the
   scheduler slot) remains until WP-TR-AUDIT-7.
 - Triggers to revisit: Truffle releases with blocking-native-call support
   for downcalls; the per-context runtime state of WP-TR-AUDIT-7 (the abort

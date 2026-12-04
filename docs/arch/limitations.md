@@ -54,8 +54,11 @@ of [SyncIntrinsics.java](../../internal/backend/truffle/src/main/java/graalgo/go
   arrives); `len` and `cap` of it are 0 as under gc, and `Stop` and
   `Reset` behave as gc's (no stale value afterwards; an unreceived value
   counts as pending).
-- `syscall.runtime_envs` reads `/proc/self/environ`: the JVM's environment,
-  which is the program's as long as the launcher adds nothing.
+- A program's environment is what the embedder's policy allows the language
+  (`Env.getEnvironment()`; the launchers inherit the process's), in the order
+  and with the bytes of `/proc/self/environ` where that has the variable
+  (entries without a `=` are not variables). An embedder's own variables
+  follow, sorted by name.
 - System calls: only the numbers of
   [table.txt](../../internal/toolexec/syscalls/table.txt) execute; any other
   number is a fatal error naming it (W8b adds `os`'s). A may-block call

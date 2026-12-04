@@ -7,12 +7,7 @@ import graalgo.go.types.GoType;
 import graalgo.go.values.Flat;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * The runtime side of package {@code syscall}: the raw entry {@code linux.Syscall6} under every
@@ -75,30 +70,10 @@ final class SyscallIntrinsics {
         return 4096;
     }
 
-    /**
-     * {@code syscall.runtime_envs}: the process environment in the order the kernel gave it
-     * (gc reads it from the initial stack; here from {@code /proc/self/environ}).
-     */
+    /** {@code syscall.runtime_envs}: the environment the program starts with ({@code Environ}). */
     @TruffleBoundary
     static Object syscall_runtime_envs(Node node) {
-        List<byte[]> envs = new ArrayList<>();
-        try {
-            byte[] all = Files.readAllBytes(Path.of("/proc/self/environ"));
-            int start = 0;
-            for (int i = 0; i < all.length; i++) {
-                if (all[i] == 0) {
-                    if (i > start) {
-                        envs.add(java.util.Arrays.copyOfRange(all, start, i));
-                    }
-                    start = i + 1;
-                }
-            }
-        } catch (IOException e) {
-            for (Map.Entry<String, String> kv : System.getenv().entrySet()) {
-                envs.add((kv.getKey() + "=" + kv.getValue()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-        }
-        return stringSlice(node, envs);
+        return stringSlice(node, GoProcess.get(node).environ.entries());
     }
 
     private static Slice stringSlice(Node node, List<byte[]> elems) {
@@ -109,19 +84,23 @@ final class SyscallIntrinsics {
         int n = elems.size();
         Object[] refs = new Object[n];
         for (int i = 0; i < n; i++) {
-            refs[i] = elems.get(i).length == 0 ? Str.EMPTY : new Str(elems.get(i));
+            refs[i] = string(elems.get(i));
         }
         return new Slice(new Flat(st.backing(), Flat.NO_PRIMS, refs, Flat.NO_BYTES), 0, 0, 0, n, n);
     }
 
+    /** The Go string over {@code bytes}. */
+    static Str string(byte[] bytes) {
+        return bytes.length == 0 ? Str.EMPTY : new Str(bytes);
+    }
+
     /**
-     * {@code runtime.gogetenv(key)}: the variable as the process started with it (gc reads its
+     * {@code runtime.gogetenv(key)}: the variable as the program started with it (gc reads its
      * startup copy of the environment, which {@code os.Setenv} does not change); "" if unset.
      */
     @TruffleBoundary
     static Str runtime_gogetenv(Node node, Str key) {
-        String s = System.getenv(key.toString());
-        return s == null || s.isEmpty() ? Str.EMPTY : Str.of(s);
+        return string(GoProcess.get(node).environ.value(key.toString()));
     }
 
     /**
