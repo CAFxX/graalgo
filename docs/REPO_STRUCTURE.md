@@ -476,6 +476,8 @@ Related: [Makefile](../Makefile) (root build entry point),
   `make coverage`),
   [godebug-diff/](../tools/godebug-diff/) (GODEBUG knob parity, gc vs the
   bundle runner),
+  [land.sh](../tools/land.sh) (landing, gated on the `make pre-land`
+  stamp; AGENTS.md §4),
   [mutation/](../tools/mutation/) (plants the mutants of
   [mutants.json](../tools/mutation/mutants.json) on a scratch copy and
   requires `snapshot-check` and the m1a/m1r/m1c/m1d/m1w13 gates, narrowed

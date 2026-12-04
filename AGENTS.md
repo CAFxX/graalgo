@@ -50,7 +50,10 @@ only rise.
   check` skips them; a 403/429/5xx/timeout that survives the retries is an
   *unverifiable* warning, never a failure — only 404/410/NXDOMAIN fail), `test-diffharness` (ci.yml's harness self-test),
   `test-conformance-affected` (below) and `make coverage` (ci.yml's coverage
-  job), then CI's drift check — the gates run through
+  job), then CI's drift check. A run that passes all of it on a clean tree
+  whose HEAD did not move, unnarrowed and without `make -i`, writes the stamp
+  `.tmp/preland-ok` (the HEAD sha) that landing requires (§4). The gates run
+  through
   [test/lib/gates.py](test/lib/gates.py), which times every gate (wall +
   CPU) and prints the table; `GATE_JOBS=N` runs N gates at once (default
   1 on this shared host; CI uses 2; the network-bound
@@ -221,7 +224,11 @@ only rise.
   nothing may delete it — never `git clean -x` there without
   `-e '!.worktrees'`. Lanes started before 2026-11-25 used
   `~/dev/graalgo-wt/<lane>` (moved with `git worktree move`).
-  Work only in your worktree; the coordinator fast-forwards `master`. A
+  Work only in your worktree; the coordinator fast-forwards `master`, with
+  `tools/land.sh <branch>` run in the integration checkout and by no other
+  means: it refuses unless the branch's worktree holds the `make pre-land`
+  stamp of exactly the branch's HEAD (a report of a green run is not
+  evidence; planted test `.github/scripts/test_land.py`). A
   non-fast-forward means you rebase in your worktree and re-verify.
 - CI runs only for `master` (and PRs into it): every workflow's `push` /
   `pull_request` trigger is `branches: [master]`
@@ -231,7 +238,7 @@ only rise.
   `git commit -a`. Never `git stash` in a tree someone else may be using.
 - Push only when the coordinator asks; watch CI to a verdict before calling
   a lane done. A lane's report states that `make pre-land` passed (with
-  its duration) on the commit it hands over.
+  its duration and the stamped sha) on the commit it hands over.
 - The coordinator watches **every** workflow of every push to `master`
   (`gh run list --commit <sha>`) to a verdict before the next merge; a
   red `master` is fixed (or the push reverted) before anything else

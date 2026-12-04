@@ -286,7 +286,9 @@ check-repo:
 #                         all`, both of the above,
 #                         test-conformance-affected, `make coverage`
 #                         (ci.yml's coverage job), then ci.yml's drift check
-#                         (no modified or untracked file left behind)
+#                         (no modified or untracked file left behind). Only a
+#                         complete run on a clean, unmoved HEAD writes the
+#                         stamp .tmp/preland-ok that tools/land.sh lands by
 check-links-external:
 	python3 .github/scripts/check_markdown_links.py
 
@@ -346,12 +348,16 @@ test-conformance: build
 test-conformance-affected: build
 	python3 test/lib/pathfilter.py .github/workflows/conformance.yml -- $(MAKE) -o build test-conformance
 
+# The first and last lines are tools/land.sh's: the stamp it lands by exists
+# only after every line between them succeeded (.github/scripts/test_land.py).
 pre-land:
+	tools/land.sh --begin
 	$(GATES) --tier-base= all check-links-external test-diffharness test-conformance-affected
 	$(MAKE) coverage
 	git diff --exit-code
 	@if [ -n "$$(git status --porcelain --untracked-files=all)" ]; then \
 	  echo "DRIFT: modified or untracked files:"; git status --porcelain --untracked-files=all; exit 1; fi
+	@MAKE_WORD="$(firstword -$(MAKEFLAGS))" tools/land.sh --stamp
 
 # CI-feasible tests: truffle module smoke tests (runtime + DSL processor).
 # Fast (<2 min) and dependency-free. The full differential corpora are

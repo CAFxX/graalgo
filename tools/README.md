@@ -2,6 +2,7 @@
 
 | Path | What |
 |---|---|
+| [land.sh](land.sh) | lands a lane: fast-forwards `master` only to a branch whose worktree holds the stamp a complete green `make pre-land` writes ([AGENTS.md](../AGENTS.md) §4) |
 | [req/](req/README.md) | requirements CLI over [requirements/](../requirements/); `req lint` runs in `make check` |
 | [mutation/](mutation/) | plants the mutants of [mutants.json](mutation/mutants.json) on a scratch copy and requires `snapshot-check` and the m1a/m1r/m1c/m1d/m1w13 gates, narrowed to each mutant's kill programs (survivors re-run in full), to go red (`make mutation`, nightly) |
 | [torture/](torture/) | scheduler torture battery |
