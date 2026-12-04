@@ -3460,7 +3460,7 @@ public final class NodeFactory {
     }
 
     private Stmt rangeVar(Gir.Stmt.Range r, Gir.Expr target, Expr v) {
-        return storeTo(target, r.define() ? r.fresh() : null, v, null);
+        return storeTo(target, r.define() && r.perIter() ? r.fresh() : null, v, null);
     }
 
     private static boolean used(Gir.Expr e) {
@@ -3501,6 +3501,21 @@ public final class NodeFactory {
     }
 
     private Stmt range(Gir.Stmt.Range r) {
+        if (!r.define() || r.perIter()) {
+            return iteration(r);
+        }
+        // Before go1.22 (the file's language version) the variables a range defines are one
+        // per loop: declared once, then assigned by every iteration (BUG-0192).
+        List<Stmt> out = new ArrayList<>();
+        for (int local : r.fresh()) {
+            out.add(declare(local, null));
+        }
+        out.add(iteration(r));
+        return seq(out);
+    }
+
+    /** The loop of range statement {@code r}. */
+    private Stmt iteration(Gir.Stmt.Range r) {
         Target target = new Target(takeLabel(), true);
         GoType xt = ty(r.x()).u();
         List<Stmt> out = new ArrayList<>();
