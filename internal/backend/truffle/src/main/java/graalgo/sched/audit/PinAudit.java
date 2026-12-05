@@ -28,7 +28,9 @@ import jdk.jfr.consumer.RecordingFile;
  * the remaining pinning class is park-while-in-JNI-critical (or FFM/JNI
  * native). graalgo has no JNI/FFM on goroutine paths (verified by grep gate
  * in {@code make check}), so the expected set is currently empty: any pin
- * on a {@code goroutine-*} thread is UNEXPECTED and fails the audit.
+ * on a {@code goroutine-*} thread is UNEXPECTED and fails the audit, but one
+ * kind: the JVM waiting for another thread to load, link or initialize a class
+ * ({@link #isClassLoadingWait}, BUG-0220).
  *
  * <p>Usage (needs {@code -Dpinaudit.test.cp}, the test class path):
  * <pre>
@@ -36,7 +38,7 @@ import jdk.jfr.consumer.RecordingFile;
  * </pre>
  * {@code --allow}: allowlist file, one {@code &lt;thread-prefix&gt;|&lt;frame-substring&gt;}
  * per line. A pin matching an entry is EXPECTED (budgeted). The default (no
- * file) allows nothing.
+ * file) allows nothing more.
  *
  * <p>Exit 0 iff the suite passed and there are zero unexpected pins; exit 1
  * otherwise (or on tool error). The JFR plumbing uses inline
@@ -61,7 +63,11 @@ public final class PinAudit {
         int goroutineStarts;
     }
     /** One classified pin event. */
-    record Pin(String program, String thread, List<String> frames, boolean expected, String allowMatch) {
+    record Pin(String program, String thread, String cause, List<String> frames, String expectedBy) {
+        /** {@code expectedBy} says what budgets the pin; null: nothing does. */
+        boolean expected() {
+            return expectedBy != null;
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -109,15 +115,17 @@ public final class PinAudit {
                 .append(" (expected ").append(pins.size() - unexpected)
                 .append(", UNEXPECTED ").append(unexpected).append(")\n\n");
         md.append("## Classification\n\n");
-        md.append("Expected = matches an allowlist entry (budgeted off-carrier ")
+        md.append("Expected = a ").append(CLASS_LOADING_WAIT)
+                .append(", or matches an allowlist entry (budgeted off-carrier ")
                 .append("FFM/file-I/O per GG-0057). The default allowlist is empty: ")
                 .append("graalgo has no JNI/FFM on goroutine paths.\n\n");
         for (Pin p : pins) {
             md.append("### ").append(p.expected() ? "EXPECTED" : "UNEXPECTED")
                     .append(" pin — ").append(p.program()).append("\n");
             md.append("- thread: `").append(p.thread()).append("`\n");
-            if (p.allowMatch() != null) {
-                md.append("- allowlist match: `").append(p.allowMatch()).append("`\n");
+            md.append("- cause: ").append(p.cause()).append("\n");
+            if (p.expected()) {
+                md.append("- expected by: `").append(p.expectedBy()).append("`\n");
             }
             md.append("- stack (top 12 frames):\n");
             p.frames().stream().limit(12).forEach(f -> md.append("  - `").append(f).append("`\n"));
@@ -247,6 +255,9 @@ public final class PinAudit {
         cmd.add("-XX:StartFlightRecording:filename=" + jfr.toAbsolutePath()
                 + ",jdk.VirtualThreadPinned#enabled=true"
                 + ",jdk.VirtualThreadPinned#stackTrace=true"
+                // Every pin, however short: under the default threshold (20 ms) whether one
+                // is seen depends on the host's load (BUG-0220).
+                + ",jdk.VirtualThreadPinned#threshold=0ns"
                 // Goroutine-spawn evidence for the report (a suite that spawned
                 // none would make its 0-pin count vacuous).
                 + ",jdk.VirtualThreadStart#enabled=true");
@@ -297,15 +308,35 @@ public final class PinAudit {
                                 + "." + f.getMethod().getName());
                     }
                 }
-                String match = allowMatch(thread, frames, allow);
-                // Only goroutine carrier pins matter for the budget; the
-                // allowlist gates the expected set. Anything else is
-                // unexpected by default (fail closed).
-                boolean expected = match != null;
-                out.pins.add(new Pin(program, thread, frames, expected, match));
+                String operation = e.getString("blockingOperation");
+                String reason = e.getString("pinnedReason");
+                // Anything neither the JVM's own nor allowlisted is unexpected (fail closed).
+                String expectedBy = isClassLoadingWait(operation, reason)
+                        ? CLASS_LOADING_WAIT : allowMatch(thread, frames, allow);
+                out.pins.add(new Pin(program, thread, operation + ", " + reason, frames, expectedBy));
             }
         }
         return out;
+    }
+
+    static final String CLASS_LOADING_WAIT = "JVM class loading wait";
+
+    /**
+     * Whether a pin is the JVM waiting for another thread to load, link or initialize a class:
+     * it waits below a VM frame, where JDK 25 cannot unmount a virtual thread. That happens at
+     * most while a class is new to the JVM, in whatever code touches it first (the scheduler's,
+     * a program's), so no goroutine path owns it and none can be written to avoid it. A class
+     * initializer that parks <em>itself</em> is not one: its park is reported as any other.
+     */
+    static boolean isClassLoadingWait(String blockingOperation, String pinnedReason) {
+        return pinnedReason.startsWith("Waited for initialization of ")
+                // The class loading and linking locks: the VM takes them inside a critical
+                // section (2, Continuation.Pinned.CRITICAL_SECTION), and a linking one leaves
+                // no frame to tell it by. Java code's critical sections (Continuation.pin) share
+                // the code; graalgo enters them in carrier mode only, which runs no virtual
+                // thread. A monitor contended below a native frame (3) stays a finding.
+                || blockingOperation.equals("Contended monitor enter")
+                        && pinnedReason.equals("Freeze or preempt failed (2)");
     }
 
     private static String allowMatch(String thread, List<String> frames,

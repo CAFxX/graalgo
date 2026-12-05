@@ -45,7 +45,8 @@
 #               the pin-audit smoke (P2-M7, GG-0057; ~1.5 min): the whole
 #               scheduler/runtime suite (SchedTestRunner, fast and slow
 #               classes) in thread-per-goroutine mode under
-#               jdk.VirtualThreadPinned; fails on a pin or a failing test.
+#               jdk.VirtualThreadPinned; fails on a pin (the JVM's class
+#               loading waits aside) or a failing test.
 #               Was part of `check` until 2026-11-25 (its own gate so CI's
 #               shards balance)
 #     test-toolexec / test-gir
