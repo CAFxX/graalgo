@@ -329,14 +329,18 @@ public final class PinAudit {
      * initializer that parks <em>itself</em> is not one: its park is reported as any other.
      */
     static boolean isClassLoadingWait(String blockingOperation, String pinnedReason) {
-        return pinnedReason.startsWith("Waited for initialization of ")
-                // The class loading and linking locks: the VM takes them inside a critical
-                // section (2, Continuation.Pinned.CRITICAL_SECTION), and a linking one leaves
-                // no frame to tell it by. Java code's critical sections (Continuation.pin) share
-                // the code; graalgo enters them in carrier mode only, which runs no virtual
-                // thread. A monitor contended below a native frame (3) stays a finding.
-                || blockingOperation.equals("Contended monitor enter")
-                        && pinnedReason.equals("Freeze or preempt failed (2)");
+        if (pinnedReason.startsWith("Waited for initialization of ")) {
+            return true;
+        }
+        // The class loading and linking locks. The VM takes them inside a critical section
+        // (2, Continuation.Pinned.CRITICAL_SECTION; a linking one leaves no frame to tell it
+        // by), or they are met under Java it called itself, a class initializer. Java code's
+        // critical sections (Continuation.pin) share the code 2; graalgo enters them in
+        // carrier mode only, which runs no virtual thread. A monitor contended below a native
+        // method's frame (3) stays a finding, and so does any park.
+        return blockingOperation.equals("Contended monitor enter")
+                && (pinnedReason.equals("Freeze or preempt failed (2)")
+                        || pinnedReason.startsWith("VM call to "));
     }
 
     private static String allowMatch(String thread, List<String> frames,

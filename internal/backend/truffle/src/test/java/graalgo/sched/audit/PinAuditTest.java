@@ -69,7 +69,9 @@ public final class PinAuditTest {
         String[][] cases = {
             {"Object.wait", "Waited for initialization of a.B by another thread", "true"},
             {"Contended monitor enter", "Freeze or preempt failed (2)", "true"},
+            {"Contended monitor enter", "VM call to a.B.<clinit> on stack", "true"},
             {"Contended monitor enter", "Freeze or preempt failed (3)", "false"},
+            {"Contended monitor enter", "Native or VM frame on stack", "false"},
             {"LockSupport.park", "Freeze or preempt failed (2)", "false"},
             {"LockSupport.park", "VM call to a.B.<clinit> on stack", "false"},
             {"LockSupport.park", "Native or VM frame on stack", "false"},
