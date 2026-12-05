@@ -163,20 +163,30 @@ public final class SchedulerCore {
     private volatile boolean terminated;
 
     /**
-     * Carrier threads that may still be alive. A carrier is removed only
-     * once its thread has terminated (pruned lazily on spawn), so that
-     * {@link #terminate} also joins carriers whose goroutine body already
-     * returned but whose thread is still finishing.
+     * Thread mode: the started goroutine threads that may still be alive, guarded by
+     * {@link #quiescenceLock}. A thread is removed only once it has terminated (pruned on
+     * spawn), so {@link #terminate} also joins those whose goroutine body already returned but
+     * whose thread is still finishing.
      */
-    private final java.util.Set<Thread> goroutineCarriers =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<Thread> startedThreads = new java.util.HashSet<>();
 
-    private void trackCarrier(Thread t) {
-        goroutineCarriers.add(t);
+    /**
+     * Starts a goroutine's thread as a member of {@link #startedThreads}; quiescenceLock held,
+     * so {@link #terminate} never sees a member that is not started (it cannot be joined), and
+     * a start that throws leaves no member behind (BUG-0225).
+     */
+    private void startThread(Thread t) {
         // Amortized pruning: the set stays within a constant factor of
         // the live goroutine count.
-        if (goroutineCarriers.size() > 2 * liveGoroutines.get() + 64) {
-            goroutineCarriers.removeIf(c -> c.getState() == Thread.State.TERMINATED);
+        if (startedThreads.size() > 2 * liveGoroutines.get() + 64) {
+            startedThreads.removeIf(c -> c.getState() == Thread.State.TERMINATED);
+        }
+        startedThreads.add(t);
+        try {
+            t.start();
+        } catch (RuntimeException | Error e) {
+            startedThreads.remove(t);
+            throw e;
         }
     }
 
@@ -1100,43 +1110,35 @@ public final class SchedulerCore {
                 drainer.offer(new ResumeToken(ResumeToken.Kind.EXIT, h, -1));
             }
         };
+        Thread thread = null;
         if (carriers != null) {
             // A continuation, parked until the drainer's first admission unparks it: no
             // thread is created, so the cost does not grow with the live goroutine count.
             carriers.prepare(h, run);
-            if (!system) {
-                liveUser.incrementAndGet();
-            }
         } else {
-            Thread vthread = goroutineThreads.apply(run);
-            vthread.setName("goroutine-" + h.id);
-            trackCarrier(vthread);
-            h.thread = vthread;
-            if (!system) {
-                liveUser.incrementAndGet();
-            }
-            // Start BEFORE accounting: if start() throws, no slot is leaked
-            // and the live count is untouched. The vthread blocks in awaitAck
-            // until the drainer admits it, so early start is safe.
-            vthread.start();
+            thread = goroutineThreads.apply(run);
+            thread.setName("goroutine-" + h.id);
+            h.thread = thread;
         }
         synchronized (quiescenceLock) {
+            if (terminated) {
+                // terminate takes what it unwinds and joins under this lock after setting
+                // terminated: a goroutine added later would never be unparked (the drainer is
+                // stopped; BUG-0056) nor joined, and its thread could outlive the context
+                // (BUG-0225). Refused instead: the spawner unwinds as at its next park.
+                throw TERMINATED;
+            }
             if (carriers != null) {
-                if (terminated) {
-                    // terminateCarriers snapshots the live list under this lock after setting
-                    // terminated: a goroutine linked after that snapshot would never be
-                    // unparked (the drainer is stopped), and the teardown would wait its whole
-                    // deadline for it (BUG-0056). Refused instead: the spawner unwinds as at its
-                    // next park. (Thread mode needs no check: the new thread sees terminated in
-                    // awaitAck and ends by itself.)
-                    if (!system) {
-                        liveUser.decrementAndGet();
-                    }
-                    throw TERMINATED;
-                }
                 linkLive(h);
+            } else {
+                // Started before it is counted: a start that throws leaves nothing to undo.
+                // The thread blocks in awaitAck until the INIT token below admits it.
+                startThread(thread);
             }
             liveGoroutines.incrementAndGet();
+            if (!system) {
+                liveUser.incrementAndGet();
+            }
         }
         drainer.offer(new ResumeToken(ResumeToken.Kind.INIT, h, t));
         return h;
@@ -1544,7 +1546,9 @@ public final class SchedulerCore {
      * no defers run. Waits up to {@code timeoutMillis} for the carriers to
      * finish and returns the ones that did not (a goroutine inside a
      * blocking system call, or spinning without a park, cannot be
-     * stopped this way).
+     * stopped this way). Inside a context the waits are Truffle-blocked;
+     * an exception a thread-local action throws there (a cancellation)
+     * leaves once the teardown is done ({@link #awaitTeardown}).
      */
     public java.util.List<Thread> terminate(long timeoutMillis) throws InterruptedException {
         terminated = true;
@@ -1560,19 +1564,47 @@ public final class SchedulerCore {
         if (carriers != null) {
             return terminateCarriers(deadline);
         }
-        for (Thread t : goroutineCarriers) {
-            LockSupport.unpark(t);
+        java.util.List<Thread> threads;
+        synchronized (quiescenceLock) {
+            threads = java.util.List.copyOf(startedThreads);
         }
-        java.util.List<Thread> stuck = new java.util.ArrayList<>();
-        for (Thread t : goroutineCarriers) {
-            long left = (deadline - System.nanoTime()) / 1_000_000L;
-            if (left <= 0 || !t.join(java.time.Duration.ofMillis(left))) {
-                if (t.isAlive()) {
-                    stuck.add(t);
-                }
+        threads.forEach(LockSupport::unpark);
+        return join(threads, deadline);
+    }
+
+    /** Joins {@code threads}; returns those still alive at {@code deadline}. */
+    private java.util.List<Thread> join(java.util.List<Thread> threads, long deadline)
+            throws InterruptedException {
+        awaitTeardown(all -> {
+            for (Thread t : all) {
+                // A non-positive duration does not wait.
+                t.join(java.time.Duration.ofNanos(deadline - System.nanoTime()));
             }
+        }, threads);
+        return threads.stream().filter(Thread::isAlive).toList();
+    }
+
+    /**
+     * One wait of the teardown; {@code wait} bounds itself by the teardown's absolute deadline
+     * and may be called again. Inside a context the thread waits Truffle-blocked (playbook
+     * §10): thread-local actions — a sampler, a synchronous action other threads cannot finish
+     * without this one, a cancellation — reach it (BUG-0226). An action may throw out of the
+     * wait, as a cancellation does at every further one. The context must not end with the
+     * program's threads alive (BUG-0105), so the wait is then finished unblocked, to the same
+     * deadline, before the exception leaves.
+     */
+    private <T> void awaitTeardown(TruffleSafepoint.Interruptible<T> wait, T on)
+            throws InterruptedException {
+        if (!inContext) {
+            wait.apply(on);
+            return;
         }
-        return stuck;
+        try {
+            TruffleSafepoint.setBlockedThreadInterruptible(null, wait, on);
+        } catch (RuntimeException | Error thrown) {
+            wait.apply(on);
+            throw thrown;
+        }
     }
 
     /**
@@ -1594,21 +1626,19 @@ public final class SchedulerCore {
         for (GoroutineHandle h : live) {
             carriers.unpark(h, false);
         }
-        synchronized (quiescenceLock) {
-            long left;
-            while (liveGoroutines.get() != 0 && !carriers.gone()
-                    && (left = (deadline - System.nanoTime()) / 1_000_000L) > 0) {
-                quiescenceLock.wait(left);
-            }
-        }
-        java.util.List<Thread> stuck = new java.util.ArrayList<>();
-        for (Thread t : carriers.stop()) {
-            long left = (deadline - System.nanoTime()) / 1_000_000L;
-            if (left <= 0 || !t.join(java.time.Duration.ofMillis(left))) {
-                if (t.isAlive()) {
-                    stuck.add(t);
+        java.util.List<Thread> stuck;
+        try {
+            awaitTeardown(lock -> {
+                synchronized (lock) {
+                    long left;
+                    while (liveGoroutines.get() != 0 && !carriers.gone()
+                            && (left = deadline - System.nanoTime()) > 0) {
+                        java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(lock, left);
+                    }
                 }
-            }
+            }, quiescenceLock);
+        } finally {
+            stuck = join(carriers.stop(), deadline);
         }
         return stuck;
     }

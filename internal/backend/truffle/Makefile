@@ -84,7 +84,12 @@ $(OUT_SMOKE)/.built: $(SRC_SMOKE) $(DIRS_SMOKE) lib/SHA256SUMS.txt
 $(OUT_TEST)/.built: $(SRC_TEST) $(DIRS_TEST) $(OUT_MAIN)/.built
 	rm -rf $(OUT_TEST)
 	mkdir -p $(OUT_TEST)
-	$(JAVAC) $(JAVAC_FLAGS) -cp "$(RUN_CP)" -d $(OUT_TEST) $(SRC_TEST)
+	@# Only the language registration runs over the tests (TeardownContextTest's probe
+	@# language): the DSL processor would reject conventions/fixtures, which break its
+	@# rules on purpose.
+	$(JAVAC) $(JAVAC_FLAGS) -cp "$(RUN_CP)" -processorpath "$(CP)" \
+		-processor com.oracle.truffle.dsl.processor.LanguageRegistrationProcessor \
+		-d $(OUT_TEST) $(SRC_TEST)
 	touch $(OUT_TEST)/.built
 
 # Grep gates (done-gate 5 discipline).

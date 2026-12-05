@@ -459,6 +459,9 @@ public final class TimerHeap {
         if (e.callback != null) {
             try {
                 e.callback.run();
+            } catch (SchedulerCore.GoroutineTerminated teardown) {
+                // The callback spawned on a scheduler torn down meanwhile: nothing runs any
+                // more.
             } catch (Throwable t) {
                 // A throwing timer callback must not kill the timer
                 // thread (that would stall every timer). Loud, then

@@ -386,6 +386,118 @@ public final class LifecycleTest {
         }
     }
 
+    // ---------- teardown against thread starts (thread mode, BUG-0225) ----------
+
+    /** A scheduler in thread mode whose threads run {@code beforeStart} as they are started. */
+    private static SchedulerCore startingWith(Runnable beforeStart) {
+        SchedulerCore s = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS,
+                body -> new Thread(body) {
+                    @Override
+                    public void start() {
+                        beforeStart.run();
+                        super.start();
+                    }
+                });
+        s.start();
+        return s;
+    }
+
+    /**
+     * A goroutine thread that fails to start is not one the teardown joins (joining a thread
+     * that never started throws). Mutation: track it before the start and keep it — red.
+     */
+    public void testFailedThreadStartLeavesNothingBehind() throws Exception {
+        IllegalStateException planted = new IllegalStateException("planted start failure");
+        SchedulerCore s = startingWith(() -> {
+            throw planted;
+        });
+        try {
+            s.spawn(() -> { });
+            throw new AssertionError("spawn swallowed the failed start");
+        } catch (IllegalStateException e) {
+            assertTrue(e == planted, "start failure: " + e);
+        }
+        assertEquals(0, s.numGoroutines(), "goroutines after a failed start");
+        assertTrue(s.terminate(10_000).isEmpty(), "nothing to join");
+    }
+
+    /**
+     * A terminate arriving while a goroutine thread is being started waits for the start and
+     * joins the thread. The race is forced: the start proceeds once terminate is blocked on
+     * it. Mutation: track the thread outside the lock terminate takes — terminate joins a
+     * thread that has not started and throws, red.
+     */
+    public void testTerminateRacingThreadStartJoinsIt() throws Exception {
+        AtomicReference<SchedulerCore> sched = new AtomicReference<>();
+        AtomicReference<Thread> terminator = new AtomicReference<>();
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        sched.set(startingWith(() -> {
+            Thread t = Thread.ofPlatform().start(() -> {
+                try {
+                    outcome.set(sched.get().terminate(10_000));
+                } catch (Exception e) {
+                    outcome.set(e);
+                }
+            });
+            terminator.set(t);
+            while (t.getState() != Thread.State.BLOCKED && t.isAlive()) {
+                Thread.onSpinWait();
+            }
+        }));
+        sched.get().spawn(() -> { });
+        assertTrue(terminator.get().join(java.time.Duration.ofSeconds(20)), "terminate returned");
+        assertTrue(java.util.List.of().equals(outcome.get()), "terminate: " + outcome.get());
+    }
+
+    /**
+     * No goroutine starts on a torn-down scheduler: its thread could outlive the teardown's
+     * joins, and the context with it. Mutation: no terminated check in thread mode — red.
+     */
+    public void testSpawnAfterTerminateStartsNoThread() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger starts = new java.util.concurrent.atomic.AtomicInteger();
+        SchedulerCore s = startingWith(starts::incrementAndGet);
+        assertTrue(s.terminate(10_000).isEmpty(), "idle teardown");
+        try {
+            s.spawn(() -> { });
+            throw new AssertionError("spawned on a torn-down scheduler");
+        } catch (SchedulerCore.GoroutineTerminated expected) {
+            // the spawner unwinds, as at its next park
+        }
+        assertEquals(0, starts.get(), "threads started");
+        assertEquals(0, s.numGoroutines(), "goroutines");
+    }
+
+    /**
+     * A timer callback that spawns on a scheduler torn down meanwhile ({@code time.AfterFunc}
+     * racing the context's close) is refused without a report. Mutation: the timer thread
+     * reports it as a throwing callback — red.
+     */
+    public void testTimerSpawnRacingTeardownIsSilent() throws Exception {
+        SchedulerCore s = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+        s.start();
+        PrintStream oldErr = System.err;
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+        try {
+            AtomicReference<Thread> timer = new AtomicReference<>();
+            CountDownLatch firing = new CountDownLatch(1);
+            s.timerHeap().addCallback(System.nanoTime(), () -> {
+                timer.set(Thread.currentThread());
+                firing.countDown();
+                while (!s.terminatedForTest()) {
+                    Thread.onSpinWait();
+                }
+                s.spawn(() -> { });
+            });
+            assertTrue(firing.await(10, TimeUnit.SECONDS), "timer fired");
+            assertTrue(s.terminate(10_000).isEmpty(), "teardown");
+            assertTrue(timer.get().join(java.time.Duration.ofSeconds(10)), "timer thread ended");
+        } finally {
+            System.setErr(oldErr);
+        }
+        assertEquals(0, err.size(), "reported: " + err.toString(StandardCharsets.UTF_8));
+    }
+
     // ---------- deadlock detection ----------
 
     /** Main blocked with no possible waker: gc's fatal deadlock, exit 2. */

@@ -143,7 +143,7 @@ public final class Finalizers {
                 running = true;
                 try {
                     sched.spawnSystem(() -> process.run(this::drain));
-                } catch (RuntimeException teardown) {
+                } catch (SchedulerCore.GoroutineTerminated | RuntimeException teardown) {
                     // The scheduler is being torn down (the context closes): gc runs no
                     // finalizer once the program exits either.
                     running = false;
