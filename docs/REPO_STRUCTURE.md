@@ -243,7 +243,8 @@ Related: [Makefile](../Makefile) (root build entry point),
     [pathfilter.py](../test/lib/pathfilter.py) runs a gate only when the
     change touches the paths a CI workflow is filtered on (`make
     test-conformance-affected`, in `make pre-land`); `test_*.py` are their
-    self-tests (`make check`).
+    self-tests, and [test_java_stamps.py](../test/lib/test_java_stamps.py)
+    that of the Java modules' make stamps (`make check`).
   - [m1r/](../test/m1r/) — the differential gate of the standard library
     through the `-toolexec` path (`make test-m1r`, ~20 s, per-push in `make all`):
     [run.sh](../test/m1r/run.sh) builds each program of

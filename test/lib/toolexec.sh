@@ -19,8 +19,14 @@
 #                    package: what `go build file.go` builds for gc, so
 #                    file paths in tracebacks are the sources' own).
 #   toolexec_test <runner> <go test args...>
-#                    `go test` in the current directory through graalgo-tool
-#                    with the fork applied; test binaries run on <runner>.
+#                    `go test -count=1` in the current directory through
+#                    graalgo-tool with the fork applied; test binaries run on
+#                    <runner>. Uncached: a test binary runs <runner>'s
+#                    classes, which cmd/go's result cache does not see
+#                    (BUG-0210).
+#   toolexec_test_cached <runner> <go test args...>
+#                    the same under cmd/go's result cache, for the case that
+#                    tests the cache itself.
 #                    All build with `-tags=purego`, as the product launcher
 #                    does (ADR-0010 DV3): the gates test the files the
 #                    product compiles (std crypto's pure-Go code, not its
@@ -63,6 +69,11 @@ toolexec_build_files() {
 }
 
 toolexec_test() {
+    toolexec_test_cached "$1" -count=1 "${@:2}"
+}
+
+toolexec_test_cached() {
+    # go-test-cache: the flag is the caller's, and check_go_test_cache.py holds every call of this function to it
     GRAALGO_STUB="$TOOLEXEC_STUB" GRAALGO_RUNNER="$1" \
         timeout "${TOOLEXEC_TEST_TIMEOUT:-600}" "$GO" test -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego "${@:2}"
 }

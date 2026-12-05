@@ -122,9 +122,14 @@ only rise.
   and stub ratchets (`unimplemented`, `Unsupported`/`unsupportedf`), the
   no-bridges gate, the exclusion registers (§3), the stdlib fork's exclusion
   list ([tools/stdlib-excl](tools/stdlib-excl/)), the mutation set's
-  applicability, every `test_*.py` of the gate directories (each gate has a
-  planted-violation test), markdown links, `tools/req`'s tests and `lint`
-  (rules (a)–(f))); and `vet-spikes` (the ABI spike's probe modules).
+  applicability, no gate `go test` under cmd/go's result cache
+  ([check_go_test_cache.py](.github/scripts/check_go_test_cache.py): the
+  cache sees neither inputs outside a test's module nor what its
+  subprocesses read, so every invocation is `-count=1`, `-c` or `-fuzz`, or
+  says why it is cached; BUG-0210), every `test_*.py` of the gate
+  directories (each gate has a planted-violation test), markdown links,
+  `tools/req`'s tests and `lint` (rules (a)–(f))); and `vet-spikes` (the ABI
+  spike's probe modules).
 - **Forward-only gates** compare against a base: `$GATE_BASE` (CI: the
   push's `before` sha or the PR base), else the merge-base with
   `origin/master`. The no-bridges gate inspects every commit since the
@@ -161,9 +166,10 @@ only rise.
   stdlib-gate`, the 468 `test/corpus` programs with imports vs gc against
   the register `test/corpus/std-register.tsv` — is manual-only until
   BUG-0033 is triaged.)
-- Per-module Go tests: `go test ./...` inside the module's own directory
-  (each of `internal/toolexec`, `test/differential`, `tools/*`, … has its
-  own `go.mod`).
+- Per-module Go tests: `go test -count=1 ./...` inside the module's own
+  directory (each of `internal/toolexec`, `test/differential`, `tools/*`, …
+  has its own `go.mod`); without `-count=1` a `(cached)` pass proves
+  nothing (BUG-0210).
 
 ## 3. Snapshots and expected divergences
 

@@ -37,7 +37,8 @@
 #               GATE_BASE or the merge-base), the exclusion-register
 #               gate (bug id + signature per deferred-parity entry), the
 #               stdlib fork's exclusion list (tools/stdlib-excl), every
-#               gate directory's test_*.py, markdown links, `tools/req`'s
+#               gate directory's test_*.py, no gate `go test` under cmd/go's
+#               result cache, markdown links, `tools/req`'s
 #               tests + `lint`); vet-spikes (go vet of the test/spikes/abi
 #               probe modules)
 #     test-pin-smoke
@@ -213,7 +214,9 @@ GRAALGO_OUT ?= $(CURDIR)/out/graalgo
 graalgo: build
 	GO="$(GO)" internal/toolexec/install.sh "$(GRAALGO_OUT)"
 
-check:
+# java-test-classes first: the module's own check would otherwise compile the
+# class directories (which a compile empties) beside a parallel gate's build.
+check: java-test-classes
 	$(MAKE) -C internal/backend/truffle check
 	# dead-path gate: no executable reference to the deleted per-phase
 	# tree or the banned scratch dir (a dead path makes a harness report
@@ -256,6 +259,9 @@ check-repo:
 	python3 .github/scripts/check_bug_ids.py
 	python3 .github/scripts/check_makefile.py
 	python3 .github/scripts/check_ratchets.py
+	# no gate runs `go test` with cmd/go's result cache: it cannot see the
+	# inputs these tests read (BUG-0210).
+	python3 .github/scripts/check_go_test_cache.py
 	python3 .github/scripts/check_no_bridges.py
 	# exclusion registers: every deferred-parity entry cites a bugs.md id
 	# and (differential registers) pins a signature; gate tests first.
@@ -264,15 +270,15 @@ check-repo:
 	  -unsigned ../../tools/stdlib-fork/exclusions.yaml \
 	  corpus-exclusions.yaml srctest-exclusions.yaml typeparam-exclusions.yaml
 	# the stdlib fork's exclusion list: the validator's own tests, then the list
-	cd tools/stdlib-excl && GOTOOLCHAIN=local GO="$(GO)" PATH="$(dir $(GO)):$$PATH" $(GO) test ./... && \
+	cd tools/stdlib-excl && GOTOOLCHAIN=local GO="$(GO)" PATH="$(dir $(GO)):$$PATH" $(GO) test -count=1 ./... && \
 	  GOTOOLCHAIN=local GO="$(GO)" PATH="$(dir $(GO)):$$PATH" $(GO) run . validate
 	# the mutant set of the nightly mutation oracle stays applicable (anchors
 	# occur exactly once, kill programs exist), and the tool's own tests.
-	cd tools/mutation && PATH="$(dir $(GO)):$$PATH" $(GO) test .
+	cd tools/mutation && PATH="$(dir $(GO)):$$PATH" $(GO) test -count=1 .
 	python3 .github/scripts/check_markdown_links.py --skip-external
-	# the req CLI's own tests first (gate-of-the-gate, ~0.3 s, go-test cached;
-	# incl. its .worktrees skip), then the lint itself.
-	cd tools/req && PATH="$(dir $(GO)):$$PATH" $(GO) test . && PATH="$(dir $(GO)):$$PATH" $(GO) run . lint
+	# the req CLI's own tests first (gate-of-the-gate, ~0.5 s; incl. its
+	# .worktrees skip), then the lint itself.
+	cd tools/req && PATH="$(dir $(GO)):$$PATH" $(GO) test -count=1 . && PATH="$(dir $(GO)):$$PATH" $(GO) run . lint
 
 # The rest of per-push CI that `make all` does not cover (2026-11-20: lanes
 # that ran a hand-picked subset of the gates landed a girinterp regression
@@ -398,16 +404,17 @@ test-regression: build graalgo
 # gc/graalgo cache separation. $(GO)'s directory is put first on PATH
 # because the tests invoke `go` themselves.
 TOOLEXEC_TMP := $(CURDIR)/internal/toolexec/.tmp
-# Every package's coverage by the whole module's tests (-coverpkg: free, it
-# keeps go test's result caching and costs no measurable time) is ratcheted
-# against test/coverage-floors.json, suite go-unit.
+# Every package's coverage by the whole module's tests (-coverpkg: costs no
+# measurable time) is ratcheted against test/coverage-floors.json, suite
+# go-unit. -count=1: the tests read the stdlib fork and the corpus and run
+# `go build`, which cmd/go's result cache cannot see (BUG-0210).
 # graalgo-tool's end-to-end tests (each its own GOCACHE, module and tool
 # binaries) run 4 at a time (t.Parallel; -parallel caps it at the CI
 # runner's vCPUs): the package was the gate's critical path, 30 -> 15 s.
 test-toolexec:
 	mkdir -p $(TOOLEXEC_TMP) && \
 	cd internal/toolexec && PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) vet ./... && \
-	PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) test -parallel 4 \
+	PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) test -count=1 -parallel 4 \
 	  -coverpkg=./... -coverprofile="$(TOOLEXEC_TMP)/unit.cov" ./...
 	python3 test/lib/coverage.py go "$(TOOLEXEC_TMP)/unit.cov" --json "$(TOOLEXEC_TMP)/go-unit.json"
 	python3 test/lib/coverage.py check go-unit "$(TOOLEXEC_TMP)/go-unit.json"
