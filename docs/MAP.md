@@ -70,7 +70,7 @@ compiled from upstream's source on graalgo's runtime fork.
 
 | Name | Meaning | Defined in |
 |---|---|---|
-| M0–M5 | toolexec milestones; **M3** = cutover to the one pipeline ([m3-plan.md](arch/m3-plan.md)) | [toolexec-design.md](arch/toolexec-design.md) §8 |
+| M0–M5 | toolexec milestones; **M3** = cutover to the one pipeline ([m3-plan.md](archive/m3-plan.md)) | [toolexec-design.md](arch/toolexec-design.md) §8 |
 | `test/m1a` | gate of M1a: the whole language, programs that import nothing | [test/m1a/](../test/m1a/README.md) |
 | `test/m1r` | gate of M1r: the runtime floor (registry, pointers, descriptors, first syscalls) — upstream std source | [test/m1r/](../test/m1r/README.md) |
 | `test/m1c` | gate of M1c: `sync` semaphores, `internal/bytealg`, `time`, syscall executor | [test/m1c/](../test/m1c/README.md) |
@@ -100,12 +100,13 @@ packages, test matrix), [abi-spike.md](arch/abi-spike.md),
 [traceback-normalization.md](arch/traceback-normalization.md),
 [tstring-bytecode-study.md](arch/tstring-bytecode-study.md) (WP-TR-AUDIT-12:
 TruffleString and Bytecode DSL go/no-go, ADR-0021/0022 proposed),
-[m3-plan.md](arch/m3-plan.md) (M3 readiness and deletion steps), [dev/](dev/).
+[dev/](dev/).
 History (read for context only), all under [docs/archive/](archive/)
 (ADR-0017 stage 1): [FEASIBILITY.md](archive/FEASIBILITY.md),
 [PHASES.md](archive/PHASES.md), [phases/](archive/phases/), [reviews/](archive/reviews/),
 [spikes/](archive/spikes/), [research/](archive/research/), [spec/](archive/spec/),
-[frontend-v1.md](archive/frontend-v1.md), [frontend-v2.md](archive/frontend-v2.md);
+[frontend-v1.md](archive/frontend-v1.md), [frontend-v2.md](archive/frontend-v2.md),
+[m3-plan.md](archive/m3-plan.md) (M3 readiness and deletion steps),
+[non-scalar-specialization-audit.md](archive/non-scalar-specialization-audit.md);
 [build-artifact-native-image.md](arch/build-artifact-native-image.md),
-[non-scalar-specialization-audit.md](arch/non-scalar-specialization-audit.md),
 [research/](../research/) (Phase-5 survey).

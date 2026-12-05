@@ -468,7 +468,9 @@ Related: [Makefile](../Makefile) (root build entry point),
     [spec/](archive/spec/) (the research-era conformance notes, interface
     freeze and spec extract), [FEASIBILITY.md](archive/FEASIBILITY.md),
     [PHASES.md](archive/PHASES.md), [frontend-v1.md](archive/frontend-v1.md),
-    [frontend-v2.md](archive/frontend-v2.md).
+    [frontend-v2.md](archive/frontend-v2.md), the finished
+    [M3 plan](archive/m3-plan.md) and the pre-M3
+    [non-scalar specialization audit](archive/non-scalar-specialization-audit.md).
 - [tools/](../tools/) — developer tooling (not the product):
   [stdlib-fork/](../tools/stdlib-fork/) (the pinned release, vendor manifest
   and exclusion list),
