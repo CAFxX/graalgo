@@ -225,37 +225,52 @@ public final class WakeupRaceStressTest {
     }
 
     /**
+     * A direct handoff passes the slot's quantum on (gc: {@code runnext} inherits the time
+     * slice): the woken goroutine runs on the waker's deadline. That is what keeps a pair
+     * handing the slot back and forth from holding it past one quantum
+     * ({@link #testHandoffPairDoesNotStarveSpinner}). The quantum is an hour, so no expiry
+     * renews a deadline, and at GOMAXPROCS 1 the sleeper parks before the waker is admitted.
+     * Mutation: the woken goroutine keeps its own deadline, or gets a fresh one — red.
+     */
+    public void testHandoffInheritsTheSlotsQuantum() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<GoroutineHandle> sleeper =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<GoroutineHandle> waker =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        long[] deadlines = new long[2]; // the waker's, then the woken's
+        withScheduler(1, java.util.concurrent.TimeUnit.HOURS.toNanos(1), () -> {
+            sched.spawn(() -> {
+                GoroutineHandle self = sched.currentGoroutine();
+                sleeper.set(self);
+                sched.parkCurrent(null);
+                deadlines[1] = self.quantumDeadlineNanos;
+                sched.unpark(waker.get());
+            });
+            sched.spawn(() -> {
+                GoroutineHandle self = sched.currentGoroutine();
+                GoroutineHandle other = sleeper.get();
+                deadlines[0] = self.quantumDeadlineNanos;
+                waker.set(self);
+                sched.unpark(other);
+                sched.parkCurrent(null); // hands the slot to the sleeper
+            });
+        });
+        assertEquals(deadlines[0], deadlines[1], "deadline of the goroutine handed the slot");
+    }
+
+    /**
      * Direct handoff starvation freedom (WP-SCHED, GG-SCHED-0001): at
      * GOMAXPROCS 1 a channel ping-pong pair passes the only slot back and
      * forth by direct handoff, never through the drainer's lanes. The pair
-     * must still yield the slot at the quantum (a handoff inherits the
-     * slot's quantum deadline), so a CPU-bound spinner queued in the run
-     * lane gets its share. A handoff that granted a fresh quantum would let
-     * the pair hold the slot forever and the spinner would get none.
+     * must still yield the slot at the quantum, so a CPU-bound spinner
+     * queued in the run lane gets its turns.
      *
-     * <p>The metric counts <em>turns</em>, not wall time, so an oversubscribed
-     * host cannot read as starvation: with one slot, the spinner sees a turn
-     * boundary when the pair's round counter moved between two of its polls
-     * (the pair ran in between). It asserts (1) the spinner gets
-     * {@value #HANDOFF_TURNS} turns before a generous cap (the starvation
-     * the test guards gives zero) and (2) the median pair turn, measured by
-     * the spinner as the gap it was off the slot, is within
-     * {@value #HANDOFF_SLICE_RATIO}x the median spinner turn (both are about
-     * a quantum when fair; a median ignores the turns the OS descheduled the
-     * carrier in, which inflate both kinds equally and rarely). The previous
-     * metric, spinner run time (inter-poll gaps under 50 us) over the wall
-     * window, charged every millisecond the host kept the carrier off the
-     * CPU, in the spinner's turns ({@code os-gaps}) or in the pair's and the
-     * switches, against the spinner: at load 20 on 16 cores it read 0.13-0.18
-     * (threshold 0.2) in 3 of 10 runs whose turns were fair (median pair turn
-     * 1.1-1.8x the spinner's). Planting a fresh quantum per handoff gives
-     * 5 (carrier) and 34 (thread mode) turns in the cap, with pair turns of
-     * 118-318 ms.
-     *
-     * <p>Only the pair's turns include the waits for a descheduled drainer and
-     * carrier, so a loaded host inflates them alone (a fair run's median pair
-     * turn reached 4.2x the spinner's at load 36 on 16 cores, where the planted
-     * bug's was 14-21x): {@value #HANDOFF_SLICE_RATIO}x lies between.
+     * <p>It counts turns, never wall time: with one slot, the spinner sees a
+     * turn boundary when the pair's round counter moved between two of its
+     * polls (the pair ran in between). How long a turn takes follows the
+     * host's load (BUG-0193, BUG-0227), so no bound is put on it; that each
+     * turn is bounded by a quantum is
+     * {@link #testHandoffInheritsTheSlotsQuantum}.
      */
     public void testHandoffPairDoesNotStarveSpinner() throws Exception {
         final long capNanos = 5_000_000_000L; // only a starved run reaches it
@@ -263,12 +278,7 @@ public final class WakeupRaceStressTest {
         final AtomicLong rounds = new AtomicLong();
         final java.util.concurrent.atomic.AtomicBoolean stop =
                 new java.util.concurrent.atomic.AtomicBoolean();
-        final long[] spinnerTurns = new long[HANDOFF_TURNS];
-        final long[] pairTurns = new long[HANDOFF_TURNS];
         final int[] turns = new int[1];
-        final long[] osGapNanos = new long[1];
-        final long[] mountedNanos = new long[1];
-        final long[] window = new long[2];
         withScheduler(1, quantum, () -> {
             GoChan ping = new GoChan(0, 0L);
             GoChan pong = new GoChan(0, 0L);
@@ -284,7 +294,6 @@ public final class WakeupRaceStressTest {
             });
             sched.spawn(() -> {
                 long start = System.nanoTime();
-                window[0] = start;
                 // The cap ends a starved run (the spinner never runs to set stop).
                 while (!stop.get() && System.nanoTime() - start < capNanos) {
                     ping.send(1L);
@@ -296,48 +305,23 @@ public final class WakeupRaceStressTest {
             });
             sched.spawn(() -> {
                 long start = System.nanoTime();
-                long last = start;
-                long turnStart = start;
                 long seen = rounds.get();
                 int n = 0;
-                while (n < HANDOFF_TURNS && last - start < capNanos) {
+                while (n < HANDOFF_TURNS && System.nanoTime() - start < capNanos) {
                     graalgo.safepoint.Safepoint.poll();
-                    long now = System.nanoTime();
                     long r = rounds.get();
                     if (r != seen) {
-                        // The pair ran between the two polls: a turn boundary.
-                        spinnerTurns[n] = last - turnStart;
-                        pairTurns[n] = now - last;
                         n++;
                         seen = r;
-                        turnStart = now;
-                    } else if (now - last >= 50_000L) {
-                        osGapNanos[0] += now - last; // off the CPU, still holding the slot
-                    } else {
-                        mountedNanos[0] += now - last; // the old metric's run time
                     }
-                    last = now;
                 }
                 turns[0] = n;
-                window[1] = System.nanoTime();
                 stop.set(true);
             });
         });
-        int n = turns[0];
-        long wall = window[1] - window[0];
-        long spinnerMed = medianOf(spinnerTurns, n);
-        long pairMed = medianOf(pairTurns, n);
-        System.out.printf("  [handoff-fairness] %d turns in %d ms: median spinner turn %d us, "
-                + "median pair turn %d us, os-gaps %d ms, old wall-share metric %.2f, pair rounds %d%n",
-                n, wall / 1_000_000, spinnerMed / 1_000, pairMed / 1_000, osGapNanos[0] / 1_000_000,
-                (double) mountedNanos[0] / Math.max(1, wall), rounds.get());
-        if (n < HANDOFF_TURNS) {
-            throw new AssertionError("ping-pong pair starved the spinner: " + n + " of "
-                    + HANDOFF_TURNS + " turns in " + wall / 1_000_000 + " ms");
-        }
-        if (pairMed > HANDOFF_SLICE_RATIO * Math.max(spinnerMed, quantum)) {
-            throw new AssertionError("ping-pong pair holds the slot for " + pairMed / 1_000
-                    + " us per turn against the spinner's " + spinnerMed / 1_000 + " us");
+        if (turns[0] < HANDOFF_TURNS) {
+            throw new AssertionError("ping-pong pair starved the spinner: " + turns[0] + " of "
+                    + HANDOFF_TURNS + " turns");
         }
         if (rounds.get() == 0) {
             throw new AssertionError("spinner starved the ping-pong pair");
@@ -346,18 +330,6 @@ public final class WakeupRaceStressTest {
 
     /** Turns {@link #testHandoffPairDoesNotStarveSpinner} waits for (~4 ms each when fair). */
     private static final int HANDOFF_TURNS = 40;
-
-    /** Bound on median pair turn / median spinner turn (about 1 when fair on an idle host). */
-    private static final int HANDOFF_SLICE_RATIO = 8;
-
-    private static long medianOf(long[] xs, int n) {
-        if (n == 0) {
-            return 0;
-        }
-        long[] c = java.util.Arrays.copyOf(xs, n);
-        java.util.Arrays.sort(c);
-        return c[n / 2];
-    }
 
     /**
      * BUG-0038 (torture leg F6): a {@code select} receiving on {@code ping}
