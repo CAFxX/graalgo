@@ -227,16 +227,12 @@ public final class GoroutineHandle {
     /** True for the program's main goroutine (exit on return). */
     volatile boolean isMain;
 
-    /** Body executed by the vthread. */
-    final Runnable body;
-
-    GoroutineHandle(long id, Runnable body) {
+    GoroutineHandle(long id) {
         this.id = id;
-        this.body = body;
     }
 
     /** A handle outside any scheduler (unit tests): ids from one process-wide sequence. */
-    GoroutineHandle(Runnable body) {
-        this(UNSCHEDULED_IDS.getAndIncrement(), body);
+    GoroutineHandle() {
+        this(UNSCHEDULED_IDS.getAndIncrement());
     }
 }

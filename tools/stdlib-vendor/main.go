@@ -19,7 +19,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -112,19 +111,6 @@ func defaultManifestPath(repo string) string {
 
 func defaultPinPath(repo string) string {
 	return filepath.Join(stdlibForkDir(repo), "pinned-version.txt")
-}
-
-// parseRepoFlag resolves the repo root from --repo, or by discovery from
-// the current working directory.
-func parseRepoFlag(fs *flag.FlagSet, repoFlag *string) (string, error) {
-	if *repoFlag != "" {
-		return filepath.Abs(*repoFlag)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	return repoRoot(cwd)
 }
 
 func expandHome(p string) string {

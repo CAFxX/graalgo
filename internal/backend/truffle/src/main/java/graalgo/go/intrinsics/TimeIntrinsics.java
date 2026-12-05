@@ -7,7 +7,6 @@ import graalgo.go.runtime.Unsafe;
 import graalgo.go.types.GoType;
 import graalgo.go.values.Closure;
 import graalgo.go.values.Flat;
-import graalgo.jfr.ParkReason;
 import graalgo.runtime.ChanOps;
 import graalgo.runtime.GoChan;
 import graalgo.runtime.TimerHeap;

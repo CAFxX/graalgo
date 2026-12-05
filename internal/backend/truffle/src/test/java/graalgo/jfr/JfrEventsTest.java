@@ -393,10 +393,9 @@ public final class JfrEventsTest {
             return;
         }
         java.lang.reflect.Constructor<graalgo.sched.GoroutineHandle> ctor =
-                graalgo.sched.GoroutineHandle.class.getDeclaredConstructor(Runnable.class);
+                graalgo.sched.GoroutineHandle.class.getDeclaredConstructor();
         ctor.setAccessible(true);
-        graalgo.sched.GoroutineHandle h = ctor.newInstance((Runnable) () -> {
-        });
+        graalgo.sched.GoroutineHandle h = ctor.newInstance();
         guardProbe = h;
         // Disabled: no timestamp, reason consumed.
         JfrEvents.notePark(h, ParkReason.QUANTUM);

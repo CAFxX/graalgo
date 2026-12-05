@@ -253,10 +253,6 @@ public final class Program {
         return u;
     }
 
-    public int packageCount() {
-        return byPath.size();
-    }
-
     /**
      * The link's binding of {@code f} (toolexec-design §5.3, D9): the call target of the Go
      * body or of the intrinsic it resolves to, or null when {@code f} is simply its own body.

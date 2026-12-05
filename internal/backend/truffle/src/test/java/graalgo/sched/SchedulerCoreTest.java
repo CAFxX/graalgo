@@ -469,7 +469,7 @@ public final class SchedulerCoreTest {
 
     /** Non-started handle; unpark on its dummy thread is harmless. */
     private static GoroutineHandle fakeHandle() {
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = new Thread(() -> {});
         return h;
     }
@@ -641,8 +641,7 @@ public final class SchedulerCoreTest {
      * would time out.
      *
      * <p>Red-green: fails (30s timeout) with the yield call stubbed out;
-     * passes with the real {@code yieldCurrent}. Verified by fault
-     * injection on {@code GoschedNode.executeVoid}.
+     * passes with the real {@code yieldCurrent}.
      */
     public void testGoschedYields() throws Exception {
         SchedulerCore sched = new SchedulerCore(1, TimeUnit.HOURS.toNanos(1));

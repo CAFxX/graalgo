@@ -71,7 +71,6 @@ public final class Poller {
 
     /** gc's pollDesc. Guarded by its own monitor. */
     private static final class Desc {
-        final long id;
         final int fd;
         boolean closing;
         final boolean[] ready = new boolean[2];
@@ -82,8 +81,7 @@ public final class Poller {
         /** Bumped by every setDeadline: a timer of an older sequence does nothing. */
         final long[] seq = new long[2];
 
-        Desc(long id, int fd) {
-            this.id = id;
+        Desc(int fd) {
             this.fd = fd;
         }
     }
@@ -138,7 +136,7 @@ public final class Poller {
     /** {@code runtime_pollOpen(fd)}: {@code {handle, errno}}; the handle is 0 on failure. */
     public static long[] open(long fd) {
         long id = NEXT.getAndIncrement();
-        Desc d = new Desc(id, (int) fd);
+        Desc d = new Desc((int) fd);
         DESCS.put(id, d);
         int errno = ctl(EPOLL_CTL_ADD, (int) fd, id);
         if (errno != 0) {

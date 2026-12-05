@@ -193,7 +193,7 @@ GENERATED_EXTERNAL := test/imgcheck/corpus.go
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-gotest test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
+.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
 
 all: generate build snapshot-check check test-pin-smoke test-toolexec test-gir test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 

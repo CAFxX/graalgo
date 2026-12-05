@@ -181,4 +181,4 @@ torture: main $(OUT_TEST)/.built
 	bash ../../../tools/torture/run_battery.sh
 
 clean:
-	rm -rf out /tmp/smoke-classes /tmp/dsl-classes
+	rm -rf out

@@ -20,8 +20,7 @@ import java.util.List;
  * admission — every other goroutine starves and the test hangs. Rules:
  * <ul>
  *   <li>NEVER JVM-block indefinitely inside a spawned goroutine. Use
- *       scheduler-aware parking ({@code parkCurrent}, channel ops,
- *       {@code GoWaitGroup}, {@code Timers.sleep}) or spin +
+ *       scheduler-aware parking ({@code parkCurrent}, channel ops) or spin +
  *       {@code yieldCurrent()} (which releases the slot).</li>
  *   <li>Real blocking syscalls go inside {@code ioEnter()}/{@code ioExit()}
  *       (see {@code TortureBattery.legF5b}: the slot is released first).</li>

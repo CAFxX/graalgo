@@ -126,11 +126,6 @@ public final class GoContext {
         }
     }
 
-    /** This thread's slot; the context must be entered on the current thread. */
-    public GoThreadSlot threadSlot() {
-        return language.threadSlot.get();
-    }
-
     /**
      * Goroutine carrier factory for the scheduler: polyglot threads, entered
      * in this context for their whole life (§2.6 item 2): a few platform

@@ -23,11 +23,7 @@ public final class TypeTable {
     private final ConcurrentHashMap<String, GoType> types = new ConcurrentHashMap<>();
     private final GoType[] basics = new GoType[BASIC_NAMES.length];
 
-    public final GoType bool;
-    public final GoType int_;
     public final GoType string;
-    public final GoType float64;
-    public final GoType complex128;
     public final GoType emptyInterface;
     /** The universe type {@code error}. */
     public final GoType error;
@@ -39,11 +35,7 @@ public final class TypeTable {
             basics[k] = intern(new GoType(this, BASIC_NAMES[k], k, null, null, NONE, null, null, 0, 0, null, null, null,
                     false, null));
         }
-        bool = basics[GoType.BOOL];
-        int_ = basics[GoType.INT];
         string = basics[GoType.STRING];
-        float64 = basics[GoType.FLOAT64];
-        complex128 = basics[GoType.COMPLEX128];
         emptyInterface = iface(new IMethod[0], "");
         GoType errorSig = func(NONE, new GoType[] {string}, false);
         GoType errorUnder = iface(new IMethod[] {new IMethod("Error", "", errorSig)}, "");

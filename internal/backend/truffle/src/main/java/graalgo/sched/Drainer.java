@@ -119,13 +119,6 @@ public final class Drainer {
         }
     }
 
-    /** Total admissions; for quiescence/lost-wakeup accounting. */
-    public long admissions() {
-        synchronized (lock) {
-            return admissions;
-        }
-    }
-
     /**
      * How long the drainer polls an empty inbox before it blocks (WP-POLLCOST follow-up,
      * performance.md): a goroutine hop (unpark, then park) offers two tokens a few microseconds

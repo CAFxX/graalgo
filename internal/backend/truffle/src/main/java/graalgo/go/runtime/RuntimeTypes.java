@@ -148,9 +148,4 @@ public final class RuntimeTypes {
     public RootCallTarget sharedTarget(String name, Supplier<RootNode> make) {
         return shared.computeIfAbsent(name, k -> make.get().getCallTarget());
     }
-
-    /** A Java-implemented function as a call target (intrinsics, D9). */
-    public RootCallTarget nativeTarget(String name, Function<Object[], Object> body) {
-        return new NativeRoot(language, name, body).getCallTarget();
-    }
 }

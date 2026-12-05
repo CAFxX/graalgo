@@ -66,7 +66,6 @@ final class BytealgIntrinsics {
     /** Little-endian 8-byte loads from a {@code byte[]} (one unaligned load when compiled). */
     private static final VarHandle LONGS = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
     private static final long LOW7 = 0x7F7F7F7F7F7F7F7FL;
-    private static final long HIGH = 0x8080808080808080L;
     private static final long ONES = 0x0101010101010101L;
 
     /**

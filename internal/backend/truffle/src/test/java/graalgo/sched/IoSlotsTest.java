@@ -180,7 +180,7 @@ public final class IoSlotsTest {
     // (the production drainer would halt).
     public void testDrainerRejectsUnpairedIoExit() {
         SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         try {
             sc.drainer().processOneForTest(
@@ -194,7 +194,7 @@ public final class IoSlotsTest {
 
     // White-box: duplicate IO_ENTER fail-fasts in the drainer.
     public void testDrainerRejectsDuplicateIoEnter() {        SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         sc.drainer().setInflightForTest(1);
         sc.drainer().processOneForTest(
@@ -214,7 +214,7 @@ public final class IoSlotsTest {
     // must be untouched by the failed EXIT.
     public void testDrainerRejectsExitWhileInIo() {
         SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         sc.drainer().setInflightForTest(1);
         sc.drainer().processOneForTest(
@@ -237,7 +237,7 @@ public final class IoSlotsTest {
     // diverges from its parked state).
     public void testDrainerRejectsParkedWhileInIo() {
         SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         sc.drainer().setInflightForTest(1);
         sc.drainer().processOneForTest(

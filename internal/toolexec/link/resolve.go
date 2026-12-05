@@ -353,11 +353,6 @@ func Resolve(files []*ir.File, reg *intrinsics.Table) (*bundle.Resolution, error
 	return res, nil
 }
 
-// methodName is the method's own name in a symbol name "T.M" or "(*T).M".
-func methodName(sym string) string {
-	return sym[strings.LastIndexByte(sym, '.')+1:]
-}
-
 // Error is a failed link: every problem, sorted.
 type Error struct {
 	Problems []string

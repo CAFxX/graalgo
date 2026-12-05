@@ -36,11 +36,6 @@ public final class Str {
         return s.isEmpty() ? EMPTY : new Str(s.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Byte {@code i} of the string, unsigned. */
-    public int at(int i) {
-        return b[off + i] & 0xFF;
-    }
-
     /** The bytes as a fresh array. */
     public byte[] toBytes() {
         return Arrays.copyOfRange(b, off, off + len);

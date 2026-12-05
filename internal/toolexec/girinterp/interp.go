@@ -12,9 +12,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"path"
 	"sort"
-	"strconv"
 	"strings"
 
 	"graalgo-toolexec/ir"
@@ -46,7 +44,6 @@ type Interp struct {
 	arrayPtrs     map[arrayPtrKey]*Value // slice-to-array-pointer conversions (arrayPtr)
 	closures      map[closureKey]*Closure
 	rtErrType     *RType
-	plainErr      *RType
 	pendingDefer  bool     // the next frame is a deferred call ...
 	deferPanic    *goPanic // ... run by this panic (nil: normal return)
 	recvPending   tuple    // select: the value received for the clause's assignment
@@ -289,7 +286,6 @@ type frame struct {
 	pos        ir.PosID
 	inDefer    bool
 	rangeBody  int // > 0 while a range-over-func body runs (inside yield) on this frame
-	retDone    bool
 	litCounter *int
 }
 
@@ -810,6 +806,3 @@ func (in *Interp) implements(t, it *RType) (bool, string) {
 	}
 	return true, ""
 }
-
-var _ = path.Base
-var _ = strconv.Itoa

@@ -14,7 +14,6 @@ import graalgo.go.runtime.Panics;
 import graalgo.go.types.GoType;
 import graalgo.runtime.ChanOps;
 import graalgo.runtime.GoChan;
-import graalgo.runtime.GoErrorValue;
 import graalgo.runtime.PanicException;
 
 /**

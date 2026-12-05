@@ -1,6 +1,5 @@
 package graalgo.go.nodes;
 
-import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.VirtualFrame;
@@ -12,7 +11,6 @@ import com.oracle.truffle.api.instrumentation.Tag;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
 import graalgo.go.runtime.Positions;
 
@@ -573,9 +571,5 @@ public final class N {
             }
             return value.executeGeneric(frame);
         }
-    }
-
-    static RuntimeException unreachable() {
-        throw CompilerDirectives.shouldNotReachHere();
     }
 }

@@ -1,7 +1,6 @@
 package girinterp
 
 import (
-	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -54,11 +53,6 @@ type Chan struct {
 	buf    []Value
 	cap    int
 	closed bool
-}
-
-func isAggregate(t *RType) bool {
-	k := t.Under().Kind
-	return k == KStruct || k == KArray
 }
 
 func (in *Interp) zero(t *RType) Value {
@@ -999,8 +993,5 @@ type arrayPtrKey struct {
 	n    int64
 }
 
-func isInteger(k Kind) bool  { return k >= KInt && k <= KUintptr }
-func isNumeric(k Kind) bool  { return k >= KInt && k <= KComplex128 }
-func isFloatish(k Kind) bool { return k >= KFloat32 && k <= KComplex128 }
-
-var _ = math.Inf
+func isInteger(k Kind) bool { return k >= KInt && k <= KUintptr }
+func isNumeric(k Kind) bool { return k >= KInt && k <= KComplex128 }

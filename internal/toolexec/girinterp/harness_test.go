@@ -17,7 +17,6 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -469,5 +468,3 @@ func TestDifferential(t *testing.T) {
 	}
 	t.Logf("differential: %d/%d programs identical to gc (%d corpus programs that import nothing); failing: %s", pass, total, corpus, strings.Join(failed, " "))
 }
-
-var _ = strconv.Itoa

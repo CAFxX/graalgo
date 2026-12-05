@@ -32,7 +32,7 @@ import org.graalvm.options.OptionStability;
  *
  * <p>Context policy is {@code EXCLUSIVE} until the context-ification work
  * package TR-5 moves the runtime's process-global statics (scheduler,
- * itab/type tables, FuncIds, GoOs) into {@link GoContext} (§2.4: "Until
+ * itab/type tables) into {@link GoContext} (§2.4: "Until
  * TR-5 lands the language declares EXCLUSIVE"). Goroutine threads are
  * polyglot threads ({@link GoContext#newGoroutineThread}), so the context
  * requires {@code allowCreateThread(true)}.

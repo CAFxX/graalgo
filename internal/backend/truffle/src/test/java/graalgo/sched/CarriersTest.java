@@ -198,7 +198,7 @@ public final class CarriersTest {
     public void testYieldBackoffFollowsModel() {
         java.util.Random r = new java.util.Random(1);
         for (int run = 0; run < 200; run++) {
-            GoroutineHandle h = new GoroutineHandle(() -> { });
+            GoroutineHandle h = new GoroutineHandle();
             long now = run % 2 == 0 ? r.nextLong() : Long.MAX_VALUE - r.nextInt(1_000_000_000);
             long wait = 0;
             long until = 0;
@@ -231,7 +231,7 @@ public final class CarriersTest {
         GoroutineHandle[] hs = new GoroutineHandle[5];
         int[] model = new int[hs.length];
         for (int i = 0; i < hs.length; i++) {
-            hs[i] = new GoroutineHandle(() -> { });
+            hs[i] = new GoroutineHandle();
         }
         graalgo.language.GoThreadSlot[] slots = {new graalgo.language.GoThreadSlot(),
                 new graalgo.language.GoThreadSlot()};
@@ -438,7 +438,7 @@ public final class CarriersTest {
     public void testUnparkOfPinnedGoroutineThatEndedMeanwhile() throws Exception {
         SchedulerCore s = carrierScheduler(1);
         try {
-            GoroutineHandle h = new GoroutineHandle(() -> { });
+            GoroutineHandle h = new GoroutineHandle();
             h.runState = Carriers.PINNED;
             h.permit = false;
             h.carrier = null;
@@ -589,7 +589,7 @@ public final class CarriersTest {
      * second call parks again — red (it never returns).
      */
     public void testInterruptedParkDoesNotLoseTheWake() throws Exception {
-        GoroutineHandle h = new GoroutineHandle(() -> { });
+        GoroutineHandle h = new GoroutineHandle();
         java.util.concurrent.atomic.AtomicReference<String> problem = new java.util.concurrent.atomic.AtomicReference<>();
         Thread t = Thread.ofPlatform().start(() -> {
             java.util.concurrent.locks.LockSupport.unpark(Thread.currentThread()); // the waker
@@ -642,7 +642,7 @@ public final class CarriersTest {
                     }),
                     new Wake("thread mode, teardown", down.threadPark,
                             h -> h.expectAdmission(Long.MAX_VALUE, false))}) {
-                GoroutineHandle h = new GoroutineHandle(() -> { });
+                GoroutineHandle h = new GoroutineHandle();
                 w.publish().accept(h);
                 java.util.concurrent.atomic.AtomicReference<Throwable> failed =
                         new java.util.concurrent.atomic.AtomicReference<>();

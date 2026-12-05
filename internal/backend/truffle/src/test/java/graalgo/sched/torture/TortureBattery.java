@@ -5,9 +5,7 @@ import graalgo.runtime.ChanOps;
 import graalgo.safepoint.Safepoint;
 import graalgo.sched.SchedulerCore;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;

@@ -174,7 +174,7 @@ public final class WakeupModelTest {
             sched = new SchedulerCore(sc.cap, SchedulerCore.DEFAULT_QUANTUM_NANOS);
             handles = new ArrayList<>();
             for (int i = 0; i < sc.progs.size(); i++) {
-                GoroutineHandle h = new GoroutineHandle(() -> {});
+                GoroutineHandle h = new GoroutineHandle();
                 h.thread = Thread.currentThread(); // model only; never really parked
                 handles.add(h);
             }
@@ -697,7 +697,7 @@ public final class WakeupModelTest {
      */
     public void testUnparkBeforeParkFastPath() {
         SchedulerCore sched = new SchedulerCore(2, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         Drainer d = sched.drainer();
         Deque<ResumeToken> inbox = new ArrayDeque<>();
@@ -725,7 +725,7 @@ public final class WakeupModelTest {
      */
     public void testParkBeforeUnparkDirectPath() {
         SchedulerCore sched = new SchedulerCore(2, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         Drainer d = sched.drainer();
         Deque<ResumeToken> inbox = new ArrayDeque<>();
@@ -749,7 +749,7 @@ public final class WakeupModelTest {
      */
     public void testDuplicateUnparkAdmittedOnce() {
         SchedulerCore sched = new SchedulerCore(2, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         Drainer d = sched.drainer();
         Deque<ResumeToken> inbox = new ArrayDeque<>();
@@ -778,7 +778,7 @@ public final class WakeupModelTest {
      */
     public void testStaleUnparkAfterRearm() {
         SchedulerCore sched = new SchedulerCore(2, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle(() -> {});
+        GoroutineHandle h = new GoroutineHandle();
         h.thread = Thread.currentThread();
         Drainer d = sched.drainer();
         Deque<ResumeToken> inbox = new ArrayDeque<>();

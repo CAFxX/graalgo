@@ -780,11 +780,6 @@ public final class GoType {
         return ((TypeTable) lock).descriptors.typeWord(this);
     }
 
-    /** Whether an object of this layout is a descriptor image ({@link Descriptors}). */
-    public boolean isImageLayout() {
-        return imageLayout;
-    }
-
     /**
      * The method set of this type as a dynamic type — what gc lists in the descriptor's
      * uncommon section: a defined type's or struct's value set, a pointer's pointee's pointer

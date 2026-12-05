@@ -2,9 +2,7 @@ package girinterp
 
 import (
 	"fmt"
-	"math"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"graalgo-toolexec/ir"
@@ -866,6 +864,3 @@ func (in *Interp) deferredCall(run func()) {
 	defer func() { in.pendingDefer, in.deferPanic = false, nil }()
 	run()
 }
-
-var _ = math.NaN
-var _ = strings.Repeat

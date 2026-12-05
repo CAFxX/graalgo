@@ -94,7 +94,7 @@ public final class JfrParkCostTest {
 
     public void testJfrParkPathCost() throws Exception {
         JfrEvents.ensureRegistered();
-        probe = new GoroutineHandle(() -> {});
+        probe = new GoroutineHandle();
         GoroutineHandle h = probe;
 
         // Machine-relative unit: cost of one clock read on this machine.

@@ -461,27 +461,6 @@ func checkErrorcheck(bRef, bAlt harness.Outcome, fail func(string, ...any)) {
 	}
 }
 
-// overrideEnv applies KEY=VAL overrides onto a base environment.
-// (Mirrors harness.overrideEnv, which is package-private.)
-func overrideEnv(base []string, overrides map[string]string) []string {
-	out := append([]string{}, base...)
-	seen := map[string]int{}
-	for i, kv := range out {
-		if idx := strings.IndexByte(kv, '='); idx > 0 {
-			seen[kv[:idx]] = i
-		}
-	}
-	for k, v := range overrides {
-		kv := k + "=" + v
-		if i, ok := seen[k]; ok {
-			out[i] = kv
-		} else {
-			out = append(out, kv)
-		}
-	}
-	return out
-}
-
 // scrubOutcome replaces the run's temporary work root with "{WORK}" and
 // the backends' resolved toolchain/launcher paths with their {VAR}
 // placeholders in an outcome's texts, before comparison and before any

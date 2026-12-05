@@ -122,11 +122,6 @@ func (w *Writer) bool(v bool) {
 	}
 }
 
-func (w *Writer) bytes(b []byte) {
-	w.uvarint(uint64(len(b)))
-	w.buf = append(w.buf, b...)
-}
-
 func (w *Writer) rawString(s string) {
 	w.uvarint(uint64(len(s)))
 	w.buf = append(w.buf, s...)
@@ -291,8 +286,6 @@ func (r *Reader) rawBytes() []byte {
 	r.off += int(n)
 	return b
 }
-
-func (r *Reader) bytes() []byte { return bytes.Clone(r.rawBytes()) }
 
 func (r *Reader) str() string {
 	i := r.uvarint()

@@ -30,7 +30,6 @@ import graalgo.go.runtime.Positions;
 import graalgo.go.types.GoType;
 import graalgo.go.types.GoType.Field;
 import graalgo.go.types.Method;
-import graalgo.go.types.TypeTable;
 import graalgo.go.values.Complex;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
@@ -113,7 +112,6 @@ public final class NodeFactory {
     private final PackageUnit pkg;
     private final TypeEnv env;
     private final GoLanguage lang;
-    private final TypeTable types;
     private final Gir.Sections sec;
     private final Gir.FuncBody body;
     private final String name;
@@ -191,7 +189,6 @@ public final class NodeFactory {
         this.pkg = inst.unit().pkg;
         this.env = inst.env;
         this.lang = pkg.program.language;
-        this.types = pkg.program.types;
         this.sec = pkg.sections();
         this.body = body;
         this.positions = positions;

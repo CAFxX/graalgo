@@ -359,16 +359,6 @@ func (s *Schema) check() error {
 // Record returns the named record.
 func (s *Schema) Record(name string) *Record { r, _ := s.byName[name].(*Record); return r }
 
-// Section returns the named section.
-func (s *Schema) Section(name string) *Section {
-	for _, sec := range s.Sections {
-		if sec.Name == name {
-			return sec
-		}
-	}
-	return nil
-}
-
 // exported converts a schema identifier to an exported Go identifier.
 func exported(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
