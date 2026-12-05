@@ -192,8 +192,9 @@ steady median 54.6/35.2/54.3 → 2.04/1.97/1.92 ms; `workerpool` and `mutex`
 unchanged (within noise). The handoff alone (no spin) gave 6.7/5.1/3.6 ms:
 the rest is the virtual-thread unmount/remount the spin avoids. A ping-pong
 pair at GOMAXPROCS 1 still yields the slot at the quantum (a handoff inherits
-the quantum deadline): a co-scheduled spinner gets 0.47 of the CPU
-(`WakeupRaceStressTest.testHandoffPairDoesNotStarveSpinner`). Remaining gap
+the quantum deadline): a co-scheduled spinner got 0.47 of the CPU
+(`WakeupRaceStressTest.testHandoffPairDoesNotStarveSpinner` guards that it
+gets its turns). Remaining gap
 (3.6× gc): the Loom unpark/park of the partner on every hop when the spin
 misses, and the per-hop token through the drainer that keeps its books.
 

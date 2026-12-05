@@ -65,8 +65,9 @@ slice.
   the inherited quantum — the same trade gc's runnext makes.
 - Verified by `WakeupModelTest` (HANDOFF scripts; slot-accounting check
   after every action; seeded flag-before-token and ignore-`handedOff` bugs
-  found), `WakeupRaceStressTest.testHandoffPairDoesNotStarveSpinner` (fails
-  on a handoff that grants a fresh quantum) and the torture battery
+  found), `WakeupRaceStressTest.testHandoffInheritsTheSlotsQuantum` and
+  `testHandoffPairDoesNotStarveSpinner` (both fail on a handoff that grants a
+  fresh quantum) and the torture battery
   (F1/F3/F4/F5/F6).
 - Residual: a goroutine that wakes another and then busy-waits in Java code
   with no poll and no park (runtime code only; Go code always polls) would
