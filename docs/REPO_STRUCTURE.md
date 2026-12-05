@@ -459,8 +459,7 @@ Related: [Makefile](../Makefile) (root build entry point),
   - [dev/](../docs/dev/) — the test standards and coverage baseline
     ([test-standards.md](dev/test-standards.md)), environment ([ENV.md](dev/ENV.md)), the bug
     register cited by exclusions and quarantines ([bugs.md](dev/bugs.md)),
-    and architecture decision records (ADRs; research-era ones moved here from
-    [docs/dev/adr/](../docs/dev/adr/)).
+    and architecture decision records ([adr/](../docs/dev/adr/)).
   - [archive/](../docs/archive/) — history, not claims about today
     (ADR-0017 stage 1; skipped by the doc-path and GG-id gates):
     [phases/](archive/phases/), [reviews/](archive/reviews/),

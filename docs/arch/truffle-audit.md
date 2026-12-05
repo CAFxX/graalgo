@@ -1,7 +1,7 @@
 # Truffle playbook audit (2026-11-24)
 
 Independent audit of the new path against the owner's Truffle playbook (the
-skill `anthropic-skills:implementing-truffle-languages`, sections cited as
+skill `implementing-truffle-languages:implementing-truffle-languages`, sections cited as
 "PB §n"; [AGENTS.md](../../AGENTS.md) §9 makes it a standing order). Tree:
 master `bc89d2e2`. Pinned Truffle: 25.0.4.1.1 (the 25.0 LTS line, jars in
 `internal/backend/truffle/lib`) on Oracle GraalVM JDK 25.0.4. Scope:

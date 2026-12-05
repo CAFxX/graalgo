@@ -7,8 +7,8 @@ frame slots: most programs print nothing and end with a trailer
     // observe: v1 v2 ...
 
 naming the variables of main to compare. This transform is the gc-oracle
-injection of that harness (StraightLineCorpusTest / PanicCorpusTest), applied
-to BOTH legs of the differential, so the program itself prints the values:
+injection of that harness, applied to BOTH legs of the differential, so the
+program itself prints the values:
 
 - a `// probe` anchor line becomes `defer func() { println(v1, v2, ...) }()`
   (the panic corpus: the probe is main's first-registered defer);

@@ -8,8 +8,7 @@
 # observable behavior with a per-knob comparator:
 #
 #   schedtrace   both emit periodic SCHED lines on stderr (format differs:
-#                gc prints P/M fields, graalgo prints goroutines/cap/carriers;
-#                documented in the truffle module's GoDebug sources)
+#                gc prints P/M fields, graalgo prints goroutines/cap/carriers)
 #   scheddetail  graalgo additionally emits SCHED-DETAIL lines
 #   gctrace      both emit a per-GC-cycle line on stderr (numbers are
 #                JVM-heap sourced for graalgo)
