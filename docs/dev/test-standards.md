@@ -71,9 +71,9 @@ points of Go statements and a cold standard-library compile: not done.
 | 2 | `graalgo.go.intrinsics` | 77.9 / 66.1 | `IntrinsicTable` (329, 64), `ReflectIntrinsics` (107, 114), `AtomicIntrinsics` (53, 54) | a registry-driven differential (property 3) |
 | 3 | `graalgo-toolexec/girinterp` | stmt 86.2 | 311 statements | property 1 |
 | 4 | `graalgo-toolexec/ir` | stmt 87.4 | 239 statements (error paths of the codec) | property 2 plus malformed vectors per error |
-| 5 | `graalgo.sched` | 84.2 / 73.2 | `SchedulerCore` (139, 137) | property 7 |
+| 4 | `graalgo.sched` | 84.2 / 73.2 | `SchedulerCore` (139, 137) | property 7 |
 | 6 | `graalgo.go.runtime` | 89.1 / 75.5 | `Unsafe` (96, 203) | property 4 |
-| 7 | `graalgo.syscall` | 77.9 / 57.7 | `Poller` (71, 50) | property 9 |
+| 6 | `graalgo.syscall` | 77.9 / 57.7 | `Poller` (71, 50) | property 9 |
 | 8 | `graalgo.language` | 77.1 / 60.0 | `GoContext` | embedding tests of context close/cancel |
 | 9 | `graalgo.gir` | 90.5 / 86.3 | `Gir` (183, 116) | property 2 |
 | 10 | `graalgo.go.nodes`, `graalgo.go.build` | 95.2 / 83.5, 95.8 / 90.6 | `NodeFactory` (90, 167), `Arith` (51, 63) | property 1 on the JVM side |
@@ -126,7 +126,8 @@ Fixed with this document (each was a guessed duration):
 was stashed, which a stalled test thread could silently skip),
 [test/m1r/batch.sh](../../test/m1r/batch.sh)'s crash killer (waited a fixed
 60 s), `test/gotest/run.sh`'s panic case (shared the 2 s `-timeout` of the
-hang case).
+hang case), `CarriersTest`'s two terminate budgets (`< 1 s`, `< 2 s`: terminate
+now runs with an hour's deadline and "it returned" is the awaited condition).
 
 Remaining, ranked:
 
@@ -134,11 +135,10 @@ Remaining, ranked:
 |---|---|---|---|
 | 1 | dev host ([bugs.md](bugs.md) BUG-0012) | memory corruption under load, any gate | host fix; cap load |
 | 2 | `graalgo/launcher/CancelProbe.java` (`test-goroutine-modes`), `test/m1r/cancel/probe.go` | close/exit wall budgets of 1–2 s; sleeps "to let readers enter read" can pass vacuously | assert that teardown never waited out its deadline; wait on thread state |
-| 3 | `CarriersTest` | terminate < 1 s / < 2 s | have terminate report "deadline hit" |
-| 4 | BUG-0105 | carrier close race, seen once | join carriers that left before `stop()` |
-| 5 | `JfrParkCostTest` | CPU-time ratio | min of rounds on both sides, re-run its planted fault |
-| 6 | [test/fuzz/run.py](../../test/fuzz/run.py) (nightly) | a 60 s timeout is a finding | rerun alone at 2x; label slow or hang |
-| 7 | `GcTortureTest`, `TimerTest`, `TimerDifferentialTest` | 18 s of sleep literals (also the biggest sleep cost, in `test-pin-smoke`) | wait for parked/exited state; fake clock (property 7) |
+| 3 | BUG-0105 | carrier close race, seen once | join carriers that left before `stop()` |
+| 4 | `JfrParkCostTest` | CPU-time ratio | min of rounds on both sides, re-run its planted fault |
+| 5 | [test/fuzz/run.py](../../test/fuzz/run.py) (nightly) | a 60 s timeout is a finding | rerun alone at 2x; label slow or hang |
+| 6 | `GcTortureTest`, `TimerTest`, `TimerDifferentialTest` | 18 s of sleep literals (also the biggest sleep cost, in `test-pin-smoke`) | wait for parked/exited state; fake clock (property 7) |
 
 `make coverage` runs the gates slower than they run plain: a program that
 fails only there is still a failure, and a wall-clock assumption to remove.
@@ -181,8 +181,27 @@ wall at 2 per runner (v1's still among them): `test-pin-smoke` 127 s, `check` 10
 `test-m1r` 42, `pe-check-m1a` 36, `snapshot-check` 36, `test-toolexec` 33,
 `test-java-fast` 32.
 
-The `coverage` job is not yet measured on a runner: estimated 5–6 min at
-`COVERAGE_JOBS=2`, longer than any shard. The path-filtered
+Warm runs 47511053032 and 47521427226 (2026-12-05, the first with v1 gone):
+shard jobs 103-156 s (their gates 108-186 s of wall summed, two at a time, plus
+45-60 s of setup) and `coverage` 350 s, the critical path: `go` 35 s, Java
+unit 35 s, the eight gates 231 s at `COVERAGE_JOBS=2`. The baseline numbers
+the shards were split by were stale estimates from before v1's deletion
+(shard 3: 107 s, shard 4: 156 s); `test/duration-baseline-ci.json` is
+re-recorded from these runs (max of the two per gate), which splits the same
+gates into four shards of equal predicted wall.
+
+Since 2026-12-06 the coverage job is `coverage-collect` (six parallel parts
+of [coverage_run.sh](../../test/lib/coverage_run.sh) `collect UNIT...`: Java
+unit tests with the three small gates, the Go tests with `test-m1d`, and
+`test-m1a`, `test-gotest`, `test-goroutine-modes`, `test-m1r` alone) and a
+merge job (`report`: the parts' raw data over the one set of classes they all
+ran, a digest-checked pair; no toolchain). Estimated critical path: part
+~50 s of setup plus its longest gate (60-90 s) plus the merge ~35 s, about
+150-170 s, from 350 s; to be measured on the first run after landing. The
+union of the parts' units is checked against the script's list by
+[test_coverage.py](../../test/lib/test_coverage.py) (`CiParts`), the parts'
+completeness and class digest by `coverage.py complete` in the merge. The
+path-filtered
 [conformance.yml](../../.github/workflows/conformance.yml) job takes 224 s
 (`generate build` 25 s, the differential 167 s) beside them, and
 `make pre-land` runs it when the change touches its paths.
@@ -196,7 +215,7 @@ Expected longest job (estimates, in order of work):
 | 2 | overhead: a prebuilt image with JDK and Go, a shallow checkout plus the base commit, build outputs restored from a source-keyed cache, caches saved by one job | ~130 s (overhead ~25 s) |
 | 3 | split by recorded duration into 16–20 jobs: `test-pin-smoke` by class over 4 processes, `check` into its sub-gates, `test-m1a`, `test-goroutine-modes` and conformance (4 shards of about 45 s) by program shard (`gates.py --shard` learns sub-gate units) | ~75 s |
 | 4 | initialize once: one runner JVM for all differential programs of a job running contexts in parallel, a shared polyglot engine, a cached JDK AOT cache | ~55 s |
-| 5 | sleeps out of `test-pin-smoke` (property 7); coverage collected by the same program shards, merged and checked by one short job | ~50 s |
+| 5 | sleeps out of `test-pin-smoke` (property 7); coverage collected by the same program shards, merged and checked by one short job (parts and merge job exist since 2026-12-06; the parts still re-run their gates, a gate per part) | ~50 s |
 | 6 | queue time: only paid or larger runners remove it — **owner decides** | — |
 
 Rules for every step: no assertion is weakened, no gate leaves the merge
