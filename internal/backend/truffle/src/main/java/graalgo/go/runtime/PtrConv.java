@@ -45,6 +45,19 @@ public abstract sealed class PtrConv {
         this.lt = lt;
     }
 
+    /**
+     * Whether {@code p} converts to itself for a pointee type {@code u} whatever the object's
+     * layout beyond its type: the start of a fixed-size object whose type starts with a {@code u}
+     * ({@code reflect}'s {@code *rtype} and {@code internal/abi}'s {@code *Type} over the
+     * descriptor of every kind of type: one answer for any number of layouts, no plan per type).
+     * Its size covers {@code u}'s, offset 0 is aligned, and the leaves coincide, so
+     * {@code Unsafe.typed} and {@code convertSliced} return {@code p}.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    public static boolean isIdentity(Object p, GoType u) {
+        return p instanceof Flat f && f.type != null && f.type.startsWith(u);
+    }
+
     /** The conversion of {@code p}, or {@link #MISS}. {@code p} is not null. */
     public abstract Object apply(Object p);
 
@@ -57,15 +70,13 @@ public abstract sealed class PtrConv {
     public static PtrConv build(Object p, Object q, GoType u, boolean sliced) {
         Flat obj;
         int shape;
-        long off;
+        long off = 0; // of a view: the byte offset; the position of an object's start or of an interior pointer is not needed
         if (p instanceof Flat f) {
             obj = f;
             shape = FLAT;
-            off = 0;
         } else if (p instanceof Ptr r) {
             obj = r.obj();
             shape = PTR;
-            off = Unsafe.offset(p);
         } else if (p instanceof View v) {
             obj = v.obj();
             shape = VIEW;
@@ -77,7 +88,7 @@ public abstract sealed class PtrConv {
         if (lt == null) {
             return null;
         }
-        PtrConv plan = lt.kind == GoType.BACKING ? Periodic.of(p, shape, obj, lt, off, u, sliced) : Fixed.of(p, q, shape, obj, lt, off);
+        PtrConv plan = lt.kind == GoType.BACKING ? Periodic.of(shape, lt, off, u, sliced) : Fixed.of(p, q, shape, obj, lt);
         if (plan != null && !identical(plan.apply(p), q)) {
             throw new IllegalStateException("pointer conversion plan disagrees with the generic path for " + lt.key);
         }
@@ -129,7 +140,7 @@ public abstract sealed class PtrConv {
             voff = q instanceof View v ? v.off() : 0;
         }
 
-        static Fixed of(Object p, Object q, int shape, Flat obj, GoType lt, long off) {
+        static Fixed of(Object p, Object q, int shape, Flat obj, GoType lt) {
             int outcome;
             if (q == p) {
                 outcome = SAME;
@@ -212,7 +223,7 @@ public abstract sealed class PtrConv {
             this.bb = bb;
         }
 
-        static Periodic of(Object p, int shape, Flat obj, GoType lt, long off, GoType u, boolean sliced) {
+        static Periodic of(int shape, GoType lt, long off, GoType u, boolean sliced) {
             long es = lt.elem.gcSize();
             if (shape == PTR || es <= 0 || off < 0) {
                 return null;

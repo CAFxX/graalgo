@@ -121,7 +121,8 @@ Related: [Makefile](../Makefile) (root build entry point),
       [build/](../internal/backend/truffle/src/main/java/graalgo/go/build/)
       (the node factory over decoded GIR) and
       [runtime/](../internal/backend/truffle/src/main/java/graalgo/go/runtime/)
-      (panics, goroutine state, the adapter onto the scheduler);
+      (panics, goroutine state, the adapter onto the scheduler, the pointer
+      model's `Unsafe` and its conversion plans `PtrConv`);
       [graalgo/syscall/](../internal/backend/truffle/src/main/java/graalgo/syscall/)
       is the syscall executor (Panama downcalls to libc `syscall(2)` through
       the generated role table; the only package the off-heap gate allows to

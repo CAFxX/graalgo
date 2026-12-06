@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unsafe"
 )
 
 type Shape interface{ Area() int }
@@ -89,10 +90,84 @@ func guardDefer(x int) (r int) {
 	return x * 2
 }
 
+// Types whose first field is an int64 at different layouts: one conversion site sees more of
+// them than a site keeps plans for (the megamorphic fallback of the pointer conversions).
+type u0 struct{ a int64 }
+type u1 struct{ a, b int64 }
+type u2 struct {
+	a int64
+	b string
+}
+type u3 struct {
+	a int64
+	b []int
+}
+type u4 struct {
+	a int64
+	b [3]int8
+}
+type u5 struct {
+	a int64
+	b *int
+}
+type u6 struct {
+	a int64
+	b float64
+}
+type u7 struct {
+	a int64
+	b interface{}
+}
+type u8 struct {
+	a int64
+	b [2]int16
+}
+type u9 struct {
+	a int64
+	b bool
+}
+
+//go:noinline
+func firstWord(p unsafe.Pointer) *int64 { return (*int64)(p) }
+
+//go:noinline
+func pair(p unsafe.Pointer) *[2]int64 { return (*[2]int64)(p) }
+
+// guardUnsafe: unsafe.Pointer conversions, monomorphic (a backing store's elements at every
+// position, interior pointers) and megamorphic, and accesses through the views they yield.
+func guardUnsafe(vals []int64, many []unsafe.Pointer) int64 {
+	var t int64
+	for i := 0; i+1 < len(vals); i++ {
+		t += (*pair(unsafe.Pointer(&vals[i])))[1] // an element of a backing store, any position
+		t += *firstWord(unsafe.Add(unsafe.Pointer(&vals[0]), 8*i))
+	}
+	var s struct {
+		a int8
+		b int32
+		c int64
+	}
+	s.c = 7
+	t += *(*int64)(unsafe.Pointer(&s.c)) + int64(*(*uint32)(unsafe.Pointer(&s.b)))
+	hdr := (*[3]uintptr)(unsafe.Pointer(&vals)) // the slice header as words: loads through a view
+	t += int64(hdr[1]) + int64(hdr[2])
+	for _, p := range many {
+		t += *firstWord(p)
+	}
+	return t
+}
+
 func main() {
 	shapes := []Shape{Sq{2}, &Rect{2, 3}, Sq{4}}
 	ps := make([]point, 64)
 	total := 0
+	vals := make([]int64, 16)
+	for i := range vals {
+		vals[i] = int64(i * i)
+	}
+	many := []unsafe.Pointer{unsafe.Pointer(&u0{1}), unsafe.Pointer(&u1{2, 0}), unsafe.Pointer(&u2{3, "x"}),
+		unsafe.Pointer(&u3{4, nil}), unsafe.Pointer(&u4{5, [3]int8{}}), unsafe.Pointer(&u5{6, nil}),
+		unsafe.Pointer(&u6{7, 0}), unsafe.Pointer(&u7{8, nil}), unsafe.Pointer(&u8{9, [2]int16{}}),
+		unsafe.Pointer(&u9{10, true})}
 	for round := 0; round < 3000; round++ {
 		total += guardCall(10)
 		total += guardLoop(200)
@@ -101,6 +176,7 @@ func main() {
 		total += guardAppend(40)
 		total += guardMap(40)
 		total += guardDefer(round)
+		total += int(guardUnsafe(vals, many))
 	}
 	fmt.Println(total)
 }

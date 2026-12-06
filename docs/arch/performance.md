@@ -273,7 +273,8 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
    `tmplrender` samples (11–16 % of `reqpipe`) are `Unsafes.ToPtr`
    conversions and `Unsafe.load*/store*` accesses that leave compiled code
    through a `@TruffleBoundary` and walk `GoType` leaf tables. The
-   identity cache of `ToPtr` holds 4 `Flat`/`Ptr` hits and nothing else.
+   identity cache of `ToPtr` holds 4 `Flat`/`Ptr` hits and nothing else
+   (addressed by §8.6).
 2. **Scheduler: one drainer thread, 4–5 boxed tokens per goroutine
    lifecycle** (`goroutines` 25–33×, spawn 6×; `chanpingpong` 4.5×;
    `workerpool` 6–9× under load). **Done 2026-12-06** (§8.5,
@@ -696,3 +697,41 @@ Interleaved A/B, master `6ef2e683` vs the lane, 3 rounds each, alternating,
   and `idle_bytes_per_g` read 3,466–5,320 B against 3,051–3,398 B; the
   faster spawn leaves more garbage before the idle measurement's GC, but
   this is not yet separated from a per-goroutine cost.
+
+### 8.6 Lane perf-unsafe (2026-12-06): pointer conversions without boundaries
+
+Gap 1 of §8.4. `PtrConvCache` (one per conversion site: `Unsafes.ToPtr`,
+`Mem.LoadRef` of a view) keeps up to 8 `PtrConv` plans, pure functions of
+(shape of the operand, referent layout type, position): a fixed-size
+object's answer is one constant outcome; a slice's backing store is keyed
+by the position inside an element and reads its extent from the object (so
+400 absolute offsets of one `jsonrt` backing store are one plan, and the
+extent check of `typed` is re-derived on every call). The start of an
+object whose type starts with the pointee (`*rtype`, `*abi.Type` over every
+descriptor) is an identity with a one-type memo per site, no plan.
+`Unsafe.add` inside the referent and `GoType.leafAt`/`gcOffOfLeaf` (a lazy
+per-type byte table, up to 1024 bytes) take no boundary and no walk. The
+generic path stays the fallback and raises the checkptr fatals.
+
+- Boundary calls of `Unsafe.convert` over 12 s (instrumented build,
+  reverted; the new runs did more rounds): `jsonrt` 6.3 M -> 0.38 M,
+  `tmplrender` 30.5 M -> 2.4 M, `reqpipe` 16.1 M -> 2.0 M. `deflate`
+  uses no pointer model (24 events): no change expected, none measured.
+- Share of post-warm-up JFR samples with a pointer-model frame: `jsonrt`
+  31 % -> 23 %, `tmplrender` 51 % -> 39 %, `reqpipe` 21 % -> 15 %. What is
+  left is mostly the semantic work of loads and stores (header words,
+  `typeWord`/`dataWord`/`makeIface`/`sliceOver`), not conversion.
+- Wall and CPU, interleaved A/B on base vs new classes (host load 18-35, so
+  noisy; medians): steady p25 round, 3 reps, 26 s runs: `jsonrt` 20.0 -> 18.1
+  ms (-10 %), `tmplrender` 19.0 -> 17.8 (-7 %), `reqpipe` 9.9 -> 10.2 (noise).
+  CPU per round of a quieter 2-rep run (before the identity rule):
+  `jsonrt` 23.7 -> 18.4 (-22 %), `tmplrender` 18.7 -> 16.5 (-12 %),
+  `reqpipe` 11.7 -> 10.2 (-13 %). The predicted -15..-30 % holds for CPU
+  on `jsonrt` only; wall time gains less because the JIT threads and the
+  drainer share the loaded host.
+- BUG-0260: the old identity cache keyed a backing store by layout type
+  only, so a conversion's straddle check depended on call history; plans
+  read the extent from the object (gate program
+  `test/m1w13/checkptr/straddle_after_longer_store.go`).
+- Not done (measured remainder): per-site view-access plans for
+  `Mem.Load*`/`Store*`; `GoType.layout()`'s volatile read is 3-6 % self.

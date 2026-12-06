@@ -41,7 +41,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/infra.sh
 . "$HERE/../lib/infra.sh"
 ROOT="$GRAALGO_ROOT"
-GUARDS="guardCall guardLoop guardIface guardStruct guardAppend guardMap guardDefer"
+GUARDS="guardCall guardLoop guardIface guardStruct guardAppend guardMap guardDefer guardUnsafe"
 
 infra_setup_go
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"

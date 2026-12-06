@@ -2223,8 +2223,9 @@ poll epoch by design), `runtime_rand`'s `ThreadLocalRandom` (B3) and v1's
 `GoTypeDescriptor` (R1). Not applied, by measurement or by absence of a site:
 `@GenerateInline` (every DSL node of the package is a `@NodeChild` AST node;
 the cached helpers are already inlined profiles and call nodes), DSL rewrites of
-hand-written caches (the one left, `Unsafes.ToPtr`, caches a per-call result,
-not a specialization), `@ValueType` on carriers that are identity keys
+hand-written caches (the one left, `PtrConvCache` behind `Unsafes.ToPtr` and
+`Mem.LoadRef`, keeps pure-function plans of a conversion, keyed on the
+operand's shape and position, not a specialization), `@ValueType` on carriers that are identity keys
 (`Descriptors`' identity maps, `%p` printing), `@Introspectable` (no test
 introspects yet: WP-NODETEST).
 

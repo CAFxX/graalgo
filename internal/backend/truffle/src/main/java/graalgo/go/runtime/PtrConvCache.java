@@ -6,6 +6,7 @@ import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.BranchProfile;
 import graalgo.go.types.GoType;
+import graalgo.go.values.Flat;
 import java.util.Arrays;
 
 /**
@@ -35,6 +36,13 @@ public final class PtrConvCache {
     private final boolean sliced;
     @CompilationFinal(dimensions = 1) private PtrConv[] plans = NONE;
     @CompilationFinal private boolean recording = true;
+    /**
+     * The referent type of the last identity conversion ({@link PtrConv#isIdentity}): a site that
+     * keeps seeing one type of descriptor answers with one load and one compare. Not a
+     * compilation constant (a plain field a racing thread may overwrite with another type that
+     * is also an identity), so it never invalidates.
+     */
+    private GoType identityType;
     /** Only read and written on the slow path. */
     private int unplanned;
     private final BranchProfile slow = BranchProfile.create();
@@ -54,7 +62,7 @@ public final class PtrConvCache {
     /** {@code (*U)(p)}: nil and words that are no pointer into a flat object (a type word) convert to themselves. */
     @ExplodeLoop
     public Object convert(Node node, Object p) {
-        if (!Unsafe.isFlatPointer(p)) {
+        if (!Unsafe.isFlatPointer(p) || p instanceof Flat f && f.type == identityType && identityType != null) {
             return p;
         }
         for (PtrConv c : plans) {
@@ -68,6 +76,10 @@ public final class PtrConvCache {
     }
 
     private Object miss(Node node, Object p) {
+        if (PtrConv.isIdentity(p, pointee)) {
+            identityType = ((Flat) p).type;
+            return p;
+        }
         Object q = sliced ? Unsafe.convertSliced(node, p, pointee) : Unsafe.convert(node, p, pointee);
         if (!recording) {
             return q;

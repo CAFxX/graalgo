@@ -841,6 +841,28 @@ public final class GoType {
         }
     }
 
+    /**
+     * Whether a value of this type starts with a value of type {@code u}: {@code u} is this
+     * type, or the type of its first field or element, at any depth. The leaves of {@code u}
+     * are then the first leaves of this type, at the same offsets: a pointer to the start of
+     * the value is a pointer to a {@code u}. (A conservative test: a type that starts with
+     * leaves that coincide with {@code u}'s without being a {@code u} is not found.)
+     */
+    public boolean startsWith(GoType u) {
+        GoType target = u.u();
+        GoType t = u();
+        while (t != target) {
+            if (t.kind == STRUCT && t.fields.length > 0) {
+                t = t.fields[0].type.u();
+            } else if (t.kind == ARRAY && t.len > 0) {
+                t = t.elem.u();
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Whether gc would scan values of the type (they contain pointers). */
     public boolean hasPointers() {
         return nRef() > 0 && !isComplex();

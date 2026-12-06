@@ -47,6 +47,7 @@ public final class PtrConvTest {
         final boolean sliced;
         final List<PtrConv> plans = new ArrayList<>();
         int hits;
+        int identity;
         int built;
         int fatal;
 
@@ -57,6 +58,10 @@ public final class PtrConvTest {
 
         Object convert(Object p, long seed) {
             Object want = generic(p, u, sliced);
+            if (PtrConv.isIdentity(p, u)) {
+                check(want == p, "seed " + seed + ": the identity rule answers where the generic path does not: " + p);
+                identity++;
+            }
             for (PtrConv c : plans) {
                 Object r = c.apply(p);
                 if (r != PtrConv.MISS) {
@@ -107,9 +112,25 @@ public final class PtrConvTest {
         return ps;
     }
 
+    /** The type of a random first member of {@code t}, at any depth (possibly {@code t} itself). */
+    private static GoType firstMember(RandomTypes rt, GoType t) {
+        GoType u = t.u();
+        while (rt.rnd.nextInt(3) != 0) {
+            if (u.kind == GoType.STRUCT && u.fields.length > 0) {
+                u = u.fields[0].type.u();
+            } else if (u.kind == GoType.ARRAY && u.len > 0) {
+                u = u.elem.u();
+            } else {
+                break;
+            }
+        }
+        return u;
+    }
+
     private static void run(long seed, int sites) {
         RandomTypes rt = new RandomTypes(seed);
         int hits = 0;
+        int identity = 0;
         int built = 0;
         int fatal = 0;
         int views = 0;
@@ -119,9 +140,10 @@ public final class PtrConvTest {
             Flat obj = backing ? RandomTypes.backing(lt, 1 + rt.rnd.nextInt(6)) : lt.zeroFlat();
             // Pointees: a random type, a type of the referent itself (the identity case), or an
             // array that may overrun it (what a sliced conversion allows).
-            GoType u = switch (rt.rnd.nextInt(4)) {
+            GoType u = switch (rt.rnd.nextInt(5)) {
                 case 0 -> lt;
                 case 1 -> rt.table.array(1 + rt.rnd.nextInt(40), rt.leaf());
+                case 2 -> firstMember(rt, lt);
                 default -> rt.type(2);
             };
             boolean sliced = rt.rnd.nextBoolean();
@@ -141,11 +163,13 @@ public final class PtrConvTest {
                 }
             }
             hits += site.hits;
+            identity += site.identity;
             built += site.built;
             fatal += site.fatal;
         }
-        check(hits > 1000 && built > 100 && fatal > 100 && views > 1000,
-                "seed " + seed + ": the property exercises plans (hits " + hits + ", built " + built + ", fatal " + fatal + ")");
+        check(hits > 1000 && built > 100 && fatal > 100 && views > 1000 && identity > 100,
+                "seed " + seed + ": the property exercises plans (hits " + hits + ", identity " + identity + ", built " + built
+                        + ", fatal " + fatal + ")");
     }
 
     public void testPlansAgreeWithTheGenericPath() {
@@ -202,7 +226,8 @@ public final class PtrConvTest {
     public void testSiteKeepsABoundedNumberOfPlans() {
         RandomTypes rt = new RandomTypes(RandomTypes.seed());
         GoType int64 = rt.table.basic(GoType.INT64);
-        PtrConvCache cache = new PtrConvCache(int64, false);
+        // [1]int64 is no first member of these types (the identity rule does not apply: plans do).
+        PtrConvCache cache = new PtrConvCache(rt.table.array(1, int64), false);
         List<Flat> objs = new ArrayList<>();
         for (int i = 0; i < 3 * PtrConvCache.PLANS; i++) {
             // One layout type per object: struct { int64; [i]int8 }, whose start is an int64.
@@ -212,13 +237,33 @@ public final class PtrConvTest {
         }
         for (int round = 0; round < 3; round++) {
             for (Flat o : objs) {
-                check(cache.convert(null, o) == o, "the start of an object whose first leaf is an int64 converts to itself");
+                check(cache.convert(null, o) == o, "the start of an object whose first leaf is an int64 converts to itself, as a [1]int64");
             }
             check(cache.planCount() == PtrConvCache.PLANS, "plans stop at the limit: " + cache.planCount());
             check(!cache.isRecording(), "a full site stops recording");
         }
         Object word = "a word that is no pointer";
         check(cache.convert(null, null) == null && cache.convert(null, word) == word, "nil and non-pointer words convert to themselves");
+    }
+
+    /** A site remembers the type of its last identity conversion; a backing store (no type) is never one. */
+    public void testIdentityMemoIsExactAndNeverCoversBackingStores() {
+        RandomTypes rt = new RandomTypes(RandomTypes.seed());
+        GoType int64 = rt.table.basic(GoType.INT64);
+        GoType holder = rt.table.struct(new GoType.Field[] {new GoType.Field("A", "", int64, false, ""),
+            new GoType.Field("B", "", int64, false, "")});
+        PtrConvCache cache = new PtrConvCache(int64, false);
+        Flat h = holder.zeroFlat();
+        Flat other = holder.zeroFlat();
+        for (int i = 0; i < 3; i++) {
+            check(cache.convert(null, h) == h && cache.convert(null, other) == other, "a struct that starts with an int64 is one");
+        }
+        check(cache.planCount() == 0, "the identity rule needs no plan: " + cache.planCount());
+        // A byte store has the type null, the memo's initial value, and no int64 at its start.
+        Flat bytes = RandomTypes.backing(rt.table.basic(GoType.INT8), 16);
+        Object want = Unsafe.convert(null, bytes, int64);
+        Object got = cache.convert(null, bytes);
+        check(PtrConv.identical(got, want) && want != bytes, "a backing store of bytes is no int64: " + got);
     }
 
     /** A site whose operands no plan covers gives up after a bounded number of tries. */
