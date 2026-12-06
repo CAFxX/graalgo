@@ -17,7 +17,7 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "e5edf83e5d8caafe";
+    public static final String HASH = "eed52ee8e56ff461";
 
     /** The root node implementing {@code symbol}, or null if it is not registered. */
     public static RootNode root(GoLanguage language, String symbol) {
@@ -234,6 +234,8 @@ public final class IntrinsicTable {
                 return new R_os_runtime_args(language);
             case "os.runtime_beforeExit":
                 return new R_os_runtime_beforeExit(language);
+            case "os.runtime_executable":
+                return new R_os_runtime_executable(language);
             case "os.runtime_rand":
                 return new R_os_runtime_rand(language);
             case "os.sigpipe":
@@ -524,6 +526,8 @@ public final class IntrinsicTable {
                 return new R_syscall_Exit(language);
             case "syscall.Getpagesize":
                 return new R_syscall_Getpagesize(language);
+            case "syscall.gettimeofday":
+                return new R_syscall_gettimeofday(language);
             case "syscall.rawSyscallNoError":
                 return new R_syscall_rawSyscallNoError(language);
             case "syscall.rawVforkSyscall":
@@ -534,6 +538,8 @@ public final class IntrinsicTable {
                 return new R_syscall_runtimeSetenv(language);
             case "syscall.runtimeUnsetenv":
                 return new R_syscall_runtimeUnsetenv(language);
+            case "syscall.runtime_doAllThreadsSyscall":
+                return new R_syscall_runtime_doAllThreadsSyscall(language);
             case "syscall.runtime_envs":
                 return new R_syscall_runtime_envs(language);
             case "time.Sleep":
@@ -1971,6 +1977,18 @@ public final class IntrinsicTable {
             Object[] a = frame.getArguments();
             OsIntrinsics.os_runtime_beforeExit(this, (long) a[1]);
             return null;
+        }
+    }
+
+    /** {@code os.runtime_executable}: {@code func() string}. */
+    static final class R_os_runtime_executable extends Root {
+        R_os_runtime_executable(GoLanguage language) {
+            super(language, "os.runtime_executable");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            return SyscallIntrinsics.os_runtime_executable(this);
         }
     }
 
@@ -3888,6 +3906,19 @@ public final class IntrinsicTable {
         }
     }
 
+    /** {@code syscall.gettimeofday}: {@code func(*syscall.Timeval) syscall.Errno}. */
+    static final class R_syscall_gettimeofday extends Root {
+        R_syscall_gettimeofday(GoLanguage language) {
+            super(language, "syscall.gettimeofday");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return SyscallIntrinsics.syscall_gettimeofday(this, a[1]);
+        }
+    }
+
     /** {@code syscall.rawSyscallNoError}: {@code func(uintptr, uintptr, uintptr, uintptr) (uintptr, uintptr)}. */
     static final class R_syscall_rawSyscallNoError extends Root {
         R_syscall_rawSyscallNoError(GoLanguage language) {
@@ -3953,6 +3984,19 @@ public final class IntrinsicTable {
             Object[] a = frame.getArguments();
             GodebugIntrinsics.syscall_runtimeUnsetenv(this, (Str) a[1]);
             return null;
+        }
+    }
+
+    /** {@code syscall.runtime_doAllThreadsSyscall}: {@code func(uintptr, uintptr, uintptr, uintptr, uintptr, uintptr, uintptr) (uintptr, uintptr, uintptr)}. */
+    static final class R_syscall_runtime_doAllThreadsSyscall extends Root {
+        R_syscall_runtime_doAllThreadsSyscall(GoLanguage language) {
+            super(language, "syscall.runtime_doAllThreadsSyscall");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return SyscallIntrinsics.syscall_runtime_doAllThreadsSyscall(this, (long) a[1], (long) a[2], (long) a[3], (long) a[4], (long) a[5], (long) a[6], (long) a[7]);
         }
     }
 

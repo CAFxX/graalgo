@@ -4,12 +4,15 @@ package graalgo.syscall;
  * What one argument word of a system call is (internal/toolexec/syscalls/table.txt): an
  * integer, a pointer to NUL-terminated bytes, a pointer to a byte buffer whose length is
  * another argument (or the 32-bit value another argument points to), or a pointer to one pointer-free Go value of a fixed size (a struct role).
+ * An iov role points to an array of {@code syscall.Iovec} (the count is another argument), a
+ * msghdr role to a {@code syscall.Msghdr}: Go objects that hold pointers to other Go objects,
+ * translated by their layout ({@link Part}).
  * The only size a role states is a struct role's, which the table gate checks against the Go
  * type at every standard-library site; buffer lengths are argument values, and every range is
  * bounded by the Go object the pointer points into.
  */
 final class Role {
-    static final int K_VAL = 0, K_CSTR = 1, K_BYTES = 2, K_STRUCT = 3;
+    static final int K_VAL = 0, K_CSTR = 1, K_BYTES = 2, K_STRUCT = 3, K_IOV = 4, K_MSGHDR = 5;
 
     static final Role VAL = new Role(K_VAL, -1, false, false);
     static final Role CSTR = new Role(K_CSTR, -1, false, false);
@@ -26,12 +29,19 @@ final class Role {
      * struct role there designates (getsockopt's {@code optlen}).
      */
     final boolean lenIndirect;
+    /** Bytes: the size of an element when the length argument counts elements (getgroups), else 1. */
+    final long scale;
     /** Struct: the size of the value in bytes. */
     final long size;
     /** Sel: the only values the executor accepts; null for every other role. */
     long[] allowed;
 
     private Role(int kind, int lenArg, boolean out, boolean filledResult, boolean lenIndirect, long size) {
+        this(kind, lenArg, out, filledResult, lenIndirect, size, 1);
+    }
+
+    private Role(int kind, int lenArg, boolean out, boolean filledResult, boolean lenIndirect, long size, long scale) {
+        this.scale = scale;
         this.kind = kind;
         this.lenArg = lenArg;
         this.out = out;
@@ -46,6 +56,21 @@ final class Role {
 
     static Role bytes(int lenArg, boolean out, boolean filledResult) {
         return new Role(K_BYTES, lenArg, out, filledResult);
+    }
+
+    /** {@code lenArg} elements of {@code scale} bytes each; the kernel writes all of them when {@code out}. */
+    static Role array(int lenArg, long scale, boolean out) {
+        return new Role(K_BYTES, lenArg, out, false, false, 0, scale);
+    }
+
+    /** An array of {@code syscall.Iovec} counted by argument {@code lenArg}; {@code out}: the kernel writes the buffers. */
+    static Role iov(int lenArg, boolean out) {
+        return new Role(K_IOV, lenArg, out, false);
+    }
+
+    /** A {@code syscall.Msghdr}; {@code out}: the kernel writes the buffers, name length, control length and flags. */
+    static Role msghdr(boolean out) {
+        return new Role(K_MSGHDR, -1, out, false);
     }
 
     /** A buffer whose length is the 32-bit value the (struct) argument {@code lenArg} points to. */

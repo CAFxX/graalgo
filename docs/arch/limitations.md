@@ -239,16 +239,26 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   Dispositions are process-global, as under gc, so contexts that share a JVM
   (the batch gates) share them; a signal with no `Notify` keeps the JVM's
   default handling (SIGINT/SIGTERM end the process through its shutdown path,
-  not by the signal).
+  not by the signal). A signal the process was started with ignored (`nohup`)
+  stays ignored until `Notify` asks for it, as under gc. Signals gc catches and
+  drops when nobody asked (SIGUSR1, SIGWINCH, ...) kill the program here until a
+  `Notify` has asked for them once, because the JVM leaves them at the kernel
+  default (BUG-0280); after a `Stop` the handler stays and gives them gc's
+  default action (SIGHUP, SIGINT and SIGTERM end the program by the signal, the
+  rest are dropped); `Notify` with no signals
+  (all of them) is refused like the JVM's own (BUG-0255).
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses
-  ([table.txt](../../internal/toolexec/syscalls/table.txt)): `writev`
-  (`net.Buffers`, BUG-0250), `sendmsg`/`recvmsg` (`ReadMsgUDP`,
-  `WriteMsgUDP`, descriptor passing, BUG-0251), `ioctl`, the `fcntl` lock
-  commands and `flock`, `mmap`, `execve` (`syscall.Exec`, BUG-0252),
-  `gettimeofday` (a link error, BUG-0253). A call the table marks `enosys`
-  (`pidfd_open`) answers `ENOSYS` instead, as an older kernel would.
+  ([table.txt](../../internal/toolexec/syscalls/table.txt)): `mmap` and its
+  family, `execve` (`syscall.Exec`, BUG-0252), `inotify_*`, the raw `epoll_*`
+  calls, the credential calls, and the `ioctl` requests and `prctl` options the
+  table does not list (BUG-0257). Served: vectored and message I/O (`writev`,
+  `sendmsg`, `recvmsg`: `net.Buffers`, `ReadMsgUDP`, descriptor passing), the
+  terminal `ioctl`s, `flock` and the `fcntl` locks, `statfs`, `getrusage`,
+  `sysinfo`, `times`, `nanosleep`, `getgroups`, the process-group calls,
+  `prctl` and `gettimeofday`. A call the table marks `enosys` (`pidfd_open`)
+  answers `ENOSYS` instead, as an older kernel would.
 - **Sockets** (TCP, UDP, unix stream and datagram, `net/http` and TLS over
   them) run on the runtime poller: deadlines, `Close` of a waiting call and
   `Accept` work as under gc. A `splice` always leaves the carrier pool (the

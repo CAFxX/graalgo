@@ -10,15 +10,18 @@ import graalgo.go.loader.Program;
  */
 final class GoBundleRootNode extends RootNode {
     private final Program program;
+    /** The linked executable's path (the source's name): what {@code os.Executable} answers. */
+    private final String executable;
 
-    GoBundleRootNode(GoLanguage language, Program program) {
+    GoBundleRootNode(GoLanguage language, Program program, String executable) {
         super(language);
         this.program = program;
+        this.executable = executable;
     }
 
     @Override
     public Object execute(VirtualFrame frame) {
-        return GoContext.get(this).runBundle(program);
+        return GoContext.get(this).runBundle(program, executable);
     }
 
     @Override

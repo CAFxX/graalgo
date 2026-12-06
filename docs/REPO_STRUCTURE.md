@@ -170,7 +170,9 @@ Related: [Makefile](../Makefile) (root build entry point),
     type constructors, which gc's ABI frames, itabs and self-made
     descriptors cannot serve; toolexec-design §13),
     [patches/internal/abi/](../stdlib/patches/internal/abi/) (the body of a
-    generic compiler intrinsic) and
+    generic compiler intrinsic),
+    [patches/os/](../stdlib/patches/os/) (`os.Executable` answers the linked
+    executable, not the JVM that `/proc/self/exe` names) and
     [patches/syscall/](../stdlib/patches/syscall/) (the fork half of
     `forkAndExecInChild1`, replaced by one `posix_spawn`, GG-0064). Which
     packages are replaced or patched is exactly

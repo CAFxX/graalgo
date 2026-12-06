@@ -62,6 +62,12 @@ class Test(unittest.TestCase):
                 self.assertIn(old, GG)
                 self.assertNotEqual(normalize(GC), normalize(GG.replace(old, new)))
 
+    def test_minutes_of_a_running_test_are_a_duration(self):
+        a = 'panic: test timed out after 1m0s\nrunning tests:\n\t\tTestB (1m0s)\n'
+        b = a.replace('(1m0s)', '(59s)')
+        self.assertEqual(normalize(a), normalize(b))
+        self.assertNotEqual(normalize(a), normalize(b.replace('TestB', 'TestC')))
+
     def test_cached_is_not_a_duration(self):
         self.assertNotEqual(normalize('ok  \tp\t0.1s\n'), normalize('ok  \tp\t(cached)\n'))
 

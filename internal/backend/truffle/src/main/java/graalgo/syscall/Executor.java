@@ -122,11 +122,16 @@ public final class Executor {
             return new Object[] {-1L, 0L, ENOSYS};
         }
         long[] a = {a1, a2, a3, a4, a5, a6};
+        if (e.variants != null) {
+            Entry group = e;
+            e = group.pick(a);
+            if (e == null) {
+                throw fail(node, group, group.selector, "is " + a[group.selector] + ", a selector the role table does not list");
+            }
+        }
         long[] w = a.clone();
         Role[] roles = e.roles;
-        Flat[] objs = new Flat[roles.length];
-        long[] offs = new long[roles.length];
-        byte[][] data = new byte[roles.length][];
+        Part[] parts = new Part[roles.length];
         long total = 0;
         for (int i : e.order) {
             Role r = roles[i];
@@ -143,45 +148,52 @@ public final class Executor {
             Flat obj = Unsafe.referent(p);
             long off = Unsafe.offset(p);
             long room = Unsafe.extent(obj) - off;
-            byte[] b;
-            if (r.kind == Role.K_CSTR) {
-                b = cString(node, e, i, obj, off, room);
-            } else {
-                long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(data[r.lenArg]) : a[r.lenArg];
-                if (n < 0 || n > room) {
-                    throw fail(node, e, i, "is a buffer of " + n + " bytes in a Go object with " + room
-                            + " bytes left");
+            Part part = switch (r.kind) {
+                case Role.K_CSTR -> Part.cString(node, obj, off, room, e, i);
+                case Role.K_IOV -> Part.iov(node, e, i, obj, off, a[r.lenArg], r.out);
+                case Role.K_MSGHDR -> Part.msghdr(node, e, i, obj, off, r.out);
+                default -> {
+                    long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(parts[r.lenArg]) : bytesLength(a[r.lenArg], r.scale, room);
+                    if (n < 0 || n > room) {
+                        throw fail(node, e, i, "is a buffer of " + n + " bytes in a Go object with " + room
+                                + " bytes left");
+                    }
+                    yield Part.buffer(node, obj, off, n, r.out, r.filledResult);
                 }
-                b = new byte[(int) n];
-                // Out buffers are copied in as well: an unfilled tail reads back unchanged.
-                Unsafe.readBytes(node, obj, off, b, b.length);
-            }
-            objs[i] = obj;
-            offs[i] = off;
-            data[i] = b;
-            total += align(Math.max(b.length, 1));
+            };
+            parts[i] = part;
+            total += part.nativeSize();
         }
         SchedulerCore sched = offPool(e, w);
         if (sched != null) {
             // May block: the native buffers belong to the call, not to this goroutine, so a
             // cancelled wait can leave while the kernel may still write them (BlockingCall).
-            return BlockingCall.run(node, sched, e, nr, w, roles, objs, offs, data, total);
+            return BlockingCall.run(node, sched, e, nr, w, parts, total);
         }
         Raw raw;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment[] segs = new MemorySegment[roles.length];
-            for (int i = 0; i < roles.length; i++) {
-                if (data[i] != null) {
-                    MemorySegment seg = arena.allocate(Math.max(data[i].length, 1));
-                    MemorySegment.copy(data[i], 0, seg, ValueLayout.JAVA_BYTE, 0, data[i].length);
-                    segs[i] = seg;
-                    w[i] = seg.address();
-                }
-            }
+            MemorySegment block = arena.allocate(Math.max(total, 16), 16);
+            place(parts, w, block);
             raw = invoke(nr, w);
-            copyOut(node, raw, roles, objs, offs, data, segs);
+            copyOut(node, raw, parts);
         }
         return new Object[] {raw.r1, 0L, raw.errno};
+    }
+
+    /** Copies every part into {@code block} and points its argument word at the native copy. */
+    static void place(Part[] parts, long[] w, MemorySegment block) {
+        long at = 0;
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i] != null) {
+                at = parts[i].place(block, at);
+                w[i] = parts[i].address();
+            }
+        }
+    }
+
+    /** The byte length of {@code count} elements of {@code scale} bytes; -1 when it exceeds {@code room} (or overflows). */
+    private static long bytesLength(long count, long scale, long room) {
+        return count < 0 || count > room / scale ? -1 : count * scale;
     }
 
     /**
@@ -195,11 +207,11 @@ public final class Executor {
     }
 
     /** The 32-bit value (native byte order) a copied struct role holds, e.g. getsockopt's optlen; 0 for a nil pointer. */
-    private static long indirectLength(byte[] socklen) {
+    private static long indirectLength(Part socklen) {
         if (socklen == null) {
             return 0;
         }
-        return java.nio.ByteBuffer.wrap(socklen).order(java.nio.ByteOrder.nativeOrder()).getInt() & 0xFFFFFFFFL;
+        return java.nio.ByteBuffer.wrap(socklen.data).order(java.nio.ByteOrder.nativeOrder()).getInt() & 0xFFFFFFFFL;
     }
 
     private static boolean listed(long[] allowed, long v) {
@@ -211,41 +223,19 @@ public final class Executor {
         return false;
     }
 
-    /** The bytes of the C string at {@code off} with its NUL, which must lie inside the object. */
-    private static byte[] cString(Node node, Entry e, int i, Flat obj, long off, long room) {
-        int max = (int) Math.min(room, Integer.MAX_VALUE);
-        byte[] all = new byte[max];
-        Unsafe.readBytes(node, obj, off, all, max);
-        for (int k = 0; k < max; k++) {
-            if (all[k] == 0) {
-                return java.util.Arrays.copyOf(all, k + 1);
-            }
-        }
-        throw fail(node, e, i, "is a C string without a NUL inside its Go object");
-    }
-
-    private static RuntimeException fail(Node node, Entry e, int i, String what) {
+    static RuntimeException fail(Node node, Entry e, int i, String what) {
         return GoProcess.get(node).fatal("graalgo: system call " + e.name + ": argument " + (i + 1) + " " + what);
     }
 
-    /**
-     * Copies the out buffers back into their Go objects after a successful call ({@code segs}:
-     * the native copies, by argument).
-     */
-    static void copyOut(Node node, Raw raw, Role[] roles, Flat[] objs, long[] offs, byte[][] data,
-            MemorySegment[] segs) {
+    /** Copies what the kernel wrote back into the Go objects after a successful call. */
+    static void copyOut(Node node, Raw raw, Part[] parts) {
         if (raw.errno != 0) {
             return;
         }
-        for (int i = 0; i < roles.length; i++) {
-            Role r = roles[i];
-            if (segs[i] == null || r.kind == Role.K_VAL || r.kind == Role.K_CSTR || !r.out) {
-                continue;
+        for (Part p : parts) {
+            if (p != null) {
+                p.copyOut(node, raw.r1);
             }
-            int n = data[i].length;
-            int filled = r.filledResult ? (int) Math.max(0, Math.min(raw.r1, n)) : n;
-            MemorySegment.copy(segs[i], ValueLayout.JAVA_BYTE, 0, data[i], 0, filled);
-            Unsafe.writeBytes(node, objs[i], offs[i], data[i], filled);
         }
     }
 
@@ -263,7 +253,7 @@ public final class Executor {
         if (!e.mayBlock || sched == null || !sched.onGoroutine()) {
             return null;
         }
-        if (e.ready != 0 && (e.ready == 'r' || e.lenArg < 0 || w[e.lenArg] <= PIPE_BUF) && readyNow(w[0], e.ready)) {
+        if (e.ready != 0 && (e.ready == 'r' || (!e.sizeUnknown && (e.lenArg < 0 || w[e.lenArg] <= PIPE_BUF))) && readyNow(w[0], e.ready)) {
             // The descriptor is ready: the transfer returns without waiting (a regular file,
             // a terminal, a pipe with data or room), so it needs neither the slot release nor
             // the thread hand-off. Another process may take the readiness between the poll and

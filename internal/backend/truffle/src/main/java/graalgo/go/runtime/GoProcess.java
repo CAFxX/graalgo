@@ -107,8 +107,16 @@ public final class GoProcess {
     /** Whether a fatal panic's report lists every goroutine ({@link #setTraceback}). */
     private volatile boolean allTraces;
 
+    /**
+     * The absolute path of the linked executable the program runs from, which is what gc's
+     * {@code /proc/self/exe} names; here that link names the JVM, so {@code os.Executable}
+     * answers this instead (a program re-executing itself runs the launcher stub, not {@code java}).
+     */
+    public final String executable;
+
     public GoProcess(Flat[] globals, SchedulerCore sched, OutputStream err, TypeTable types, String godebugDefault,
-            Environ environ) {
+            Environ environ, String executable) {
+        this.executable = executable;
         this.globals = globals;
         this.sched = sched;
         this.err = err;

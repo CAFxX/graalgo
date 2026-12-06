@@ -1,0 +1,31 @@
+--- a/src/os/executable_procfs.go
++++ b/src/os/executable_procfs.go
+@@ -6,23 +6,11 @@
+ 
+ package os
+ 
+-import (
+-	"errors"
+-	"internal/stringslite"
+-	"runtime"
+-)
++// runtime_executable is the absolute path of the linked executable the
++// program runs from. On graalgo /proc/self/exe names the JVM, and a program
++// that executes itself must run the executable (graalgo.go.runtime.GoProcess).
++func runtime_executable() string
+ 
+ func executable() (string, error) {
+-	var procfn string
+-	switch runtime.GOOS {
+-	default:
+-		return "", errors.New("Executable not implemented for " + runtime.GOOS)
+-	case "linux", "android":
+-		procfn = "/proc/self/exe"
+-	}
+-	path, err := Readlink(procfn)
+-
+-	// When the executable has been deleted then Readlink returns a
+-	// path appended with " (deleted)".
+-	return stringslite.TrimSuffix(path, " (deleted)"), err
++	return runtime_executable(), nil
+ }

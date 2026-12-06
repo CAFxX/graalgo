@@ -44,6 +44,9 @@ python3 "$HERE/std_excl.py" check "$LIST" || infra_die "$LIST is malformed"
 goroot="$("$GO" env GOROOT)" && [ -n "$goroot" ] || infra_die "no GOROOT"
 excluded() { awk -v p="$1" '!/^#/ && NF > 1 && $1 == p { print $2 }' "$LIST"; }
 
+# go test runs from GOROOT/src, the module of std: from anywhere under this repository it would
+# be this repository's module, whose old go version gives the test binary the GODEBUG defaults
+# of that version (urlmaxqueryparams=0, ...), which gc's own run of the same tests does not have.
 pass=0
 fail=0
 for pkg in "${packages[@]}"; do
@@ -51,9 +54,11 @@ for pkg in "${packages[@]}"; do
         || infra_die "$pkg is not listed in $LIST"
     mapfile -t skips < <(excluded "$pkg")
     flags=(-short -count=1)
-    [ "${#skips[@]}" -eq 0 ] || flags+=("-skip=^($(IFS='|'; echo "${skips[*]}"))\$")
+    # A package's TestMain may check that every helper process it defines ran (os/exec) unless
+    # -test.run is set: with tests skipped that is no longer true, and `-run=.` says so.
+    [ "${#skips[@]}" -eq 0 ] || flags+=(-run=. "-skip=^($(IFS='|'; echo "${skips[*]}"))\$")
     log="$TMP/test.log"
-    if ( cd "$TMP" && toolexec_test "$RUNNER" "${flags[@]}" "$pkg" ) >"$log" 2>&1; then
+    if ( cd "$goroot/src" && toolexec_test "$RUNNER" "${flags[@]}" "$pkg" ) >"$log" 2>&1; then
         pass=$((pass + 1))
         echo "ok   $pkg"
     else
@@ -63,7 +68,7 @@ for pkg in "${packages[@]}"; do
     fi
     for t in "${skips[@]}"; do
         status=0
-        ( cd "$TMP" && toolexec_test "$RUNNER" -short -count=1 -v "-run=^$t\$" "$pkg" ) >"$log" 2>&1 || status=$?
+        ( cd "$goroot/src" && toolexec_test "$RUNNER" -short -count=1 -v -timeout=60s "-run=^$t\$" "$pkg" ) >"$log" 2>&1 || status=$?
         if ! python3 "$HERE/std_excl.py" judge "$LIST" "$pkg" "$t" "$status" "$log" \
             "$TMP=\$TMP" "$goroot=\$GOROOT" "$GRAALVM_HOME=\$GRAALVM_HOME"; then
             fail=$((fail + 1))

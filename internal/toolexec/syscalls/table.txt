@@ -43,6 +43,7 @@
 #        with a fallback, never a way to silence a missing entry.
 # ROLE   one per argument word that the call uses, a1 first:
 #          val                    an integer
+#          fd                     ... a descriptor (a site may pass its caller's uintptr)
 #          cstr                   pointer to NUL-terminated bytes (in)
 #          bytes(LEN,in)          pointer to a[LEN] bytes, read by the kernel
 #          bytes(LEN,out,result)  ... written by the kernel; the result
@@ -70,17 +71,56 @@
 #        socket address): the table gate then checks only that the length
 #        is a value, and the executor that the range lies inside the
 #        pointer's Go object.
-#        Not in the table yet (each fails loudly when reached): pointers
-#        to values that hold pointers (writev's []Iovec, sendmsg's and
-#        recvmsg's Msghdr), ioctl.
+#          array(LEN,TYPE,SIZE,in|out)
+#                                 pointer to a[LEN] elements of the
+#                                 pointer-free TYPE, SIZE bytes each
+#                                 (getgroups' []Gid_t); an out array is
+#                                 copied back whole
+#          iov(LEN,in|out)        pointer to a[LEN] syscall.Iovec ({Base *byte;
+#                                 Len uint64}, 16 bytes): every element's base
+#                                 points into a Go object of its own, which the
+#                                 executor copies (out: and back) as one buffer
+#          msghdr(in|out)         pointer to a syscall.Msghdr (56 bytes): name,
+#                                 iovec array and control data, each a pointer
+#                                 into a Go object, their lengths in the header.
+#                                 out (recvmsg): the buffers, and the header's
+#                                 name length, control length and flags, come back
+#        LEN of an iov or array role is the count, a value.
+#        Variants: several lines with the same NR and NAME, each with one sel
+#        role at the same index and disjoint values, are variants of the call
+#        selected by that word (fcntl's command, ioctl's request, prctl's
+#        option); BLOCK, roles and the rest are the variant's. A selector no
+#        variant lists is a fatal error. A variant ending in `abi` is the kernel's
+#        layout (a terminal ioctl, prctl) as no call of the standard library
+#        exercises it: the gate checks that no site contradicts it and derives
+#        nothing else; an entry of abi variants only needs no site. The
+#        executor bounds every pointer by its Go object either way.
+#        site NAME NR     calls through the variable NAME (a number held in a var:
+#                         syscall.fcntl64Syscall) are sites of NR.
+#        Not in the table yet (each fails loudly when reached): pointers to
+#        other values that hold pointers, ioctls beyond the terminal ones.
 
 0   read       rd     val bytes(3,out,result) val
 1   write      wr     val bytes(3,in) val
 3   close      -      val
 5   fstat      -      val struct(syscall.Stat_t,144,out)
 8   lseek      -      val val val
+# ioctl selects by request (variants, see the grammar): the terminal requests of
+# golang.org/x/term and isatty (the kernel's struct termios is 36 bytes, winsize
+# 8), the process-group requests and FIONREAD. Any other request is refused.
+16  ioctl      -      val sel(0x5401) struct(termios,36,out) abi
+16  ioctl      -      val sel(0x5402,0x5403,0x5404) struct(termios,36,in) abi
+16  ioctl      -      val sel(0x5413) struct(winsize,8,out) abi
+16  ioctl      -      val sel(0x5414) struct(winsize,8,in) abi
+16  ioctl      -      val sel(0x540f,0x5429,0x541b) struct(int32,4,out) abi
+16  ioctl      -      val sel(0x5410) struct(int32,4,in)
 17  pread64    rd     val bytes(3,out,result) val val
 18  pwrite64   wr     val bytes(3,in) val val
+# writev (net.Buffers) and sendmsg/recvmsg (ReadMsgUDP, descriptor passing): the
+# first transfer through pointers to Go objects that hold pointers. Their size is
+# the sum over the elements, so a write is never taken for one that does not wait.
+20  writev     wr     val iov(3,in) val
+35  nanosleep  block  struct(syscall.Timespec,16,in) struct(syscall.Timespec,16,out)
 32  dup        -      val
 33  dup2       -      val val
 39  getpid     -
@@ -89,6 +129,8 @@
 42  connect    wr     val bytes(3,in) val
 44  sendto     wr     val bytes(3,in) val val bytes(6,in) val
 45  recvfrom   rd     val bytes(3,out,result) val val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
+46  sendmsg    wr     val msghdr(in) val
+47  recvmsg    rd     val msghdr(out) val
 48  shutdown   -      val val
 49  bind       -      val bytes(3,in) val
 50  listen     -      val val
@@ -102,11 +144,18 @@
 61  wait4      block  val struct(syscall._C_int,4,out) val struct(syscall.Rusage,144,out)
 62  kill       -      val val
 63  uname      -      struct(syscall.Utsname,390,out)
+# flock waits for the lock (LOCK_NB aside), so it leaves the carrier pool.
+73  flock      block  val val
 # fcntl: F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_DUPFD_CLOEXEC,
-# F_SETPIPE_SZ, F_GETPIPE_SZ — the commands whose argument is an integer.
-# The lock commands pass a *Flock_t (syscall.FcntlFlock, through a variable
-# number the scan cannot tie to this entry) and are refused.
+# F_SETPIPE_SZ, F_GETPIPE_SZ — the commands whose argument is an integer — and the
+# lock commands, whose argument is a *Flock_t (syscall.FcntlFlock, which issues
+# the call through the variable fcntl64Syscall): F_GETLK/F_OFD_GETLK fill it,
+# F_SETLK/F_OFD_SETLK read it, F_SETLKW/F_OFD_SETLKW wait for the lock.
 72  fcntl      -      val sel(0,1,2,3,4,1030,1031,1032) val
+72  fcntl      -      fd sel(5,36) struct(syscall.Flock_t,32,out)
+72  fcntl      -      fd sel(6,37) struct(syscall.Flock_t,32,in)
+72  fcntl      block  fd sel(7,38) struct(syscall.Flock_t,32,in)
+site fcntl64syscall 72
 74  fsync      block  val
 75  fdatasync  block  val
 76  truncate   -      cstr val
@@ -117,11 +166,31 @@
 91  fchmod     -      val val
 93  fchown     -      val val val
 95  umask      -      val
+# gettimeofday: gc reaches it through the vDSO (syscall.gettimeofday, an intrinsic of
+# the backend that issues this entry), so no call site names it.
+96  gettimeofday - struct(syscall.Timeval,16,out) val abi
+98  getrusage  -      val struct(syscall.Rusage,144,out)
+99  sysinfo    -      struct(syscall.Sysinfo_t,112,out)
+100 times      -      struct(syscall.Tms,32,out)
 102 getuid     -
 104 getgid     -
 107 geteuid    -
 108 getegid    -
+109 setpgid    -      val val
 110 getppid    -
+112 setsid     -
+115 getgroups  -      val array(1,syscall._Gid_t,4,out)
+121 getpgid    -      val
+137 statfs     -      cstr struct(syscall.Statfs_t,120,out)
+138 fstatfs    -      val struct(syscall.Statfs_t,120,out)
+# prctl selects by option. No call of the standard library outside the fork child
+# issues it, so every variant is the kernel's ABI: the options whose arguments are
+# values, the two that fill an int (PR_GET_PDEATHSIG, PR_GET_CHILD_SUBREAPER), the
+# thread name (PR_SET_NAME reads a C string, PR_GET_NAME fills 16 bytes).
+157 prctl      -      sel(1,3,4,7,8,21,23,24,29,30,36,38,39) val val val val val abi
+157 prctl      -      sel(2,37) struct(int32,4,out) abi
+157 prctl      -      sel(15) cstr abi
+157 prctl      -      sel(16) struct(comm,16,out) abi
 186 gettid     -
 217 getdents64 -      val bytes(3,out,result) val
 247 waitid     block  val val struct(unix.SiginfoChild,128,out) val struct(syscall.Rusage,144,out)

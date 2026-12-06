@@ -118,7 +118,7 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
             throw new GoParseException("the go language runs linked bundles (byte sources of "
                     + BUNDLE_MIME + "), not Go source text; build the program with graalgo");
         }
-        return new GoBundleRootNode(this, loadBundle(source)).getCallTarget();
+        return new GoBundleRootNode(this, loadBundle(source), source.getName()).getCallTarget();
     }
 
     @TruffleBoundary

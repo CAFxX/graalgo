@@ -32,35 +32,23 @@ func (t *Table) Java() string {
 	}
 	p("    private static final Entry[] BY_NR = new Entry[%d];\n\n", maxNr+1)
 	p("    static {\n")
-	for _, e := range t.Entries {
-		if e.ENOSYS {
-			p("        BY_NR[%d] = Entry.enosys(%d, %q);\n", e.Nr, e.Nr, e.Name)
+	for i := 0; i < len(t.Entries); {
+		j := i + 1
+		for j < len(t.Entries) && t.Entries[j].Nr == t.Entries[i].Nr {
+			j++
+		}
+		group := t.Entries[i:j]
+		i = j
+		e := group[0]
+		if len(group) == 1 {
+			p("        BY_NR[%d] = %s;\n", e.Nr, javaEntry(e))
 			continue
 		}
-		var roles []string
-		for _, r := range e.Roles {
-			switch r.Kind {
-			case Val:
-				roles = append(roles, "Role.VAL")
-			case CStr:
-				roles = append(roles, "Role.CSTR")
-			case Sel:
-				v := make([]string, len(r.Values))
-				for i, x := range r.Values {
-					v[i] = fmt.Sprintf("%dL", x)
-				}
-				roles = append(roles, "Role.sel("+strings.Join(v, ", ")+")")
-			case Bytes:
-				if r.LenIndirect {
-					roles = append(roles, fmt.Sprintf("Role.bytesIndirect(%d, %t)", r.LenArg, r.Dir == Out))
-					break
-				}
-				roles = append(roles, fmt.Sprintf("Role.bytes(%d, %t, %t)", r.LenArg, r.Dir == Out, r.FilledResult))
-			case Struct:
-				roles = append(roles, fmt.Sprintf("Role.struct(%d, %t)", r.Size, r.Dir == Out))
-			}
+		vs := make([]string, len(group))
+		for k, v := range group {
+			vs[k] = javaEntry(v)
 		}
-		p("        BY_NR[%d] = new Entry(%d, %q, %t, %d, new Role[] {%s});\n", e.Nr, e.Nr, e.Name, e.MayBlock, e.Ready, strings.Join(roles, ", "))
+		p("        BY_NR[%d] = Entry.variants(%d, %q, %d,\n                %s);\n", e.Nr, e.Nr, e.Name, e.Selector(), strings.Join(vs, ",\n                "))
 	}
 	p("    }\n\n")
 	p("    /** The entry of system call {@code nr}, or null if the table has none. */\n")
@@ -83,4 +71,43 @@ func (t *Table) WriteJava(dir string) error {
 func readJava(dir string) (string, error) {
 	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(JavaPath)))
 	return string(b), err
+}
+
+// javaEntry is the Java expression of one entry (or one variant of a number).
+func javaEntry(e Entry) string {
+	if e.ENOSYS {
+		return fmt.Sprintf("Entry.enosys(%d, %q)", e.Nr, e.Name)
+	}
+	var roles []string
+	for _, r := range e.Roles {
+		switch r.Kind {
+		case Val:
+			roles = append(roles, "Role.VAL")
+		case CStr:
+			roles = append(roles, "Role.CSTR")
+		case Sel:
+			v := make([]string, len(r.Values))
+			for i, x := range r.Values {
+				v[i] = fmt.Sprintf("%dL", x)
+			}
+			roles = append(roles, "Role.sel("+strings.Join(v, ", ")+")")
+		case Iov:
+			roles = append(roles, fmt.Sprintf("Role.iov(%d, %t)", r.LenArg, r.Dir == Out))
+		case Msghdr:
+			roles = append(roles, fmt.Sprintf("Role.msghdr(%t)", r.Dir == Out))
+		case Bytes:
+			if r.Scale > 0 {
+				roles = append(roles, fmt.Sprintf("Role.array(%d, %d, %t)", r.LenArg, r.Scale, r.Dir == Out))
+				break
+			}
+			if r.LenIndirect {
+				roles = append(roles, fmt.Sprintf("Role.bytesIndirect(%d, %t)", r.LenArg, r.Dir == Out))
+				break
+			}
+			roles = append(roles, fmt.Sprintf("Role.bytes(%d, %t, %t)", r.LenArg, r.Dir == Out, r.FilledResult))
+		case Struct:
+			roles = append(roles, fmt.Sprintf("Role.struct(%d, %t)", r.Size, r.Dir == Out))
+		}
+	}
+	return fmt.Sprintf("new Entry(%d, %q, %t, %d, new Role[] {%s})", e.Nr, e.Name, e.MayBlock, e.Ready, strings.Join(roles, ", "))
 }

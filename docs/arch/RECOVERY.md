@@ -160,19 +160,20 @@ driver.
 ### M4 remaining work packages
 
 Ranked by value for the north star (long-running servers and tools); each
-fails loudly today, never silently. Root causes are in
-[bugs.md](../dev/bugs.md) (BUG-0250 .. BUG-0257).
+fails loudly today, never silently. Done in the M4b lane: WP-M4-IOV (`writev`,
+`sendmsg`/`recvmsg`: the `iov` and `msghdr` roles, `Part` marshalling),
+WP-M4-SYSCALLS (the variant entries and the `array`/`fd` roles, `gettimeofday`),
+and WP-M4-STDTESTS (`os/signal`, `os/exec`, `net`, `net/http/httputil`... pass with the exclusions in std.txt; `net/http` itself is WP-M4-SYNCTEST). Root causes are in
+[bugs.md](../dev/bugs.md) (BUG-0250 .. BUG-0257, BUG-0280 .. BUG-0283).
 
 | # | WP | Scope | Why this rank | Gate |
 |---|---|---|---|---|
-| 1 | WP-M4-IOV | a role form for arrays whose elements hold pointers into one Go object: `writev`'s `[]Iovec` (BUG-0250), `sendmsg`/`recvmsg`'s `Msghdr` with name, iovec and control data (BUG-0251) | `net.Buffers` is what gRPC and most framed protocols write with; `ReadMsgUDP` is what DNS and QUIC libraries read with | `net_sockets` gains `Buffers.WriteTo`, `WriteMsgUDP`/`ReadMsgUDP`, unix descriptor passing |
-| 2 | WP-M4-SYSCALLS | the cheap, pointer-free entries: `ioctl` (`TIOCGWINSZ`, `TCGETS`; terminals), `flock`, the `fcntl` lock commands (`Flock_t` is pointer-free), `statfs`/`fstatfs`, `getrusage`, `sysinfo`, `times`, `nanosleep`, `getgroups`, `getpgid`/`setpgid`/`setsid`, `prctl`; the `gettimeofday` vDSO intrinsic (BUG-0253); `SYSCALLS_DUMP` lists every std site (BUG-0257) | each is a fatal error in a program that merely links `golang.org/x/term`, a lock file or a disk-usage probe | `sys_basic` extended; `TestTableMatchesSource` |
-| 3 | WP-M4-STDTESTS | std's own tests of `net`, `net/http`, `os/exec`, `os/signal` on the toolexec path (`make test-gotest-std`, [std.txt](../../test/gotest/std.txt)) with an exclusion list | the probes are 14 programs; std has thousands of cases (re-exec helpers, `net` loopback, `httptest`) | `test-gotest-std` rows |
-| 4 | WP-M4-MMAP | `syscall.Mmap`/`Munmap`/`Mprotect`/`Madvise`: a Go `[]byte` over native memory (a `Flat` backed by a `MemorySegment`), file and anonymous mappings | boltdb, badger, mmap-go and most embedded databases | a `bbolt`-shaped probe vs gc |
-| 5 | WP-M4-PERF | measure `net`/`net/http` throughput and latency against gc (wrk-style loopback loop, `test/bench`), then remove the hand-offs: `splice` flag-aware non-blocking (BUG-0256), `F_GETFL` before `poll` on `rd`/`wr` (one downcall less per read), `accept4`/`recvfrom` EAGAIN inline already; the epoll thread's unpark path | north star is speed; correctness first, so last of the big ones | a bench row, not a gate |
-| 6 | WP-M4-EXEC | `syscall.Exec`: `execve` takes `argv`/`envp` arrays of pointers (a `cstr` array role, or a patch like the spawn glue) plus the `runtime_AfterExec` no-op (BUG-0252) | re-exec daemons and `go run`-like tools | `exec_process` gains `syscall.Exec` |
-| 7 | WP-M4-SIGNALS | the signals the JVM owns (BUG-0255), exit by signal instead of by status for an un-notified SIGINT/SIGTERM, per-context dispositions | rare; JVM reserves them | `sys_signal` |
-| 8 | WP-M4-HELPER | the spawn helper binary of GG-0064 for what `posix_spawn` cannot express: `Credential`, `Chroot`, `Setctty`/`Foreground`, `Pdeathsig`, namespaces (BUG-0254) | privileged tools only; ENOSYS is honest meanwhile | `exec_process` |
+| 1 | WP-M4-SYNCTEST | `internal/synctest` (`Run`, `Wait`, `Associate`, bubbles with a fake clock; BUG-0283): `net/http`'s and `net/http/httptest`'s test binaries do not link without it, so none of their tests run on the toolexec path | the HTTP stack is the north star's main workload and its own tests are the best oracle there is; needs the scheduler's durably-blocked detection and a per-bubble clock | `test-gotest-std` lists `net/http`, `net/http/httptest` |
+| 2 | WP-M4-MMAP | `syscall.Mmap`/`Munmap`/`Mprotect`/`Madvise`: a Go `[]byte` over native memory (a `Flat` backed by a `MemorySegment`), file and anonymous mappings | boltdb, badger, mmap-go and most embedded databases | a `bbolt`-shaped probe vs gc |
+| 3 | WP-M4-PERF | measure `net`/`net/http` throughput and latency against gc (wrk-style loopback loop, `test/bench`), then remove the hand-offs: `splice` flag-aware non-blocking (BUG-0256), `F_GETFL` before `poll` on `rd`/`wr` (one downcall less per read), `accept4`/`recvfrom` EAGAIN inline already; the epoll thread's unpark path | north star is speed; correctness first, so last of the big ones | a bench row, not a gate |
+| 4 | WP-M4-EXEC | `syscall.Exec`: `execve` takes `argv`/`envp` arrays of pointers (a `cstr` array role, or a patch like the spawn glue) plus the `runtime_AfterExec` no-op (BUG-0252) | re-exec daemons and `go run`-like tools | `exec_process` gains `syscall.Exec` |
+| 5 | WP-M4-SIGNALS | the signals gc catches and drops that the JVM leaves at the kernel default (BUG-0280), the signals the JVM owns (BUG-0255), exit by signal instead of by status for an un-notified SIGINT/SIGTERM, per-context dispositions | rare; JVM reserves them | `sys_signal` |
+| 6 | WP-M4-HELPER | the spawn helper binary of GG-0064 for what `posix_spawn` cannot express: `Credential`, `Chroot`, `Setctty`/`Foreground`, `Pdeathsig`, namespaces (BUG-0254) | privileged tools only; ENOSYS is honest meanwhile | `exec_process` |
 
 ## Roadmap: work packages and requirement coverage
 

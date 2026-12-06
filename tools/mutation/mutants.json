@@ -454,9 +454,9 @@
   {
    "id": "M1C-exec-skips-copy-back",
    "class": "syscall",
-   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Part.java",
    "description": "exec skips copy back",
-   "old": "            Unsafe.writeBytes(node, objs[i], offs[i], data[i], filled);\n",
+   "old": "            Unsafe.writeBytes(node, obj, off, data, filled);\n",
    "new": "",
    "kill": [
     "m1c:test/m1c/programs/syscall_raw.go"
@@ -465,10 +465,10 @@
   {
    "id": "M1C-exec-read-fills-from-start-of-object",
    "class": "syscall",
-   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Part.java",
    "description": "exec read fills from start of object",
-   "old": "            Unsafe.writeBytes(node, objs[i], offs[i], data[i], filled);",
-   "new": "            Unsafe.writeBytes(node, objs[i], 0, data[i], filled);",
+   "old": "Unsafe.writeBytes(node, obj, off, data, filled);",
+   "new": "Unsafe.writeBytes(node, obj, 0, data, filled);",
    "kill": [
     "m1c:test/m1c/programs/syscall_raw.go"
    ]
@@ -489,8 +489,8 @@
    "class": "syscall",
    "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
    "description": "exec struct not copied back",
-   "old": "if (segs[i] == null || r.kind == Role.K_VAL || r.kind == Role.K_CSTR || !r.out) {",
-   "new": "if (segs[i] == null || r.kind != Role.K_BYTES || !r.out) {",
+   "old": "yield Part.buffer(node, obj, off, n, r.out, r.filledResult);",
+   "new": "yield Part.buffer(node, obj, off, n, r.kind != Role.K_STRUCT && r.out, r.filledResult);",
    "kill": [
     "m1c:test/m1c/programs/syscall_rlimit.go"
    ]
@@ -500,8 +500,8 @@
    "class": "syscall",
    "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
    "description": "exec struct half size",
-   "old": "long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(data[r.lenArg]) : a[r.lenArg];",
-   "new": "long n = r.kind == Role.K_STRUCT ? r.size / 2 : r.lenIndirect ? indirectLength(data[r.lenArg]) : a[r.lenArg];",
+   "old": "r.kind == Role.K_STRUCT ? r.size :",
+   "new": "r.kind == Role.K_STRUCT ? r.size / 2 :",
    "kill": [
     "m1c:test/m1c/programs/syscall_rlimit.go"
    ]
@@ -621,7 +621,7 @@
    "class": "syscall roles (indirect length)",
    "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
    "description": "A buffer sized by another argument's pointee (getsockopt's optval) is read as zero bytes: SO_ERROR never reaches the Go value and a failed connect looks successful.",
-   "old": "        return java.nio.ByteBuffer.wrap(socklen).order(java.nio.ByteOrder.nativeOrder()).getInt() & 0xFFFFFFFFL;",
+   "old": "        return java.nio.ByteBuffer.wrap(socklen.data).order(java.nio.ByteOrder.nativeOrder()).getInt() & 0xFFFFFFFFL;",
    "new": "        return 0;",
    "kill": [
     "m1d:test/m1d/programs/net_sockets.go"
@@ -647,6 +647,39 @@
    "new": "",
    "kill": [
     "m1d:test/m1d/programs/sys_signal.go"
+   ]
+  },
+  {
+   "id": "M4b-iov-length-dropped",
+   "class": "vectored I/O (BUG-0250)",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Part.java",
+   "description": "The native iovec array keeps the bases but loses the lengths: writev sends nothing, so net.Buffers.WriteTo reports bytes the peer never gets.",
+   "old": "ByteBuffer.wrap(image).order(NATIVE).putLong(k * (int) IOV_ELEM + 8, len);",
+   "new": "image[k * (int) IOV_ELEM + 8] = 0;",
+   "kill": [
+    "m1d:test/m1d/programs/net_sockets.go"
+   ]
+  },
+  {
+   "id": "M4b-msghdr-flags-not-copied-back",
+   "class": "message I/O (BUG-0251)",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Part.java",
+   "description": "recvmsg's msghdr comes back without the flags the kernel sets: MSG_TRUNC and MSG_CTRUNC are never seen by ReadMsgUDP.",
+   "old": "out ? new int[] {8, 4, 40, 8, 48, 4} : null",
+   "new": "out ? new int[] {8, 4, 40, 8} : null",
+   "kill": [
+    "m1d:test/m1d/programs/net_sockets.go"
+   ]
+  },
+  {
+   "id": "M4b-variant-selector-ignored",
+   "class": "role variants (BUG-0257)",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Entry.java",
+   "description": "The variant of a number is picked without looking at its selector: every ioctl request takes the first variant's roles, so a terminal request is marshalled as another's struct.",
+   "old": "if (x == a[selector]) {",
+   "new": "if (x == x) {",
+   "kill": [
+    "m1d:test/m1d/programs/sys_basic.go"
    ]
   }
  ]

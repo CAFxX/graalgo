@@ -3,6 +3,7 @@ package graalgo.go.intrinsics;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.nodes.Node;
 import graalgo.go.runtime.GoProcess;
+import graalgo.go.runtime.Unsafe;
 import graalgo.go.types.GoType;
 import graalgo.go.values.Flat;
 import graalgo.go.values.Slice;
@@ -21,6 +22,17 @@ final class SyscallIntrinsics {
 
     /** {@code internal/runtime/syscall/linux.Syscall6}: see {@link graalgo.syscall.Executor}. */
     static Object internal_runtime_syscall_linux_Syscall6(Node node, long nr, long a1, long a2, long a3, long a4,
+            long a5, long a6) {
+        return graalgo.syscall.Executor.syscall6(node, nr, a1, a2, a3, a4, a5, a6);
+    }
+
+    /**
+     * {@code syscall.runtime_doAllThreadsSyscall}: gc runs the call on every thread of the process
+     * (the credential calls are per thread on linux). The executor runs it once, on the calling
+     * thread, which is what the call means for the calls the role table has (reads and per-process
+     * state); the credential calls have no entry and fail loudly there.
+     */
+    static Object syscall_runtime_doAllThreadsSyscall(Node node, long nr, long a1, long a2, long a3, long a4,
             long a5, long a6) {
         return graalgo.syscall.Executor.syscall6(node, nr, a1, a2, a3, a4, a5, a6);
     }
@@ -79,6 +91,21 @@ final class SyscallIntrinsics {
     /** {@code syscall.Getpagesize}: linux/amd64's page size. */
     static long syscall_Getpagesize(Node node) {
         return 4096;
+    }
+
+    /**
+     * {@code syscall.gettimeofday(tv) Errno}: gc's vDSO call, here the system call itself through the
+     * role table (entry 96) so that the pointer is translated like any other.
+     */
+    @TruffleBoundary
+    static long syscall_gettimeofday(Node node, Object tv) {
+        return (long) graalgo.syscall.Executor.syscall6(node, 96, Unsafe.toInt(node, tv), 0, 0, 0, 0, 0)[2];
+    }
+
+    /** {@code os.runtime_executable}: see {@link GoProcess#executable}. */
+    @TruffleBoundary
+    static Str os_runtime_executable(Node node) {
+        return Str.of(GoProcess.get(node).executable);
     }
 
     /** {@code syscall.runtime_envs}: the environment the program starts with ({@code Environ}). */

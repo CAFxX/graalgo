@@ -629,6 +629,16 @@ public final class Unsafe {
         }
     }
 
+    /**
+     * The pointer stored in the 8-byte word at {@code off} of {@code obj}: what the syscall executor
+     * reads from the pointer-holding structs its role table describes (an iovec's base, a msghdr's
+     * name); null for a nil pointer, a raw {@link Addr} or a non-flat object otherwise.
+     */
+    @TruffleBoundary
+    public static Object loadPointerWord(Node n, Flat obj, long off) {
+        return loadWord(n, obj, off);
+    }
+
     /** The reference leaf of a kind interchangeable with {@code t} that starts exactly at {@code off}, or null. */
     private static Leaf exactRef(Flat obj, long off, GoType t) {
         Leaf l = layout(obj).leafAt(off);

@@ -44,7 +44,7 @@ def drop_frames(lines):
 def timing(line):
     line = re.sub(r'\(\d+\.\d+s\)', '(T)', line)
     line = re.sub(r'^(ok|FAIL)(\s+\S+\s+)\d+\.\d+s', r'\1\2T', line)
-    line = re.sub(r'^(\t\t\S+) \(\d+m?s\)$', r'\1 (T)', line)  # "running tests:"
+    line = re.sub(r'^(\t\t\S+) \((?:\d+m)?\d+m?s\)$', r'\1 (T)', line)  # "running tests:"
     m = BENCH.match(line)
     if m:
         line = m.group(1) + ' N T ns/op' + re.sub(r'\s*\d+', ' N', m.group(3))

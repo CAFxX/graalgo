@@ -255,6 +255,11 @@ intrinsic internal/runtime/syscall/linux.Syscall6 SyscallIntrinsics func(uintptr
 intrinsic runtime.entersyscall              SyscallIntrinsics func()
 intrinsic runtime.exitsyscall               SyscallIntrinsics func()
 intrinsic syscall.Getpagesize               SyscallIntrinsics func() int
+intrinsic syscall.runtime_doAllThreadsSyscall SyscallIntrinsics func(uintptr, uintptr, uintptr, uintptr, uintptr, uintptr, uintptr) (uintptr, uintptr, uintptr)
+# os.Executable: the linked executable, not the JVM /proc/self/exe names
+# (stdlib/patches/os/executable_procfs.go.patch)
+intrinsic os.runtime_executable             SyscallIntrinsics func() string
+intrinsic syscall.gettimeofday              SyscallIntrinsics func(*syscall.Timeval) syscall.Errno
 intrinsic syscall.runtime_envs              SyscallIntrinsics func() []string
 intrinsic runtime.gogetenv                  SyscallIntrinsics func(string) string
 

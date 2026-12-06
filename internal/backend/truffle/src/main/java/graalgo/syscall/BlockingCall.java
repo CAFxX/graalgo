@@ -2,7 +2,6 @@ package graalgo.syscall;
 
 import com.oracle.truffle.api.TruffleSafepoint;
 import com.oracle.truffle.api.nodes.Node;
-import graalgo.go.values.Flat;
 import graalgo.sched.SchedulerCore;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -114,26 +113,15 @@ final class BlockingCall implements Runnable {
      * downcall off the pool with the scheduler slot released, buffers out. Returns
      * {@code {r1, 0, errno}} as {@link Executor#syscall6}.
      */
-    static Object[] run(Node node, SchedulerCore sched, Entry e, long nr, long[] w, Role[] roles, Flat[] objs,
-            long[] offs, byte[][] data, long total) {
-        return run(node, sched, e, nr, w, roles, objs, offs, data, total, OFF_POOL);
+    static Object[] run(Node node, SchedulerCore sched, Entry e, long nr, long[] w, Part[] parts, long total) {
+        return run(node, sched, e, nr, w, parts, total, OFF_POOL);
     }
 
     /** {@link #run} on {@code offPool} (tests: a pool that refuses the call). */
-    static Object[] run(Node node, SchedulerCore sched, Entry e, long nr, long[] w, Role[] roles, Flat[] objs,
-            long[] offs, byte[][] data, long total, java.util.concurrent.Executor offPool) {
+    static Object[] run(Node node, SchedulerCore sched, Entry e, long nr, long[] w, Part[] parts, long total,
+            java.util.concurrent.Executor offPool) {
         MemorySegment block = malloc(Math.max(total, 16));
-        MemorySegment[] segs = new MemorySegment[roles.length];
-        long at = 0;
-        for (int i = 0; i < roles.length; i++) {
-            if (data[i] != null) {
-                MemorySegment seg = block.asSlice(at, Math.max(data[i].length, 1));
-                MemorySegment.copy(data[i], 0, seg, ValueLayout.JAVA_BYTE, 0, data[i].length);
-                segs[i] = seg;
-                w[i] = seg.address();
-                at += Executor.align(Math.max(data[i].length, 1));
-            }
-        }
+        Executor.place(parts, w, block);
         BlockingCall c = new BlockingCall(e, nr, w, block, Aborter.of(sched));
         boolean done = false;
         boolean notStarted = false;
@@ -177,7 +165,7 @@ final class BlockingCall implements Runnable {
                 throw new IllegalStateException("syscall " + nr + " failed off the carrier pool", f);
             }
             Executor.Raw r = c.raw;
-            Executor.copyOut(node, r, roles, objs, offs, data, segs);
+            Executor.copyOut(node, r, parts);
             return new Object[] {r.r1(), 0L, r.errno()};
         } finally {
             free(block);

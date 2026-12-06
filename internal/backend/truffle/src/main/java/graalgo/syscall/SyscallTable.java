@@ -18,16 +18,27 @@ final class SyscallTable {
         BY_NR[3] = new Entry(3, "close", false, 0, new Role[] {Role.VAL});
         BY_NR[5] = new Entry(5, "fstat", false, 0, new Role[] {Role.VAL, Role.struct(144, true)});
         BY_NR[8] = new Entry(8, "lseek", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
+        BY_NR[16] = Entry.variants(16, "ioctl", 1,
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21505L), Role.struct(36, true)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21506L, 21507L, 21508L), Role.struct(36, false)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21523L), Role.struct(8, true)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21524L), Role.struct(8, false)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21519L, 21545L, 21531L), Role.struct(4, true)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21520L), Role.struct(4, false)}));
         BY_NR[17] = new Entry(17, "pread64", true, 114, new Role[] {Role.VAL, Role.bytes(2, true, true), Role.VAL, Role.VAL});
         BY_NR[18] = new Entry(18, "pwrite64", true, 119, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL, Role.VAL});
+        BY_NR[20] = new Entry(20, "writev", true, 119, new Role[] {Role.VAL, Role.iov(2, false), Role.VAL});
         BY_NR[32] = new Entry(32, "dup", false, 0, new Role[] {Role.VAL});
         BY_NR[33] = new Entry(33, "dup2", false, 0, new Role[] {Role.VAL, Role.VAL});
+        BY_NR[35] = new Entry(35, "nanosleep", true, 0, new Role[] {Role.struct(16, false), Role.struct(16, true)});
         BY_NR[39] = new Entry(39, "getpid", false, 0, new Role[] {});
         BY_NR[40] = new Entry(40, "sendfile", true, 119, new Role[] {Role.VAL, Role.VAL, Role.struct(8, true), Role.VAL});
         BY_NR[41] = new Entry(41, "socket", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
         BY_NR[42] = new Entry(42, "connect", true, 119, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL});
         BY_NR[44] = new Entry(44, "sendto", true, 119, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL, Role.VAL, Role.bytes(5, false, false), Role.VAL});
         BY_NR[45] = new Entry(45, "recvfrom", true, 114, new Role[] {Role.VAL, Role.bytes(2, true, true), Role.VAL, Role.VAL, Role.struct(112, true), Role.struct(4, true)});
+        BY_NR[46] = new Entry(46, "sendmsg", true, 119, new Role[] {Role.VAL, Role.msghdr(false), Role.VAL});
+        BY_NR[47] = new Entry(47, "recvmsg", true, 114, new Role[] {Role.VAL, Role.msghdr(true), Role.VAL});
         BY_NR[48] = new Entry(48, "shutdown", false, 0, new Role[] {Role.VAL, Role.VAL});
         BY_NR[49] = new Entry(49, "bind", false, 0, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL});
         BY_NR[50] = new Entry(50, "listen", false, 0, new Role[] {Role.VAL, Role.VAL});
@@ -39,7 +50,12 @@ final class SyscallTable {
         BY_NR[61] = new Entry(61, "wait4", true, 0, new Role[] {Role.VAL, Role.struct(4, true), Role.VAL, Role.struct(144, true)});
         BY_NR[62] = new Entry(62, "kill", false, 0, new Role[] {Role.VAL, Role.VAL});
         BY_NR[63] = new Entry(63, "uname", false, 0, new Role[] {Role.struct(390, true)});
-        BY_NR[72] = new Entry(72, "fcntl", false, 0, new Role[] {Role.VAL, Role.sel(0L, 1L, 2L, 3L, 4L, 1030L, 1031L, 1032L), Role.VAL});
+        BY_NR[72] = Entry.variants(72, "fcntl", 1,
+                new Entry(72, "fcntl", false, 0, new Role[] {Role.VAL, Role.sel(0L, 1L, 2L, 3L, 4L, 1030L, 1031L, 1032L), Role.VAL}),
+                new Entry(72, "fcntl", false, 0, new Role[] {Role.VAL, Role.sel(5L, 36L), Role.struct(32, true)}),
+                new Entry(72, "fcntl", false, 0, new Role[] {Role.VAL, Role.sel(6L, 37L), Role.struct(32, false)}),
+                new Entry(72, "fcntl", true, 0, new Role[] {Role.VAL, Role.sel(7L, 38L), Role.struct(32, false)}));
+        BY_NR[73] = new Entry(73, "flock", true, 0, new Role[] {Role.VAL, Role.VAL});
         BY_NR[74] = new Entry(74, "fsync", true, 0, new Role[] {Role.VAL});
         BY_NR[75] = new Entry(75, "fdatasync", true, 0, new Role[] {Role.VAL});
         BY_NR[76] = new Entry(76, "truncate", false, 0, new Role[] {Role.CSTR, Role.VAL});
@@ -50,11 +66,26 @@ final class SyscallTable {
         BY_NR[91] = new Entry(91, "fchmod", false, 0, new Role[] {Role.VAL, Role.VAL});
         BY_NR[93] = new Entry(93, "fchown", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
         BY_NR[95] = new Entry(95, "umask", false, 0, new Role[] {Role.VAL});
+        BY_NR[96] = new Entry(96, "gettimeofday", false, 0, new Role[] {Role.struct(16, true), Role.VAL});
+        BY_NR[98] = new Entry(98, "getrusage", false, 0, new Role[] {Role.VAL, Role.struct(144, true)});
+        BY_NR[99] = new Entry(99, "sysinfo", false, 0, new Role[] {Role.struct(112, true)});
+        BY_NR[100] = new Entry(100, "times", false, 0, new Role[] {Role.struct(32, true)});
         BY_NR[102] = new Entry(102, "getuid", false, 0, new Role[] {});
         BY_NR[104] = new Entry(104, "getgid", false, 0, new Role[] {});
         BY_NR[107] = new Entry(107, "geteuid", false, 0, new Role[] {});
         BY_NR[108] = new Entry(108, "getegid", false, 0, new Role[] {});
+        BY_NR[109] = new Entry(109, "setpgid", false, 0, new Role[] {Role.VAL, Role.VAL});
         BY_NR[110] = new Entry(110, "getppid", false, 0, new Role[] {});
+        BY_NR[112] = new Entry(112, "setsid", false, 0, new Role[] {});
+        BY_NR[115] = new Entry(115, "getgroups", false, 0, new Role[] {Role.VAL, Role.array(0, 4, true)});
+        BY_NR[121] = new Entry(121, "getpgid", false, 0, new Role[] {Role.VAL});
+        BY_NR[137] = new Entry(137, "statfs", false, 0, new Role[] {Role.CSTR, Role.struct(120, true)});
+        BY_NR[138] = new Entry(138, "fstatfs", false, 0, new Role[] {Role.VAL, Role.struct(120, true)});
+        BY_NR[157] = Entry.variants(157, "prctl", 0,
+                new Entry(157, "prctl", false, 0, new Role[] {Role.sel(1L, 3L, 4L, 7L, 8L, 21L, 23L, 24L, 29L, 30L, 36L, 38L, 39L), Role.VAL, Role.VAL, Role.VAL, Role.VAL, Role.VAL}),
+                new Entry(157, "prctl", false, 0, new Role[] {Role.sel(2L, 37L), Role.struct(4, true)}),
+                new Entry(157, "prctl", false, 0, new Role[] {Role.sel(15L), Role.CSTR}),
+                new Entry(157, "prctl", false, 0, new Role[] {Role.sel(16L), Role.struct(16, true)}));
         BY_NR[186] = new Entry(186, "gettid", false, 0, new Role[] {});
         BY_NR[217] = new Entry(217, "getdents64", false, 0, new Role[] {Role.VAL, Role.bytes(2, true, true), Role.VAL});
         BY_NR[247] = new Entry(247, "waitid", true, 0, new Role[] {Role.VAL, Role.VAL, Role.struct(128, true), Role.VAL, Role.struct(144, true)});

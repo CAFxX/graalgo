@@ -31,6 +31,20 @@ import (
 //   - a site's argument beyond the entry's roles is a value;
 //   - an enosys entry never reaches the kernel, so only its number and name
 //     are checked against the sites, not their arguments;
+//   - an iov role's pointer is &v[0] of a []syscall.Iovec (16 bytes an
+//     element) counted by uintptr(len(v)), a msghdr role's is a
+//     *syscall.Msghdr (56 bytes), an array role's a *T (or &v[0], counted
+//     by len(v)) with T of the declared size: the layouts the executor
+//     reads words from by offset;
+//   - a number with several lines selects between them by one sel role: a
+//     site that passes a constant selector must satisfy the variant that
+//     lists it (a constant no variant lists is a request the executor
+//     refuses), any other site some variant, and every variant must have an
+//     accepted site unless it says abi (the kernel's layout, which no
+//     standard-library call exercises: an entry of abi variants only needs
+//     no site at all);
+//   - a "site NAME NR" line makes the calls through a variable NAME (fcntl's
+//     FcntlFlock) the sites of NR;
 //   - sites inside the table's afterfork functions are skipped, which is sound
 //     only while the table has no fork entry (checked), and every afterfork
 //     exemption still has sites (checked: no stale exemption).
@@ -45,6 +59,10 @@ func Check(t *Table, sites []Site) []string {
 		if n, ok := child[s.Func]; ok {
 			child[s.Func] = n + 1
 			continue
+		}
+		if nr, ok := t.Via[s.Name]; ok && s.Nr < 0 {
+			s.Nr = int64(nr)
+			s.Name = "" // named by the entry below
 		}
 		byNr[s.Nr] = append(byNr[s.Nr], s)
 	}
@@ -67,82 +85,196 @@ func Check(t *Table, sites []Site) []string {
 	bad := func(e Entry, format string, a ...any) {
 		problems = append(problems, fmt.Sprintf("%d %s: %s", e.Nr, e.Name, fmt.Sprintf(format, a...)))
 	}
-	for _, e := range t.Entries {
+	for i := 0; i < len(t.Entries); {
+		j := i + 1
+		for j < len(t.Entries) && t.Entries[j].Nr == t.Entries[i].Nr {
+			j++
+		}
+		group := t.Entries[i:j]
+		i = j
+		e := group[0]
 		ss := byNr[int64(e.Nr)]
-		if len(ss) == 0 {
+		if len(ss) == 0 && !allABI(group) {
 			bad(e, "no call site in the standard library issues system call %d: the entry is not derived from source", e.Nr)
 			continue
 		}
+		accepted := make([]int, len(group))
 		for _, s := range ss {
 			// internal/syscall/unix names its numbers fooTrap; the kernel's name
-			// may carry a prefix the Go constant drops (fstatatTrap is newfstatat).
+			// may carry a prefix the Go constant drops (fstatfsTrap is newfstatat).
 			trap, isTrap := strings.CutSuffix(s.Name, "trap")
-			if s.Name != e.Name && !(isTrap && trap != "" && strings.HasSuffix(strings.ReplaceAll(e.Name, "_", ""), strings.ReplaceAll(trap, "_", ""))) {
+			if s.Name != "" && s.Name != e.Name && !(isTrap && trap != "" && strings.HasSuffix(strings.ReplaceAll(e.Name, "_", ""), strings.ReplaceAll(trap, "_", ""))) {
 				bad(e, "%s issues %d as SYS_%s, not %s", s.Pos, e.Nr, s.Name, e.Name)
 			}
 			if e.ENOSYS {
 				continue
 			}
-			for i, got := range s.Roles {
-				arg := "a" + strconv.Itoa(i+1)
-				if i >= len(e.Roles) {
-					if got != "val" {
-						bad(e, "%s passes %s at %s, which the entry does not declare", s.Pos, got, arg)
-					}
+			var first []string
+			ok := false
+			for k, v := range group {
+				if !offers(v, s) {
 					continue
 				}
-				r := e.Roles[i]
-				switch r.Kind {
-				case Val, Sel:
-					if got != "val" {
-						bad(e, "%s passes %s at %s, declared %s", s.Pos, got, arg, r)
-					}
-				case CStr:
-					if got != "cstr" {
-						bad(e, "%s passes %s at %s, declared cstr", s.Pos, got, arg)
-					}
-				case Struct:
-					if got != "ptr:"+r.Type {
-						bad(e, "%s passes %s at %s, declared %s", s.Pos, got, arg, r)
-					} else if i >= len(s.Size) || s.Size[i] < 0 {
-						bad(e, "%s: %s at %s holds pointers, which a struct role does not translate", s.Pos, r.Type, arg)
-					} else if s.Size[i] != r.Size {
-						bad(e, "%s: %s at %s is %d bytes, declared %d", s.Pos, r.Type, arg, s.Size[i], r.Size)
-					}
-				case Bytes:
-					if got == "byteptr-param" || got == "rawptr" {
-						// A caller's *byte or unsafe.Pointer with a caller's length (readlen,
-						// sendto's address): the static tie is not derivable. The length word
-						// must be a value — or, for an indirect length, the designated
-						// struct role, checked at its own position —, and the executor bounds
-						// the buffer by the Go object at run time.
-						if !r.LenIndirect && (r.LenArg >= len(s.Roles) || s.Roles[r.LenArg] != "val") {
-							bad(e, "%s: the length of the %s buffer at %s is not a value", s.Pos, got, arg)
-						}
-						continue
-					}
-					if r.LenIndirect {
-						bad(e, "%s passes %s at %s, an indirect length needs a caller's pointer", s.Pos, got, arg)
-						continue
-					}
-					if got != "buf:byte" && got != "buf:uint8" {
-						bad(e, "%s passes %s at %s, declared %s", s.Pos, got, arg, r)
-						continue
-					}
-					if r.LenArg >= len(s.Len) || s.Buf[i] == "" || s.Len[r.LenArg] != s.Buf[i] {
-						l := ""
-						if r.LenArg < len(s.Len) {
-							l = s.Len[r.LenArg]
-						}
-						bad(e, "%s: the length of the buffer %s at %s is not a%d = uintptr(len(%s)) (a%d is len(%s))",
-							s.Pos, s.Buf[i], arg, r.LenArg+1, s.Buf[i], r.LenArg+1, l)
-					}
+				msgs := matchSite(v, s)
+				if len(msgs) == 0 {
+					accepted[k]++
+					ok = true
+					continue
+				}
+				if first == nil {
+					first = msgs
 				}
 			}
-			if len(s.Roles) < len(e.Roles) {
-				bad(e, "%s passes %d arguments, the entry declares %d", s.Pos, len(s.Roles), len(e.Roles))
+			if !ok && first != nil {
+				for _, m := range first {
+					bad(e, "%s", m)
+				}
+			}
+		}
+		if len(group) > 1 {
+			for k, v := range group {
+				if accepted[k] == 0 && !v.ABI {
+					bad(v, "variant %s has no call site in the standard library that it accepts: not derived from source (say abi if it is the kernel's layout)", v.Roles[v.Selector()])
+				}
 			}
 		}
 	}
 	return problems
 }
+
+func allABI(group []Entry) bool {
+	for _, e := range group {
+		if !e.ABI {
+			return false
+		}
+	}
+	return true
+}
+
+// offers reports whether site s can be a call of variant v: always for an
+// entry without variants, and for a variant when the site's selector is not
+// a constant or v lists it.
+func offers(v Entry, s Site) bool {
+	sel := v.Selector()
+	if sel < 0 || sel >= len(s.HasConst) || !s.HasConst[sel] {
+		return true
+	}
+	for _, x := range v.Roles[sel].Values {
+		if x == s.Const[sel] {
+			return true
+		}
+	}
+	return false
+}
+
+// matchSite returns what site s passes that entry e does not declare.
+func matchSite(e Entry, s Site) []string {
+	var problems []string
+	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
+	for i, got := range s.Roles {
+		arg := "a" + strconv.Itoa(i+1)
+		if i >= len(e.Roles) {
+			if got != "val" {
+				bad("%s passes %s at %s, which the entry does not declare", s.Pos, got, arg)
+			}
+			continue
+		}
+		r := e.Roles[i]
+		switch r.Kind {
+		case Val, Sel:
+			if got != "val" && !(r.FD && got == "uintptr-param") {
+				bad("%s passes %s at %s, declared %s", s.Pos, got, arg, r)
+			}
+		case CStr:
+			if got != "cstr" {
+				bad("%s passes %s at %s, declared cstr", s.Pos, got, arg)
+			}
+		case Struct:
+			if got != "ptr:"+r.Type {
+				bad("%s passes %s at %s, declared %s", s.Pos, got, arg, r)
+			} else if i >= len(s.Size) || s.Size[i] < 0 {
+				bad("%s: %s at %s holds pointers, which a struct role does not translate", s.Pos, r.Type, arg)
+			} else if s.Size[i] != r.Size {
+				bad("%s: %s at %s is %d bytes, declared %d", s.Pos, r.Type, arg, s.Size[i], r.Size)
+			}
+		case Msghdr:
+			if got != "ptr:"+msghdrType {
+				bad("%s passes %s at %s, declared %s", s.Pos, got, arg, r)
+			} else if s.Elem[i] != msghdrSize {
+				bad("%s: %s at %s is %d bytes, the executor reads %d", s.Pos, msghdrType, arg, s.Elem[i], msghdrSize)
+			}
+		case Iov:
+			problems = append(problems, matchBuf(r, s, i, "buf:"+iovecType, iovecSize)...)
+		case Bytes:
+			if r.Scale > 0 {
+				if got == "ptr:"+r.Type { // the first element of a caller's slice, counted by a value
+					if r.LenArg >= len(s.Roles) || s.Roles[r.LenArg] != "val" {
+						bad("%s: the count of the %s array at %s is not a value", s.Pos, r.Type, arg)
+					} else if s.Elem[i] != r.Scale {
+						bad("%s: %s at %s is %d bytes, declared %d", s.Pos, r.Type, arg, s.Elem[i], r.Scale)
+					}
+					continue
+				}
+				problems = append(problems, matchBuf(r, s, i, "buf:"+r.Type, r.Scale)...)
+				continue
+			}
+			if got == "byteptr-param" || got == "rawptr" {
+				// A caller's *byte or unsafe.Pointer with a caller's length (readlen,
+				// sendto's address): the static tie is not derivable. The length word
+				// must be a value — or, for an indirect length, the designated
+				// struct role, checked at its own position —, and the executor bounds
+				// the buffer by the Go object at run time.
+				if !r.LenIndirect && (r.LenArg >= len(s.Roles) || s.Roles[r.LenArg] != "val") {
+					bad("%s: the length of the %s buffer at %s is not a value", s.Pos, got, arg)
+				}
+				continue
+			}
+			if r.LenIndirect {
+				bad("%s passes %s at %s, an indirect length needs a caller's pointer", s.Pos, got, arg)
+				continue
+			}
+			if got != "buf:byte" && got != "buf:uint8" {
+				bad("%s passes %s at %s, declared %s", s.Pos, got, arg, r)
+				continue
+			}
+			problems = append(problems, matchBuf(r, s, i, got, 1)...)
+		}
+	}
+	if len(s.Roles) < len(e.Roles) {
+		bad("%s passes %d arguments, the entry declares %d", s.Pos, len(s.Roles), len(e.Roles))
+	}
+	return problems
+}
+
+// matchBuf checks a buffer role (bytes, iov, array) against the site's
+// argument i: the pointer is &v[0] of a slice of the elements `want` names
+// (elemSize bytes each), and the count argument is uintptr(len(v)) of that
+// slice.
+func matchBuf(r Role, s Site, i int, want string, elemSize int64) []string {
+	arg := "a" + strconv.Itoa(i+1)
+	got := s.Roles[i]
+	if got != want {
+		return []string{fmt.Sprintf("%s passes %s at %s, declared %s", s.Pos, got, arg, r)}
+	}
+	if s.Elem[i] != elemSize {
+		return []string{fmt.Sprintf("%s: %s at %s has %d-byte elements, the executor reads %d", s.Pos, want, arg, s.Elem[i], elemSize)}
+	}
+	if r.LenArg >= len(s.Len) || s.Buf[i] == "" || s.Len[r.LenArg] != s.Buf[i] {
+		l := ""
+		if r.LenArg < len(s.Len) {
+			l = s.Len[r.LenArg]
+		}
+		return []string{fmt.Sprintf("%s: the length of the buffer %s at %s is not a%d = uintptr(len(%s)) (a%d is len(%s))",
+			s.Pos, s.Buf[i], arg, r.LenArg+1, s.Buf[i], r.LenArg+1, l)}
+	}
+	return nil
+}
+
+// The pointer-holding layouts the executor translates by offset
+// (graalgo/syscall/Part.java) and their sizes on linux/amd64.
+const (
+	iovecType  = "syscall.Iovec"
+	iovecSize  = 16
+	msghdrType = "syscall.Msghdr"
+	msghdrSize = 56
+)

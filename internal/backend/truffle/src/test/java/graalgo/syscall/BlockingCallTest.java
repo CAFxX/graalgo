@@ -5,7 +5,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import graalgo.go.values.Flat;
 import graalgo.sched.SchedulerCore;
 
 /**
@@ -48,15 +47,13 @@ public final class BlockingCallTest {
             s.spawn(() -> {
                 try {
                     try {
-                        BlockingCall.run(null, s, e, e.nr, new long[6], e.roles, new Flat[0], new long[0],
-                                new byte[0][], 0, r -> {
+                        BlockingCall.run(null, s, e, e.nr, new long[6], new Part[0], 0, r -> {
                                     throw new RejectedExecutionException("planted: no thread");
                                 });
                     } catch (RejectedExecutionException x) {
                         refused.set(x);
                     }
-                    second.set(BlockingCall.run(null, s, e, e.nr, new long[6], e.roles, new Flat[0], new long[0],
-                            new byte[0][], 0)[0]);
+                    second.set(BlockingCall.run(null, s, e, e.nr, new long[6], new Part[0], 0)[0]);
                 } finally {
                     finished.countDown();
                 }

@@ -39,6 +39,16 @@ type Site struct {
 	// pointer, the type's size in bytes under gc on linux/amd64; -1 for
 	// every other role and for a pointee with pointers.
 	Size []int64
+	// Elem: per argument, the size under gc linux/amd64 of the pointee of a
+	// "ptr:" role or the element of a "buf:" role, pointers or not; -1 for
+	// every other role. Only the pointer-holding structs and arrays a table
+	// role translates by layout (iovec, msghdr, array roles) are checked
+	// against it.
+	Elem []int64
+	// Const: per argument, its value when the site passes a constant
+	// (HasConst), e.g. the request of an ioctl.
+	Const    []int64
+	HasConst []bool
 }
 
 // amd64 is gc's layout of the tracked platform.
@@ -230,11 +240,26 @@ func (w *world) callSite(info *types.Info, fd *ast.FuncDecl, fn *types.Func, c *
 	}
 	s.Name = strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(s.Name, "syscall."), "_"), "SYS_"), "sys_"))
 	for _, a := range c.Args[1:] {
-		role, buf := w.role(info, fd, a)
+		role, buf, elem := w.role(info, fd, a)
 		s.Roles = append(s.Roles, role)
+		size := int64(-1)
+		if elem != nil {
+			size = amd64.Sizeof(elem)
+		}
+		s.Elem = append(s.Elem, size)
+		cv, ok := int64(0), false
+		if tv := info.Types[a]; tv.Value != nil {
+			if v, exact := constant.Int64Val(constant.ToInt(tv.Value)); exact {
+				cv, ok = v, true
+			} else if u, exact := constant.Uint64Val(constant.ToInt(tv.Value)); exact {
+				cv, ok = int64(u), true
+			}
+		}
+		s.Const = append(s.Const, cv)
+		s.HasConst = append(s.HasConst, ok)
 		s.Buf = append(s.Buf, buf)
 		s.Len = append(s.Len, lenOf(info, a))
-		size := int64(-1)
+		size = int64(-1)
 		if t := pointee(info, a); t != nil && strings.HasPrefix(role, "ptr:") && !hasPointers(t) {
 			size = amd64.Sizeof(t)
 		}
@@ -298,63 +323,63 @@ func lenOf(info *types.Info, e ast.Expr) string {
 
 // role classifies one argument expression of a raw system call; for a
 // buffer it also returns the slice expression the pointer points into.
-func (w *world) role(info *types.Info, fd *ast.FuncDecl, e ast.Expr) (string, string) {
+func (w *world) role(info *types.Info, fd *ast.FuncDecl, e ast.Expr) (string, string, types.Type) {
 	e = ast.Unparen(e)
 	if tv := info.Types[e]; tv.Value != nil {
-		return "val", ""
+		return "val", "", nil
 	}
 	c, ok := e.(*ast.CallExpr)
 	if !ok || len(c.Args) != 1 || !info.Types[c.Fun].IsType() {
 		if b, ok := info.Types[e].Type.Underlying().(*types.Basic); ok && b.Kind() == types.Uintptr {
 			if id, ok := e.(*ast.Ident); ok && isParam(info, fd, id) {
-				return "uintptr-param", "" // caller-supplied word: value or opaque pointer (ioctl arg, mmap addr)
+				return "uintptr-param", "", nil // caller-supplied word: value or opaque pointer (ioctl arg, mmap addr)
 			}
 		}
-		return "val", ""
+		return "val", "", nil
 	}
 	inner := ast.Unparen(c.Args[0])
 	it := info.Types[inner].Type
 	if b, ok := it.Underlying().(*types.Basic); !ok || b.Kind() != types.UnsafePointer {
-		return "val", "" // uintptr(fd), uintptr(len(p)), ...
+		return "val", "", nil // uintptr(fd), uintptr(len(p)), ...
 	}
 	// uintptr(<unsafe.Pointer expr>)
 	if id, ok := inner.(*ast.Ident); ok { // _p0, assigned from &p[0] earlier in the wrapper
 		if el, sl := assignedSliceElem(info, fd, id); el != nil {
-			return "buf:" + typeName(el), sl
+			return "buf:" + typeName(el), sl, el
 		}
-		return "rawptr", "" // unsafe.Pointer parameter (sockaddr, sockopt value): its length is a sibling argument
+		return "rawptr", "", nil // unsafe.Pointer parameter (sockaddr, sockopt value): its length is a sibling argument
 	}
 	pc, ok := inner.(*ast.CallExpr)
 	if !ok || len(pc.Args) != 1 {
-		return "ptr:?", ""
+		return "ptr:?", "", nil
 	}
 	x := ast.Unparen(pc.Args[0])
 	if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
 		if ix, ok := ast.Unparen(u.X).(*ast.IndexExpr); ok { // &v[0]
 			switch ct := info.Types[ix.X].Type.Underlying().(type) {
 			case *types.Slice:
-				return "buf:" + typeName(ct.Elem()), types.ExprString(ast.Unparen(ix.X))
+				return "buf:" + typeName(ct.Elem()), types.ExprString(ast.Unparen(ix.X)), ct.Elem()
 			case *types.Array:
-				return "buf:" + typeName(ct.Elem()), types.ExprString(ast.Unparen(ix.X))
+				return "buf:" + typeName(ct.Elem()), types.ExprString(ast.Unparen(ix.X)), ct.Elem()
 			}
 		}
 	}
 	if sd, ok := x.(*ast.CallExpr); ok && len(sd.Args) == 1 && isBuiltin(info, sd.Fun, "SliceData") { // unsafe.SliceData(v)
 		if st, ok := info.Types[sd.Args[0]].Type.Underlying().(*types.Slice); ok {
-			return "buf:" + typeName(st.Elem()), types.ExprString(ast.Unparen(sd.Args[0]))
+			return "buf:" + typeName(st.Elem()), types.ExprString(ast.Unparen(sd.Args[0])), st.Elem()
 		}
 	}
 	pt, ok := info.Types[x].Type.Underlying().(*types.Pointer)
 	if !ok {
-		return "ptr:?", ""
+		return "ptr:?", "", nil
 	}
 	if b, ok := pt.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 {
 		if id, ok := x.(*ast.Ident); ok && isParam(info, fd, id) {
-			return "byteptr-param", "" // a caller's *byte: a buffer whose length is a sibling parameter (readlen)
+			return "byteptr-param", "", nil // a caller's *byte: a buffer whose length is a sibling parameter (readlen)
 		}
-		return "cstr", "" // *byte from BytePtrFromString: NUL-terminated
+		return "cstr", "", nil // *byte from BytePtrFromString: NUL-terminated
 	}
-	return "ptr:" + typeName(pt.Elem()), ""
+	return "ptr:" + typeName(pt.Elem()), "", pt.Elem()
 }
 
 // isBuiltin reports whether fun names the builtin (unsafe.SliceData, ...).

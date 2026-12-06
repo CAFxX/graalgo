@@ -1,6 +1,10 @@
 package graalgo.syscall;
 
 import graalgo.jfr.ParkReason;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 import graalgo.sched.GoroutineHandle;
 import graalgo.sched.SchedulerCore;
 
@@ -28,6 +32,16 @@ public final class Signals {
     private static final int SIGKILL = 9;
     private static final int SIGSTOP = 19;
 
+    /** libc {@code signal(sig, handler)}: only ever called with SIG_DFL, to undo an inherited SIG_IGN ({@link #unignore}) or to die ({@link #dieOf}). */
+    private static final MethodHandle SIGNAL = Linker.nativeLinker().downcallHandle(
+            Linker.nativeLinker().defaultLookup().find("signal").orElseThrow(),
+            FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+
+    /** libc {@code raise(sig)}: the signal to this thread, with whatever disposition libc then finds. */
+    private static final MethodHandle RAISE = Linker.nativeLinker().downcallHandle(
+            Linker.nativeLinker().defaultLookup().find("raise").orElseThrow(),
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+
     /** The process's one queue (signal dispositions are process-global); its state is guarded by its own monitor. */
     private static final Signals SIGNALS = new Signals();
 
@@ -35,6 +49,9 @@ public final class Signals {
     private long wanted;
     private long ignored;
     private long pending;
+    /** Signals whose inherited disposition has been looked at ({@link #probe}) and those that arrived ignored. */
+    private long probed;
+    private long initiallyIgnored;
     /** The goroutine parked in {@link #recv}, if any. */
     private GoroutineHandle receiver;
     /** A signal taken by {@link #recv} whose receiver has not asked for the next one yet. */
@@ -64,6 +81,46 @@ public final class Signals {
         return SIGNALS.doEnable(sig);
     }
 
+    /**
+     * gc's {@code sigInitIgnored}: a signal the process was started with ignored ({@code nohup}
+     * ignores SIGHUP) counts as ignored until the program asks for it, and goes back to ignored
+     * when it stops asking. The JVM leaves such a disposition alone, so the first touch of a
+     * signal reads it: a handler swapped in and out again (the window in which the default
+     * action applies is the cost of not reading it for every signal at startup). Guarded by
+     * {@code this}.
+     */
+    private void probe(int sig, sun.misc.Signal s) {
+        if ((probed & bit(sig)) != 0) {
+            return;
+        }
+        probed |= bit(sig);
+        try {
+            sun.misc.SignalHandler old = sun.misc.Signal.handle(s, sun.misc.SignalHandler.SIG_DFL);
+            sun.misc.Signal.handle(s, old);
+            if (old == sun.misc.SignalHandler.SIG_IGN) {
+                initiallyIgnored |= bit(sig);
+                ignored |= bit(sig);
+            }
+        } catch (IllegalArgumentException e) {
+            // reserved by the JVM: never ignored, never handed out
+        }
+    }
+
+    /**
+     * Back to the default disposition (SIG_DFL) by libc, for a signal the process was started
+     * with ignored. The JVM never replaces such a disposition of SIGHUP, SIGINT or SIGTERM (its
+     * {@code JVM_RegisterSignal} answers SIG_IGN and installs nothing), so a handler could not be
+     * registered while it stays: gc's Notify overrides an inherited ignore, and this is what lets it.
+     * Resetting installs no native handler, so no signal runs native code on a JVM thread.
+     */
+    private static void unignore(int sig) {
+        try {
+            long unused = (long) SIGNAL.invokeExact(sig, 0L);
+        } catch (Throwable t) {
+            throw new IllegalStateException("signal(" + sig + ", SIG_DFL) downcall failed", t);
+        }
+    }
+
     private String doEnable(int sig) {
         if (sig == SIGKILL || sig == SIGSTOP) {
             return null;
@@ -73,6 +130,10 @@ public final class Signals {
             return "signal " + sig + " is not supported by graalgo (no JVM name)";
         }
         synchronized (this) {
+            probe(sig, s);
+            if ((initiallyIgnored & bit(sig)) != 0 && (wanted & bit(sig)) == 0) {
+                unignore(sig);
+            }
             try {
                 sun.misc.Signal.handle(s, h -> deliver(sig));
             } catch (IllegalArgumentException e) {
@@ -95,11 +156,18 @@ public final class Signals {
             return;
         }
         synchronized (this) {
+            probe(sig, s);
+            // A signal that arrived while wanted stays queued: Stop's caller waits for it to be
+            // handed to the channel it stopped (waitUntilIdle), as gc's does.
             wanted &= ~bit(sig);
-            pending &= ~bit(sig);
-            if ((ignored & bit(sig)) == 0) {
-                dispose(s, sun.misc.SignalHandler.SIG_DFL);
+            if ((initiallyIgnored & bit(sig)) != 0) {
+                // Back to what the process was started with; gc's Ignored stays false, as it
+                // only reports what the program itself ignored or what was ignored at start.
+                dispose(s, sun.misc.SignalHandler.SIG_IGN);
             }
+            // Otherwise the handler stays: a signal the JVM has queued for it must still reach
+            // deliver, which gives it gc's default action (ends the program, or is dropped).
+            // Replacing it with SIG_DFL would lose such a signal (os/signal's TestAtomicStop).
         }
     }
 
@@ -114,6 +182,7 @@ public final class Signals {
             return;
         }
         synchronized (this) {
+            probe(sig, s);
             wanted &= ~bit(sig);
             pending &= ~bit(sig);
             ignored |= bit(sig);
@@ -128,6 +197,10 @@ public final class Signals {
 
     private boolean isIgnored(int sig) {
         synchronized (this) {
+            sun.misc.Signal s = sig > 0 && sig < 64 ? named(sig) : null;
+            if (s != null && sig != SIGKILL && sig != SIGSTOP) {
+                probe(sig, s);
+            }
             return sig > 0 && sig < 64 && (ignored & bit(sig)) != 0;
         }
     }
@@ -141,23 +214,56 @@ public final class Signals {
         }
     }
 
-    /** The JVM handler: queue the signal and wake the receiver (dispatcher thread). */
+    /**
+     * Ends the process by {@code sig}: the default disposition back, by libc (the JDK's own
+     * {@code Signal.raise} refuses a signal that has no Java handler), and the signal re-sent.
+     */
+    private static void dieOf(int sig) {
+        try {
+            long unused = (long) SIGNAL.invokeExact(sig, 0L);
+            int rc = (int) RAISE.invokeExact(sig);
+            throw new IllegalStateException("raise(" + sig + ") with the default disposition returned " + rc);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new IllegalStateException("raise(" + sig + ") downcall failed", t);
+        }
+    }
+
+    /** The signals whose default action in gc is to end the program (SIGHUP, SIGINT, SIGTERM). */
+    private static boolean killsByDefault(int sig) {
+        return sig == 1 || sig == 2 || sig == 15;
+    }
+
+    /**
+     * The JVM handler: queue the signal and wake the receiver (dispatcher thread). A signal that
+     * is no longer wanted (the handler was still installed when {@code signal_disable} ran) takes
+     * the default action, as gc's {@code sigsend} refusing it does: SIGHUP, SIGINT and SIGTERM end
+     * the program by their own signal; the rest are caught and dropped.
+     */
     private void deliver(int sig) {
         GoroutineHandle g;
+        boolean die;
         synchronized (this) {
             if ((wanted & bit(sig)) == 0) {
-                return;
+                die = (ignored & bit(sig)) == 0 && killsByDefault(sig);
+                g = null;
+            } else {
+                die = false;
+                pending |= bit(sig);
+                g = receiver;
+                receiver = null;
             }
-            pending |= bit(sig);
-            g = receiver;
-            receiver = null;
+        }
+        if (die) {
+            dieOf(sig);
         }
         if (g != null) {
             SchedulerCore.current().unpark(g);
         }
     }
 
-    /** {@code signal_recv}: the lowest pending wanted signal, parking the goroutine until there is one. */
+    /** {@code signal_recv}: the lowest pending signal, parking the goroutine until there is one. */
     public static int recv() {
         return SIGNALS.doRecv();
     }
@@ -167,7 +273,7 @@ public final class Signals {
         for (;;) {
             synchronized (this) {
                 handling = false;
-                long ready = pending & wanted;
+                long ready = pending;
                 if (ready != 0) {
                     int sig = Long.numberOfTrailingZeros(ready);
                     pending &= ~bit(sig);
@@ -185,7 +291,7 @@ public final class Signals {
     }
 
     /**
-     * {@code signalWaitUntilIdle}: returns when no wanted signal is pending or being handled, so
+     * {@code signalWaitUntilIdle}: returns when no signal is pending or being handled, so
      * that Stop's caller knows every signal sent before it has been handed to a channel.
      */
     public static void waitUntilIdle() {
@@ -196,7 +302,7 @@ public final class Signals {
         SchedulerCore sched = SchedulerCore.current();
         for (;;) {
             synchronized (this) {
-                if ((pending & wanted) == 0 && !handling) {
+                if (pending == 0 && !handling) {
                     return;
                 }
             }

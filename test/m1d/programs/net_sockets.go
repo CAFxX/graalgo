@@ -2,8 +2,11 @@
 // poller: TCP echo over loopback (io.Copy between connections splices),
 // UDP, stream and datagram unix sockets, the errors gc reports (refused,
 // address in use, closed), cancelled dials, DNS-free name handling, the
-// netlink-backed interface list, io.Copy from a file (sendfile), net.Pipe
-// and socket options. Each section is one function.
+// netlink-backed interface list, io.Copy from a file (sendfile), net.Pipe,
+// socket options, vectored writes (net.Buffers: writev) and message
+// sockets (ReadMsgUDP/WriteMsgUDP, unix descriptor passing: sendmsg and
+// recvmsg with a name, an iovec array and control data). Each section is
+// one function.
 package main
 
 import (
@@ -14,7 +17,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -103,14 +105,36 @@ func udp() {
 	fmt.Println(errors.Is(err, os.ErrDeadlineExceeded), errors.As(err, &ne) && ne.Timeout())
 }
 
+// socketDir makes a scratch directory and enters it: a unix socket's name is at most 107 bytes, and
+// a long $TMPDIR (a scratch copy of the repository) would make bind fail, so the sockets are
+// bound by their bare names. cleanup returns to the previous directory and removes the scratch one.
+func socketDir(prefix string) (dir string, cleanup func(), err error) {
+	dir, err = os.MkdirTemp("", prefix)
+	if err != nil {
+		return "", nil, err
+	}
+	prev, err := os.Getwd()
+	if err == nil {
+		err = os.Chdir(dir)
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return dir, func() {
+		os.Chdir(prev)
+		os.RemoveAll(dir)
+	}, nil
+}
+
 func unixSockets() {
-	dir, err := os.MkdirTemp("", "ggunix")
+	_, cleanup, err := socketDir("ggunix")
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "s.sock")
+	defer cleanup()
+	path := "s.sock"
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		fmt.Println("listen", err)
@@ -145,7 +169,7 @@ func unixSockets() {
 	_, err = os.Stat(path)
 	fmt.Println("socket file removed on close", os.IsNotExist(err))
 
-	dpath := filepath.Join(dir, "d.sock")
+	dpath := "d.sock"
 	pc, err := net.ListenPacket("unixgram", dpath)
 	if err != nil {
 		fmt.Println("listenpacket", err)
@@ -294,10 +318,230 @@ func options() {
 	c.Close()
 }
 
+// buffers: net.Buffers.WriteTo reaches writev with up to 1024 iovecs per
+// call: empty and nil members, more members than one call takes, and a total
+// larger than a socket buffer (partial writes and EAGAIN).
+func buffers() {
+	for _, network := range []string{"tcp", "unix"} {
+		addr := "127.0.0.1:0"
+		if network == "unix" {
+			_, cleanup, err := socketDir("ggbufs")
+			if err != nil {
+				fmt.Println(err)
+				return
+			}
+			defer cleanup()
+			addr = "s.sock"
+		}
+		ln, err := net.Listen(network, addr)
+		if err != nil {
+			fmt.Println("listen", err)
+			return
+		}
+		got := make(chan []byte)
+		go func() {
+			c, err := ln.Accept()
+			if err != nil {
+				got <- nil
+				return
+			}
+			b, _ := io.ReadAll(c)
+			c.Close()
+			got <- b
+		}()
+		c, err := net.Dial(network, ln.Addr().String())
+		if err != nil {
+			fmt.Println("dial", err)
+			return
+		}
+		var want []byte
+		bufs := net.Buffers{[]byte("alpha,"), nil, []byte("beta,"), {}, []byte(strings.Repeat("g", 5000))}
+		for i := 0; i < 2500; i++ {
+			bufs = append(bufs, []byte{byte('a' + i%26), byte(i), byte(i >> 8)})
+		}
+		bufs = append(bufs, []byte(strings.Repeat("big!", 1<<19)))
+		for _, b := range bufs {
+			want = append(want, b...)
+		}
+		n, err := bufs.WriteTo(c)
+		fmt.Println(network, "writev", n, err, len(bufs), n == int64(len(want)))
+		c.Close()
+		r := <-got
+		fmt.Println(network, "received", len(r), string(r) == string(want))
+		ln.Close()
+	}
+}
+
+func hexOOB(b []byte) string {
+	msgs, err := syscall.ParseSocketControlMessage(b)
+	if err != nil {
+		return "bad control: " + err.Error()
+	}
+	var sb strings.Builder
+	for _, m := range msgs {
+		fmt.Fprintf(&sb, "[level=%d type=%d len=%d]", m.Header.Level, m.Header.Type, len(m.Data))
+	}
+	return sb.String()
+}
+
+// datagrams: recvmsg and sendmsg with names, data in several iovecs, control
+// data in both directions, and the flags the kernel sets.
+func datagrams() {
+	srv, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		fmt.Println("listen", err)
+		return
+	}
+	defer srv.Close()
+	cli, err := net.DialUDP("udp", nil, srv.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		fmt.Println("dial", err)
+		return
+	}
+	defer cli.Close()
+	raw, _ := srv.SyscallConn()
+	raw.Control(func(fd uintptr) {
+		fmt.Println("pktinfo", syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_PKTINFO, 1))
+	})
+	n, oobn, err := cli.WriteMsgUDP([]byte("message"), nil, nil)
+	fmt.Println("write", n, oobn, err)
+	buf, oob := make([]byte, 64), make([]byte, 128)
+	n, oobn, flags, from, err := srv.ReadMsgUDP(buf, oob)
+	fmt.Println("read", string(buf[:n]), oobn > 0, flags, from.IP, from.Port == cli.LocalAddr().(*net.UDPAddr).Port, err)
+	fmt.Println("control", hexOOB(oob[:oobn]))
+	// An unconnected sender names its destination in the message.
+	un, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer un.Close()
+	n, oobn, err = un.WriteMsgUDP([]byte("addressed"), nil, srv.LocalAddr().(*net.UDPAddr))
+	fmt.Println("write to", n, oobn, err)
+	n, _, flags, from, err = srv.ReadMsgUDP(buf, nil)
+	fmt.Println("read", string(buf[:n]), flags, from.Port == un.LocalAddr().(*net.UDPAddr).Port, err)
+	// A datagram larger than the buffer is truncated and says so; a control
+	// buffer that is too small says so too.
+	cli.Write([]byte("0123456789"))
+	n, oobn, flags, _, err = srv.ReadMsgUDP(buf[:4], oob[:1])
+	fmt.Println("truncated", string(buf[:n]), oobn, flags&syscall.MSG_TRUNC != 0, flags&syscall.MSG_CTRUNC != 0, err)
+	// An empty datagram, and the netip form.
+	cli.Write(nil)
+	n, oobn, flags, from, err = srv.ReadMsgUDP(buf, nil)
+	fmt.Println("empty", n, oobn, flags, from.IP, err)
+	ap := srv.LocalAddr().(*net.UDPAddr).AddrPort()
+	n, _, err = un.WriteMsgUDPAddrPort([]byte("addrport"), nil, ap)
+	fmt.Println("write addrport", n, err)
+	n, oobn, flags, fap, err := srv.ReadMsgUDPAddrPort(buf, nil)
+	fmt.Println("read addrport", string(buf[:n]), oobn, flags, fap.Addr(), err)
+	// A deadline reaches a blocked ReadMsgUDP.
+	srv.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+	_, _, _, _, err = srv.ReadMsgUDP(buf, oob)
+	fmt.Println("deadline", errors.Is(err, os.ErrDeadlineExceeded))
+}
+
+// descriptors: SCM_RIGHTS over a stream and a datagram unix socket, and the
+// sender's name on a datagram.
+func descriptors() {
+	dir, cleanup, err := socketDir("ggfds")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer cleanup()
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: "s.sock", Net: "unix"})
+	if err != nil {
+		fmt.Println("listen", err)
+		return
+	}
+	defer ln.Close()
+	type result struct {
+		text string
+		n    int
+		read string // what the server's ReadMsgUnix returned: printed by the client, in order
+	}
+	res := make(chan result)
+	go func() {
+		c, err := ln.AcceptUnix()
+		if err != nil {
+			res <- result{err.Error(), -1, ""}
+			return
+		}
+		defer c.Close()
+		b, oob := make([]byte, 16), make([]byte, syscall.CmsgSpace(8))
+		n, oobn, flags, _, err := c.ReadMsgUnix(b, oob)
+		read := fmt.Sprint("server read ", string(b[:n]), " ", oobn, " ", flags, " ", err, " ", hexOOB(oob[:oobn]))
+		msgs, _ := syscall.ParseSocketControlMessage(oob[:oobn])
+		fds := []int(nil)
+		for _, m := range msgs {
+			f, err := syscall.ParseUnixRights(&m)
+			if err != nil {
+				fmt.Println("rights", err)
+			}
+			fds = append(fds, f...)
+		}
+		out := make([]string, len(fds))
+		for i, fd := range fds {
+			f := os.NewFile(uintptr(fd), "passed")
+			data, err := io.ReadAll(f)
+			out[i] = fmt.Sprint(string(data), err)
+			f.Close()
+		}
+		res <- result{strings.Join(out, ";"), len(fds), read}
+	}()
+	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: "s.sock", Net: "unix"})
+	if err != nil {
+		fmt.Println("dial", err)
+		return
+	}
+	var files []*os.File
+	for _, text := range []string{"first file", "second file"} {
+		f, err := os.CreateTemp(dir, "pass")
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		f.WriteString(text)
+		f.Seek(0, 0)
+		files = append(files, f)
+	}
+	n, oobn, err := c.WriteMsgUnix([]byte("fds"), syscall.UnixRights(int(files[0].Fd()), int(files[1].Fd())), nil)
+	fmt.Println("client wrote", n, oobn, err)
+	r := <-res
+	fmt.Println(r.read)
+	fmt.Println("passed", r.n, r.text)
+	c.Close()
+	for _, f := range files {
+		f.Close()
+	}
+	// A datagram socket: the sender's address comes back with the message.
+	srvPath, cliPath := "d.sock", "c.sock"
+	srv, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: srvPath, Net: "unixgram"})
+	if err != nil {
+		fmt.Println("listen", err)
+		return
+	}
+	defer srv.Close()
+	cli, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: cliPath, Net: "unixgram"})
+	if err != nil {
+		fmt.Println("listen", err)
+		return
+	}
+	defer cli.Close()
+	n, oobn, err = cli.WriteMsgUnix([]byte("dgram"), nil, &net.UnixAddr{Name: srvPath, Net: "unixgram"})
+	fmt.Println("dgram wrote", n, oobn, err)
+	b := make([]byte, 16)
+	n, oobn, flags, from, err := srv.ReadMsgUnix(b, nil)
+	fmt.Println("dgram read", string(b[:n]), oobn, flags, from.Name == cliPath, from.Net, err)
+}
+
 func socketExtras() {
 	sendfile()
 	pipe()
 	options()
+	buffers()
+	datagrams()
+	descriptors()
 }
 
 func main() {

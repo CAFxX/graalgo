@@ -77,6 +77,15 @@ func TestCheckCatchesPlantedErrors(t *testing.T) {
 		{"indirect length of the wrong type", "55 getsockopt - val val val bytes(*5,out,all) struct(syscall.Linger,4,out)", "passes ptr:syscall._Socklen at a5, declared struct(syscall.Linger,4,out)"},
 		{"socket option length declared a value", "55 getsockopt - val val val bytes(5,out,all) val", "the length of the rawptr buffer at a4 is not a value"},
 		{"struct with pointers", "46 sendmsg - val struct(syscall.Msghdr,56,in) val", "syscall.Msghdr at a2 holds pointers"},
+		{"iovec count from the wrong argument", "20 writev wr val iov(1,in) val", "is not a1 = uintptr(len(iovecs))"},
+		{"iovec array declared bytes", "20 writev wr val bytes(3,in) val", "passes buf:syscall.Iovec at a2, declared bytes(3,in)"},
+		{"msghdr declared bytes", "46 sendmsg wr val bytes(3,in) val", "passes ptr:syscall.Msghdr at a2, declared bytes(3,in)"},
+		{"msghdr declared val", "47 recvmsg rd val val val", "passes ptr:syscall.Msghdr at a2, declared val"},
+		{"array of the wrong element size", "115 getgroups - val array(1,syscall._Gid_t,8,out)", "is 4 bytes, declared 8"},
+		{"array of the wrong element type", "115 getgroups - val array(1,syscall.Timespec,4,out)", "declared array(1,syscall.Timespec,4,out)"},
+		{"variant derived from no site", "72 fcntl - val sel(0,1,2,3,4,1030,1031,1032) val\n72 fcntl - fd sel(5,36) struct(syscall.Flock_t,32,out)", "variant sel(5,36) has no call site"},
+		{"variant contradicting a site", "16 ioctl - val sel(0x5410) val", "passes ptr:int32 at a3, declared val"},
+		{"variant of the wrong layout", "16 ioctl - val sel(0x5410) struct(int32,8,in)", "int32 at a3 is 4 bytes, declared 8"},
 	}
 	for _, p := range planted {
 		tab, err := Parse(p.line)
@@ -100,25 +109,75 @@ func TestParseErrors(t *testing.T) {
 	for _, line := range []string{
 		"x read block val",
 		"0 read maybe val",
-		"0 read block val bytes(2,out,result)",                                         // the length argument is the buffer itself
-		"0 read block val bytes(7,in) val",                                             // out of range
-		"0 read block val bytes(3,sideways) val",                                       // bad direction
-		"0 read block val val val val val val val",                                     // seven roles
-		"0 read block struct(syscall.Stat_t)",                                          // no size, no direction
-		"0 read block struct(syscall.Rlimit,0,in)",                                     // bad size
-		"0 read block struct(syscall.Rlimit,16,rw)",                                    // bad direction
-		"0 read block struct(,16,in)",                                                  // no type
-		"0 read block\n0 read block",                                                   // duplicate
-		"76 truncate wr cstr bytes(1,in)",                                              // wr without a descriptor at a1
-		"55 getsockopt - val val val bytes(*6,out,all) val",                            // an indirect length beyond the roles
-		"55 getsockopt - val val val bytes(*3,out,all) val val",                        // an indirect length that is a val
-		"55 getsockopt - val val val bytes(*5,out,all) struct(syscall._Socklen,8,out)", // ... not of 4 bytes
-		"55 getsockopt - val val val bytes(4,out,all) struct(syscall._Socklen,4,out)",  // a direct length that is a struct
-		"434 pidfd_open enosys val",                                                    // an unimplemented call has no roles
+		"0 read block val bytes(2,out,result)",                                            // the length argument is the buffer itself
+		"0 read block val bytes(7,in) val",                                                // out of range
+		"0 read block val bytes(3,sideways) val",                                          // bad direction
+		"0 read block val val val val val val val",                                        // seven roles
+		"0 read block struct(syscall.Stat_t)",                                             // no size, no direction
+		"0 read block struct(syscall.Rlimit,0,in)",                                        // bad size
+		"0 read block struct(syscall.Rlimit,16,rw)",                                       // bad direction
+		"0 read block struct(,16,in)",                                                     // no type
+		"0 read block\n0 read block",                                                      // duplicate
+		"76 truncate wr cstr bytes(1,in)",                                                 // wr without a descriptor at a1
+		"55 getsockopt - val val val bytes(*6,out,all) val",                               // an indirect length beyond the roles
+		"55 getsockopt - val val val bytes(*3,out,all) val val",                           // an indirect length that is a val
+		"55 getsockopt - val val val bytes(*5,out,all) struct(syscall._Socklen,8,out)",    // ... not of 4 bytes
+		"55 getsockopt - val val val bytes(4,out,all) struct(syscall._Socklen,4,out)",     // a direct length that is a struct
+		"434 pidfd_open enosys val",                                                       // an unimplemented call has no roles
+		"72 fcntl - val sel(1) val\n72 fcntl - val val val",                               // a variant without a selector
+		"72 fcntl - val sel(1) val\n72 fcntl - val sel(0,1) val",                          // one selector value in two variants
+		"72 fcntl - val sel(1) val\n72 fcntl - sel(2) val val",                            // selectors at different positions
+		"72 fcntl - val sel(1) val\n73 fcntl - val sel(2) val",                            // one name, two numbers
+		"72 fcntl - val sel(1) val\n73 flock - val sel(1) val\n72 flock - val sel(2) val", // a number under two names
+		"20 writev wr val iov(2,in) val",                                                  // the count is the iovec itself
+		"20 writev wr val iov(3,in) struct(syscall.Rlimit,16,in)",                         // the count is not a value
+		"20 writev wr val iov(7,in) val",                                                  // the count is out of range
+		"20 writev wr val iov(3,sideways) val",                                            // bad direction
+		"46 sendmsg wr val msghdr(sideways) val",                                          // bad direction
+		"115 getgroups - val array(1,syscall._Gid_t,1,out)",                               // an element of one byte is bytes
+		"115 getgroups - val array(1,,4,out)",                                             // no type
+		"115 getgroups - val array(1,syscall._Gid_t,4,rw)",                                // bad direction
+		"site fcntl64syscall",                                                             // no number
+		"434 pidfd_open enosys abi",                                                       // an unimplemented call has no layout
 	} {
 		if _, err := Parse(line); err == nil {
 			t.Errorf("Parse(%q) accepted", line)
 		}
+	}
+}
+
+// TestABIVariantNeedsNoSite: a variant that says abi is the kernel's layout
+// as no call of the standard library exercises it, so it needs no site (and,
+// when only abi variants exist, the number needs none); a site that
+// contradicts it still fails, and a variant of a call with sites does not
+// excuse the call itself.
+func TestABIVariantNeedsNoSite(t *testing.T) {
+	sites := stdSites(t)
+	for _, line := range []string{
+		"16 ioctl - val sel(0x5401) struct(termios,36,out) abi",
+		"335 nosuchcall - val abi",
+		"16 ioctl - val sel(0x5401) struct(termios,36,out) abi\n16 ioctl - val sel(0x5410) struct(int32,4,in)",
+	} {
+		tab, err := Parse(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if problems := Check(tab, sites); len(problems) != 0 {
+			t.Errorf("%q: %q", line, problems)
+		}
+	}
+}
+
+func TestParseVariants(t *testing.T) {
+	tab, err := Parse("72 fcntl - val sel(0,1) val\n72 fcntl block fd sel(7) struct(syscall.Flock_t,32,in)\n73 flock block val val\nsite FcntlX 72")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tab.Entries) != 3 || tab.Entries[1].Nr != 72 || !tab.Entries[1].MayBlock || tab.Entries[1].Selector() != 1 || tab.Entries[2].Selector() != -1 {
+		t.Errorf("entries: %+v", tab.Entries)
+	}
+	if tab.Via["fcntlx"] != 72 || !tab.Entries[1].Roles[0].FD {
+		t.Errorf("via: %v", tab.Via)
 	}
 }
 

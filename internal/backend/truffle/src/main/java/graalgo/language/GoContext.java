@@ -171,7 +171,7 @@ public final class GoContext {
      * gc's exit abandons them. A bundle reaches the OS only through its own packages.
      */
     @TruffleBoundary
-    int runBundle(graalgo.go.loader.Program program) {
+    int runBundle(graalgo.go.loader.Program program, String executable) {
         if (!env.isNativeAccessAllowed()) {
             // Every system call of a bundle is a Panama downcall (graalgo.syscall.Executor).
             throw new IllegalStateException("the go language makes system calls through native "
@@ -192,7 +192,8 @@ public final class GoContext {
             SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
             graalgo.go.runtime.GoProcess p =
                     new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
-                            program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()));
+                            program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
+                            java.nio.file.Path.of(executable).toAbsolutePath().toString());
             process = p;
             scheduler = sched;
             SchedulerCore prev = SchedulerCore.install(sched);
