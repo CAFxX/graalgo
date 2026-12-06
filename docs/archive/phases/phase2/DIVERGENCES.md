@@ -22,7 +22,7 @@ overridden to report 0. gc truth established empirically vs gc 1.27.1:
 
 Evidence: `phases/phase3/hidden_files/m2/redgreen.md` (red run showing
 `cap=1`/`len=1` pre-fix, green post-fix) and the differential timer
-corpus: [corpus/timers/tm15_timer_chan_len_cap.go](../../../../test/corpus/phase2/timers/tm15_timer_chan_len_cap.go) (+ gc-recorded
+corpus: corpus/timers/tm15_timer_chan_len_cap.go (deleted) (+ gc-recorded
 `.expected`) with its Java translation `testTm15TimerChanLenCap`
 (`verifies: GG-0048`), re-run green as part of the full phase-2 suite
 post-fix.

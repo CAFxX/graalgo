@@ -100,10 +100,10 @@ Verdicts: **DECORATIVE** — on implementation or prose, verifies nothing;
 | `GG-0020 (WS G builtin)` | PanicNode.java:8 | DECORATIVE — annotation on implementation (src/main), not on a test | delete (GG-0020 keeps 18 test-side annotations) |
 | `GG-0020 (WS G builtin)` | PrintNode.java:9 | DECORATIVE — annotation on implementation (src/main), not on a test | delete (GG-0020 keeps 18 test-side annotations) |
 | `GG-0020 (WS G intrinsic surface)` | BuiltinPrint.java:2 | DECORATIVE — annotation on implementation (src/main), not on a test | delete (GG-0020 keeps 18 test-side annotations) |
-| `GG-SCHED-0005 (timer slice)` | [GoTimer.java](../../../internal/backend/truffle/src/main/java/graalgo/runtime/GoTimer.java):47 | DECORATIVE — annotation on implementation (src/main), not on a test | **done 2026-11-18:** now a plain reference to GG-SCHED-0006 |
+| `GG-SCHED-0005 (timer slice)` | GoTimer.java (deleted):47 | DECORATIVE — annotation on implementation (src/main), not on a test | **done 2026-11-18:** now a plain reference to GG-SCHED-0006 |
 | `GG-0020 (WS G intrinsic surface)` | Intrinsics.java:2 | DECORATIVE — annotation on implementation (src/main), not on a test | delete (GG-0020 keeps 18 test-side annotations) |
 | `GG-0020` | Linknames.java:38 | DECORATIVE — annotation on implementation (src/main), not on a test | delete (GG-0020 keeps 18 test-side annotations) |
-| `GG-0048 (timer slice)` | [TimerChan.java](../../../internal/backend/truffle/src/main/java/graalgo/runtime/TimerChan.java):23 | WRONG — on implementation, and GG-0048 is the scheduling-observables bar (verified by the torture and latency suites), not timer channels | delete the annotation |
+| `GG-0048 (timer slice)` | TimerChan.java (deleted):23 | WRONG — on implementation, and GG-0048 is the scheduling-observables bar (verified by the torture and latency suites), not timer channels | delete the annotation |
 | `GG-SCHED-0005 (timer slice)` | [TimerHeap.java](../../../internal/backend/truffle/src/main/java/graalgo/runtime/TimerHeap.java):38 | DECORATIVE — annotation on implementation (src/main), not on a test | **done 2026-11-18:** now a plain reference to GG-SCHED-0006 |
 | `GG-0020 (timer slice)` | Timers.java:17 | DECORATIVE — annotation on implementation (src/main), not on a test | delete (GG-0020 keeps 18 test-side annotations) |
 | `GG-SCHED-0005 (scheduler-aware blocking)` | GoMutex.java:23 | DECORATIVE — annotation on implementation (src/main), not on a test | **done 2026-11-18:** now a plain reference to GG-SCHED-0006 |
