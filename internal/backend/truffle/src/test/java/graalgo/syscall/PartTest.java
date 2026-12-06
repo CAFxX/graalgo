@@ -43,7 +43,8 @@ public final class PartTest {
         return new Flat(t, new long[t.nPrim()], new Object[t.nRef()], new byte[t.nByte()]);
     }
 
-    private static Flat bytes(byte[] b) {
+    /** A Go byte array backed by {@code b} itself. */
+    static Flat bytes(byte[] b) {
         return new Flat(BYTE.backing(), Flat.NO_PRIMS, Flat.NO_REFS, b);
     }
 

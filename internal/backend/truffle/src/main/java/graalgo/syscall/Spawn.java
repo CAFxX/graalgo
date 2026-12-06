@@ -136,9 +136,43 @@ public final class Spawn {
      * Starts the process the encoded request describes: {@code {pid, errno}}; the pid is 0 and
      * errno the error of {@code posix_spawn} (ENOENT, EACCES, ...) when it fails.
      */
-    public static long[] spawn(byte[] req) {
+    public static long[] spawn(byte[] req, Stdio stdio) {
         Request r = decode(req);
         List<Long> temps = new ArrayList<>();
+        List<Stdio.Pump> pumps = new ArrayList<>();
+        if (stdio != null) {
+            // The program's standard descriptors are its context's (ADR-0025 S1): the child gets
+            // their kernel copies, or pipes to the context's streams.
+            long[] errno = new long[1];
+            for (int i = 0; i < r.files.length; i++) {
+                if (r.files[i] >= 0) {
+                    r.files[i] = stdio.childFile(r.files[i], temps, pumps, errno);
+                    if (errno[0] != 0) {
+                        closeAll(temps);
+                        Stdio.dropPumps(pumps);
+                        return new long[] {0, errno[0]};
+                    }
+                }
+            }
+        }
+        long[] result;
+        try {
+            result = spawn(r, temps);
+        } catch (RuntimeException | Error e) {
+            Stdio.dropPumps(pumps);
+            throw e;
+        }
+        if (stdio != null) {
+            if (result[1] == 0) {
+                stdio.startPumps(pumps);
+            } else {
+                Stdio.dropPumps(pumps);
+            }
+        }
+        return result;
+    }
+
+    private static long[] spawn(Request r, List<Long> temps) {
         try (Arena a = Arena.ofConfined()) {
             MemorySegment actions = a.allocate(STATE_BYTES, 16);
             MemorySegment attr = a.allocate(STATE_BYTES, 16);
@@ -164,9 +198,13 @@ public final class Spawn {
         } catch (Throwable t) {
             throw new IllegalStateException("posix_spawn downcall failed", t);
         } finally {
-            for (long fd : temps) {
-                Executor.values(SYS_CLOSE, fd, 0, 0);
-            }
+            closeAll(temps);
+        }
+    }
+
+    private static void closeAll(List<Long> fds) {
+        for (long fd : fds) {
+            Executor.values(SYS_CLOSE, fd, 0, 0);
         }
     }
 

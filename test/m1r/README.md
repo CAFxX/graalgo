@@ -43,6 +43,9 @@ in both goroutine modes, ADR-0020).
 [env.sh](env.sh) embeds [env/probe.go](env/probe.go) with nothing, with only
 the embedder's variables and with the inherited environment allowed
 (`graalgo.launcher.EnvProbe`; BUG-0202).
+[stdio.sh](stdio.sh) runs [stdio/probe.go](stdio/probe.go) in contexts that
+supply their own streams: its descriptors 0-2 are the context's, no write to
+them reaches the JVM's own (`graalgo.launcher.StdioProbe`; ADR-0025 S1, BUG-0240).
 [leak.sh](leak.sh) builds [leak/cycle.go](leak/cycle.go) and runs it in 12
 successive contexts of one JVM per mode (`graalgo.launcher.ContextLeakProbe`):
 every run right, no thread left, live heap flat (≤ 2 MB per cycle; BUG-0052).

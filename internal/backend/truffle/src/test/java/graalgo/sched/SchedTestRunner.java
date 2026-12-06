@@ -61,6 +61,7 @@ public final class SchedTestRunner {
         TESTS.add(graalgo.syscall.EntryTest.class);
         TESTS.add(graalgo.syscall.PartTest.class);
         TESTS.add(graalgo.syscall.SignalsTest.class);
+        TESTS.add(graalgo.syscall.StdioTest.class);
         TESTS.add(graalgo.sched.JfrParkCostTest.class);
     }
 

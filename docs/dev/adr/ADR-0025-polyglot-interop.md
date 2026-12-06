@@ -78,8 +78,16 @@ The three stages land separately, each green on `make pre-land`:
    the end of the run first drain what the pumps have already read
    (non-blocking), so output a child wrote before the parent's `Wait`
    returned precedes the parent's next line, as with a shared descriptor.
-5. **Thread safety.** One lock per slot orders writes and slot changes; it
-   is never held across guest code or a blocking read.
+5. **Thread safety.** One lock per output stream (one lock when the
+   embedder passes the same stream for both) orders descriptor writes, the
+   runtime's reports and the pumps' drains; slot changes take a leaf lock.
+   No lock is held across guest code or a blocking read.
+6. **Words, not paths.** A descriptor word is read as the kernel reads it
+   (32 bits), so no word reaches the process's 0–2. Opening a stream by
+   path (`/dev/stdout`, `/proc/self/fd/1`) does (BUG-0314). A stdin pump of
+   a child and the parent's own reads share one `InputStream`: who gets
+   which bytes is a race, as for two processes reading one pipe; a read the
+   teardown abandoned may consume input after the context is gone.
 
 Alternatives rejected:
 
@@ -202,7 +210,7 @@ Host access stays the embedder's policy (`HostAccess`, `allowHostClassLookup`);
 
 **Guest languages.** No JavaScript or Python distribution is pinned
 (BUG-0243: an owner decision on size, licence and CI cache; options in
-`docs/dev/guest-languages.md` (planned, S3)). Both-way calls with another
+`docs/dev/guest-languages.md` (planned), written in S3). Both-way calls with another
 Truffle language are tested against a minimal test-only language registered
 from the test tree; the host (Java) side is real in the examples.
 
@@ -236,6 +244,7 @@ The Polyglot TCK (`truffle-tck-tests`) is not pinned; adding it is BUG-0313.
   through the context, as for every Truffle language.
 - `isatty(1)` is false in `context` mode (the descriptor is a pipe):
   programs that colour terminal output do not, as under a pipe with gc.
-- Known gaps, each a bug row: `dup` of a stream descriptor (BUG-0310), type
+- Known gaps, each a bug row: `dup` of a stream descriptor (BUG-0310),
+  standard streams opened by path (BUG-0314), type
   members of a package and instantiation (BUG-0311), channels/complex/other
   pointers as opaque handles (BUG-0312), the TCK (BUG-0313).

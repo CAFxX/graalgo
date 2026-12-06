@@ -29,7 +29,11 @@ final class PollIntrinsics {
     /** {@code runtime_pollOpen(fd) (pd uintptr, errno int)}. */
     @TruffleBoundary
     static Object internal_poll_runtime_pollOpen(Node node, long fd) {
-        long[] r = Poller.open(fd);
+        long[] d = graalgo.syscall.Executor.pollDescriptor(node, fd);
+        if (d[1] != 0) {
+            return new Object[] {0L, d[1]};
+        }
+        long[] r = Poller.open(d[0]);
         return new Object[] {r[0], r[1]};
     }
 

@@ -16,8 +16,6 @@ and maps are proxies, `func` is executable, a host exception is a Go `error`).
   `nil` singleton, strings, slices and structs as array elements and members,
   maps as hash entries, `Closure` as executable, the module object, then the
   TCK).
-- [BUG-0240](../../docs/dev/bugs.md): a host that calls into a Go program
-  also wants the program's output on the host's streams.
 - [BUG-0243](../../docs/dev/bugs.md): the JavaScript host variant needs a
   guest-language distribution; the Java host does not.
 

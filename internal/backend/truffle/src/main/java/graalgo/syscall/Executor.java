@@ -182,6 +182,13 @@ public final class Executor {
             }
         }
         long[] w = a.clone();
+        // The standard descriptors of a context that supplies the streams (ADR-0025 S1).
+        GoProcess process = GoProcess.get(node);
+        Stdio stdio = process.stdio;
+        long routed = stdio == null ? Stdio.NATIVE : stdio.route(e, a, w);
+        if (routed > 0) {
+            return new Object[] {-1L, 0L, routed};
+        }
         Role[] roles = e.roles;
         Part[] parts = new Part[roles.length];
         long total = 0;
@@ -224,6 +231,11 @@ public final class Executor {
             total += part.nativeSize();
             refused |= part.refused;
         }
+        if (routed == Stdio.EMULATE) {
+            Raw raw = stdio.emulate(nr, a, parts, process.scheduler());
+            copyOut(node, e, raw, parts);
+            return new Object[] {raw.r1, 0L, raw.errno};
+        }
         // A call the kernel will refuse does not wait for its descriptor.
         SchedulerCore sched = refused ? null : offPool(e, w);
         if (sched != null) {
@@ -265,6 +277,34 @@ public final class Executor {
     public static long[] values(long nr, long a1, long a2, long a3) {
         Raw raw = invoke(nr, new long[] {a1, a2, a3, 0, 0, 0});
         return new long[] {raw.r1, raw.errno};
+    }
+
+    /**
+     * The runtime's own {@code fcntl(fd, cmd, arg)} for the program at {@code node}: a standard
+     * descriptor of a context that supplies the streams is answered by its {@link Stdio}.
+     * Returns {@code {r1, errno}}.
+     */
+    @TruffleBoundary
+    public static long[] fcntl(Node node, long fd, long cmd, long arg) {
+        long[] w = {fd, cmd, arg, 0, 0, 0};
+        Stdio stdio = GoProcess.get(node).stdio;
+        Raw raw = stdio == null ? null : stdio.fcntlRoute(w);
+        if (raw == null) {
+            raw = invoke(SYS_FCNTL, w);
+        }
+        return new long[] {raw.r1, raw.errno};
+    }
+
+    /**
+     * The kernel descriptor the runtime poller registers for the program's {@code fd}:
+     * {@code {fd', 0}}, or {@code {-1, errno}} when it is not pollable (a context's stream).
+     */
+    @TruffleBoundary
+    public static long[] pollDescriptor(Node node, long fd) {
+        long[] w = {fd};
+        Stdio stdio = GoProcess.get(node).stdio;
+        long errno = stdio == null ? 0 : stdio.pollRoute(w);
+        return errno != 0 ? new long[] {-1, errno} : new long[] {w[0], 0};
     }
 
     /** The 32-bit value (native byte order) a copied struct role holds, e.g. getsockopt's optlen; 0 for a nil pointer. */

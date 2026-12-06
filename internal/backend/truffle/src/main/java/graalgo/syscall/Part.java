@@ -53,6 +53,7 @@ final class Part {
     private final boolean spread;
     /** An iovec count the kernel refuses is here: the call returns its errno without waiting. */
     boolean refused;
+    /** The native copy; null until {@link #place}d, and for a call {@link Stdio} answers itself. */
     private MemorySegment seg;
 
     private Part(Flat obj, long off, byte[] data, boolean out, boolean filledResult, Part[] kids, int[] kidAt, int[] back,
@@ -259,7 +260,11 @@ final class Part {
         return at + Executor.align(Math.max(data.length, 1));
     }
 
-    /** Copies what the kernel wrote back into the Go objects; {@code r1} is the call's result. */
+    /**
+     * Copies what the kernel wrote back into the Go objects; {@code r1} is the call's result. A
+     * part that was never {@link #place}d belongs to an emulated call, whose answer is already in
+     * {@link #data}.
+     */
     void copyOut(Node node, long r1) {
         if (kids != null) {
             long left = r1;
@@ -283,7 +288,9 @@ final class Part {
         }
         int filled = filledResult ? (int) Math.max(0, Math.min(r1, data.length)) : data.length;
         if (filled > 0) {
-            MemorySegment.copy(seg, ValueLayout.JAVA_BYTE, 0, data, 0, filled);
+            if (seg != null) {
+                MemorySegment.copy(seg, ValueLayout.JAVA_BYTE, 0, data, 0, filled);
+            }
             Unsafe.writeBytes(node, obj, off, data, filled);
         }
     }

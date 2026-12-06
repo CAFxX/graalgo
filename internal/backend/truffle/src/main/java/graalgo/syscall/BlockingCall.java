@@ -82,13 +82,23 @@ final class BlockingCall implements Runnable {
     private static final int DONE = 1;
     private static final int ABANDONED = 2;
 
+    /** The syscall pool, for other daemon work outside the carriers ({@link Stdio.Pump}). */
+    static java.util.concurrent.Executor offPool() {
+        return OFF_POOL;
+    }
+
     /** The goroutine's wait as a Truffle {@code Interruptible} (rule 2). */
     private static final TruffleSafepoint.Interruptible<BlockingCall> AWAIT = BlockingCall::awaitInterruptibly;
 
     private final Entry e;
     private final long nr;
     private final long[] w;
-    /** The native buffers (rule 1); freed exactly once, by {@link #release}. */
+    /**
+     * A Java operation that may block (a read of the context's input stream, {@link Stdio}) in
+     * place of the downcall; null for a system call. It owns no native memory.
+     */
+    private final java.util.concurrent.Callable<Executor.Raw> task;
+    /** The native buffers (rule 1); freed exactly once, by {@link #release}; null for a task. */
     private final MemorySegment block;
     private final Aborter aborter;
     private final Thread waiter;
@@ -99,10 +109,12 @@ final class BlockingCall implements Runnable {
     private volatile Executor.Raw raw;
     private volatile Throwable failure;
 
-    private BlockingCall(Entry e, long nr, long[] w, MemorySegment block, Aborter aborter) {
+    private BlockingCall(Entry e, long nr, long[] w, java.util.concurrent.Callable<Executor.Raw> task,
+            MemorySegment block, Aborter aborter) {
         this.e = e;
         this.nr = nr;
         this.w = w;
+        this.task = task;
         this.block = block;
         this.aborter = aborter;
         this.waiter = Thread.currentThread();
@@ -122,14 +134,41 @@ final class BlockingCall implements Runnable {
             java.util.concurrent.Executor offPool) {
         MemorySegment block = malloc(Math.max(total, 16));
         Executor.place(parts, w, block);
-        BlockingCall c = new BlockingCall(e, nr, w, block, Aborter.of(sched));
+        BlockingCall c = new BlockingCall(e, nr, w, null, block, Aborter.of(sched));
+        // Returns only when the call is done: an abandoned call's buffers are its thread's.
+        Executor.Raw r = c.complete(sched, offPool);
+        try {
+            Executor.copyOut(node, e, r, parts);
+            return new Object[] {r.r1(), 0L, r.errno()};
+        } finally {
+            free(block);
+        }
+    }
+
+    /**
+     * Runs a Java operation that may block (a read of the context's input, {@link Stdio}) for the
+     * calling goroutine of {@code sched} as a may-block call: off the pool, the scheduler slot
+     * released, the wait cancellable. An abandoned task finishes on its thread and its result is
+     * dropped (the program is being torn down).
+     */
+    static Executor.Raw runTask(SchedulerCore sched, java.util.concurrent.Callable<Executor.Raw> task) {
+        return new BlockingCall(null, -1, null, task, null, Aborter.of(sched)).complete(sched, OFF_POOL);
+    }
+
+    /**
+     * The may-block protocol: submit off the pool with the slot released, wait (rule 2), and
+     * return the result with the slot re-acquired. On a cancellation or teardown the call is
+     * abandoned (rule 1) and this goroutine never returns. The caller frees {@link #block} after
+     * a normal return.
+     */
+    private Executor.Raw complete(SchedulerCore sched, java.util.concurrent.Executor offPool) {
         boolean done = false;
         boolean notStarted = false;
         try {
             sched.ioEnter();
-            if (c.aborter.enter(c)) {
+            if (aborter.enter(this)) {
                 try {
-                    offPool.execute(c);
+                    offPool.execute(this);
                 } catch (RuntimeException | Error x) {
                     // The call never started (no thread for it: RejectedExecutionException,
                     // OutOfMemoryError): the program is live, so nothing is aborted — this
@@ -137,20 +176,20 @@ final class BlockingCall implements Runnable {
                     // abort descriptor could never close), the slot is re-acquired, and the
                     // failure propagates as an internal error (BUG-0057).
                     notStarted = true;
-                    c.aborter.leave(c);
+                    aborter.leave(this);
                     free(block);
                     sched.ioExit();
                     throw x;
                 }
-                c.submitted = true;
-                c.await(sched);
-                done = c.state.get() == DONE;
+                submitted = true;
+                await(sched);
+                done = state.get() == DONE;
             }
         } finally {
             if (!done && !notStarted) {
                 // Leaving early: a cancellation is in flight (rethrown), or the scheduler is
                 // torn down. The program is over; the off-pool thread owns the buffers now.
-                c.abandon();
+                abandon();
                 sched.ioAbandon();
             }
         }
@@ -158,18 +197,21 @@ final class BlockingCall implements Runnable {
             sched.freezeForExit(); // throws: the scheduler is torn down (or parks until it is)
             throw new IllegalStateException("graalgo: a torn-down goroutine resumed after a system call");
         }
+        // Done: the buffers are this goroutine's again. A normal return hands them to the caller
+        // (which copies the results out, then frees them); every throw from here frees them.
         try {
             sched.ioExit();
-            Throwable f = c.failure;
-            if (f != null) {
-                throw new IllegalStateException("syscall " + nr + " failed off the carrier pool", f);
-            }
-            Executor.Raw r = c.raw;
-            Executor.copyOut(node, e, r, parts);
-            return new Object[] {r.r1(), 0L, r.errno()};
-        } finally {
+        } catch (RuntimeException | Error x) {
             free(block);
+            throw x;
         }
+        Throwable f = failure;
+        if (f != null) {
+            free(block);
+            throw new IllegalStateException((task != null ? "a blocking operation" : "syscall " + nr)
+                    + " failed off the carrier pool", f);
+        }
+        return raw;
     }
 
     /** Waits until the call is done or the scheduler aborted its calls (rule 2). */
@@ -207,7 +249,7 @@ final class BlockingCall implements Runnable {
     @Override
     public void run() {
         try {
-            raw = e.ready != 0 ? gated() : Executor.invoke(nr, w);
+            raw = task != null ? task.call() : e.ready != 0 ? gated() : Executor.invoke(nr, w);
         } catch (Throwable t) {
             failure = t;
         } finally {
@@ -266,7 +308,11 @@ final class BlockingCall implements Runnable {
         return p.reinterpret(n);
     }
 
+    /** Frees a call's buffers; a task's are null. */
     private static void free(MemorySegment p) {
+        if (p == null) {
+            return;
+        }
         try {
             FREE.invokeExact(p);
         } catch (Throwable t) {
@@ -316,7 +362,7 @@ final class BlockingCall implements Runnable {
             if (aborted) {
                 return false;
             }
-            if (c.e.ready != 0) {
+            if (c.e != null && c.e.ready != 0) {
                 if (fd < 0) {
                     fd = eventfd();
                 }

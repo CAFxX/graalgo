@@ -152,7 +152,7 @@ public final class SpawnTest {
         List<String> full = new ArrayList<>(env);
         full.add("OUT=" + out);
         byte[] req = request(flags | (dir != null ? Spawn.HAS_DIR : 0), pgid, new long[0], dir, "/bin/sh", args, full);
-        long[] r = Spawn.spawn(req);
+        long[] r = Spawn.spawn(req, null);
         assertTrue(r[1] == 0 && r[0] > 0, "spawn failed, errno " + r[1]);
         Executor.Raw raw = Executor.invoke(SYS_WAIT4, new long[] {r[0], 0, 0, 0, 0, 0});
         assertTrue(raw.r1() == r[0], "wait4 returned " + raw.r1() + " errno " + raw.errno());
@@ -196,19 +196,19 @@ public final class SpawnTest {
 
     /** The error of a program that cannot run is posix_spawn's own result, as upstream's child pipe carries it. */
     public void testProgramThatCannotRun() throws Exception {
-        long[] missing = Spawn.spawn(request(0, 0, new long[0], null, "/nonexistent/prog", List.of("prog"), List.of()));
+        long[] missing = Spawn.spawn(request(0, 0, new long[0], null, "/nonexistent/prog", List.of("prog"), List.of()), null);
         assertTrue(missing[0] == 0 && missing[1] == ENOENT, "missing program: " + missing[0] + "/" + missing[1]);
         Path plain = Files.createTempFile("spawntest", ".sh");
         try {
             Files.writeString(plain, "#!/bin/sh\n");
             Files.setPosixFilePermissions(plain, java.util.Set.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ));
-            long[] noexec = Spawn.spawn(request(0, 0, new long[0], null, plain.toString(), List.of("x"), List.of()));
+            long[] noexec = Spawn.spawn(request(0, 0, new long[0], null, plain.toString(), List.of("x"), List.of()), null);
             assertTrue(noexec[0] == 0 && noexec[1] == EACCES, "no exec permission: " + noexec[0] + "/" + noexec[1]);
         } finally {
             Files.deleteIfExists(plain);
         }
         long[] baddir = Spawn.spawn(request(Spawn.HAS_DIR, 0, new long[0], "/nonexistent/dir", "/bin/true", List.of("true"),
-                List.of()));
+                List.of()), null);
         assertTrue(baddir[0] == 0 && baddir[1] == ENOENT, "missing directory: " + baddir[0] + "/" + baddir[1]);
     }
 }

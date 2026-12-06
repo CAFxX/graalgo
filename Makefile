@@ -547,6 +547,7 @@ test-m1r: build java-test-classes
 	GO="$(GO)" test/m1r/run.sh $(M1R_PROGRAMS)
 	GO="$(GO)" test/m1r/stack.sh
 	GO="$(GO)" test/m1r/env.sh
+	GO="$(GO)" test/m1r/stdio.sh
 M1R_PROGRAMS ?=
 
 # The M1c gate (per-push in `make all`): sync's semaphores and notify lists,
@@ -697,7 +698,7 @@ endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
 JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.go.types.LeafTableTest graalgo.go.types.LeafIndexTest graalgo.go.runtime.PtrConvTest graalgo.go.values.ValueEqualityTest graalgo.go.runtime.HandlesTest graalgo.go.runtime.EnvironTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.go.intrinsics.SyscallIntrinsicsTest graalgo.launcher.BundleReadTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
 JAVA_SLOW_TRUFFLE := graalgo.runtime.GcDifferentialTest graalgo.go.runtime.GodebugBundleTest graalgo.launcher.BundleOsArgsTest
-JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.PQueueTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.sched.TeardownContextTest graalgo.syscall.BlockingCallTest graalgo.syscall.EntryTest graalgo.syscall.PartTest graalgo.syscall.SignalsTest graalgo.syscall.SpawnTest graalgo.sched.JfrParkCostTest
+JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.PQueueTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.sched.TeardownContextTest graalgo.syscall.BlockingCallTest graalgo.syscall.EntryTest graalgo.syscall.PartTest graalgo.syscall.SignalsTest graalgo.syscall.SpawnTest graalgo.syscall.StdioTest graalgo.sched.JfrParkCostTest
 JAVA_SLOW_RUNTIME := graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
 java-test-classes: build
 	$(MAKE) -C internal/backend/truffle out/test-classes/.built

@@ -40,11 +40,18 @@ public final class GoContext {
     private final boolean virtualThreads;
     /** Goroutines are continuations on carriers (ADR-0018), not one thread each. */
     private final boolean carrierMode;
+    /** {@code go.Stdio=process}: descriptors 0–2 are the process's (the launchers), not the context's streams. */
+    private final boolean processStdio;
 
     GoContext(GoLanguage language, Env env) {
         this.language = language;
         this.env = env;
         this.truffleContext = env.getContext();
+        String stdio = env.getOptions().get(GoLanguage.Stdio);
+        if (!stdio.equals("context") && !stdio.equals("process")) {
+            throw new IllegalArgumentException("go.Stdio must be 'context' or 'process', got '" + stdio + "'");
+        }
+        this.processStdio = stdio.equals("process");
         // Unset: carrier mode (GG-0074), or -Dgraalgo.sched.goroutines=thread (the opt-in thread mode).
         String threads = env.getOptions().hasBeenSet(GoLanguage.GoroutineThreads)
                 ? env.getOptions().get(GoLanguage.GoroutineThreads)
@@ -190,10 +197,11 @@ public final class GoContext {
             }
             // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
             SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
+            graalgo.syscall.Stdio stdio = processStdio ? null : graalgo.syscall.Stdio.of(env.in(), env.out(), env.err());
             graalgo.go.runtime.GoProcess p =
                     new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
                             program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
-                            absoluteExecutable(executable));
+                            absoluteExecutable(executable), stdio);
             process = p;
             scheduler = sched;
             SchedulerCore prev = SchedulerCore.install(sched);
@@ -201,6 +209,9 @@ public final class GoContext {
             try {
                 sched.spawnMain(() -> p.run(() -> program.run(p)));
                 int status = awaitExit(sched);
+                if (p.stdio != null) {
+                    p.stdio.end();
+                }
                 if (!sched.exitedNaturally()) {
                     hardExit(status);
                 }
@@ -277,6 +288,10 @@ public final class GoContext {
         SchedulerCore sched = scheduler;
         if (hard && sched != null && !sched.isExiting()) {
             sched.requestExit(status);
+        }
+        graalgo.go.runtime.GoProcess p = process;
+        if (p != null && p.stdio != null) {
+            p.stdio.end(); // children's output already read reaches the streams before the flush
         }
         try {
             env.out().flush();

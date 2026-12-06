@@ -66,6 +66,12 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
             category = OptionCategory.USER, stability = OptionStability.STABLE)
     static final OptionKey<String> GoroutineThreads = new OptionKey<>("carrier");
 
+    @Option(help = "Where the program's standard descriptors 0, 1, 2 lead: 'context' (default): the "
+            + "context's in/out/err streams, emulated as pipes; 'process': the process's own "
+            + "descriptors, as under gc (the graalgo launchers) (ADR-0025).",
+            category = OptionCategory.USER, stability = OptionStability.STABLE)
+    static final OptionKey<String> Stdio = new OptionKey<>("context");
+
     private static final LanguageReference<GoLanguage> REFERENCE =
             LanguageReference.create(GoLanguage.class);
 

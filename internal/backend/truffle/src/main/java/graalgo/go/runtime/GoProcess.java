@@ -114,9 +114,16 @@ public final class GoProcess {
      */
     public final String executable;
 
+    /**
+     * The program's standard descriptors when its context supplies the streams
+     * ({@code go.Stdio=context}, ADR-0025 S1); null when they are the process's.
+     */
+    public final graalgo.syscall.Stdio stdio;
+
     public GoProcess(Flat[] globals, SchedulerCore sched, OutputStream err, TypeTable types, String godebugDefault,
-            Environ environ, String executable) {
+            Environ environ, String executable, graalgo.syscall.Stdio stdio) {
         this.executable = executable;
+        this.stdio = stdio;
         this.globals = globals;
         this.sched = sched;
         this.err = err;
@@ -139,9 +146,18 @@ public final class GoProcess {
         panicNil = Godebug.reparse("panicnil", godebugDefault, env, panicNil);
     }
 
+    /** This program's scheduler. */
+    public SchedulerCore scheduler() {
+        return sched;
+    }
+
     @TruffleBoundary
     public void writeErr(byte[] bytes) {
         try {
+            if (stdio != null) {
+                stdio.writeRuntime(bytes); // ordered with descriptor 2's writes (ADR-0025 S1)
+                return;
+            }
             err.write(bytes);
             err.flush();
         } catch (IOException lost) {

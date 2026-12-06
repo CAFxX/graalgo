@@ -132,6 +132,10 @@ keep `HostAccess` allow-lists; never `allowAllAccess`; on 25.4+ use
 `allowPublicAccess(Predicate)` for the standalone allow-list. The TCK jar
 (`polyglot-tck`) is pinned but `truffle-tck-tests` is not: add it with TR-8.
 
+Progress (lane interop, [ADR-0025](../dev/adr/ADR-0025-polyglot-interop.md), staged S1–S3):
+S1 — a program's descriptors 0–2 are the context's `Env.in/out/err`
+(`go.Stdio=context`; the launchers keep the process's, BUG-0240 fixed).
+
 ### PB §12 — tooling
 
 | ID | Sev | Finding | Fix | Eff | WP |

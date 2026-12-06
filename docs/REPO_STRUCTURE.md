@@ -284,6 +284,9 @@ Related: [Makefile](../Makefile) (root build entry point),
     [env.sh](../test/m1r/env.sh) embeds
     [env/probe.go](../test/m1r/env/probe.go) under three environment policies
     (BUG-0202; `make test-m1r`);
+    [stdio.sh](../test/m1r/stdio.sh) runs
+    [stdio/probe.go](../test/m1r/stdio/probe.go) with the context's streams as
+    its standard descriptors (ADR-0025 S1, BUG-0240; `make test-m1r`);
     [leak.sh](../test/m1r/leak.sh) runs
     [leak/cycle.go](../test/m1r/leak/cycle.go) in successive contexts of one
     JVM and fails on a leaked thread or live-heap growth (BUG-0052; same

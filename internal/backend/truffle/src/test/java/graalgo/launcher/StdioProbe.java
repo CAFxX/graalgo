@@ -1,0 +1,129 @@
+package graalgo.launcher;
+
+import graalgo.language.GoLanguage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Random;
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.PolyglotException;
+import org.graalvm.polyglot.Source;
+import org.graalvm.polyglot.io.ByteSequence;
+
+/**
+ * Runs test/m1r/stdio/probe.go in contexts that supply their own streams (ADR-0025 S1,
+ * BUG-0240): the program's descriptors 0–2 are the context's {@code in}/{@code out}/{@code err}
+ * — data, order, {@code fstat}, close, {@code dup2} onto a standard descriptor, a child given
+ * them, a panic's report. Nothing may reach this JVM's own descriptors: the probe itself prints
+ * one line, and test/m1r/stdio.sh checks that its standard output is exactly that line.
+ *
+ * <p>Usage: {@code StdioProbe <linked executable> <scratch dir>}.
+ */
+public final class StdioProbe {
+    private StdioProbe() {}
+
+    /** One finished run. */
+    private record Run(int status, byte[] out, byte[] err) {
+        String outText() {
+            return new String(out, StandardCharsets.UTF_8);
+        }
+
+        String errText() {
+            return new String(err, StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public String toString() {
+            return "status " + status + ", out " + outText().replace("\n", "\\n") + ", err " + errText().replace("\n", "\\n");
+        }
+    }
+
+    private static Source source;
+    private static String exe;
+
+    private static Run run(byte[] input, OutputStream out, OutputStream err, String... args) {
+        String[] argv = new String[args.length + 1];
+        argv[0] = exe;
+        System.arraycopy(args, 0, argv, 1, args.length);
+        try (Context context = GoPolyglot.newContextBuilder(2, argv).in(new ByteArrayInputStream(input))
+                .out(out).err(err).build()) {
+            return new Run(context.eval(source).asInt(), null, null);
+        } catch (PolyglotException e) {
+            if (!e.isExit()) {
+                throw e;
+            }
+            return new Run(e.getExitStatus(), null, null);
+        }
+    }
+
+    private static Run run(byte[] input, String... args) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        Run r = run(input, out, err, args);
+        return new Run(r.status, out.toByteArray(), err.toByteArray());
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) {
+            throw new AssertionError(what);
+        }
+    }
+
+    public static void main(String[] args) throws IOException {
+        if (args.length != 2) {
+            throw new IllegalArgumentException("usage: StdioProbe <linked executable> <scratch dir>");
+        }
+        exe = args[0];
+        source = Source.newBuilder(GoLanguage.ID, ByteSequence.create(BundleMain.readBundle(exe)), exe)
+                .mimeType(GoLanguage.BUNDLE_MIME).buildLiteral();
+
+        // Property: any bytes through stdin come back on stdout unchanged (seeded).
+        long seed = Long.getLong("graalgo.test.seed", System.nanoTime());
+        Random rnd = new Random(seed);
+        for (int i = 0; i < 3; i++) {
+            byte[] input = new byte[i == 0 ? 0 : rnd.nextInt(200_000)];
+            rnd.nextBytes(input);
+            Run echo = run(input, "echo");
+            check(echo.status == 0 && Arrays.equals(echo.out, input)
+                    && echo.errText().equals("copied " + input.length + " <nil>\n"),
+                    "echo of " + input.length + " random bytes (seed " + seed + "): status " + echo.status
+                            + ", " + echo.out.length + " bytes out, err " + echo.errText());
+        }
+
+        // One stream for out and err: the program's order, the runtime's print included.
+        ByteArrayOutputStream both = new ByteArrayOutputStream();
+        Run inter = run(new byte[0], both, both, "interleave");
+        check(inter.status == 0 && both.toString(StandardCharsets.UTF_8)
+                .equals("out 1\nerr 1\nprint 1\nout 2\nerr 2\n"), "interleaving: " + both);
+
+        Run stat = run(new byte[0], "stat");
+        check(stat.status == 0 && stat.outText().equals("/dev/stdin true -rw-------\n/dev/stdout true -rw-------\n"
+                + "/dev/stderr true -rw-------\nseek seek /dev/stdout: illegal seek\n"), "stat: " + stat);
+
+        Run close = run(new byte[0], "close");
+        check(close.status == 0 && close.outText().equals("open\n")
+                && close.errText().equals("write after close: bad file descriptor\n"), "close: " + close);
+
+        Path file = Path.of(args[1], "dup2.txt");
+        Run dup2 = run(new byte[0], "dup2", file.toString());
+        check(dup2.status == 0 && dup2.outText().equals("to the stream\n")
+                && dup2.errText().equals("file: \"to the file\\n\" <nil>\n"), "dup2: " + dup2);
+        Files.delete(file);
+
+        Run child = run("fed to the child\n".getBytes(StandardCharsets.UTF_8), "child");
+        check(child.status == 0
+                && child.outText().equals("before child\nchild says hi\nfed to the child\nafter child <nil>\n")
+                && child.errText().equals("child err\n"), "child: " + child);
+
+        Run panic = run(new byte[0], "panic");
+        check(panic.status == 2 && panic.outText().equals("before\n") && panic.errText().startsWith("panic: boom\n"),
+                "panic: " + panic);
+
+        System.out.println("stdio probe: ok");
+    }
+}

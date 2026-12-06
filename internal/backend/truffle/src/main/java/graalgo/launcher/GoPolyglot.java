@@ -13,16 +13,21 @@ public final class GoPolyglot {
     private GoPolyglot() {}
 
     /**
-     * A context for one program run.
+     * The launchers' context for one program run: the program's descriptors 0–2 are the
+     * process's own ({@code go.Stdio=process}), exactly as a gc binary's (terminals, inheritance
+     * by children, the batch runner's {@code dup2} between programs).
      *
      * @param gomaxprocs initial GOMAXPROCS ({@code <= 0}: one per CPU)
      * @param argv the program's {@code os.Args} ({@code argv[0]} absolute)
      */
     public static Context newContext(int gomaxprocs, String[] argv) {
-        return newContextBuilder(gomaxprocs, argv).build();
+        return newContextBuilder(gomaxprocs, argv).option("go.Stdio", "process").build();
     }
 
-    /** {@link #newContext}'s builder, for embedders that change more (streams, tools). */
+    /**
+     * A builder for embedders (streams, tools): the program's standard descriptors are the
+     * context's {@code in}/{@code out}/{@code err} (the process's by default; ADR-0025 S1).
+     */
     public static Context.Builder newContextBuilder(int gomaxprocs, String[] argv) {
         return Context.newBuilder(GoLanguage.ID)
                 // Goroutines are polyglot threads (§2.6).

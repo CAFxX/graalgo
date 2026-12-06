@@ -66,7 +66,7 @@ final class SyscallIntrinsics {
      */
     @TruffleBoundary
     static Object runtime_spawn(Node node, Str request) {
-        long[] r = graalgo.syscall.Spawn.spawn(request.toBytes());
+        long[] r = graalgo.syscall.Spawn.spawn(request.toBytes(), graalgo.go.runtime.GoProcess.get(node).stdio);
         return new Object[] {r[0], r[1]};
     }
 
@@ -75,7 +75,7 @@ final class SyscallIntrinsics {
      * {@code //go:linkname}: three integers by its signature, so no word is a pointer.
      */
     static Object runtime_fcntl(Node node, long fd, long cmd, long arg) {
-        long[] r = graalgo.syscall.Executor.values(72, fd, cmd, arg);
+        long[] r = graalgo.syscall.Executor.fcntl(node, fd, cmd, arg);
         return r[1] != 0 ? new Object[] {-1L, r[1]} : new Object[] {(long) (int) r[0], 0L};
     }
 
