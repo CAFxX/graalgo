@@ -1,6 +1,7 @@
 package graalgo.go.runtime;
 
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.Node;
@@ -43,7 +44,7 @@ public final class PtrConvCache {
      * is also an identity), so it never invalidates.
      */
     private GoType identityType;
-    /** Only read and written on the slow path. */
+    /** Only read and written on the slow path, under the site's lock ({@link #record}). */
     private int unplanned;
     private final BranchProfile slow = BranchProfile.create();
 
@@ -85,17 +86,43 @@ public final class PtrConvCache {
             return q;
         }
         PtrConv c = PtrConv.build(p, q, pointee, sliced);
-        if (c != null) {
+        if (c != null || unplanned + 1 >= GIVE_UP) {
+            // The state compiled code folded (plans, recording) may change: invalidate first. A
+            // stale read of the counter only skips or repeats an invalidation: record() decides.
             CompilerDirectives.transferToInterpreterAndInvalidate();
-            PtrConv[] n = Arrays.copyOf(plans, plans.length + 1);
-            n[plans.length] = c;
+        }
+        record(p, c);
+        return q;
+    }
+
+    /**
+     * Records the plan {@code c} built for {@code p} ({@code null}: none exists for it). A site
+     * is shared by every goroutine running its code, concurrently in thread mode, so the update
+     * of {@link #plans}, {@link #recording} and {@link #unplanned} is one critical section (the
+     * slow path only): lost plans, one key kept twice and the torn read of a plan array that
+     * grew between {@code copyOf} and the store of its new element (BUG-0290) all came from
+     * racing unguarded. A plan that a racing thread recorded since this one missed is not
+     * recorded again. The caller has deoptimized first.
+     */
+    @TruffleBoundary
+    private synchronized void record(Object p, PtrConv c) {
+        if (!recording) {
+            return;
+        }
+        PtrConv[] cur = plans;
+        if (c != null) {
+            for (PtrConv kept : cur) {
+                if (kept.apply(p) != PtrConv.MISS) {
+                    return;
+                }
+            }
+            PtrConv[] n = Arrays.copyOf(cur, cur.length + 1);
+            n[cur.length] = c;
             plans = n;
             recording = n.length < PLANS;
         } else if (++unplanned >= GIVE_UP) {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
             recording = false;
         }
-        return q;
     }
 
     /** The plans kept (tests). */

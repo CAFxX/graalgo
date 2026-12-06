@@ -248,6 +248,73 @@ public final class PtrConvTest {
         check(cache.convert(null, null) == null && cache.convert(null, word) == word, "nil and non-pointer words convert to themselves");
     }
 
+    /**
+     * BUG-0290: a site is shared by every goroutine that runs its code, and in thread mode they
+     * run concurrently, so recording a plan is a concurrent update: lost plans (two threads grow
+     * the same snapshot) and, when the field changed between the two reads of one update, an
+     * ArrayIndexOutOfBoundsException (sync.Pool's first uses at {@code carrier_migration.go}
+     * under the coverage agent). Threads released together convert the same objects, each
+     * starting at another one, on a fresh site per round; whatever the interleaving, no thread
+     * fails, every answer is the generic one and the site keeps exactly one plan per key.
+     */
+    public void testConcurrentRecordingKeepsOnePlanPerKey() throws Exception {
+        final int threads = 8;
+        final int keys = PtrConvCache.PLANS - 2;
+        final int rounds = 400;
+        RandomTypes rt = new RandomTypes(RandomTypes.seed());
+        GoType int64 = rt.table.basic(GoType.INT64);
+        GoType pointee = rt.table.array(1, int64);
+        List<Flat> objs = new ArrayList<>();
+        for (int i = 0; i < keys; i++) {
+            GoType t = rt.table.struct(new GoType.Field[] {new GoType.Field("A", "", int64, false, ""),
+                new GoType.Field("B", "", rt.table.array(i, rt.table.basic(GoType.INT8)), false, "")});
+            objs.add(t.zeroFlat());
+        }
+        java.util.concurrent.CyclicBarrier go = new java.util.concurrent.CyclicBarrier(threads + 1);
+        java.util.concurrent.atomic.AtomicReference<PtrConvCache> site = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        List<Thread> workers = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+            final int first = t;
+            Thread w = new Thread(() -> {
+                try {
+                    for (int r = 0; r < rounds; r++) {
+                        go.await();
+                        PtrConvCache cache = site.get();
+                        for (int i = 0; i < keys; i++) {
+                            Flat o = objs.get((first + i) % keys);
+                            check(cache.convert(null, o) == o, "an object whose first leaf is an int64 converts to itself");
+                        }
+                        go.await();
+                    }
+                } catch (Throwable e) {
+                    failure.compareAndSet(null, e);
+                    go.reset();
+                }
+            });
+            w.setDaemon(true);
+            w.start();
+            workers.add(w);
+        }
+        try {
+            for (int r = 0; r < rounds && failure.get() == null; r++) {
+                site.set(new PtrConvCache(pointee, false));
+                go.await();
+                go.await();
+                check(failure.get() != null || site.get().planCount() == keys,
+                        "one plan per key: " + site.get().planCount() + " of " + keys + " (round " + r + ")");
+            }
+        } catch (java.util.concurrent.BrokenBarrierException e) {
+            // a worker failed: reported below
+        }
+        for (Thread w : workers) {
+            w.join();
+        }
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
     /** A site remembers the type of its last identity conversion; a backing store (no type) is never one. */
     public void testIdentityMemoIsExactAndNeverCoversBackingStores() {
         RandomTypes rt = new RandomTypes(RandomTypes.seed());
