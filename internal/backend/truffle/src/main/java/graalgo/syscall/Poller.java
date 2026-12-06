@@ -252,17 +252,20 @@ public final class Poller {
     }
 
     /**
-     * {@code runtime_pollSetDeadline(pd, d, mode)}: {@code d} is an absolute time of the
-     * runtime's monotonic clock, 0 for none; {@code mode} is 'r', 'w' or 'r'+'w'.
+     * {@code runtime_pollSetDeadline(pd, d, mode)}: {@code d} is what internal/poll computed as
+     * {@code time.Until(t)} — RELATIVE to now, in nanoseconds: 0 for none, negative for a
+     * deadline already passed (upstream runtime/netpoll.go: {@code if d > 0 { d += nanotime() }}).
+     * {@code mode} is 'r', 'w' or 'r'+'w'. BUG-0080: it was taken as an absolute time of the
+     * runtime's monotonic clock, which every deadline then preceded.
      */
-    public static void setDeadline(long id, long when, long mode) {
+    public static void setDeadline(long id, long relativeNanos, long mode) {
         Desc d = desc(id);
         SchedulerCore sched = SchedulerCore.current();
         synchronized (d) {
             if (d.closing) {
                 return;
             }
-            long v = when != 0 && when <= System.nanoTime() ? -1 : when;
+            long v = absolute(System.nanoTime(), relativeNanos);
             for (int dir = R; dir <= W; dir++) {
                 if (mode != 'r' + 'w' && dir != dir(mode)) {
                     continue;
@@ -278,6 +281,22 @@ public final class Poller {
                 }
             }
         }
+    }
+
+    /**
+     * The deadline state of a relative one: 0 none, -1 expired, else the absolute time on the
+     * {@link System#nanoTime} clock (saturating, and never 0 or negative: those mean none and
+     * expired).
+     */
+    static long absolute(long now, long relativeNanos) {
+        if (relativeNanos == 0) {
+            return 0;
+        }
+        if (relativeNanos < 0) {
+            return -1;
+        }
+        long t = now + relativeNanos;
+        return t < now || t <= 0 ? Long.MAX_VALUE : t;
     }
 
     private static void expire(Desc d, int dir, long seq) {

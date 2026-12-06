@@ -278,9 +278,23 @@ intrinsic time.resetTimer                   TimeIntrinsics func(*time.Timer, int
 # //go:linkname (upstream runtime/os_linux.go) ---------------------------------
 intrinsic runtime.fcntl SyscallIntrinsics func(int32, int32, int32) (int32, int32)
 
+# --- os/signal: the runtime half (upstream runtime/sigqueue.go), delivered from
+# the JVM's signal handlers (graalgo.syscall.Signals) --------------------------
+intrinsic os/signal.signal_enable    SignalIntrinsics func(uint32)
+intrinsic os/signal.signal_disable   SignalIntrinsics func(uint32)
+intrinsic os/signal.signal_ignore    SignalIntrinsics func(uint32)
+intrinsic os/signal.signal_ignored   SignalIntrinsics func(uint32) bool
+intrinsic os/signal.signal_recv      SignalIntrinsics func() uint32
+intrinsic os/signal.signalWaitUntilIdle SignalIntrinsics func()
+
+# --- runtime (facade): the posix_spawn that replaces syscall's fork/exec glue
+# (stdlib/patches/syscall/exec_linux.go.patch; stdlib/fork/runtime/spawn.go) ---
+intrinsic runtime.spawn SyscallIntrinsics func(string) (int, uintptr)
+
 # --- syscall: the assembly entries beside Syscall6 (asm_linux_amd64.s).
-# rawVforkSyscall is the clone(2) of fork/exec, which GG-0064 replaces by the
-# posix_spawn helper: it fails with ENOSYS until then (docs/arch/limitations.md).
+# rawVforkSyscall is the clone(2) of fork/exec; the fork/exec glue is replaced by
+# a posix_spawn (GG-0064), so only linked-but-dead code (os.checkPidfd's clone
+# probe) reaches it: it fails with ENOSYS.
 intrinsic syscall.rawSyscallNoError SyscallIntrinsics func(uintptr, uintptr, uintptr, uintptr) (uintptr, uintptr)
 intrinsic syscall.rawVforkSyscall   SyscallIntrinsics func(uintptr, uintptr, uintptr, uintptr) (uintptr, syscall.Errno)
 

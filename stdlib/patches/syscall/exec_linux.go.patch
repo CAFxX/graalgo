@@ -1,0 +1,37 @@
+--- a/src/syscall/exec_linux.go
++++ b/src/syscall/exec_linux.go
+@@ -124,6 +124,24 @@
+ func runtime_AfterFork()
+ func runtime_AfterForkInChild()
+ 
++// runtime_spawn starts a process by posix_spawn (graalgo.syscall.Spawn): its
++// pid, or the errno of the failure.
++func runtime_spawn(argv0 *byte, argv, envv []*byte, dir *byte, files []uintptr, setsid, setpgid bool, pgid int) (pid int, errno uintptr)
++
++// graalgoForkExec is what forkAndExecInChild1 does on graalgo: a JVM cannot
++// fork (GG-0064), so one posix_spawn replaces the clone and the child's half of
++// the function. What posix_spawn cannot express is refused with ENOSYS, never
++// approximated.
++func graalgoForkExec(argv0 *byte, argv, envv []*byte, chroot, dir *byte, attr *ProcAttr, sys *SysProcAttr) (pid uintptr, err1 Errno) {
++	if chroot != nil || sys.Credential != nil || sys.Ptrace || sys.Setctty || sys.Noctty || sys.Foreground ||
++		sys.Pdeathsig != 0 || sys.Cloneflags != 0 || sys.Unshareflags != 0 || sys.UidMappings != nil ||
++		sys.GidMappings != nil || sys.AmbientCaps != nil || sys.UseCgroupFD || sys.PidFD != nil {
++		return 0, ENOSYS
++	}
++	p, errno := runtime_spawn(argv0, argv, envv, dir, attr.Files, sys.Setsid, sys.Setpgid, sys.Pgid)
++	return uintptr(p), Errno(errno)
++}
++
+ // Fork, dup fd onto 0..len(fd), and exec(argv0, argvv, envv) in child.
+ // If a dup or exec fails, write the errno error to pipe.
+ // (Pipe is close-on-exec so if exec succeeds, it will be closed.)
+@@ -219,6 +237,9 @@
+ //go:norace
+ //go:nocheckptr
+ func forkAndExecInChild1(argv0 *byte, argv, envv []*byte, chroot, dir *byte, attr *ProcAttr, sys *SysProcAttr, pipe int) (pid uintptr, pidfd int32, err1 Errno, mapPipe [2]int, locked bool) {
++	// graalgo: the rest of this function is the child's half of a fork.
++	pid, err1 = graalgoForkExec(argv0, argv, envv, chroot, dir, attr, sys)
++	return pid, -1, err1, mapPipe, false
+ 	// Defined in linux/prctl.h starting with Linux 4.3.
+ 	const (
+ 		PR_CAP_AMBIENT       = 0x2f

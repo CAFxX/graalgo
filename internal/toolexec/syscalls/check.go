@@ -21,7 +21,9 @@ import (
 //     cstr, a byte buffer for bytes;
 //   - a bytes role's length argument is uintptr(len(b)) of the very slice
 //     the pointer points into (a length taken from elsewhere could run past
-//     the Go object);
+//     the Go object); a caller's pointer (*byte or unsafe.Pointer parameter)
+//     has a caller's length, a value, which the executor checks against the
+//     Go object at run time;
 //   - a struct role's pointer is uintptr(unsafe.Pointer(x)) with x of
 //     type *T, T the declared type, holding no pointer, of the declared
 //     size on gc linux/amd64 (the executor copies exactly that many bytes:
@@ -108,13 +110,19 @@ func Check(t *Table, sites []Site) []string {
 						bad(e, "%s: %s at %s is %d bytes, declared %d", s.Pos, r.Type, arg, s.Size[i], r.Size)
 					}
 				case Bytes:
-					if got == "byteptr-param" {
-						// A caller's *byte with a caller's length (readlen): the static tie is
-						// not derivable; the length word must be a value, and the executor
-						// bounds it by the Go object at run time.
-						if r.LenArg >= len(s.Roles) || s.Roles[r.LenArg] != "val" {
-							bad(e, "%s: the length of the *byte buffer at %s is not a value", s.Pos, arg)
+					if got == "byteptr-param" || got == "rawptr" {
+						// A caller's *byte or unsafe.Pointer with a caller's length (readlen,
+						// sendto's address): the static tie is not derivable. The length word
+						// must be a value — or, for an indirect length, the designated
+						// struct role, checked at its own position —, and the executor bounds
+						// the buffer by the Go object at run time.
+						if !r.LenIndirect && (r.LenArg >= len(s.Roles) || s.Roles[r.LenArg] != "val") {
+							bad(e, "%s: the length of the %s buffer at %s is not a value", s.Pos, got, arg)
 						}
+						continue
+					}
+					if r.LenIndirect {
+						bad(e, "%s passes %s at %s, an indirect length needs a caller's pointer", s.Pos, got, arg)
 						continue
 					}
 					if got != "buf:byte" && got != "buf:uint8" {

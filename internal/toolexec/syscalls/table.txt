@@ -28,10 +28,14 @@
 #        "rd" / "wr": a may-block transfer on the descriptor a1 — as
 #        "block", except that the executor first asks poll(2) whether the
 #        descriptor is readable / writable now and, when it is (and, for
-#        wr, the buffer is at most PIPE_BUF bytes, which a writable pipe
-#        takes whole), runs the call inline: it returns without waiting.
-#        Regular files and terminals are always ready, so file and
-#        console I/O costs one downcall, not a thread hand-off.
+#        wr, the first buffer is at most PIPE_BUF bytes, which a writable
+#        pipe takes whole), runs the call inline: it returns without
+#        waiting. Regular files and terminals are always ready, so file and
+#        console I/O costs one downcall, not a thread hand-off. A
+#        descriptor in non-blocking mode (every pipe and socket
+#        internal/poll makes) also runs inline, ready or not: it answers
+#        EAGAIN at once and the goroutine waits on the runtime poller,
+#        where deadlines and Close reach it.
 # enosys graalgo does not implement the call and says so: the executor
 #        answers errno ENOSYS without entering the kernel, and the entry has
 #        no roles. Only for a call whose callers in the standard library
@@ -44,6 +48,10 @@
 #          bytes(LEN,out,result)  ... written by the kernel; the result
 #                                 (r1) is the count filled
 #          bytes(LEN,out,all)     ... written by the kernel, all of them
+#          bytes(*LEN,out,all)    ... as many bytes as the 32-bit value the
+#                                 pointer at a[LEN] designates (a 4-byte
+#                                 struct role: getsockopt's optlen); the
+#                                 bytes are as large as the Go object allows
 #          struct(TYPE,SIZE,in)   pointer to one Go value of type TYPE
 #                                 (as the scan names it: syscall.Rlimit)
 #                                 that holds no pointer, SIZE bytes on
@@ -57,10 +65,14 @@
 #                                 other value is a fatal error
 #        LEN is the 1-based index of the length argument. A nil pointer
 #        reaches the kernel as NULL. A struct TYPE may be an array of a
-#        pointer-free type ([2]syscall.Timespec).
+#        pointer-free type ([2]syscall.Timespec). A bytes role also
+#        covers a caller's unsafe.Pointer with a caller's length (a
+#        socket address): the table gate then checks only that the length
+#        is a value, and the executor that the range lies inside the
+#        pointer's Go object.
 #        Not in the table yet (each fails loudly when reached): pointers
-#        to values that hold pointers (writev's []Iovec, sendmsg's Msghdr),
-#        the socket family, ioctl.
+#        to values that hold pointers (writev's []Iovec, sendmsg's and
+#        recvmsg's Msghdr), ioctl.
 
 0   read       rd     val bytes(3,out,result) val
 1   write      wr     val bytes(3,in) val
@@ -72,6 +84,23 @@
 32  dup        -      val
 33  dup2       -      val val
 39  getpid     -
+40  sendfile   wr     val val struct(int64,8,out) val
+41  socket     -      val val val
+42  connect    wr     val bytes(3,in) val
+44  sendto     wr     val bytes(3,in) val val bytes(6,in) val
+45  recvfrom   rd     val bytes(3,out,result) val val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
+48  shutdown   -      val val
+49  bind       -      val bytes(3,in) val
+50  listen     -      val val
+51  getsockname -     val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
+52  getpeername -     val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
+53  socketpair -      val val val struct([2]int32,8,out)
+54  setsockopt -      val val val bytes(5,in) val
+55  getsockopt -      val val val bytes(*5,out,all) struct(syscall._Socklen,4,out)
+# wait4 / waitid: os.Process.Wait on a child (no pidfd, see pidfd_open). They
+# block until the child changes state, so they leave the carrier pool.
+61  wait4      block  val struct(syscall._C_int,4,out) val struct(syscall.Rusage,144,out)
+62  kill       -      val val
 63  uname      -      struct(syscall.Utsname,390,out)
 # fcntl: F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_DUPFD_CLOEXEC,
 # F_SETPIPE_SZ, F_GETPIPE_SZ — the commands whose argument is an integer.
@@ -95,6 +124,7 @@
 110 getppid    -
 186 gettid     -
 217 getdents64 -      val bytes(3,out,result) val
+247 waitid     block  val val struct(unix.SiginfoChild,128,out) val struct(syscall.Rusage,144,out)
 257 openat     block  val cstr val val
 258 mkdirat    -      val cstr val
 260 fchownat   -      val cstr val val val
@@ -106,25 +136,32 @@
 267 readlinkat -      val cstr bytes(4,out,result) val
 268 fchmodat   -      val cstr val
 269 faccessat  -      val cstr val
+# splice blocks unless SPLICE_F_NONBLOCK is set in its flags, which the table
+# cannot see: it always leaves the carrier pool.
+275 splice     block  val struct(int64,8,out) val struct(int64,8,out) val val
 280 utimensat  -      val cstr struct([2]syscall.Timespec,32,in) val
 285 fallocate  -      val val val val
+288 accept4    rd     val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out) val
 292 dup3       -      val val val
 293 pipe2      -      struct([2]syscall._C_int,8,out) val
 302 prlimit64  -      val val struct(syscall.Rlimit,16,in) struct(syscall.Rlimit,16,out)
 318 getrandom  -      bytes(2,out,result) val val
+326 copy_file_range block val struct(int64,8,out) val struct(int64,8,out) val val
 # pidfd_open: the first call of os's pidfd probe (os.checkPidfd), which
 # os.StartProcess and os.FindProcess run. On ENOSYS os uses no process
-# handles; starting a process then fails with the error of the fork itself
-# (rawVforkSyscall, ENOSYS until GG-0064's spawn helper).
+# handles: a child is waited for by wait4/waitid on its pid.
 434 pidfd_open enosys
 439 faccessat2 -      val cstr val val
 452 fchmodat2  -      val cstr val val
 
-# afterfork FUNC: a function of syscall's fork/exec glue (which GG-0064
-# replaces by posix_spawn of a helper, W8b) whose system calls all run after
-# a fork has succeeded — in the child, or in the parent once the child
-# exists. Their sites are not checked. Sound while the table has no fork
-# entry (Check enforces it): the fork itself (rawVforkSyscall's clone,
-# not a table call) fails with ENOSYS, so these sites are unreachable.
-afterfork syscall.forkAndExecInChild    # parent, after forkAndExecInChild1 forked
+# afterfork FUNC: a function of syscall's fork/exec glue whose system calls
+# all run in a forked child, or in the parent once the child exists. Their
+# sites are not checked. Sound while the table has no fork entry (Check
+# enforces it) and the glue is replaced: graalgo makes forkAndExecInChild1
+# start the process by posix_spawn instead (GG-0064;
+# stdlib/patches/syscall/exec_linux.go.patch), so these sites are unreachable.
+afterfork syscall.forkAndExecInChild    # parent, after forkAndExecInChild1 forked (uid/gid maps)
 afterfork syscall.forkAndExecInChild1   # the vfork child
+# os.checkPidfd's clone3 probe, reached only when pidfd_open (an enosys entry)
+# succeeds; its waitid names its siginfo type otherwise.
+afterfork syscall.os_checkClonePidfd

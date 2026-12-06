@@ -72,6 +72,10 @@ func TestCheckCatchesPlantedErrors(t *testing.T) {
 		{"struct pointer undeclared", "302 prlimit64 - val val struct(syscall.Rlimit,16,in)", "passes ptr:syscall.Rlimit at a4, which the entry does not declare"},
 		{"selector passed a pointer", "0 read block val sel(1,2) val", "passes buf:byte at a2, declared sel(1,2)"},
 		{"trap constant of another call", "262 unlinkat - val cstr struct(syscall.Stat_t,144,out) val", "as SYS_fstatattrap, not unlinkat"},
+		{"socket address declared val", "49 bind - val val val", "passes rawptr at a2, declared val"},
+		{"buffer of a slice sized by a pointee", "0 read block val bytes(*3,out,all) struct(syscall._Socklen,4,out)", "an indirect length needs a caller's pointer"},
+		{"indirect length of the wrong type", "55 getsockopt - val val val bytes(*5,out,all) struct(syscall.Linger,4,out)", "passes ptr:syscall._Socklen at a5, declared struct(syscall.Linger,4,out)"},
+		{"socket option length declared a value", "55 getsockopt - val val val bytes(5,out,all) val", "the length of the rawptr buffer at a4 is not a value"},
 		{"struct with pointers", "46 sendmsg - val struct(syscall.Msghdr,56,in) val", "syscall.Msghdr at a2 holds pointers"},
 	}
 	for _, p := range planted {
@@ -96,18 +100,21 @@ func TestParseErrors(t *testing.T) {
 	for _, line := range []string{
 		"x read block val",
 		"0 read maybe val",
-		"0 read block val bytes(2,out,result)",      // the length argument is the buffer itself
-		"0 read block val bytes(7,in) val",          // out of range
-		"0 read block val bytes(3,sideways) val",    // bad direction
-		"0 read block val val val val val val val",  // seven roles
-		"0 read block struct(syscall.Stat_t)",       // no size, no direction
-		"0 read block struct(syscall.Rlimit,0,in)",  // bad size
-		"0 read block struct(syscall.Rlimit,16,rw)", // bad direction
-		"0 read block struct(,16,in)",               // no type
-		"0 read block\n0 read block",                // duplicate
-		"8 lseek rd val val val",                    // rd without a buffer
-		"76 truncate wr cstr bytes(1,in)",           // wr without a descriptor at a1
-		"434 pidfd_open enosys val",                 // an unimplemented call has no roles
+		"0 read block val bytes(2,out,result)",                                         // the length argument is the buffer itself
+		"0 read block val bytes(7,in) val",                                             // out of range
+		"0 read block val bytes(3,sideways) val",                                       // bad direction
+		"0 read block val val val val val val val",                                     // seven roles
+		"0 read block struct(syscall.Stat_t)",                                          // no size, no direction
+		"0 read block struct(syscall.Rlimit,0,in)",                                     // bad size
+		"0 read block struct(syscall.Rlimit,16,rw)",                                    // bad direction
+		"0 read block struct(,16,in)",                                                  // no type
+		"0 read block\n0 read block",                                                   // duplicate
+		"76 truncate wr cstr bytes(1,in)",                                              // wr without a descriptor at a1
+		"55 getsockopt - val val val bytes(*6,out,all) val",                            // an indirect length beyond the roles
+		"55 getsockopt - val val val bytes(*3,out,all) val val",                        // an indirect length that is a val
+		"55 getsockopt - val val val bytes(*5,out,all) struct(syscall._Socklen,8,out)", // ... not of 4 bytes
+		"55 getsockopt - val val val bytes(4,out,all) struct(syscall._Socklen,4,out)",  // a direct length that is a struct
+		"434 pidfd_open enosys val",                                                    // an unimplemented call has no roles
 	} {
 		if _, err := Parse(line); err == nil {
 			t.Errorf("Parse(%q) accepted", line)

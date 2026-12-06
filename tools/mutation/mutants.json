@@ -248,9 +248,8 @@
    "old": "            d.timer[dir] = -1;\n            d.deadline[dir] = -1;\n            wake(d, dir);",
    "new": "            d.timer[dir] = -1;\n            d.deadline[dir] = -1;",
    "kill": [
-    "m1d:test/m1d/programs/os_files.go"
-   ],
-   "survivorJustification": "equivalent until m3-plan G7 (BUG-0080, measured 2026-11-25): no per-push program can reach this poller path — pipe fds block in the executor's blocking syscall instead of waiting for readiness in the poller, and every fd deadline expires at once (relative/absolute mix-up), so the mutated wake is never needed. Retire with BUG-0080's fix: the G7 lane adds a pipe-deadline program to test/m1d that kills it."
+    "m1d:test/m1d/programs/net_deadline.go"
+   ]
   },
   {
    "id": "M-EMIT-01",
@@ -501,8 +500,8 @@
    "class": "syscall",
    "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
    "description": "exec struct half size",
-   "old": "long n = r.kind == Role.K_STRUCT ? r.size : a[r.lenArg];",
-   "new": "long n = r.kind == Role.K_STRUCT ? r.size / 2 : a[r.lenArg];",
+   "old": "long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(data[r.lenArg]) : a[r.lenArg];",
+   "new": "long n = r.kind == Role.K_STRUCT ? r.size / 2 : r.lenIndirect ? indirectLength(data[r.lenArg]) : a[r.lenArg];",
    "kill": [
     "m1c:test/m1c/programs/syscall_rlimit.go"
    ]
@@ -592,9 +591,63 @@
    "old": "                            d.ready[R] = true;\n                            wake(d, R);",
    "new": "                            d.ready[R] = true;",
    "kill": [
-    "m1d:test/m1d/programs/os_files.go"
-   ],
-   "survivorJustification": "equivalent until m3-plan G7 (BUG-0080, measured 2026-11-25): no per-push program can reach this poller path — pipe fds block in the executor's blocking syscall instead of waiting for readiness in the poller, and every fd deadline expires at once (relative/absolute mix-up), so the mutated wake is never needed. Retire with BUG-0080's fix: the G7 lane adds a pipe-deadline program to test/m1d that kills it."
+    "m1d:test/m1d/programs/net_deadline.go"
+   ]
+  },
+  {
+   "id": "M4-poller-deadline-absolute",
+   "class": "deadline units (BUG-0080)",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Poller.java",
+   "description": "The poller takes internal/poll's relative deadline (time.Until) as an absolute time: every deadline has already passed, so a Read with a deadline fails at once instead of after its duration.",
+   "old": "long v = absolute(System.nanoTime(), relativeNanos);",
+   "new": "long v = relativeNanos == 0 ? 0 : relativeNanos < 0 ? -1 : System.nanoTime() > relativeNanos ? -1 : relativeNanos;",
+   "kill": [
+    "m1d:test/m1d/programs/net_deadline.go"
+   ]
+  },
+  {
+   "id": "M4-nonblocking-fd-waits-in-executor",
+   "class": "blocking (BUG-0080)",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
+   "description": "A transfer on a non-blocking descriptor that is not ready waits in the executor's blocking path instead of answering EAGAIN: the poller never sees the wait, so deadlines and Close cannot reach it and a pipe or socket Read with a deadline hangs.",
+   "old": "if (e.ready != 0 && nonBlocking(w[0])) {",
+   "new": "if (e.ready != 0 && nonBlocking(w[0]) && false) {",
+   "kill": [
+    "m1d:test/m1d/programs/net_deadline.go"
+   ]
+  },
+  {
+   "id": "M4-getsockopt-length-from-nowhere",
+   "class": "syscall roles (indirect length)",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
+   "description": "A buffer sized by another argument's pointee (getsockopt's optval) is read as zero bytes: SO_ERROR never reaches the Go value and a failed connect looks successful.",
+   "old": "        return java.nio.ByteBuffer.wrap(socklen).order(java.nio.ByteOrder.nativeOrder()).getInt() & 0xFFFFFFFFL;",
+   "new": "        return 0;",
+   "kill": [
+    "m1d:test/m1d/programs/net_sockets.go"
+   ]
+  },
+  {
+   "id": "M4-spawn-ignores-directory",
+   "class": "process creation",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Spawn.java",
+   "description": "The child starts in the parent's working directory, not exec.Cmd.Dir.",
+   "old": "        if (r.dir != null) {\n            check((int) ACTIONS_CHDIR.invokeExact(actions, cstr(a, r.dir)));\n        }",
+   "new": "",
+   "kill": [
+    "m1d:test/m1d/programs/exec_process.go"
+   ]
+  },
+  {
+   "id": "M4-signal-receiver-not-woken",
+   "class": "lost wakeup (signals)",
+   "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java",
+   "description": "A delivered signal is queued but the goroutine parked in signal_recv is never unparked: signal.Notify never sends.",
+   "old": "        if (g != null) {\n            SchedulerCore.current().unpark(g);\n        }",
+   "new": "",
+   "kill": [
+    "m1d:test/m1d/programs/sys_signal.go"
+   ]
   }
  ]
 }

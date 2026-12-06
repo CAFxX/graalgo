@@ -52,6 +52,10 @@ type Role struct {
 	LenArg       int
 	Dir          Dir
 	FilledResult bool
+	// LenIndirect: the length is not the value of argument LenArg but the
+	// 32-bit value the pointer at that argument designates (getsockopt's
+	// optlen); that argument is a struct role of 4 bytes.
+	LenIndirect bool
 	// Struct: the pointee type as the scan names it ("syscall.Rlimit") and
 	// its size in bytes; Dir is the direction.
 	Type string
@@ -77,14 +81,18 @@ func (r Role) String() string {
 		}
 		return fmt.Sprintf("struct(%s,%d,%s)", r.Type, r.Size, d)
 	case Bytes:
+		star := ""
+		if r.LenIndirect {
+			star = "*"
+		}
 		if r.Dir == In {
-			return fmt.Sprintf("bytes(%d,in)", r.LenArg+1)
+			return fmt.Sprintf("bytes(%s%d,in)", star, r.LenArg+1)
 		}
 		f := "all"
 		if r.FilledResult {
 			f = "result"
 		}
-		return fmt.Sprintf("bytes(%d,out,%s)", r.LenArg+1, f)
+		return fmt.Sprintf("bytes(%s%d,out,%s)", star, r.LenArg+1, f)
 	}
 	return "val"
 }
@@ -184,22 +192,20 @@ func Parse(text string) (*Table, error) {
 			if r.Kind != Bytes {
 				continue
 			}
-			if r.LenArg >= len(e.Roles) || r.LenArg == k || e.Roles[r.LenArg].Kind != Val {
+			if r.LenArg >= len(e.Roles) || r.LenArg == k {
+				return nil, bad("%s: length argument %d is not a role of the entry", r, r.LenArg+1)
+			}
+			if lr := e.Roles[r.LenArg]; r.LenIndirect && (lr.Kind != Struct || lr.Size != 4) {
+				return nil, bad("%s: length argument %d is not a 4-byte struct role", r, r.LenArg+1)
+			} else if !r.LenIndirect && lr.Kind != Val {
 				return nil, bad("%s: length argument %d is not a val role of the entry", r, r.LenArg+1)
 			}
 		}
-		if e.Ready != 0 {
-			// a1 is the descriptor that is polled, and the transfer length
-			// is the buffer's (a write the pipe has room for does not wait).
-			nbuf := 0
-			for _, r := range e.Roles {
-				if r.Kind == Bytes {
-					nbuf++
-				}
-			}
-			if len(e.Roles) == 0 || e.Roles[0].Kind != Val || nbuf != 1 {
-				return nil, bad("%s: rd/wr needs a descriptor at a1 and exactly one bytes role", e.Name)
-			}
+		if e.Ready != 0 && (len(e.Roles) == 0 || e.Roles[0].Kind != Val) {
+			// a1 is the descriptor that is polled; the transfer length, when
+			// the call has one, is the first buffer's (a write the pipe has
+			// room for does not wait).
+			return nil, bad("%s: rd/wr needs a descriptor at a1", e.Name)
 		}
 		if seenNr[nr] || seenName[e.Name] {
 			return nil, bad("duplicate entry %d %s", nr, e.Name)
@@ -252,11 +258,12 @@ func parseRole(s string) (Role, error) {
 		return Role{}, fmt.Errorf("unknown role %q", s)
 	}
 	p := strings.Split(s[len("bytes("):len(s)-1], ",")
-	n, err := strconv.Atoi(p[0])
+	indirect := strings.HasPrefix(p[0], "*")
+	n, err := strconv.Atoi(strings.TrimPrefix(p[0], "*"))
 	if err != nil || n < 1 || n > 6 {
 		return Role{}, fmt.Errorf("%s: bad length argument", s)
 	}
-	r := Role{Kind: Bytes, LenArg: n - 1}
+	r := Role{Kind: Bytes, LenArg: n - 1, LenIndirect: indirect}
 	switch {
 	case len(p) == 2 && p[1] == "in":
 		r.Dir = In
@@ -264,7 +271,7 @@ func parseRole(s string) (Role, error) {
 		r.Dir = Out
 		r.FilledResult = p[2] == "result"
 	default:
-		return Role{}, fmt.Errorf("%s: want bytes(LEN,in), bytes(LEN,out,result) or bytes(LEN,out,all)", s)
+		return Role{}, fmt.Errorf("%s: want bytes(LEN,in), bytes(LEN,out,result) or bytes(LEN,out,all), LEN optionally *LEN", s)
 	}
 	return r, nil
 }

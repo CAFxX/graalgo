@@ -17,7 +17,7 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "a5aee433175d8be1";
+    public static final String HASH = "e5edf83e5d8caafe";
 
     /** The root node implementing {@code symbol}, or null if it is not registered. */
     public static RootNode root(GoLanguage language, String symbol) {
@@ -238,6 +238,18 @@ public final class IntrinsicTable {
                 return new R_os_runtime_rand(language);
             case "os.sigpipe":
                 return new R_os_sigpipe(language);
+            case "os/signal.signalWaitUntilIdle":
+                return new R_os_signal_signalWaitUntilIdle(language);
+            case "os/signal.signal_disable":
+                return new R_os_signal_signal_disable(language);
+            case "os/signal.signal_enable":
+                return new R_os_signal_signal_enable(language);
+            case "os/signal.signal_ignore":
+                return new R_os_signal_signal_ignore(language);
+            case "os/signal.signal_ignored":
+                return new R_os_signal_signal_ignored(language);
+            case "os/signal.signal_recv":
+                return new R_os_signal_signal_recv(language);
             case "reflect.addReflectOff":
                 return new R_reflect_addReflectOff(language);
             case "reflect.adjustAIXGCDataForRuntime":
@@ -382,6 +394,8 @@ public final class IntrinsicTable {
                 return new R_runtime_runtimeError(language);
             case "runtime.setTracebackLevel":
                 return new R_runtime_setTracebackLevel(language);
+            case "runtime.spawn":
+                return new R_runtime_spawn(language);
             case "runtime.stopCleanup":
                 return new R_runtime_stopCleanup(language);
             case "runtime.typePkgPath":
@@ -1985,6 +1999,86 @@ public final class IntrinsicTable {
         }
     }
 
+    /** {@code os/signal.signalWaitUntilIdle}: {@code func()}. */
+    static final class R_os_signal_signalWaitUntilIdle extends Root {
+        R_os_signal_signalWaitUntilIdle(GoLanguage language) {
+            super(language, "os/signal.signalWaitUntilIdle");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            SignalIntrinsics.os_signal_signalWaitUntilIdle(this);
+            return null;
+        }
+    }
+
+    /** {@code os/signal.signal_disable}: {@code func(uint32)}. */
+    static final class R_os_signal_signal_disable extends Root {
+        R_os_signal_signal_disable(GoLanguage language) {
+            super(language, "os/signal.signal_disable");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            SignalIntrinsics.os_signal_signal_disable(this, (long) a[1]);
+            return null;
+        }
+    }
+
+    /** {@code os/signal.signal_enable}: {@code func(uint32)}. */
+    static final class R_os_signal_signal_enable extends Root {
+        R_os_signal_signal_enable(GoLanguage language) {
+            super(language, "os/signal.signal_enable");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            SignalIntrinsics.os_signal_signal_enable(this, (long) a[1]);
+            return null;
+        }
+    }
+
+    /** {@code os/signal.signal_ignore}: {@code func(uint32)}. */
+    static final class R_os_signal_signal_ignore extends Root {
+        R_os_signal_signal_ignore(GoLanguage language) {
+            super(language, "os/signal.signal_ignore");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            SignalIntrinsics.os_signal_signal_ignore(this, (long) a[1]);
+            return null;
+        }
+    }
+
+    /** {@code os/signal.signal_ignored}: {@code func(uint32) bool}. */
+    static final class R_os_signal_signal_ignored extends Root {
+        R_os_signal_signal_ignored(GoLanguage language) {
+            super(language, "os/signal.signal_ignored");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return SignalIntrinsics.os_signal_signal_ignored(this, (long) a[1]);
+        }
+    }
+
+    /** {@code os/signal.signal_recv}: {@code func() uint32}. */
+    static final class R_os_signal_signal_recv extends Root {
+        R_os_signal_signal_recv(GoLanguage language) {
+            super(language, "os/signal.signal_recv");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            return SignalIntrinsics.os_signal_signal_recv(this);
+        }
+    }
+
     /** {@code reflect.addReflectOff}: {@code func(unsafe.Pointer) int32}. */
     static final class R_reflect_addReflectOff extends Root {
         R_reflect_addReflectOff(GoLanguage language) {
@@ -2929,6 +3023,19 @@ public final class IntrinsicTable {
             Object[] a = frame.getArguments();
             RuntimeIntrinsics.runtime_setTracebackLevel(this, (Str) a[1]);
             return null;
+        }
+    }
+
+    /** {@code runtime.spawn}: {@code func(string) (int, uintptr)}. */
+    static final class R_runtime_spawn extends Root {
+        R_runtime_spawn(GoLanguage language) {
+            super(language, "runtime.spawn");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return SyscallIntrinsics.runtime_spawn(this, (Str) a[1]);
         }
     }
 

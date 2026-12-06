@@ -1,8 +1,9 @@
 // A process that cannot be started is an ordinary error, never the end of the
 // program (BUG-0111): os.StartProcess and os/exec probe pidfd_open, which
 // graalgo answers with ENOSYS, and report a *PathError. Only what gc and
-// graalgo (no spawn helper yet, GG-0064) agree on is printed: the targets
-// cannot be started under gc either, and the errno is not shown.
+// graalgo agree on is printed: the targets cannot be started under gc either
+// (a missing program, a file without exec permission, a directory), and the
+// errno is not shown.
 package main
 
 import (
@@ -31,7 +32,7 @@ func main() {
 	defer os.Remove("plain")
 
 	// Every way in, over every kind of target that cannot be executed; the
-	// probe runs once, so each start after the first takes the cached answer.
+	// pidfd probe runs once, so each start after the first takes the cached answer.
 	for _, target := range []string{"/nonexistent/prog", "./plain", "/"} {
 		for _, dir := range []string{"", "/", "/nonexistent/dir"} {
 			p, err := os.StartProcess(target, []string{target}, &os.ProcAttr{Dir: dir})

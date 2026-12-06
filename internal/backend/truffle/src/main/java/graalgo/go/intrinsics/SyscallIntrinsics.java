@@ -35,13 +35,24 @@ final class SyscallIntrinsics {
     }
 
     /**
-     * {@code syscall.rawVforkSyscall(trap, a1, a2, a3) (r1, err)}: the clone(2) of fork/exec.
-     * A JVM process cannot fork; GG-0064 replaces the fork/exec glue by a posix_spawn helper.
-     * Until then the call fails with ENOSYS, so {@code os.StartProcess} returns an error
-     * (docs/arch/limitations.md).
+     * {@code syscall.rawVforkSyscall(trap, a1, a2, a3) (r1, err)}: the clone(2) of fork/exec. A JVM
+     * process cannot fork, and upstream's fork/exec glue is replaced by {@link #runtime_spawn}
+     * (stdlib/patches/syscall/exec_linux.go.patch), so only code that is linked but never runs
+     * (os.checkPidfd's clone probe, behind the ENOSYS pidfd_open) reaches this: it fails with ENOSYS.
      */
     static Object syscall_rawVforkSyscall(Node node, long trap, long a1, long a2, long a3) {
         return new Object[] {0L, graalgo.syscall.Executor.ENOSYS};
+    }
+
+    /**
+     * {@code runtime.spawn(request) (pid, errno)}: the process creation of {@code
+     * syscall.forkAndExecInChild} (GG-0064), one {@code posix_spawn} ({@link graalgo.syscall.Spawn}).
+     * It runs inline: the call returns when the child has exec'd.
+     */
+    @TruffleBoundary
+    static Object runtime_spawn(Node node, Str request) {
+        long[] r = graalgo.syscall.Spawn.spawn(request.toBytes());
+        return new Object[] {r[0], r[1]};
     }
 
     /**

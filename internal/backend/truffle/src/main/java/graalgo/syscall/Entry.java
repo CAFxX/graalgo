@@ -11,9 +11,14 @@ final class Entry {
      * call returns without waiting (the executor polls for it and then runs inline); 0: none.
      */
     final int ready;
-    /** With {@link #ready}: the index of the transfer length argument; -1 otherwise. */
+    /** With {@link #ready}: the index of the transfer length argument; -1 when the call has no buffer or no readiness. */
     final int lenArg;
     final Role[] roles;
+    /**
+     * The order in which the executor resolves the roles: a buffer sized by another argument's
+     * pointee ({@link Role#lenIndirect}) after the argument that holds the size.
+     */
+    final int[] order;
     /** Not implemented: the executor answers ENOSYS without entering the kernel. */
     final boolean enosys;
 
@@ -34,10 +39,25 @@ final class Entry {
         int len = -1;
         for (Role r : roles) {
             if (r.kind == Role.K_BYTES) {
-                len = r.lenArg;
+                len = r.lenArg; // the first buffer is the transfer (sendto's address comes after its data)
+                break;
             }
         }
         this.lenArg = ready != 0 ? len : -1;
         this.roles = roles;
+        this.order = resolutionOrder(roles);
+    }
+
+    private static int[] resolutionOrder(Role[] roles) {
+        int[] order = new int[roles.length];
+        int k = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < roles.length; i++) {
+                if (roles[i].lenIndirect == (pass == 1)) {
+                    order[k++] = i;
+                }
+            }
+        }
+        return order;
     }
 }

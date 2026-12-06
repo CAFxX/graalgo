@@ -53,7 +53,10 @@ RUN_CP := $(OUT_MAIN):$(CP)
 TEST_CP := $(OUT_TEST):$(RUN_CP)
 # -Xss32m: the stack of the smoke and pin-audit JVMs' threads that run guest recursion.
 JAVA_FLAGS := --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m
-JAVAC_FLAGS := -Xlint:deprecation -Werror --add-exports java.base/jdk.internal.vm=ALL-UNNAMED
+# -XDignore.symbol.file: sun.misc.Signal (module jdk.unsupported, kept by JEP 260), the only
+# way to take a signal from Java, is "internal proprietary API" to javac's -Werror otherwise;
+# only graalgo.syscall.Signals uses it.
+JAVAC_FLAGS := -Xlint:deprecation -Werror -XDignore.symbol.file --add-exports java.base/jdk.internal.vm=ALL-UNNAMED
 
 .PHONY: all main smoke-test clean check pin-smoke torture
 

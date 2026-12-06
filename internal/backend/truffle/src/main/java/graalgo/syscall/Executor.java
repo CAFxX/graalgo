@@ -81,6 +81,16 @@ public final class Executor {
         }
     }
 
+    private static final long SYS_FCNTL = 72;
+    private static final long F_GETFL = 3;
+    private static final long O_NONBLOCK = 04000;
+
+    /** Whether {@code fd} is in non-blocking mode ({@code F_GETFL}); a bad descriptor is not. */
+    private static boolean nonBlocking(long fd) {
+        Raw raw = invoke(SYS_FCNTL, new long[] {fd, F_GETFL, 0, 0, 0, 0});
+        return raw.errno == 0 && (raw.r1 & O_NONBLOCK) != 0;
+    }
+
     /** The raw result: {@code r1} and {@code errno} (0 on success). */
     record Raw(long r1, long errno) {}
 
@@ -118,7 +128,7 @@ public final class Executor {
         long[] offs = new long[roles.length];
         byte[][] data = new byte[roles.length][];
         long total = 0;
-        for (int i = 0; i < roles.length; i++) {
+        for (int i : e.order) {
             Role r = roles[i];
             if (r.allowed != null && !listed(r.allowed, a[i])) {
                 throw fail(node, e, i, "is " + a[i] + ", a selector the role table does not list");
@@ -137,7 +147,7 @@ public final class Executor {
             if (r.kind == Role.K_CSTR) {
                 b = cString(node, e, i, obj, off, room);
             } else {
-                long n = r.kind == Role.K_STRUCT ? r.size : a[r.lenArg];
+                long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(data[r.lenArg]) : a[r.lenArg];
                 if (n < 0 || n > room) {
                     throw fail(node, e, i, "is a buffer of " + n + " bytes in a Go object with " + room
                             + " bytes left");
@@ -182,6 +192,14 @@ public final class Executor {
     public static long[] values(long nr, long a1, long a2, long a3) {
         Raw raw = invoke(nr, new long[] {a1, a2, a3, 0, 0, 0});
         return new long[] {raw.r1, raw.errno};
+    }
+
+    /** The 32-bit value (native byte order) a copied struct role holds, e.g. getsockopt's optlen; 0 for a nil pointer. */
+    private static long indirectLength(byte[] socklen) {
+        if (socklen == null) {
+            return 0;
+        }
+        return java.nio.ByteBuffer.wrap(socklen).order(java.nio.ByteOrder.nativeOrder()).getInt() & 0xFFFFFFFFL;
     }
 
     private static boolean listed(long[] allowed, long v) {
@@ -245,11 +263,18 @@ public final class Executor {
         if (!e.mayBlock || sched == null || !sched.onGoroutine()) {
             return null;
         }
-        if (e.ready != 0 && (e.ready == 'r' || w[e.lenArg] <= PIPE_BUF) && readyNow(w[0], e.ready)) {
+        if (e.ready != 0 && (e.ready == 'r' || e.lenArg < 0 || w[e.lenArg] <= PIPE_BUF) && readyNow(w[0], e.ready)) {
             // The descriptor is ready: the transfer returns without waiting (a regular file,
             // a terminal, a pipe with data or room), so it needs neither the slot release nor
             // the thread hand-off. Another process may take the readiness between the poll and
             // the call; the call then waits on the carrier for that one transfer.
+            return null;
+        }
+        if (e.ready != 0 && nonBlocking(w[0])) {
+            // A non-blocking descriptor never waits in the kernel: not ready, the transfer
+            // answers EAGAIN at once and the goroutine waits where Go put the wait, on the
+            // poller, which is what makes deadlines and Close work (BUG-0080). Waiting for the
+            // descriptor here instead would turn every non-blocking read into a blocking one.
             return null;
         }
         return sched;

@@ -51,6 +51,10 @@ func (t *Table) Java() string {
 				}
 				roles = append(roles, "Role.sel("+strings.Join(v, ", ")+")")
 			case Bytes:
+				if r.LenIndirect {
+					roles = append(roles, fmt.Sprintf("Role.bytesIndirect(%d, %t)", r.LenArg, r.Dir == Out))
+					break
+				}
 				roles = append(roles, fmt.Sprintf("Role.bytes(%d, %t, %t)", r.LenArg, r.Dir == Out, r.FilledResult))
 			case Struct:
 				roles = append(roles, fmt.Sprintf("Role.struct(%d, %t)", r.Size, r.Dir == Out))
