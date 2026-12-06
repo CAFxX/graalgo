@@ -66,13 +66,21 @@ of [SyncIntrinsics.java](../../internal/backend/truffle/src/main/java/graalgo/go
 
 - Re-test trigger: W8b (role table for `os`), M2 (`testing/synctest`).
 
-## `unsafe` on the flat value model (SPEC §3.4, GG-0062)
+## `unsafe` on the flat value model (SPEC §3.4, GG-0075)
 
 Pointers never leave their referent, and every access goes through the
 referent's leaf table ([ADR-0015](../dev/adr/ADR-0015-pointer-model-w13.md),
 [truffle-design.md](truffle-design.md) §15). Where gc without `-d=checkptr`
 runs a program that this model cannot, graalgo stops with a Go fatal error
 in gc's `checkptr` wording (exit status 2) — never a wrong result:
+
+- **A small non-nil integer is not rejected where it is computed.** gc
+  `-d=checkptr` stops `unsafe.Pointer(uintptr(p)-uintptr(p)+8)` with
+  `checkptr: pointer arithmetic computed bad pointer value`; graalgo keeps the
+  integer (it compares, converts back to `uintptr` and does arithmetic like gc
+  without checkptr) and traps with `pointer arithmetic result points to invalid
+  allocation` when it is dereferenced (gc without checkptr: SIGSEGV).
+  [small_int_pointer.go](../../test/m1w13/programs/small_int_pointer.go).
 
 - **A slice shares storage, so its elements must be leaves of the referent.**
   `unsafe.Slice((*byte)(unsafe.Pointer(&ints[0])), n)` — a `[]byte` over

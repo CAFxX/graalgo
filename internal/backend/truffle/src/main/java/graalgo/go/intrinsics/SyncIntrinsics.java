@@ -42,7 +42,7 @@ import java.util.concurrent.ThreadLocalRandom;
 final class SyncIntrinsics {
     private SyncIntrinsics() {}
 
-    /** A Go address: the referent object and gc's byte offset in it (pointer identity, GG-0062). */
+    /** A Go address: the referent object and gc's byte offset in it (pointer identity, GG-0075). */
     private record Addr(Flat obj, long off) {
         @Override
         public boolean equals(Object o) {

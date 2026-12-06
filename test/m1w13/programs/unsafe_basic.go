@@ -1,5 +1,5 @@
 // The unsafe patterns real standard-library code uses, on the pointer model
-// of SPEC §3.4 / GG-0062 (ADR-0015): reinterpreting casts, byte views of
+// of SPEC §3.4 / GG-0075 (ADR-0015): reinterpreting casts, byte views of
 // scalars, unsafe.String/Slice/StringData/SliceData, unsafe.Add, uintptr
 // round trips, Sizeof/Alignof/Offsetof under type parameters.
 package main

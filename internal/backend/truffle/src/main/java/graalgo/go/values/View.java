@@ -1,7 +1,7 @@
 package graalgo.go.values;
 
 /**
- * A view pointer (SPEC §3.4, GG-0062; ADR-0015 decision 1): the referent object plus a gc byte
+ * A view pointer (SPEC §3.4, GG-0075; ADR-0015 decision 1): the referent object plus a gc byte
  * offset. It is what a conversion from {@code unsafe.Pointer} to {@code *U} yields when
  * {@code U}'s leaves do not coincide with the referent's leaves at that location, and what
  * {@code unsafe.Pointer} arithmetic yields. Loads and stores through it go by byte offset

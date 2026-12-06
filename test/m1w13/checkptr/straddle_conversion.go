@@ -1,6 +1,6 @@
 // (*[5]int64)(unsafe.Pointer(x)) with x a [4]int64: the converted pointer's
 // pointee reaches past the object. gc with -d=checkptr and graalgo always
-// (SPEC §3.4, GG-0062) stop with the same fatal error; no deferred call runs
+// (SPEC §3.4, GG-0075) stop with the same fatal error; no deferred call runs
 // and recover does not see it.
 package main
 

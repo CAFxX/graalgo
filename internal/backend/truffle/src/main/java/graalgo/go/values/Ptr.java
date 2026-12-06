@@ -2,7 +2,7 @@ package graalgo.go.values;
 
 /**
  * An interior Go pointer: the referent object plus the slot offsets of the pointee inside it
- * (SPEC §3.4: "Java reference to the referent plus an offset", GG-0062) — one offset per region
+ * (SPEC §3.4: "Java reference to the referent plus an offset", GG-0075) — one offset per region
  * of {@link Flat}. A pointer to the start of an object is the {@link Flat} itself ({@link #make}
  * never builds a {@code Ptr} with all offsets zero), so every location has exactly one
  * representation per static pointee type and pointer equality is {@link #same}.

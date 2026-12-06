@@ -200,7 +200,7 @@ public final class GoType {
     /**
      * The layout descriptor of a slice backing store whose elements have this type: what
      * {@code Flat.type} is for the object {@code make([]T, n)} allocates, so that a pointer into
-     * it has a leaf table (GG-0062).
+     * it has a leaf table (GG-0075).
      */
     public GoType backing() {
         GoType b = backing;

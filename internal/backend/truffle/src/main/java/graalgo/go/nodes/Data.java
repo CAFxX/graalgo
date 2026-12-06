@@ -343,7 +343,7 @@ public final class Data {
             }
             if (o == null) {
                 // An array behind a view pointer: a slice shares storage, so its elements must
-                // be the referent's own leaves (GG-0062), else gc's checkptr fatal error.
+                // be the referent's own leaves (GG-0075), else gc's checkptr fatal error.
                 return Unsafe.sliceOver(this, Unsafe.pointer(viewObj, viewOff + (m == l ? 0 : l) * elem.gcSize()), h - l,
                         m - l, elem, Unsafe.STRADDLES);
             }

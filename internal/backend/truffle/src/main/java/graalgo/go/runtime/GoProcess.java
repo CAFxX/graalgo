@@ -41,7 +41,7 @@ public final class GoProcess {
     private final SchedulerCore sched;
     private final OutputStream err;
     public final TypeTable types;
-    /** The {@code uintptr} handle table of this process (GG-0062). */
+    /** The {@code uintptr} handle table of this process (GG-0075). */
     public final Handles handles = new Handles();
     /** The pc table and stack walks of this process (runtime.Callers, tracebacks). */
     public final Stacks stacks = new Stacks();

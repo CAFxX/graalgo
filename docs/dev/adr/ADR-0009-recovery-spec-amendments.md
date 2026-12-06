@@ -25,7 +25,7 @@ under-specified, and two where the SPEC may not be achievable in image modes.
    from the gc layout; a pointer is (referent, gc byte offset). v1's nested
    `GoStruct` is not carried over: it caused 20 of the 50 reflect-probe
    failures and does not converge.
-2. **unsafe semantics (`GG-0016` → GG-0062).** The handle offset is a gc byte
+2. **unsafe semantics (`GG-0016` → GG-0075).** The handle offset is a gc byte
    offset; in-object arithmetic is defined; `uintptr` values come from a
    range-allocating handle table. Escapes are Go fatal errors with gc's
    `checkptr` texts (exit 2), never an uncaught Java exception — the audit

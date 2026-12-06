@@ -22,7 +22,7 @@ import java.lang.invoke.VarHandle;
  * under {@code syscall.Syscall}/{@code RawSyscall} and everything above them — arrives here
  * with the number and six words; the role table ({@link SyscallTable}, generated from and
  * checked against the standard library's source) says which words are pointers. A pointer word
- * is a {@code uintptr} handle of the pointer model (GG-0062): it resolves to a Go object and a
+ * is a {@code uintptr} handle of the pointer model (GG-0075): it resolves to a Go object and a
  * byte offset, the bytes are copied into a call-scoped native arena, the call is one Panama
  * downcall to libc {@code syscall(2)} with {@code errno} captured, and written buffers are
  * copied back. No Go object is pinned and no native address outlives the call.

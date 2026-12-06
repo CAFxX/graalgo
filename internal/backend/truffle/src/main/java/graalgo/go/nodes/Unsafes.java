@@ -18,7 +18,7 @@ import graalgo.go.values.Str;
 import java.util.Arrays;
 
 /**
- * Package {@code unsafe} as node kinds (toolexec-design §5.6; SPEC §3.4, GG-0062): the
+ * Package {@code unsafe} as node kinds (toolexec-design §5.6; SPEC §3.4, GG-0075): the
  * conversions between {@code unsafe.Pointer}, typed pointers and {@code uintptr}, and the
  * builtins {@code Add}, {@code Slice}, {@code SliceData}, {@code String}, {@code StringData}
  * ({@code Sizeof}, {@code Alignof} and {@code Offsetof} are constants of the factory, from the

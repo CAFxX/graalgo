@@ -330,7 +330,7 @@ spike 6's re-test triggers (current-LLVM Sulong support, a maintained
 full-language Go→LLVM frontend, or precise-GC/threading/signal primitives in
 Sulong). `[DECIDED]`.
 
-### 3.4 Value model: Java objects throughout (GG-0072, GG-0062)
+### 3.4 Value model: Java objects throughout (GG-0072, GG-0075)
 
 Go values live as Java objects `[DECIDED]`: descriptor-based structs (per-type
 descriptor + flat `long[]` for scalars + `Object[]` for references + a typed
@@ -366,7 +366,7 @@ JVM; pinning happens only at the cgo/FFI boundary, scoped to the call
 for a managed Go implementation it reimplements the GC's job worse.
 
 `unsafe.Pointer` = `(referent object, gc byte offset)` over flat values; every
-`*T` converted from it is a view at that offset (GG-0062) `[DECIDED]`
+`*T` converted from it is a view at that offset (GG-0075) `[DECIDED]`
 2026-11-18. Refined by [ADR-0015](../dev/adr/ADR-0015-pointer-model-w13.md)
 (accepted by the owner 2026-11-18) `[DECIDED]`: a typed pointer stays the
 referent or a slot-offset pointer, and a conversion through `unsafe.Pointer` is
@@ -384,8 +384,11 @@ pointer is a floor lookup). **Trap behavior:** a result, conversion or access
 that gc's `-d=checkptr` would reject, or an integer that resolves to no live
 object, is a Go **fatal error** (exit status 2, goroutine trace, unrecoverable)
 with gc's own text — `fatal error: checkptr: pointer arithmetic result points
-to invalid allocation`, `… converted pointer straddles multiple allocations`,
-or `… pointer arithmetic computed bad pointer value`. It is never an uncaught
+to invalid allocation`, `… converted pointer straddles multiple allocations`
+(and gc's misaligned and `unsafe.Slice`/`String` straddle texts). gc's
+`… pointer arithmetic computed bad pointer value` (a result below address 4096)
+is not reproduced: such a result is a non-resolving integer, rejected when it is
+used. It is never an uncaught
 Java exception (the v1 `UnsafeEscapeException` crash is non-conforming) and
 never silent; the restriction relative to gc without checkptr is documented.
 Evidence: [abi-spike.md](abi-spike.md) §1 (verbatim reflect on byte-exact
@@ -1200,7 +1203,7 @@ user-space scheduler cannot close → kill trigger.
 
 ### 7.3 unsafe.Pointer — gc byte offsets over flat values
 
-**Closure:** §3.4 / GG-0062 `[DECIDED]` (amended 2026-11-18; was handle-table
+**Closure:** §3.4 / GG-0075 `[DECIDED]` (amended 2026-11-18; was handle-table
 emulation with object identity + field offset). **Falsifier:** a program gc
 runs cleanly under `-d=checkptr` that traps here, or a verbatim std package
 needing raw addresses the pointer model cannot give → re-scope.
@@ -1465,7 +1468,7 @@ configuration, with a re-test trigger. Phase-0 entries:
 | GG-0013 | No language pinning | §3.2 |
 | GG-0014 | One Truffle AST | §3.3 |
 | `GG-0015` | Java-object value model — superseded by `GG-0061`, then GG-0072 | — |
-| `GG-0016` | unsafe.Pointer v1 semantics — superseded by GG-0062 | — |
+| `GG-0016` | unsafe.Pointer v1 semantics — superseded by GG-0075 | — |
 | `GG-0017` | Goroutines on virtual threads with user-space scheduler — superseded by `GG-0073`, then GG-0074 | — |
 | `GG-0018` | Netpoller deletion — superseded by GG-0063 | — |
 | `GG-0019` | Panic/defer/Goexit model (explicit per-goroutine chain) — superseded by `GG-0067`, then GG-0070 + GG-0071 | — |
@@ -1511,7 +1514,7 @@ configuration, with a re-test trigger. Phase-0 entries:
 | GG-0059 | Interface freeze | §4.1, §4.2 |
 | GG-0060 | Mode selection | §2.5 |
 | `GG-0061` | Flat Java-object value model — superseded by GG-0072 (ADR-0015: byte region, one slice shape) | — |
-| GG-0062 | unsafe.Pointer and uintptr semantics | §3.4 (§7.3 closure) |
+| GG-0075 | unsafe.Pointer and uintptr semantics | §3.4 (§7.3 closure) |
 | GG-0063 | Runtime epoll poller over raw fds | §3.5 (§7.4 closure) |
 | GG-0064 | Process creation via a spawn helper | §3.8 |
 | `GG-0065` | GODEBUG registry, gc-compatible unknown keys — superseded by GG-0068 | — |

@@ -36,7 +36,7 @@ import graalgo.go.values.View;
  * ({@link LoadI64}/{@link LoadU8}/{@link LoadI8}/{@link LoadRef}); nothing here tests a shape.
  *
  * <p>The one dynamic property is the pointer of a dereference ({@link PtrLoc}): whole object,
- * interior pointer, or — the third shape, GG-0062 / ADR-0015 decision 1 — a view pointer that
+ * interior pointer, or — the third shape, GG-0075 / ADR-0015 decision 1 — a view pointer that
  * a checked conversion from {@code unsafe.Pointer} produced because the pointee's leaves are not
  * the referent's. Then {@link Loc#resolve} returns null and the consumer goes by gc byte offset
  * through the referent's leaf table ({@link Unsafe}), behind a branch typed code never enters.
@@ -80,7 +80,7 @@ public final class Mem {
 
         /**
          * After {@link #resolve} returned null: the location is reached through a view pointer
-         * (GG-0062, ADR-0015 decision 1) and is byte {@link #viewOff} of this object. Only
+         * (GG-0075, ADR-0015 decision 1) and is byte {@link #viewOff} of this object. Only
          * locations behind a pointer can be; the consumers take their slow path through
          * {@link Unsafe}.
          */

@@ -71,7 +71,7 @@
 #               (~35 s; test/m1a/pe_std.sh with its planted violation): any
 #               failed compilation fails it
 #     test-m1w13
-#               the pointer-model gate (~1.5 min; GG-0072/GG-0062): programs
+#               the pointer-model gate (~1.5 min; GG-0072/GG-0075): programs
 #               that use package unsafe through graalgo-tool on the new node
 #               package vs live gc — generated loads and stores at every
 #               byte offset per addressable kind, unsafe idioms of real
@@ -568,7 +568,7 @@ SEED ?= 1
 FUZZ_CORPUS ?= 1
 FUZZ_ARGS ?=
 
-# The pointer-model gate (toolexec W13; SPEC §3.4, GG-0072/GG-0062, ADR-0015;
+# The pointer-model gate (toolexec W13; SPEC §3.4, GG-0072/GG-0075, ADR-0015;
 # ~1.5 min, per-push): programs that use package unsafe, through graalgo-tool
 # on the node package against gc — the generated load/store program over every
 # byte offset of a corpus of struct types per addressable kind, unsafe idioms

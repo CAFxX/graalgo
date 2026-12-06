@@ -4,7 +4,7 @@ import java.lang.ref.WeakReference;
 import java.util.Arrays;
 
 /**
- * The range-allocating handle table behind {@code uintptr(p)} (SPEC §3.4, GG-0062): the first
+ * The range-allocating handle table behind {@code uintptr(p)} (SPEC §3.4, GG-0075): the first
  * conversion of a pointer into an object gives the object a range of integers as long as the
  * object is in gc bytes; {@code uintptr(p)} is the range base plus the byte offset, and an
  * integer converts back by a floor lookup. Ranges start where gc's heap addresses do, never

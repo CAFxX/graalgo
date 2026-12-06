@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The uintptr handle table (GG-0062): ranges resolve to their object and offset (the end
+ * The uintptr handle table (GG-0075): ranges resolve to their object and offset (the end
  * included, nothing past it), one object keeps one base, and the table stays linear in the live
  * objects — many conversions of short-lived objects (abi.NoEscape's shape) neither grow it
  * without bound nor lose a live range when dead ones are squeezed out.

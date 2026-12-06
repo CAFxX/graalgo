@@ -429,7 +429,7 @@ programs gc rejects are rejected here too.
   `Name`, …) comes from the same table applied to `internal/abi`; **the
   backend hard-codes no descriptor offset**, so a Go release that moves a
   field needs no backend change.
-- **Pointer model** (SPEC §3.4, GG-0072/GG-0062). Values are flat: a
+- **Pointer model** (SPEC §3.4, GG-0072/GG-0075). Values are flat: a
   struct or array is one `long[]` of scalar leaves plus one `Object[]` of
   reference leaves, with nested structs and arrays inlined; a per-type
   **leaf table** derived from the gc layout maps a gc byte offset to a slot.
@@ -780,7 +780,7 @@ The executed set names the hard spots of milestone M1 precisely:
 |---|---|---|
 | `runtime` | **Replaced.** Kept from upstream as pure Go: `error.go` types (`Error`, `TypeAssertionError`, bounds errors — the T0.A panic-model work needs exactly these), `Frames` iteration, `MemStats` struct, constants. Everything else is body-less. `runtime.Compiler` stays `"gc"` so that build-tag-like checks in libraries behave as under gc. | exported API (≈45 functions) + the 194 linkname targets, all as Java methods |
 | `internal/runtime/atomic`, `internal/runtime/sys`, `internal/runtime/math`, `internal/runtime/maps`, `internal/runtime/exithook`, `internal/runtime/cgroup`, `internal/runtime/pprof/label`, `internal/runtime/syscall/linux`, others | **Replaced** by facades that keep only what code outside the family references (54 objects in total, §5.4). `internal/runtime/maps` keeps only the exported type names `reflect` mentions; Go maps are `GoMap` (SPEC §3.4) and the Swiss-table code is never compiled. | atomics; `sys.GetCallerPC`; `linux.Syscall6` |
-| `unsafe` | no source; `Sizeof/Offsetof/Alignof` folded by the frontend, `Add/Slice/String/SliceData/StringData` are node kinds, `Pointer` conversions follow the pointer model of §3.4 (`(object, gc byte offset)`, leaf tables, range-allocated `uintptr` handles, `checkptr` traps; SPEC §3.4, GG-0062) | — |
+| `unsafe` | no source; `Sizeof/Offsetof/Alignof` folded by the frontend, `Add/Slice/String/SliceData/StringData` are node kinds, `Pointer` conversions follow the pointer model of §3.4 (`(object, gc byte offset)`, leaf tables, range-allocated `uintptr` handles, `checkptr` traps; SPEC §3.4, GG-0075) | — |
 | `sync/atomic` | **Verbatim.** 36 assembly functions + 5 linknames become intrinsics; the typed wrappers (`atomic.Int64`, `atomic.Pointer[T]`) compile as written. Intrinsics operate on the addressed field through the backend's existing cell/pointer representation. | 41 |
 | `internal/sync`, `sync` | **Verbatim**, `sync.Pool` included (P1: in-array arithmetic). `internal/sync.HashTrieMap` and `sync.Map` are expected verbatim for the same reason (39 handle-only functions, no view, no patch); P5 confirms with their std tests. | semaphores, notify list, `procPin`, `canSpin`, `fatal`, `throw`: 24 |
 | `internal/bytealg` | **Verbatim Go**, 10 assembly functions as intrinsics over `byte[]`/`GoString` | 10 |
@@ -1729,7 +1729,7 @@ Applied from the owner's decisions of 2026-11-18 and
 | P1 answered: `internal/abi`/`internal/reflectlite` verbatim, `reflect` verbatim except 4 call-path functions; the 150–200-function fallback and "37–200 intrinsics" removed [1] | D8, §5.6, R1, §12 |
 | Patched list without `internal/abi`, `internal/reflectlite`, `sync` (pool); P5 expected verbatim [2] | §5.1, §5.5, §5.6, §12 |
 | Descriptor facts for every type; no hard-coded descriptor offset [3] | §3.2, §3.4 |
-| Pointer model: `(object, gc byte offset)`, leaf tables, range-allocated `uintptr` handles; flat values, no nested `GoStruct` (SPEC §3.4, GG-0072/GG-0062) [4] | §3.4, §5.6 `unsafe` |
+| Pointer model: `(object, gc byte offset)`, leaf tables, range-allocated `uintptr` handles; flat values, no nested `GoStruct` (SPEC §3.4, GG-0072/GG-0075) [4] | §3.4, §5.6 `unsafe` |
 | Syscall table → role model; measured counts 148/70/47; R2 → low [5] | §5.6, R2, §12 |
 | Readiness: runtime epoll poller through the executor (SPEC §3.5, GG-0063) replaces the blocking-NIO contract [6] | §5.6, M4 |
 | fork/exec: `posix_spawn` + helper under `$GRAALGO_HOME/libexec` (SPEC §3.8, GG-0064) [7] | §5.6, M4, W8 |

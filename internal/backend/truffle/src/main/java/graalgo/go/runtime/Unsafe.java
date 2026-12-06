@@ -17,7 +17,7 @@ import graalgo.go.values.Str;
 import graalgo.go.values.View;
 
 /**
- * The pointer model of SPEC §3.4 / GG-0062 over the flat values (ADR-0015): everything that
+ * The pointer model of SPEC §3.4 / GG-0075 over the flat values (ADR-0015): everything that
  * addresses an object by gc byte offset. A pointer is the referent {@link Flat} (its start), a
  * {@link Ptr} (slot offsets) or a {@link View} (byte offset); {@link #offset} gives the gc byte
  * offset of any of them from the referent type's inverse leaf table.
@@ -42,7 +42,6 @@ public final class Unsafe {
 
     public static final String INVALID = "checkptr: pointer arithmetic result points to invalid allocation";
     public static final String STRADDLES = "checkptr: converted pointer straddles multiple allocations";
-    public static final String BAD_VALUE = "checkptr: pointer arithmetic computed bad pointer value";
     public static final String MISALIGNED = "checkptr: misaligned pointer conversion";
     public static final String SLICE_STRADDLES = "checkptr: unsafe.Slice result straddles multiple allocations";
     public static final String STRING_STRADDLES = "checkptr: unsafe.String result straddles multiple allocations";
@@ -259,7 +258,7 @@ public final class Unsafe {
 
     // ---------------------------------------------------------------- uintptr
 
-    /** {@code uintptr(p)}: the referent's range base plus the byte offset (GG-0062). */
+    /** {@code uintptr(p)}: the referent's range base plus the byte offset (GG-0075). */
     @TruffleBoundary
     public static long toInt(Node n, Object p) {
         if (p == null) {

@@ -1,5 +1,5 @@
 // The pointer one past the end of an object is a pointer, but it addresses
-// nothing: a load through it is a fatal error (GG-0062). gc reads whatever
+// nothing: a load through it is a fatal error (GG-0075). gc reads whatever
 // follows the object.
 package main
 
