@@ -692,10 +692,9 @@ Interleaved A/B, master `6ef2e683` vs the lane, 3 rounds each, alternating,
 - `chanpingpong` stays at 2.3× (target ≤ 2×): each hop is a continuation
   yield and remount on the same carrier through `runnext`; the remaining
   cost is the freeze/thaw, not scheduling.
-- Memory, open: peak RSS of `goroutines` rose (1.46–1.50 GB → 1.50–2.90 GB)
-  and `idle_bytes_per_g` read 3,466–5,320 B against 3,051–3,398 B; the
-  faster spawn leaves more garbage before the idle measurement's GC, but
-  this is not yet separated from a per-goroutine cost.
+- Memory: see §8.7 (the rise is cold-start stack-chunk size, not scheduler
+  state).
+- `chanpingpong` at 2.3×: see §8.7 (the freeze/thaw floor, measured).
 
 ### 8.6 Lane perf-unsafe (2026-12-06): pointer conversions without boundaries
 
@@ -744,3 +743,57 @@ checkptr fatals.
   `test/m1w13/checkptr/straddle_after_longer_store.go`).
 - Not done (measured remainder): per-site view-access plans for
   `Mem.Load*`/`Store*`; `GoType.layout()`'s volatile read is 3-6 % self.
+
+### 8.7 Lane sched-followup (2026-12-06): the memory rise and the ping-pong floor
+
+**Memory.** `goroutines` (100,000 parked goroutines), interleaved A/B of the
+drainer scheduler (`11b5618a`) and the processor scheduler (`876ae802`), 3
+pairs, `-Xmx2g`, host load 22–41, `-Xlog:gc` full-GC live sizes (counters,
+not wall time):
+
+| | drainer | processors |
+|---|---|---|
+| peak RSS, MB | 1121–1277 | 1523–1565 |
+| `idle_bytes_per_g` (RSS delta) | 3,731–4,806 | 5,857–6,668 |
+| live heap after the idle full GC, MB | 192–253 | 351–355 |
+| spawn of 100,000, ms | 774–1,538 | 296–337 |
+| `StackChunk` per parked goroutine (`GC.class_histogram`) | 1,735 B | 3,133 B |
+| `GoroutineHandle` | 176 B | 160 B |
+
+The increase is real and is the continuation's frozen stack, not scheduler
+state. One JVM running the same spawn-park-release cycle four times
+(a scratch probe, not committed; `-Xlog:gc`): live heap at the idle full GC is 351 MB in
+cycle 1 and 99, 119, 104 MB in cycles 2–4 (3.4 KB against about 1.0 KB per
+goroutine). A goroutine that parks while its frames are still interpreted
+freezes a stack chunk some three times the size of a compiled one, and the
+processor scheduler spawns 100,000 goroutines in 0.3 s, before the code
+that runs them is compiled; the drainer took 1–1.5 s and mostly froze
+compiled frames. The same program gets the small chunks once warm. The
+stale-slot lead was real but small: a taken ring entry stayed referenced
+until its slot was overwritten (at most 256 handles per P; BUG-0300, fixed,
+`PQueueTest.testTakenEntriesAreNotRetained`); it is not the 110 MB. The
+2.90 GB peak of §8.5 was not reproduced (maximum 1,565 MB in 3 runs); peak
+RSS here is G1 heap growth (`-Xmx2g`), which follows how much garbage the
+faster spawn leaves, so it moves with load. Nothing to fix in the scheduler;
+a cheaper cold park would need a smaller frozen stack (fewer frames between
+the goroutine entry and the park), a Truffle-side question.
+
+**`chanpingpong` floor.** 2,000 round trips (4,000 hops): processors 0.65–0.77
+ms best of 10 (163–193 ns a hop), gc 0.305 ms (77 ns a hop). A bare
+`jdk.internal.vm.Continuation` ping-pong on one thread (two continuations, a
+trampoline, depth 20–40 frames; `ContFloor`, best of 8) costs 83–90 ns a hop
+at the same load: the freeze and thaw are about half of graalgo's hop. A
+JFR profile of 3,000,000 round trips puts the Java-side scheduler work at
+`ThreadLocal` sets of the mount/unmount (9 % of samples: `currentHandle`,
+`GOROUTINE_SCHEDULER`, `GoroutineState`), the status volatiles and CAS (7.5 %)
+and the park-event bookkeeping (5 %); the channel operations and the
+interpreter loop are the rest. Upper bound of removing every one of those
+(a temporary build with the `GoroutineState` and `GOROUTINE_SCHEDULER`
+thread-local writes and the JFR park fields removed, reverted): best 0.739 ms
+(0.711–0.771) to 0.673 ms (0.645–0.699), −9 %, 4 interleaved pairs, load 40:
+2.3× becomes about 2.1×. That is under the 15 % bar for a change touching
+every reader of the current-goroutine thread-locals, so nothing was
+implemented; there is no cheaper handoff than freeze and thaw on a carrier
+(the JDK has no continuation-to-continuation switch). The way to ≤ 2× is a
+single carrier-local context object replacing the three thread-locals
+(about the 9 % above) together with a smaller frozen stack.
