@@ -1,6 +1,10 @@
 # ADR-0018 — Goroutines as continuations on polyglot carrier threads (carrier mode)
 
 **Date:** 2026-11-20
+**Amended 2026-12-06** by [ADR-0024](ADR-0024-processor-run-queues.md):
+carriers run processors (Ps) with local run queues; the drainer's
+admission above one FIFO carrier queue (decision 1's scheduling half) is
+gone. The goroutine model below stands.
 **Status:** **accepted** 2026-11-23 as the goroutine model, by the
 coordinator under design authority delegated by the owner:
 `GG-0073` supersedes `GG-0017` ("Each

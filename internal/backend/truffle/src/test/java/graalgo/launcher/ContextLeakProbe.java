@@ -24,7 +24,7 @@ import org.graalvm.polyglot.io.ByteSequence;
  *
  * <ul>
  *   <li>a run does not exit 0 (the program checks its own results);
- *   <li>a runtime thread of a closed context (carrier, drainer, timer, finalizer watcher,
+ *   <li>a runtime thread of a closed context (carrier, deadlock watcher, timer, finalizer watcher,
  *       goroutine) is still alive;
  *   <li>the live heap after a full GC grows by more than {@link #BUDGET_BYTES_PER_CYCLE} per
  *       cycle on average after {@link #WARMUP} warm-up cycles: everything a context owns
@@ -138,7 +138,7 @@ public final class ContextLeakProbe {
         List<Thread> out = new ArrayList<>();
         for (Thread t : Thread.getAllStackTraces().keySet()) {
             String n = t.getName();
-            if (n.startsWith("graalgo-carrier-") || n.equals("graalgo-drainer") || n.equals("graalgo-timer")
+            if (n.startsWith("graalgo-carrier-") || n.equals("graalgo-checkdead") || n.equals("graalgo-timer")
                     || n.equals("graalgo-finalizers") || n.startsWith("goroutine-")) {
                 out.add(t);
             }

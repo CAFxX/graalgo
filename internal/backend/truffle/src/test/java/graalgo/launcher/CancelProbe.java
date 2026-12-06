@@ -110,7 +110,7 @@ public final class CancelProbe {
     static final long HANG_DUMP_SECONDS = 30;
 
     /**
-     * The threads a run owns: carriers, the drainer, goroutine threads, and system-call threads
+     * The threads a run owns: carriers, the deadlock watcher, goroutine threads, and system-call threads
      * inside a call. The poll ticker and the network poller are process-wide daemons shared by
      * every context (started once, never per run), and an idle system-call pool thread is a
      * cached pool member, so none of them is a run's leak.
@@ -119,7 +119,7 @@ public final class CancelProbe {
         Set<Thread> out = new HashSet<>();
         for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
             String n = e.getKey().getName();
-            if (n.startsWith("graalgo-carrier-") || n.equals("graalgo-drainer") || n.startsWith("goroutine-")) {
+            if (n.startsWith("graalgo-carrier-") || n.equals("graalgo-checkdead") || n.startsWith("goroutine-")) {
                 out.add(e.getKey());
             } else if (n.startsWith("graalgo-syscall-")) {
                 for (StackTraceElement f : e.getValue()) {
@@ -133,7 +133,7 @@ public final class CancelProbe {
         return out;
     }
 
-    /** The run's polyglot threads: carriers or goroutine threads (not the drainer). */
+    /** The run's polyglot threads: carriers or goroutine threads (not the deadlock watcher). */
     private static Set<Thread> polyglotThreads() {
         Set<Thread> out = new HashSet<>();
         for (Thread t : runtimeThreads()) {

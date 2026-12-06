@@ -12,16 +12,16 @@ import graalgo.jfr.ParkReason;
  * <p>Adapted from Go's {@code runtime/chan.go} to scheduler-aware park:
  * every blocking operation parks the goroutine via
  * {@link SchedulerCore#parkCurrent} (never blocks a carrier thread) and
- * every handoff wakes via {@link SchedulerCore#unpark} through the
- * drainer's WAKE lane.
+ * every handoff wakes via {@link SchedulerCore#unpark} (the woken
+ * goroutine runs next on the waker's P: ADR-0016, ADR-0024).
  *
  * <p>Concurrency protocol: all channel state (buffer, closed flag, waiter
  * queues) is guarded by the channel monitor. A waiter enqueues itself
  * under the monitor and only then parks (outside the monitor — the waker
- * needs it). Lost-wakeup freedom comes from the P2-M1 drainer protocol:
- * the drainer matches PARKED/UNPARK tokens by handle tolerating both
- * orders, so a waker that dequeues + unparks before the waiter parks
- * cannot lose the wakeup. The waiter re-checks its outcome under the
+ * needs it). Lost-wakeup freedom comes from the park permit (ADR-0024):
+ * an unpark that comes before the park leaves the permit and the park
+ * returns at once, so a waker that dequeues + unparks before the waiter
+ * parks cannot lose the wakeup. The waiter re-checks its outcome under the
  * monitor after resume.
  *
  * <p>Waiter queues are FIFO (Go fairness): {@code sendWaiters} and
@@ -284,7 +284,7 @@ public class GoChan {
         }
         // Outside the monitor: scheduler-aware park (P2-D4: never blocks
         // the carrier). A waker that dequeued us before we park has its
-        // UNPARK stashed by the drainer — no wakeup lost.
+        // unpark left the park permit — no wakeup lost.
         // P2-M6: the send genuinely blocks — record it before parking.
         JfrEvents.channelBlock(w.handle, channelId, ChannelOp.SEND);
         sched.parkCurrent(null, ParkReason.CHANNEL, "chan send");

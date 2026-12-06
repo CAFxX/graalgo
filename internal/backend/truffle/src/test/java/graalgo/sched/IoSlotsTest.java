@@ -10,8 +10,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * P2-M3 blocking-I/O slot tests (WS C; GG-0063, GG-SCHED-0006).
  *
  * <p>Netpoller deletion: blocking I/O runs on the virtual thread
- * bracketed by {@code ioEnter} (releases the in-flight slot) /
- * {@code ioExit} (re-acquires via the WAKE lane). A goroutine blocked
+ * bracketed by {@code ioEnter} (hands its P on) /
+ * {@code ioExit} (takes an idle P, or queues for one). A goroutine blocked
  * in I/O must not count against GOMAXPROCS.
  *
  * <p>verifies: GG-SCHED-0006 (io slice: ioEnter/ioExit slot accounting)
@@ -104,7 +104,7 @@ public final class IoSlotsTest {
                 "reader failed: " + readerError.get());
         assertTrue(readerDone.get(), "reader did not complete after ioExit");
         assertTrue(sched.maxInflightObserved() <= 1,
-                "cap violated: maxInflight=" + sched.maxInflightObserved());
+                "cap violated: max Ps held=" + sched.maxInflightObserved());
     }
 
     // ioExit re-acquires the slot: the goroutine continues and the cap
@@ -121,7 +121,7 @@ public final class IoSlotsTest {
                 sched.ioEnter();
                 // No actual blocking: immediate re-acquire.
                 sched.ioExit();
-                inIoAfter.set(sched.currentGoroutine().inIo.get());
+                inIoAfter.set(sched.currentGoroutine().inIo);
                 try {
                     sched.ioEnter();
                     sched.ioExit();
@@ -135,7 +135,7 @@ public final class IoSlotsTest {
         assertTrue(!inIoAfter.get(), "inIo still set after ioExit");
         assertTrue(continued.get(), "goroutine did not continue after ioExit");
         assertTrue(sched.maxInflightObserved() <= 1,
-                "cap violated: maxInflight=" + sched.maxInflightObserved());
+                "cap violated: max Ps held=" + sched.maxInflightObserved());
     }
 
     // Re-entrant ioEnter fails fast on the calling thread.
@@ -157,8 +157,8 @@ public final class IoSlotsTest {
                 "expected re-entrant ioEnter failure, got: " + err.get());
     }
 
-    // Unpaired ioExit fails fast on the calling thread (no drainer
-    // involvement — testable without halting the JVM).
+    // Unpaired ioExit fails fast on the calling thread (no scheduler
+    // state touched).
     public void testUnpairedIoExitFails() throws Exception {
         AtomicReference<String> err = new AtomicReference<>();
         withScheduler(1, () -> {
@@ -174,88 +174,38 @@ public final class IoSlotsTest {
                 "expected unpaired ioExit failure, got: " + err.get());
     }
 
-    // White-box: the drainer fail-fasts on an IO_EXIT token with no
-    // matching IO_ENTER (defense-in-depth behind the calling-thread
-    // check). Driven synchronously so the AssertionError is observable
-    // (the production drainer would halt).
-    public void testDrainerRejectsUnpairedIoExit() {
-        SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle();
-        h.thread = Thread.currentThread();
-        try {
-            sc.drainer().processOneForTest(
-                    new ResumeToken(ResumeToken.Kind.IO_EXIT, h, 0));
-            throw new AssertionError("expected AssertionError for unpaired IO_EXIT");
-        } catch (AssertionError e) {
-            assertTrue(e.getMessage().contains("ioExit without ioEnter"),
-                    "wrong message: " + e.getMessage());
-        }
+    // A goroutine whose body ends inside ioEnter…ioExit (outside a teardown) is a runtime bug:
+    // recorded as a crash (the process exits 1), the goroutine still ends cleanly.
+    public void testExitWhileInIoIsACrash() throws Exception {
+        withScheduler(1, () -> sched.spawn(sched::ioEnter));
+        assertTrue(sched.crashed(), "exit inside the I/O bracket recorded as a crash");
+        assertTrue(sched.numGoroutines() == 0, "the goroutine ended");
     }
 
-    // White-box: duplicate IO_ENTER fail-fasts in the drainer.
-    public void testDrainerRejectsDuplicateIoEnter() {        SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle();
-        h.thread = Thread.currentThread();
-        sc.drainer().setInflightForTest(1);
-        sc.drainer().processOneForTest(
-                new ResumeToken(ResumeToken.Kind.IO_ENTER, h, 0));
-        try {
-            sc.drainer().processOneForTest(
-                    new ResumeToken(ResumeToken.Kind.IO_ENTER, h, 1));
-            throw new AssertionError("expected AssertionError for duplicate IO_ENTER");
-        } catch (AssertionError e) {
-            assertTrue(e.getMessage().contains("duplicate ioEnter"),
-                    "wrong message: " + e.getMessage());
-        }
-    }
-
-    // P1-4: EXIT while in blocking I/O fail-fasts (no double-decrement —
-    // the slot was already released at IO_ENTER). The inflight count
-    // must be untouched by the failed EXIT.
-    public void testDrainerRejectsExitWhileInIo() {
-        SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle();
-        h.thread = Thread.currentThread();
-        sc.drainer().setInflightForTest(1);
-        sc.drainer().processOneForTest(
-                new ResumeToken(ResumeToken.Kind.IO_ENTER, h, 0));
-        int before = sc.drainer().inflightForTest();
-        try {
-            sc.drainer().processOneForTest(
-                    new ResumeToken(ResumeToken.Kind.EXIT, h, 0));
-            throw new AssertionError("expected AssertionError for EXIT while inIo");
-        } catch (AssertionError e) {
-            assertTrue(e.getMessage().contains("exited while in blocking I/O"),
-                    "wrong message: " + e.getMessage());
-        }
-        assertTrue(before == sc.drainer().inflightForTest(),
-                "failed EXIT must not decrement inflight");
-    }
-
-    // P1-4: PARKED while in blocking I/O fail-fasts (a goroutine in
-    // ioEnter must ioExit before parking — otherwise its slot accounting
-    // diverges from its parked state).
-    public void testDrainerRejectsParkedWhileInIo() {
-        SchedulerCore sc = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        GoroutineHandle h = new GoroutineHandle();
-        h.thread = Thread.currentThread();
-        sc.drainer().setInflightForTest(1);
-        sc.drainer().processOneForTest(
-                new ResumeToken(ResumeToken.Kind.IO_ENTER, h, 0));
-        try {
-            sc.drainer().processOneForTest(
-                    new ResumeToken(ResumeToken.Kind.PARKED, h, 0));
-            throw new AssertionError("expected AssertionError for PARKED while inIo");
-        } catch (AssertionError e) {
-            assertTrue(e.getMessage().contains("parked while in blocking I/O"),
-                    "wrong message: " + e.getMessage());
-        }
+    // A park between ioEnter and ioExit fails fast: the goroutine holds no P then, so a park
+    // would hand on a P it does not have.
+    public void testParkWhileInIoFails() throws Exception {
+        AtomicReference<Throwable> err = new AtomicReference<>();
+        withScheduler(1, () -> {
+            sched.spawn(() -> {
+                sched.ioEnter();
+                try {
+                    sched.parkCurrent(null);
+                } catch (IllegalStateException e) {
+                    err.set(e);
+                } finally {
+                    sched.ioExit();
+                }
+            });
+        });
+        assertTrue(err.get() != null && err.get().getMessage().contains("park in blocking I/O"),
+                "expected park-in-I/O failure, got: " + err.get());
     }
 
     // M10 (P3-M10 WS J, self-attack F6): ioEnter/ioExit from a thread
     // that is not a scheduler goroutine fail fast with a named
     // IllegalStateException — they must not touch another goroutine's
-    // slot accounting, block, or corrupt the drainer. The attack is the
+    // P, block, or corrupt the scheduler. The attack is the
     // cross-thread call: the caller's ThreadLocal has no handle.
     public void testIoEnterExitFromForeignThreadFails() throws Exception {
         AtomicBoolean ok = new AtomicBoolean();

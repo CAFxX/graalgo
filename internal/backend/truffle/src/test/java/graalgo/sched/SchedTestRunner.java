@@ -41,6 +41,7 @@ public final class SchedTestRunner {
         TESTS.add(graalgo.jfr.JfrRegistrationTest.class);
         TESTS.add(graalgo.sched.audit.PinAuditTest.class);
         TESTS.add(graalgo.sched.SchedulerCoreTest.class);
+        TESTS.add(graalgo.sched.PQueueTest.class);
         TESTS.add(graalgo.sched.LifecycleTest.class);
         TESTS.add(graalgo.sched.ChannelTest.class);
         TESTS.add(graalgo.runtime.SelectAtomicityTest.class);
@@ -52,7 +53,6 @@ public final class SchedTestRunner {
         TESTS.add(graalgo.runtime.GcTortureTest.class);
         TESTS.add(graalgo.go.values.GcVisibilityTest.class);
         TESTS.add(graalgo.jfr.JfrEventsTest.class);
-        TESTS.add(graalgo.sched.WakeupModelTest.class);
         TESTS.add(graalgo.sched.WakeupRaceStressTest.class);
         TESTS.add(graalgo.sched.CarriersTest.class);
         TESTS.add(graalgo.sched.TeardownContextTest.class);

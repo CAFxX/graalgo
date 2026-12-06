@@ -1,11 +1,8 @@
 package graalgo.sched;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
@@ -20,74 +17,50 @@ import jdk.internal.vm.Continuation;
 import jdk.internal.vm.ContinuationScope;
 
 /**
- * Goroutines as continuations on a small pool of carrier threads (ADR-0018).
+ * Goroutines as continuations on carrier threads (ADR-0018), the Ms of ADR-0024.
  *
  * <p>A goroutine is a {@link Continuation}, not a thread: spawning one allocates a handle and a
  * continuation and touches no thread registry, so its cost does not depend on how many
- * goroutines are alive (a polyglot thread per goroutine made every spawn walk all of them:
- * {@code PolyglotContextImpl.checkAllThreadAccesses}). The carriers are the only threads that run
- * Go code: inside a context they are polyglot threads, entered once for their whole life, so the
+ * goroutines are alive. The carriers are the only threads that run Go code in carrier mode:
+ * inside a context they are polyglot threads, entered once for their whole life, so the
  * language's context thread-local belongs to the carrier and the per-goroutine values in it are
  * swapped on every mount ({@link #mount}/{@link #unmount}).
  *
- * <p>Park/unpark is {@link java.util.concurrent.locks.LockSupport}'s permit protocol, per
- * goroutine: {@link #park} yields the continuation unless a permit is pending; {@link #unpark}
- * grants the permit and queues the goroutine if it is parked. A park that cannot yield (a
- * monitor or a native frame on the goroutine's stack pins it) blocks its carrier instead, and a
- * spare carrier replaces it while it blocks, as for a goroutine in a blocking system call
- * ({@link #beginBlocking}): the pool keeps {@link #target} carriers able to run goroutines.
- *
- * <p>The admission protocol above this class is unchanged: the drainer decides which goroutine
- * may run and in-flight never exceeds the cap, so the pool needs no fairness of its own: one
- * FIFO run queue. A direct handoff (a goroutine waking the one that runs next on its slot) goes
- * to the waker's carrier ({@link Carrier#next}), which runs it as soon as the waker yields.
+ * <p>A carrier runs goroutines while it holds a P ({@link Procs}): it takes the next one from
+ * its P's queues ({@link Procs#findRunnable}), mounts and runs it until it yields, and after the
+ * yield finishes what the goroutine began — a park becomes {@link GoroutineHandle#WAITING}, a
+ * yield goes to the global queue. Without a P it waits idle until {@link #startM} hands it one;
+ * idle carriers above the processor count retire after {@link #SPARE_IDLE_NANOS}. A park that
+ * cannot yield (a monitor or native frame pins the continuation, or the stack is too deep to
+ * freeze) waits bound to the carrier while the P runs on another carrier ({@link
+ * SchedulerCore#boundPark}).
  */
-final class Carriers {
+final class Carriers implements Procs.MStarter {
     /** The scope every goroutine continuation runs in. */
     static final ContinuationScope SCOPE = new ContinuationScope("graalgo-goroutine");
-
-    /** Goroutine run states ({@link GoroutineHandle#runState}). */
-    static final int RUNNING = 0;
-    static final int PARKING = 1;
-    static final int PARKED = 2;
-    static final int QUEUED = 3;
-    static final int PINNED = 4;
-
-    private static final VarHandle RUN_STATE;
-    private static final VarHandle PERMIT;
-
-    static {
-        try {
-            MethodHandles.Lookup l = MethodHandles.lookup();
-            RUN_STATE = l.findVarHandle(GoroutineHandle.class, "runState", int.class);
-            PERMIT = l.findVarHandle(GoroutineHandle.class, "permit", boolean.class);
-        } catch (ReflectiveOperationException e) {
-            throw new ExceptionInInitializerError(e);
-        }
-    }
 
     /** The first and the longest wait before a goroutine whose stack was too big tries again. */
     private static final long YIELD_RETRY_MIN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     private static final long YIELD_RETRY_MAX_NANOS = TimeUnit.SECONDS.toNanos(30);
 
-    /** How long a spare carrier (above {@link #target}) idles before it retires. */
+    /** How long an idle carrier above the processor count waits before it retires. */
     private static final long SPARE_IDLE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
     /**
-     * A goroutine's {@link LockSupport#park(Object)} as a Truffle {@code Interruptible} (thread
-     * mode, and a pinned park in carrier mode): Truffle delivers a thread-local action to a
-     * blocked thread by interrupting it, so the interrupt (which {@code park} only returns on)
-     * becomes the {@link InterruptedException} Truffle waits for. Truffle then runs the action
-     * and calls the interruptible AGAIN: that call returns at once (a spurious wakeup, which
-     * every caller re-checks). Parking again there lost wakes (BUG-0050): the park the interrupt
-     * ended may also have consumed the waker's permit (unpark and interrupt together), and the
-     * action itself may park and swallow it, so a re-park could wait forever for a wake that had
-     * already happened — the caller's condition, never the permit, says whether to wait on.
+     * A goroutine's {@link LockSupport#park(Object)} as a Truffle {@code Interruptible} (a bound
+     * wait): Truffle delivers a thread-local action to a blocked thread by interrupting it, so the
+     * interrupt (which {@code park} only returns on) becomes the {@link InterruptedException}
+     * Truffle waits for. Truffle then runs the action and calls the interruptible AGAIN: that call
+     * returns at once (a spurious wakeup, which every caller re-checks). Parking again there lost
+     * wakes (BUG-0050): the park the interrupt ended may also have consumed the waker's unpark,
+     * and the action itself may park and swallow it, so a re-park could wait forever for a wake
+     * that had already happened — the caller's condition, never the permit, says whether to wait
+     * on.
      *
-     * <p>For the same reason {@code woken}, the caller's condition, is read again in here,
-     * right before the park (BUG-0191): between the caller's own check and this call Truffle
-     * enters its blocked state under a {@code ReentrantLock} of the thread's safepoint state,
-     * and a contended acquire parks too, eating the permit of a wake that arrived meanwhile.
+     * <p>For the same reason {@code woken}, the caller's condition, is read again in here, right
+     * before the park (BUG-0191): between the caller's own check and this call Truffle enters its
+     * blocked state under a {@code ReentrantLock} of the thread's safepoint state, and a
+     * contended acquire parks too, eating the unpark of a wake that arrived meanwhile.
      */
     static TruffleSafepoint.Interruptible<GoroutineHandle> interruptiblePark(Predicate<GoroutineHandle> woken) {
         return h -> {
@@ -106,13 +79,16 @@ final class Carriers {
         };
     }
 
-    /** A pinned park in carrier mode: woken once {@link #unpark} has left its permit. */
-    static final TruffleSafepoint.Interruptible<GoroutineHandle> PINNED_PARK =
-            interruptiblePark(h -> (boolean) PERMIT.getVolatile(h));
-
-    /** An idle carrier's wait for work, as a Truffle {@code InterruptibleFunction}. */
-    private static final TruffleSafepoint.InterruptibleFunction<LinkedTransferQueue<Object>, Object> IDLE_POLL =
-            q -> q.poll(SPARE_IDLE_NANOS, TimeUnit.NANOSECONDS);
+    /** An idle carrier's wait for a P, as a Truffle {@code Interruptible}. */
+    private static final TruffleSafepoint.Interruptible<Carrier> IDLE_PARK = c -> {
+        if (c.assigned != null || c.pool.stopped) {
+            return;
+        }
+        LockSupport.parkNanos(c, c.idleDeadlineNanos - System.nanoTime());
+        if (Thread.interrupted()) {
+            throw new InterruptedException();
+        }
+    };
 
     /** One goroutine's continuation: a park that cannot yield returns false instead of throwing. */
     private static final class GoContinuation extends Continuation {
@@ -122,19 +98,33 @@ final class Carriers {
 
         @Override
         protected void onPinned(Continuation.Pinned reason) {
-            // yield() returns false; park() blocks the carrier instead.
+            // yield() returns false; the park waits bound to the carrier instead.
         }
     }
 
-    /** One carrier thread's state. */
+    /** One carrier thread (gc's M). Fields without a note are its own thread's. */
     static final class Carrier {
+        final Carriers pool;
         final Thread thread;
         /** The language's context thread-local of this carrier, or null outside a context. */
         final GoThreadSlot slot;
-        /** A handed-off goroutine to run as soon as the current one yields (owner thread only). */
+        /** The P this carrier holds, or null. */
+        P p;
+        /** A goroutine to run first (handed with the P). */
         GoroutineHandle next;
+        /** Looking for work to steal (counted in Procs#nspinning). */
+        boolean spinning;
+        /** A P handed by {@link #startM} to this idle carrier (published last; idle lock for the rest). */
+        volatile P assigned;
+        GoroutineHandle assignedFirst;
+        boolean assignedSpinning;
+        /** Idle-stack link and membership (idle lock). */
+        Carrier idleNext;
+        boolean idle;
+        long idleDeadlineNanos;
 
-        Carrier(Thread thread, GoThreadSlot slot) {
+        Carrier(Carriers pool, Thread thread, GoThreadSlot slot) {
+            this.pool = pool;
             this.thread = thread;
             this.slot = slot;
         }
@@ -143,21 +133,22 @@ final class Carriers {
     private static final ThreadLocal<Carrier> CURRENT = new ThreadLocal<>();
 
     private final SchedulerCore sched;
+    private Procs procs;
     private final Function<Runnable, Thread> carrierThreads;
     private final Supplier<GoThreadSlot> slots;
     /**
      * The carriers are polyglot threads of a context: every blocking wait of theirs goes through
-     * {@link TruffleSafepoint} (playbook §10), so cancellation, hard exit and thread-local
-     * actions reach idle and blocked carriers too.
+     * {@link TruffleSafepoint} (playbook §10), so cancellation, hard exit and thread-local actions
+     * reach idle and blocked carriers too.
      */
     private final boolean inContext;
-    private final LinkedTransferQueue<Object> runq = new LinkedTransferQueue<>();
-    /** Carriers that should be able to run goroutines: the scheduler's carrier parallelism. */
-    private final int target;
     /** Carrier threads alive (started, not retired). */
     private final AtomicInteger alive = new AtomicInteger();
-    /** Carriers blocked under a goroutine (blocking system call, pinned park). */
+    /** Carriers blocked under a goroutine (bound wait, system call). */
     private final AtomicInteger blocked = new AtomicInteger();
+    /** Idle carriers: a stack (idle lock). */
+    private final Object idleLock = new Object();
+    private Carrier idleTop;
     /** The carriers started whose loop has not ended. */
     private final java.util.Set<Thread> threads = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /**
@@ -166,10 +157,10 @@ final class Carriers {
      * terminated ones as carriers leave; guarded by {@link #lifecycle}.
      */
     private final List<Thread> leaving = new ArrayList<>();
-    private volatile boolean stopped;
+    volatile boolean stopped;
     /** Orders carrier starts against {@link #stop} (see {@link #startCarrier}). */
     private final Object lifecycle = new Object();
-    /** Parks that could not yield and blocked their carrier (diagnostics, tests). */
+    /** Parks that could not yield and waited bound to their carrier (diagnostics, tests). */
     final AtomicInteger pinnedParks = new AtomicInteger();
 
     /**
@@ -177,26 +168,34 @@ final class Carriers {
      *     inside a context)
      * @param slots the calling carrier's context thread-local slot, or null outside a context
      */
-    Carriers(SchedulerCore sched, int target, Function<Runnable, Thread> carrierThreads,
-            Supplier<GoThreadSlot> slots) {
+    Carriers(SchedulerCore sched, Function<Runnable, Thread> carrierThreads, Supplier<GoThreadSlot> slots) {
         this.sched = sched;
-        this.target = Math.max(1, target);
         this.carrierThreads = carrierThreads;
         this.slots = slots;
         this.inContext = slots != null;
     }
 
-    /** A new goroutine's continuation, parked until its first {@link #unpark}. */
+    /** Set once, by the scheduler's constructor, before any carrier starts. */
+    void bind(Procs procs) {
+        this.procs = procs;
+    }
+
+    /** A new goroutine's continuation. */
     void prepare(GoroutineHandle h, Runnable body) {
         h.cont = new GoContinuation(body);
-        h.runState = PARKED;
+    }
+
+    /** The carrier the calling thread is, or null. */
+    static Carrier current() {
+        return CURRENT.get();
     }
 
     // ---------------------------------------------------------------- goroutine side
 
     /**
-     * Parks the calling goroutine until {@link #unpark}: returns at once when a permit is
-     * pending; may return spuriously (callers re-check their condition).
+     * Parks the calling goroutine until an unpark: returns at once when a permit is pending.
+     * Unmounts the continuation; one that cannot unmount waits bound ({@link
+     * SchedulerCore#boundPark}).
      */
     void park(GoroutineHandle h) {
         if (PinLock.isHeldByCurrentThread()) {
@@ -206,39 +205,27 @@ final class Carriers {
             // sections are short and never park (SchedulerCore defers quantum parks past them).
             throw new IllegalStateException("graalgo.sched: goroutine " + h.id + " parks inside a pin section");
         }
-        if ((boolean) PERMIT.getAndSet(h, false)) {
+        if (h.takePermit()) {
             return;
         }
-        Carrier c = h.carrier;
-        RUN_STATE.setVolatile(h, PARKING);
+        h.setStatus(GoroutineHandle.PARKING);
         if (tryYield(h)) {
             // Resumed by a carrier (possibly another one) after an unpark.
-            PERMIT.setVolatile(h, false);
+            h.clearPermit();
             return;
         }
-        // The continuation cannot unmount (pinned, or its stack is too deep to freeze). Block
-        // the carrier, with a spare in its place.
         pinnedParks.incrementAndGet();
-        GoroutineHandle n = c.next;
-        if (n != null) {
-            c.next = null;
-            submit(n);
-        }
-        RUN_STATE.setVolatile(h, PINNED);
-        beginBlocking();
-        try {
-            while (!(boolean) PERMIT.getAndSet(h, false)) {
-                if (inContext) {
-                    // The carrier is a polyglot thread: blocked, it still answers thread-local
-                    // actions (cancel, hard exit, samplers, debugger) — playbook §10.
-                    TruffleSafepoint.setBlockedThreadInterruptible(null, PINNED_PARK, h);
-                } else {
-                    LockSupport.park(this);
-                }
-            }
-        } finally {
-            RUN_STATE.setVolatile(h, RUNNING);
-            endBlocking();
+        sched.boundPark(h);
+    }
+
+    /**
+     * Yields the calling goroutine to the global queue (quantum expiry, Gosched); one that
+     * cannot unmount yields bound ({@link SchedulerCore#boundYield}).
+     */
+    void yield(GoroutineHandle h) {
+        h.setStatus(GoroutineHandle.YIELDING);
+        if (!tryYield(h)) {
+            sched.boundYield(h);
         }
     }
 
@@ -247,9 +234,9 @@ final class Carriers {
      * JVM freezes it into one heap object and refuses, by throwing from the yield, one that G1
      * would call humongous (over half a heap region) or whose walk would itself overflow the
      * thread's stack. Goroutine stacks grow to gc's limit ({@link
-     * SchedulerCore#GOROUTINE_STACK_BYTES}), so such a goroutine parks on its carrier instead. A
-     * refused freeze walks the whole stack first (hundreds of milliseconds for the deepest), so
-     * the goroutine backs off, doubling, before it tries again.
+     * SchedulerCore#GOROUTINE_STACK_BYTES}), so such a goroutine waits bound instead. A refused
+     * freeze walks the whole stack first (hundreds of milliseconds for the deepest), so the
+     * goroutine backs off, doubling, before it tries again.
      */
     private static boolean tryYield(GoroutineHandle h) {
         // The clock is read only while a refusal is remembered.
@@ -264,7 +251,7 @@ final class Carriers {
             return yielded;
         } catch (StackOverflowError tooDeep) {
             // The continuation is untouched: nothing was frozen. A stack that is really
-            // exhausted overflows again in the pinned park.
+            // exhausted overflows again in the bound wait.
             yieldRefused(h, System.nanoTime());
             return false;
         }
@@ -282,47 +269,9 @@ final class Carriers {
         h.yieldRetryNanos = now + h.yieldBackoffNanos;
     }
 
-    /**
-     * Grants {@code h} a permit; queues it when it is parked. {@code handoff}: the caller is a
-     * goroutine handing its slot to {@code h} and about to park, so {@code h} runs next on the
-     * caller's carrier.
-     */
-    void unpark(GoroutineHandle h, boolean handoff) {
-        if ((boolean) PERMIT.getAndSet(h, true)) {
-            return; // a permit is already pending: the goroutine will see it
-        }
-        int s = (int) RUN_STATE.getVolatile(h);
-        if (s == PARKED) {
-            if (RUN_STATE.compareAndSet(h, PARKED, QUEUED)) {
-                Carrier c;
-                if (handoff && (c = CURRENT.get()) != null && c.next == null) {
-                    c.next = h;
-                } else {
-                    submit(h);
-                }
-            }
-        } else if (s == PINNED) {
-            // Read once, and maybe null: between the state read and this one the goroutine can
-            // take our permit without our wake (a spurious return, or a thread-local action
-            // interrupting its Truffle-blocked park), run to completion and have run() clear
-            // h.carrier — BUG-0055. Null then means it consumed the permit and needs no wake; a
-            // carrier it moved on to gets a harmless spurious unpark.
-            Carrier c = h.carrier;
-            if (c != null) {
-                LockSupport.unpark(c.thread);
-            }
-        }
-        // RUNNING / PARKING / QUEUED: the goroutine (or its carrier, after the yield) sees the
-        // permit.
-    }
-
-    /**
-     * The calling goroutine's carrier is about to block outside the scheduler (a system call):
-     * a spare carrier keeps {@link #target} carriers available meanwhile.
-     */
+    /** The calling goroutine's carrier blocks under it (bound wait, system call). */
     void beginBlocking() {
         blocked.incrementAndGet();
-        ensureCarriers();
     }
 
     /** Ends {@link #beginBlocking}. */
@@ -331,10 +280,9 @@ final class Carriers {
     }
 
     /**
-     * Binds the calling goroutine to its carrier until {@link #unpinCurrent}: its parks block the
-     * carrier instead of yielding (a spare carrier takes over meanwhile). For regions that hold
-     * carrier-confined resources across a park (thread-confined native memory around a system
-     * call).
+     * Binds the calling goroutine to its carrier until {@link #unpinCurrent}: its parks wait
+     * bound instead of yielding. For regions that hold carrier-confined resources across a park
+     * (thread-confined native memory around a system call).
      */
     static void pinCurrent() {
         Continuation.pin();
@@ -347,24 +295,31 @@ final class Carriers {
 
     // ---------------------------------------------------------------- carriers
 
-    private void submit(GoroutineHandle h) {
-        runq.offer(h);
-        if (!runq.hasWaitingConsumer()) {
-            ensureCarriers();
-        }
-    }
-
-    /** Starts carriers until {@code target} of them are not blocked. */
-    private void ensureCarriers() {
-        for (;;) {
-            int a = alive.get();
-            if (stopped || a - blocked.get() >= target) {
-                return;
+    /**
+     * Runs P {@code p} on an idle carrier, or a new one when none is idle ({@link
+     * Procs.MStarter}). A stopped pool starts nothing: the P stays held, for nothing runs any
+     * more.
+     */
+    @Override
+    public void startM(P p, GoroutineHandle first, boolean spinning) {
+        Carrier c;
+        synchronized (idleLock) {
+            c = idleTop;
+            if (c != null) {
+                idleTop = c.idleNext;
+                c.idleNext = null;
+                c.idle = false;
+                c.assignedFirst = first;
+                c.assignedSpinning = spinning;
+                c.assigned = p;
             }
-            if (alive.compareAndSet(a, a + 1)) {
-                startCarrier();
-            }
         }
+        if (c != null) {
+            LockSupport.unpark(c.thread);
+            return;
+        }
+        alive.incrementAndGet();
+        startCarrier(p, first, spinning);
     }
 
     /**
@@ -374,7 +329,7 @@ final class Carriers {
      * from its own loop could be missed by a concurrent stop and outlive the context: "the
      * language did not complete all polyglot threads").
      */
-    private void startCarrier() {
+    private void startCarrier(P p, GoroutineHandle first, boolean spinning) {
         synchronized (lifecycle) {
             if (stopped) {
                 alive.decrementAndGet();
@@ -383,7 +338,7 @@ final class Carriers {
             Thread[] self = new Thread[1];
             Thread t;
             try {
-                t = carrierThreads.apply(() -> loop(self[0]));
+                t = carrierThreads.apply(() -> loop(self[0], p, first, spinning));
             } catch (RuntimeException | Error e) {
                 alive.decrementAndGet();
                 throw e;
@@ -402,39 +357,40 @@ final class Carriers {
         }
     }
 
-    private void loop(Thread self) {
+    private void loop(Thread self, P p0, GoroutineHandle first, boolean spinning) {
         // Registered by startCarrier; leave() when the loop ends.
-        Carrier c = new Carrier(self, slots == null ? null : slots.get());
+        Carrier c = new Carrier(this, self, slots == null ? null : slots.get());
+        c.p = p0;
+        c.next = first;
+        c.spinning = spinning;
         CURRENT.set(c);
         try {
             for (;;) {
-                Object h = c.next;
-                if (h != null) {
-                    c.next = null;
-                } else {
-                    h = runq.poll();
-                    if (h == null) {
-                        if (stopped) {
-                            return;
-                        }
-                        try {
-                            h = idleWait();
-                        } catch (InterruptedException ie) {
-                            continue; // carriers ignore interrupts; stop() wakes them
-                        }
-                        if (h == null) {
-                            if (stopped || retireSpare()) {
-                                return;
-                            }
-                            continue;
-                        }
-                    }
-                }
-                if (h == STOP) {
+                if (stopped) {
                     return;
                 }
+                if (c.p == null) {
+                    if (!idleWait(c)) {
+                        return;
+                    }
+                    continue;
+                }
+                GoroutineHandle g = c.next;
+                if (g != null) {
+                    c.next = null;
+                } else if ((g = procs.findRunnable(c)) == null) {
+                    continue;
+                }
+                if (g.bound) {
+                    // A goroutine waiting on its own thread (a pinned park, a system call's
+                    // return): it gets this carrier's P, and this carrier looks for another.
+                    P p = c.p;
+                    c.p = null;
+                    procs.grant(g, p);
+                    continue;
+                }
                 try {
-                    run(c, (GoroutineHandle) h);
+                    run(c, g);
                 } catch (Throwable t) {
                     if (t instanceof Error e && sched.isTornDown()) {
                         // The context's cancellation or hard exit reached this carrier outside
@@ -442,9 +398,8 @@ final class Carriers {
                         stopFromTeardown();
                         throw e;
                     }
-                    // The goroutine body catches everything and offers its EXIT token in a
-                    // finally block; a throwable here means the scheduler's accounting is
-                    // corrupt. Fail loud, as the drainer does: never a silently lost carrier.
+                    // The goroutine body catches everything; a throwable here means the
+                    // scheduler's state is corrupt. Fail loud: never a silently lost carrier.
                     System.err.println("FATAL: goroutine carrier failed, halting: " + t);
                     t.printStackTrace();
                     Runtime.getRuntime().halt(1);
@@ -477,20 +432,90 @@ final class Carriers {
     }
 
     /**
-     * An idle carrier's wait for work (at most {@link #SPARE_IDLE_NANOS}). Inside a context it
-     * is Truffle-blocked: a thread-local action interrupts it, runs, and the wait resumes; the
-     * context's cancellation or hard exit ends the carrier (and the pool) with its exception.
+     * Carrier {@code c}, holding no P, waits until {@link #startM} hands it one (true), or the
+     * pool stops or the carrier retires (false). Inside a context the wait is Truffle-blocked: a
+     * thread-local action interrupts it, runs, and the wait resumes; the context's cancellation
+     * or hard exit ends the carrier (and the pool) with its exception.
      */
-    private Object idleWait() throws InterruptedException {
-        if (!inContext) {
-            return runq.poll(SPARE_IDLE_NANOS, TimeUnit.NANOSECONDS);
+    private boolean idleWait(Carrier c) {
+        synchronized (idleLock) {
+            c.idleNext = idleTop;
+            idleTop = c;
+            c.idle = true;
         }
-        try {
-            return TruffleSafepoint.setBlockedThreadInterruptibleFunction(null, IDLE_POLL, runq);
-        } catch (RuntimeException | Error e) {
-            stopFromTeardown();
-            throw e;
+        c.idleDeadlineNanos = System.nanoTime() + SPARE_IDLE_NANOS;
+        for (;;) {
+            P p = c.assigned;
+            if (p != null) {
+                synchronized (idleLock) {
+                    // startM wrote these under the lock before publishing the P.
+                    c.next = c.assignedFirst;
+                    c.spinning = c.assignedSpinning;
+                    c.assignedFirst = null;
+                    c.assigned = null;
+                }
+                c.p = p;
+                return true;
+            }
+            if (stopped) {
+                leaveIdle(c);
+                return false;
+            }
+            if (System.nanoTime() - c.idleDeadlineNanos >= 0) {
+                synchronized (idleLock) {
+                    if (c.idle && alive.get() - blocked.get() > procs.all.length) {
+                        leaveIdleLocked(c);
+                        alive.decrementAndGet();
+                        return false;
+                    }
+                }
+                c.idleDeadlineNanos = System.nanoTime() + SPARE_IDLE_NANOS;
+            }
+            if (!inContext) {
+                IDLE_PARK_PLAIN.accept(c);
+                continue;
+            }
+            try {
+                TruffleSafepoint.setBlockedThreadInterruptible(null, IDLE_PARK, c);
+            } catch (RuntimeException | Error e) {
+                leaveIdle(c);
+                stopFromTeardown();
+                throw e;
+            }
         }
+    }
+
+    /** {@link #IDLE_PARK} outside a context: interrupts are ignored ({@link #stop} unparks). */
+    private static final java.util.function.Consumer<Carrier> IDLE_PARK_PLAIN = c -> {
+        if (c.assigned == null && !c.pool.stopped) {
+            LockSupport.parkNanos(c, c.idleDeadlineNanos - System.nanoTime());
+        }
+        Thread.interrupted();
+    };
+
+    private void leaveIdle(Carrier c) {
+        synchronized (idleLock) {
+            leaveIdleLocked(c);
+        }
+    }
+
+    /** Removes {@code c} from the idle stack if it is there; idle lock held. */
+    private void leaveIdleLocked(Carrier c) {
+        if (!c.idle) {
+            return;
+        }
+        c.idle = false;
+        if (idleTop == c) {
+            idleTop = c.idleNext;
+        } else {
+            for (Carrier x = idleTop; x != null; x = x.idleNext) {
+                if (x.idleNext == c) {
+                    x.idleNext = c.idleNext;
+                    break;
+                }
+            }
+        }
+        c.idleNext = null;
     }
 
     /**
@@ -502,40 +527,37 @@ final class Carriers {
             stopped = true; // under the lock: a start in progress joins threads first (gone)
         }
         alive.decrementAndGet();
-    }
-
-    /** An idle carrier above {@link #target} retires. */
-    private boolean retireSpare() {
-        for (;;) {
-            int a = alive.get();
-            if (a - blocked.get() <= target) {
-                return false;
-            }
-            if (alive.compareAndSet(a, a - 1)) {
-                return true;
-            }
-        }
+        wakeIdle();
     }
 
     private void run(Carrier c, GoroutineHandle h) {
         h.carrier = c;
+        h.p = c.p;
         mount(c, h);
-        RUN_STATE.setVolatile(h, RUNNING);
+        h.setStatus(GoroutineHandle.RUNNING);
         Continuation cont = (Continuation) h.cont;
         try {
             cont.run();
         } finally {
             unmount(c, h);
         }
+        h.p = null;
         if (cont.isDone()) {
+            h.setStatus(GoroutineHandle.DEAD);
             h.cont = null;
             h.carrier = null;
             return;
         }
-        // Yielded in park(): parked unless a permit arrived meanwhile.
-        RUN_STATE.setVolatile(h, PARKED);
-        if ((boolean) PERMIT.getVolatile(h) && RUN_STATE.compareAndSet(h, PARKED, QUEUED)) {
-            submit(h);
+        // The goroutine yielded: finish what it began, now that it is unmounted.
+        if (h.status() == GoroutineHandle.YIELDING) {
+            h.setStatus(GoroutineHandle.RUNNABLE);
+            procs.putGlobal(h);
+            return;
+        }
+        // A park: parked unless a permit arrived meanwhile (the waker saw PARKING and left it).
+        h.setStatus(GoroutineHandle.WAITING);
+        if (h.hasPermit() && h.casStatus(GoroutineHandle.WAITING, GoroutineHandle.RUNNABLE)) {
+            procs.ready(c.p, h, true);
         }
     }
 
@@ -571,8 +593,14 @@ final class Carriers {
         sched.unmountLocals();
     }
 
-    /** Sentinel that stops one carrier. */
-    private static final Object STOP = new Object();
+    /** Unparks every idle carrier (they see {@link #stopped}). */
+    private void wakeIdle() {
+        synchronized (idleLock) {
+            for (Carrier x = idleTop; x != null; x = x.idleNext) {
+                LockSupport.unpark(x.thread);
+            }
+        }
+    }
 
     /**
      * Stops the pool (scheduler teardown): idle carriers exit, a carrier running or blocked under
@@ -580,16 +608,15 @@ final class Carriers {
      * still run, those that left their loop included: the caller joins them.
      */
     List<Thread> stop() {
+        List<Thread> all;
         synchronized (lifecycle) {
             stopped = true;
-            for (int i = threads.size(); i > 0; i--) {
-                runq.offer(STOP);
-            }
-            List<Thread> all = new ArrayList<>(threads);
+            all = new ArrayList<>(threads);
             leaving.removeIf(left -> !left.isAlive());
             all.addAll(leaving);
-            return all;
         }
+        wakeIdle();
+        return all;
     }
 
     /** Carriers alive now (tests). */

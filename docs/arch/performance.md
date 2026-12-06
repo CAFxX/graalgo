@@ -272,10 +272,10 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
    identity cache of `ToPtr` holds 4 `Flat`/`Ptr` hits and nothing else.
 2. **Scheduler: one drainer thread, 4–5 boxed tokens per goroutine
    lifecycle** (`goroutines` 25–33×, spawn 6×; `chanpingpong` 4.5×;
-   `workerpool` 6–9× under load): the drainer is saturated (~40 % of all
-   samples) while carriers wait; every token is two allocations, a
-   `LinkedBlockingQueue` hand-off and `HashMap`/`HashSet` updates under a
-   lock.
+   `workerpool` 6–9× under load). **Done 2026-12-06** (§8.5,
+   [ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md)): processors
+   with local run queues; `goroutines` round ~1× gc, spawn ~2×,
+   `chanpingpong` 2.3×, `workerpool` 0.6×.
 3. **Heap allocation of value-semantics temporaries that escape analysis
    does not remove** (`structs` 7.6×, `nbody` 3.2×, `sort` 1.9×, `bytesops`
    2.7×: 47, 30, 10 and 23 MB allocated per round where gc allocates
@@ -613,7 +613,7 @@ failed compilations on every program):
    tokens ([SchedulerCore.java:585,663,710,1110,1143](../../internal/backend/truffle/src/main/java/graalgo/sched/SchedulerCore.java)),
    each a boxed `ResumeToken` plus a queue node, processed by one thread under
    `synchronized (lock)` with `HashMap<Long,Long>`/`HashSet<Long>` updates
-   ([Drainer.java:132,148,162](../../internal/backend/truffle/src/main/java/graalgo/sched/Drainer.java)):
+   (Drainer.java:132,148,162, deleted by ADR-0024):
    100,000 goroutines × ~4 tokens = ~400 k tokens per 1.5 s round = 3.8 µs
    per token, the drainer's capacity. Fix: take the accounting off the
    per-goroutine path — carrier-local run queues with steal, the in-flight
@@ -623,6 +623,7 @@ failed compilations on every program):
    make the `AddUint64` line private to a carrier when uncontended. Expected:
    `goroutines` round 25× → ≤ 8×, `chanpingpong`/`workerpool` 4–6× → ≤ 2×;
    needs its own A/B at load < 8 to separate the drainer from the atomic.
+   Done: §8.5.
 3. **Allocation of value temporaries.** `structs` (7.6×): an A/B of
    source variants (same harness) isolates it — `p.pos = p.pos.add(p.vel)`
    (value method returning a struct, inlined: `main.step` Tier 2 `Inlined
@@ -659,3 +660,34 @@ failed compilations on every program):
    Raising the inlining budgets 5× made `reqpipe`/`jsonrt` ~1.8× slower in
    a 12 s window (compile time and code size), so inlining policy needs
    per-function treatment, not a global budget.
+
+### 8.5 Lane perf-sched (2026-12-06): processors with local run queues
+
+[ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md) replaced the
+drainer (§8.4 item 2) with gc's structure: a P per carrier with `runnext`
+and a 256-entry ring, work stealing, one global queue, spinning carriers,
+and deadlock detection on a watcher thread. A wake by a running goroutine
+is now a write to its own P; no token, no allocation, no cross-thread hop.
+
+Interleaved A/B, master `6ef2e683` vs the lane, 3 rounds each, alternating,
+`suite.sh --reps 1` (`goroutines`: `--gc-env GOMAXPROCS=4`), host load
+25–36 (shared host; medians are noisy, bests are the signal):
+
+| Program | gc | master best (med) | lane best (med) | master ×gc | lane ×gc |
+|---|---|---|---|---|---|
+| `goroutines` round, ms | 42–63 | 1141–1776 (1212–2100) | 57.5–60.4 (66–85) | 25–41× | 0.9–1.1× |
+| `goroutines` spawn of 100,000, ms | 145–181 | 860–1145 | 311–428 | 6× | 2.1× |
+| `chanpingpong` | 0.303–0.307 | 1.00–1.14 (1.87–2.22) | 0.698–0.703 (1.26–1.74) | 3.3–3.8× | 2.3× |
+| `workerpool` | 0.501–0.507 | 1.58–3.53 (8.9–10.5) | 0.282–0.295 (0.50–0.53) | 3.1–7.0× | 0.56× |
+
+- `workerpool` beating gc and its median no longer swinging 3× with load
+  answer the §8.4 question: the drainer, not the contended `AddUint64`
+  (the WaitGroup counter), was the cost — with the hop gone the atomic is
+  not visible at this scale.
+- `chanpingpong` stays at 2.3× (target ≤ 2×): each hop is a continuation
+  yield and remount on the same carrier through `runnext`; the remaining
+  cost is the freeze/thaw, not scheduling.
+- Memory, open: peak RSS of `goroutines` rose (1.46–1.50 GB → 1.50–2.90 GB)
+  and `idle_bytes_per_g` read 3,466–5,320 B against 3,051–3,398 B; the
+  faster spawn leaves more garbage before the idle measurement's GC, but
+  this is not yet separated from a per-goroutine cost.

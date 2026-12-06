@@ -358,7 +358,7 @@ public final class JfrEventsTest {
         List<RecordedEvent> parks = byName.getOrDefault("graalgo.GoroutinePark", List.of());
         // Deterministic sampling: spawn does one armPark, then each yield
         // does one quantumPark; parkResumed evaluates the mask after armPark
-        // already incremented parkSeq, so seq 1023/2047/3071/4095 hit the
+        // already incremented parks, so seq 1023/2047/3071/4095 hit the
         // 1-in-1024 mask → 4 per goroutine = 16 total. Bound generously for
         // stray scheduler parks.
         assertTrue(parks.size() >= 12 && parks.size() <= 20,
@@ -441,7 +441,7 @@ public final class JfrEventsTest {
     private static void guardLoop(int n) {
         graalgo.sched.GoroutineHandle h = guardProbe;
         for (int i = 0; i < n; i++) {
-            h.parkSeq.incrementAndGet(); // simulate armPark (scheduler bookkeeping)
+            h.parks++; // as parkCurrent does before notePark
             JfrEvents.notePark(h, ParkReason.QUANTUM);
             JfrEvents.parkResumed(h);
         }
@@ -450,7 +450,7 @@ public final class JfrEventsTest {
     private static void incLoop(int n) {
         graalgo.sched.GoroutineHandle h = guardProbe;
         for (int i = 0; i < n; i++) {
-            h.parkSeq.incrementAndGet();
+            h.parks++;
         }
     }
 
@@ -466,7 +466,7 @@ public final class JfrEventsTest {
 
     /**
      * Loose end-to-end smoke: yield throughput with a recording active
-     * (events enabled) vs no recording. The numbers are noisy (drainer
+     * (events enabled) vs no recording. The numbers are noisy (scheduling
      * round-trip dominates, and this VM is shared with heavy compute);
      * median-of-3 rounds with adjacent disabled/enabled pairing keeps the
      * ratio stable against load drift, and the bound only catches gross

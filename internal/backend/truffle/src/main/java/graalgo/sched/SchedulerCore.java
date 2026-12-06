@@ -11,41 +11,28 @@ import graalgo.jfr.JfrEvents;
 import graalgo.jfr.ParkReason;
 
 /**
- * The user-space scheduler core (WS A, P2-M1; P2-D1…P2-D7).
+ * The user-space scheduler core: goroutine lifecycle, parks, process exit (ADR-0024 for the
+ * run queues, ADR-0018 for carrier mode).
  *
- * <p>Goroutine = virtual thread + {@link GoroutineHandle}. Loom's
- * ForkJoinPool is demoted to a dumb thread pool; scheduling discipline
- * lives here:
  * <ul>
- *   <li>Quantum-based preemption (P2-D5: 10&nbsp;ms default): the vthread
- *       checks its deadline in {@link #pollCurrentThread()} (called from
- *       the replacement {@code graalgo.safepoint.Safepoint.poll()} at
- *       function entries and loop back-edges). On expiry it parks
- *       <em>indefinitely</em> via {@link LockSupport#park()} (P2-D2) and
- *       enqueues a RESUME token; the drainer re-admits it.
- *   <li>Single platform-thread {@link Drainer} (P2-D3): three lanes
- *       (wake &gt; init &gt; run per GG-WAKE-0003), blocking take,
- *       non-terminating, hard in-flight cap assert.
- *   <li>In-flight cap = {@code min(GOMAXPROCS, carrier parallelism)}
- *       (P2-D6, GG-SCHED-0003): at most {@code cap} vthreads are
- *       admitted-but-not-parked at any time; the drainer hard-asserts.
- *   <li>Armed-ticket discipline (P2-D7, GG-WAKE-0001): every park
- *       reserves a generation via {@link #armPark} BEFORE becoming
- *       visible to wakers; every admission does ack-before-unpark.
- *   <li>Direct handoff (WP-SCHED, ADR-0016; gc's runnext): a goroutine's
- *       {@link #unpark} of another is deferred as its
- *       {@link GoroutineHandle#runnext}; if it parks within
- *       {@link #HANDOFF_WINDOW_NANOS} it hands the woken goroutine its
- *       in-flight slot and quantum (a HANDOFF token books it, the waker
- *       admits it itself), else the wake goes through the drainer. The
- *       drainer's slot count stays exact and never below the goroutines
- *       actually running on slots.
+ *   <li>Processors ({@link Procs}, {@link P}): a goroutine runs Go code only on a thread that
+ *       holds a P, and only the first {@code cap = min(GOMAXPROCS, ncpu)} Ps can be held, so at
+ *       most {@code cap} goroutines run at once. Each P has gc's run queues ({@code runnext}, a
+ *       bounded ring that idle Ps steal from); a global queue takes external wakes, preempted
+ *       goroutines and ring overflow.
+ *   <li>Quantum-based preemption (10&nbsp;ms default): a goroutine checks its deadline in
+ *       {@link #pollCurrentThread()} (the replacement {@code graalgo.safepoint.Safepoint.poll()}
+ *       at function entries and loop back-edges) and on expiry yields to the global queue when
+ *       anything else could run on its P.
+ *   <li>Park/unpark: a per-goroutine permit plus a status CAS ({@link GoroutineHandle}); a wake
+ *       by a running goroutine goes to its P's {@code runnext}, so the woken goroutine runs next
+ *       on the same P when the waker parks (gc's direct handoff), inheriting the slice.
+ *   <li>Deadlock detection (gc {@code checkdead}): requested when the last held P goes idle or
+ *       the timer heap empties, run on a small watcher thread ({@link #checkdead}).
  * </ul>
  *
- * <p>Threading: vthreads only offer to the drainer's inbox and park;
- * all lane/inflight mutation happens on the drainer thread. The static
- * {@link #install}/{@link #current} holds the launcher-installed
- * scheduler; unit tests use instances directly.
+ * <p>The static {@link #install}/{@link #current} holds the launcher-installed scheduler; unit
+ * tests use instances directly.
  */
 public final class SchedulerCore {
     /**
@@ -67,7 +54,7 @@ public final class SchedulerCore {
     private final Carriers carriers;
 
     /**
-     * Live goroutines in carrier mode ({@link #terminate} unwinds them): an intrusive list
+     * Live goroutines ({@link #terminate} unwinds them, {@link #checkdead} inspects them): an intrusive list
      * through {@link GoroutineHandle#liveNext}/{@code livePrev}, guarded by
      * {@link #quiescenceLock} (taken by spawn and exit anyway), so tracking a goroutine costs
      * neither an allocation nor a hash-set resize.
@@ -264,8 +251,8 @@ public final class SchedulerCore {
      *
      * @return true when the calling goroutine's own scheduler is exiting
      *         and the poll returned without freezing (pin section, fatal
-     *         reporter), or when the goroutine still holds a deferred wake
-     *         ({@link GoroutineHandle#runnext}, released by the first full
+     *         reporter), or when the goroutine's P still holds a deferred wake
+     *         ({@link P#runnext}, made stealable by the first full
      *         poll past {@link #HANDOFF_WINDOW_NANOS}): the caller's next
      *         poll must be a full one again ({@link #exitEpoch}).
      */
@@ -276,27 +263,28 @@ public final class SchedulerCore {
         SchedulerCore sc = installed;
         GoroutineHandle h;
         if (sc != null && (h = sc.pollIfGoroutine()) != null) {
-            return sc.exiting || h.runnext != null;
+            return sc.exiting || holdsRunnext(h);
         }
         SchedulerCore own = GOROUTINE_SCHEDULER.get();
         if (own != null && own != sc) {
             h = own.pollIfGoroutine();
-            return own.exiting || (h != null && h.runnext != null);
+            return own.exiting || holdsRunnext(h);
         }
         return false;
     }
 
-    /**
-     * Effective in-flight cap = min(GOMAXPROCS, carrier parallelism).
-     * Volatile: {@code runtime.GOMAXPROCS(n)} changes it at run time
-     * (SCHED-0003); the drainer reads it on every admission.
-     */
-    private volatile int cap;
+    /** Whether {@code h} runs on a P whose runnext holds a deferred wake (its polls stay full). */
+    private static boolean holdsRunnext(GoroutineHandle h) {
+        P p;
+        return h != null && (p = h.p) != null && p.runnext != null;
+    }
+
     private volatile int requestedCap;
     private final Object capLock = new Object();
     private final int carrierParallelism;
     private final long quantumNanos;
-    private final Drainer drainer;
+    /** The processors and run queues (ADR-0024). */
+    private final Procs procs;
     private final graalgo.runtime.TimerHeap timerHeap;
     private final ThreadLocal<GoroutineHandle> currentHandle = new ThreadLocal<>();
     private final AtomicInteger liveGoroutines = new AtomicInteger();
@@ -356,23 +344,26 @@ public final class SchedulerCore {
                     + "option --add-exports java.base/jdk.internal.vm=ALL-UNNAMED; "
                     + "-Dgraalgo.sched.goroutines=thread selects one thread per goroutine instead");
         }
-        this.carriers = carrierMode ? new Carriers(this, carrierParallelism, threads, carrierSlots) : null;
-        // P2-D6: effective cap = min(GOMAXPROCS, carrier parallelism).
-        this.cap = Math.min(requestedCap, carrierParallelism);
+        this.carriers = carrierMode ? new Carriers(this, threads, carrierSlots) : null;
         this.quantumNanos = quantumNanos;
+        // Effective cap = min(GOMAXPROCS, carrier parallelism): one P per processor.
+        this.procs = new Procs(this, carrierParallelism, Math.min(requestedCap, carrierParallelism),
+                quantumNanos, carriers);
+        if (carriers != null) {
+            carriers.bind(procs);
+        }
         startPollTicker(quantumNanos);
         // P2-M7 (GG-0057): force-initialize the JFR event classes here on
         // the startup thread. Their <clinit> calls FlightRecorder.register,
         // which parks while pinned; doing it lazily on a goroutine carrier
         // emits jdk.VirtualThreadPinned on the conformance corpus.
         JfrEvents.ensureRegistered();
-        this.drainer = new Drainer(this);
         this.timerHeap = new graalgo.runtime.TimerHeap(this);
     }
 
-    /** Effective in-flight cap. */
+    /** Effective cap: the usable Ps, {@code min(GOMAXPROCS, carrier parallelism)}. */
     public int cap() {
-        return cap;
+        return procs.cap();
     }
 
     public int requestedCap() {
@@ -380,23 +371,19 @@ public final class SchedulerCore {
     }
 
     /**
-     * {@code runtime.GOMAXPROCS(n)} (gc parity): returns the previous
-     * setting; {@code n < 1} only queries. The change takes effect for
-     * admissions immediately: raising the cap admits queued goroutines at
-     * once (the drainer is poked); lowering it lets the goroutines already
-     * in flight run to their next park/quantum boundary — no admission
-     * happens until in-flight drops below the new cap (gc stops the world
-     * and resizes the P set; here the excess drains at the next quantum
-     * boundary, where gc's preempted Gs would also lose their P). The
-     * effective cap stays clamped to the carrier parallelism (SPEC §3.5).
+     * {@code runtime.GOMAXPROCS(n)} (gc parity): returns the previous setting; {@code n < 1} only
+     * queries. Raising it makes the new Ps idle and wakes them for queued work at once; lowering
+     * it retires the Ps above the new cap — an idle one at once, a held one at its holder's next
+     * scheduling decision (the running goroutine's next park, or its next full poll, which
+     * yields). gc stops the world and resizes the P set; here the excess drains at those points.
+     * The effective cap stays clamped to the carrier parallelism (SPEC §3.5).
      */
     public int setGomaxprocs(int n) {
         synchronized (capLock) {
             int prev = requestedCap;
             if (n >= 1) {
                 requestedCap = n;
-                cap = Math.min(n, carrierParallelism);
-                drainer.offer(ResumeToken.poke());
+                procs.setCap(Math.min(n, carrierParallelism));
             }
             return prev;
         }
@@ -406,10 +393,14 @@ public final class SchedulerCore {
         return carrierParallelism;
     }
 
-    /** Starts the drainer. Must precede the first spawn. */
+    /** Starts the timer heap. */
     public void start() {
-        drainer.start();
         timerHeap.start();
+    }
+
+    /** Whether goroutines may be dispatched: not during process exit, unless tearing down. */
+    boolean dispatchAllowed() {
+        return !exiting || terminated;
     }
 
     /** The scheduler's timer heap (P2-M3, WS C). */
@@ -418,71 +409,65 @@ public final class SchedulerCore {
     }
 
     /**
-     * Enter blocking I/O (P2-M3, GG-0063/GG-SCHED-0006): releases the goroutine's in-flight slot synchronously
-     * (returns only after the drainer has released it), so the slot is
-     * immediately available to other goroutines. The vthread then blocks
-     * in the real syscall; Loom unmounts it, freeing the carrier.
+     * Enter blocking I/O (GG-0063, GG-SCHED-0006; gc entersyscallblock): the goroutine gives up
+     * its P before it returns, so the P runs other goroutines (on another carrier) while this one
+     * blocks in the system call; in carrier mode it stays on — and blocks — its carrier.
      *
-     * <p>Every {@code ioEnter} must be paired with {@code ioExit} on the
-     * same goroutine (use try/finally); re-entrant ioEnter and unpaired
-     * ioExit fail fast on the calling thread, and the drainer
-     * fail-fasts on any accounting mismatch.
+     * <p>Every {@code ioEnter} must be paired with {@code ioExit} on the same goroutine (use
+     * try/finally); re-entrant ioEnter and unpaired ioExit fail fast on the calling thread.
      */
     public void ioEnter() {
         GoroutineHandle h = requireHandle();
-        if (!h.inIo.compareAndSet(false, true)) {
+        if (h.inIo) {
             throw new IllegalStateException(
                     "graalgo.sched: re-entrant ioEnter (goroutine already in blocking I/O)");
         }
+        h.inIo = true;
         if (carriers != null) {
             // The goroutine stays on its carrier from here to ioExit (callers hold
             // thread-confined resources around the system call: confined native memory).
             Carriers.pinCurrent();
+            carriers.beginBlocking();
         }
-        flushRunnext(h);
-        long t = armPark(h);
         h.ioStartNanos = System.nanoTime();
         h.ioParkEvent = JfrEvents.ioParkBegin();
-        drainer.offer(new ResumeToken(ResumeToken.Kind.IO_ENTER, h, t));
-        awaitAck(h, t);
-        if (carriers != null) {
-            // The goroutine blocks its carrier from here to ioExit: a spare takes its place.
-            carriers.beginBlocking();
-            h.ioBlocking = true;
-        }
+        // SYSCALL before the P goes: a deadlock check that finds no P held sees a goroutine
+        // that can still wake others.
+        h.setStatus(GoroutineHandle.SYSCALL);
+        procs.schedule(detachP(h));
     }
 
     /**
-     * Leave blocking I/O: re-acquires the in-flight slot through the
-     * WAKE lane, blocking until the drainer admits the goroutine (gc
-     * exitsyscall parity — if no slot is free, the goroutine waits
-     * rather than running unaccounted).
+     * Leave blocking I/O (gc exitsyscall): takes an idle P when there is one, else queues the
+     * goroutine on the global queue and waits for a P — it never runs unaccounted.
      */
     public void ioExit() {
         GoroutineHandle h = requireHandle();
-        if (!h.inIo.compareAndSet(true, false)) {
+        if (!h.inIo) {
             throw new IllegalStateException(
                     "graalgo.sched: ioExit without ioEnter");
         }
+        h.inIo = false;
         if (carriers != null) {
             carriers.endBlocking();
-            h.ioBlocking = false;
         }
-        long t = armPark(h);
-        drainer.offer(new ResumeToken(ResumeToken.Kind.IO_EXIT, h, t));
-        awaitAck(h, t);
-        // P2-M6: report the full blocking-I/O interval. The slot-release
-        // and re-admission handshakes above are deliberately NOT
-        // notePark'd: they are scheduler latency, not I/O, and under
-        // drainer contention could exceed the park threshold — emitting
-        // them would double/triple-count one syscall and mislabel the
-        // reason. ioParkEnd is the single authoritative IO event: the
-        // interval begun at ioEnter commits spanning the syscall
-        // (reviewer2 P2-7); if no interval was begun (recording started
-        // mid-syscall) it falls back to emitting the full duration at
-        // exit. (ioStartNanos is taken unconditionally in ioEnter so a
-        // recording started mid-syscall still observes the interval;
-        // ~100ns on a syscall path is negligible.)
+        P p = procs.acquireIdle();
+        if (p != null) {
+            p.sliceDeadlineNanos = h.quantumDeadlineNanos = System.nanoTime() + quantumNanos;
+        } else {
+            markBound(h);
+            h.setStatus(GoroutineHandle.RUNNABLE);
+            procs.putGlobal(h);
+            procs.wakep();
+            p = awaitGrant(h);
+        }
+        attachP(h, p);
+        // P2-M6: report the full blocking-I/O interval. The P handshakes around it are
+        // deliberately NOT notePark'd: they are scheduler latency, not I/O — emitting them
+        // would double-count one syscall and mislabel the reason. ioParkEnd is the single
+        // authoritative IO event: the interval begun at ioEnter commits spanning the syscall
+        // (reviewer2 P2-7); if no interval was begun (recording started mid-syscall) it falls
+        // back to emitting the full duration at exit.
         if (carriers != null) {
             Carriers.unpinCurrent();
         }
@@ -495,19 +480,17 @@ public final class SchedulerCore {
      * Ends an {@link #ioEnter} (complete or interrupted part-way) that no {@link #ioExit} will
      * follow: the goroutine is leaving a cancelled blocking call because the program is being
      * torn down (context cancel or exit, {@link #terminate}). Undoes the carrier-side state —
-     * the pin and the spare-carrier count — without the admission handshake: nothing is
-     * admitted any more. No-op when no ioEnter is pending.
+     * the pin and the blocked-carrier count — without taking a P: nothing is scheduled any
+     * more. No-op when no ioEnter is pending.
      */
     public void ioAbandon() {
         GoroutineHandle h = currentHandle.get();
-        if (h == null || !h.inIo.compareAndSet(true, false)) {
+        if (h == null || !h.inIo) {
             return;
         }
+        h.inIo = false;
         if (carriers != null) {
-            if (h.ioBlocking) {
-                h.ioBlocking = false;
-                carriers.endBlocking();
-            }
+            carriers.endBlocking();
             Carriers.unpinCurrent();
         }
     }
@@ -541,54 +524,50 @@ public final class SchedulerCore {
         return inContext;
     }
 
-    Drainer drainer() {
-        return drainer;
+    /** The processors and run queues (tests). */
+    Procs procs() {
+        return procs;
     }
 
     /**
-     * Admission provenance summary (P2-M8): counts of WAKE-lane admissions
-     * by cause, plus direct handoffs (admissions on the waker's slot).
-     * Format: {@code direct=<n> stashed=<n> ioExit=<n> handoff=<n>}.
-     * {@code stashed} counts PARKED tokens that found a pre-arrived UNPARK
-     * (legitimate, but looks like "re-admission with no UNPARK in flight"
-     * to a timeline observer — the M6 watch item).
+     * Scheduling counters, racy totals: {@code dispatches} (goroutines started on a P),
+     * {@code steals} (taken from another P's ring), {@code globalPuts} (global-queue entries) and
+     * {@code spinners} (carriers woken to look for work). For A/B measurements and tests.
      */
-    public String wakeProvenance() {
-        return "direct=" + drainer.wakeUnparkDirect.get()
-                + " stashed=" + drainer.wakeUnparkStashed.get()
-                + " ioExit=" + drainer.wakeIoExit.get()
-                + " handoff=" + drainer.wakeHandoff.get();
+    public String schedStats() {
+        return procs.stats();
     }
 
-    // ================= vthread side =================
+    // ================= goroutine side =================
 
     /**
-     * Reserves a park generation. Must be called BEFORE the waiter
-     * becomes visible to any waker (P2-D7).
-     */
-    long armPark(GoroutineHandle h) {
-        long t = h.parkSeq.getAndIncrement();
-        h.armed.set(t);
-        return t;
-    }
-
-    /**
-     * Quantum-expiry park (GG-SCHED-0001): indefinite park + RESUME
-     * token; the drainer re-admits through the run lane.
+     * Quantum expiry or a voluntary yield (GG-SCHED-0001; gc goschedImpl): the goroutine goes to
+     * the back of the global queue and its P runs something else. When nothing else could run
+     * on this P — its runnext, ring and the global queue are empty and the P is still usable —
+     * the goroutine keeps the P with a fresh slice: gc would schedule it again at once.
      */
     void quantumPark(GoroutineHandle h) {
-        // The slot's quantum is spent: a deferred wake goes to the drainer
-        // (its WAKE lane outranks this RESUME), never a handoff.
-        flushRunnext(h);
-        long t = armPark(h);
+        P p = h.p;
+        if (p != null && p.runnext == null && p.localSize() == 0 && procs.globalEmpty()
+                && p.id < procs.cap()) {
+            p.sliceDeadlineNanos = h.quantumDeadlineNanos = System.nanoTime() + quantumNanos;
+            return;
+        }
+        h.parks++;
         JfrEvents.notePark(h, ParkReason.QUANTUM);
-        drainer.offer(new ResumeToken(ResumeToken.Kind.RESUME, h, t));
-        awaitAck(h, t);
-        h.quantumDeadlineNanos = System.nanoTime() + quantumNanos;
+        if (carriers != null) {
+            carriers.yield(h);
+        } else {
+            boundYield(h);
+        }
+        if (terminated) {
+            throw TERMINATED;
+        }
+        JfrEvents.parkResumed(h);
     }
 
     /**
-     * Voluntary yield: same mechanism as quantum expiry (P2-D2).
+     * Voluntary yield ({@code runtime.Gosched}): as quantum expiry.
      */
     public void yieldCurrent() {
         GoroutineHandle h = requireHandle();
@@ -608,29 +587,26 @@ public final class SchedulerCore {
         if (deadline < 0) {
             deadline = Long.MAX_VALUE;
         }
-        // Registered before the park: an early fire's UNPARK is kept by the drainer.
+        // Registered before the park: an early fire's unpark leaves the permit.
         timerHeap.addSleep(deadline, currentGoroutine());
         parkCurrent(null, ParkReason.TIMER, "sleep");
     }
 
     /**
-     * Park the current goroutine indefinitely. When the goroutine is
-     * re-admitted via {@link #unpark(GoroutineHandle)}, {@code onWake}
-     * runs on the goroutine's own vthread immediately after resume
-     * (before {@code parkCurrent} returns). Wake via
-     * {@link #unpark(GoroutineHandle)}; the drainer matches PARKED/UNPARK
-     * by handle, tolerating both orders — no wakeup (and no wake action)
-     * is lost.
+     * Park the current goroutine until {@link #unpark(GoroutineHandle)}. {@code onWake} runs on
+     * the goroutine itself right after it resumes (before {@code parkCurrent} returns). An
+     * unpark that comes first leaves a permit, and the park returns at once: no wakeup (and no
+     * wake action) is lost. As with {@code LockSupport}, a permit left by an earlier, unrelated
+     * unpark ends a park early: callers re-check their condition.
      */
     public void parkCurrent(Runnable onWake) {
         parkCurrent(onWake, ParkReason.UNKNOWN);
     }
 
     /**
-     * Park the current goroutine indefinitely, with a JFR park reason.
-     * See {@link #parkCurrent(Runnable)} for the protocol; {@code reason}
-     * is recorded on the handle for the {@code graalgo.GoroutinePark}
-     * event committed on resume.
+     * Park the current goroutine, with a JFR park reason. See {@link #parkCurrent(Runnable)} for
+     * the protocol; {@code reason} is recorded on the handle for the {@code
+     * graalgo.GoroutinePark} event committed on resume.
      */
     public void parkCurrent(Runnable onWake, ParkReason reason) {
         parkCurrent(onWake, reason, defaultWaitReason(reason));
@@ -648,40 +624,32 @@ public final class SchedulerCore {
      */
     public void parkCurrent(Runnable onWake, ParkReason reason, String waitReason) {
         GoroutineHandle h = requireHandle();
-        long t = armPark(h);
+        if (h.inIo) {
+            throw new IllegalStateException(
+                    "graalgo.sched: park in blocking I/O (between ioEnter and ioExit)");
+        }
+        h.parks++;
         JfrEvents.notePark(h, reason);
-        h.wakeAction.set(onWake);
+        h.wakeAction = onWake;
         h.waitReason = waitReason;
         h.externalWake = reason == ParkReason.NETPOLL;
-        GoroutineHandle next = h.runnext;
-        if (next != null && exiting) {
-            // Process exit stops the world: no admission, handoffs included.
-            flushRunnext(h);
-            next = null;
-        }
-        if (next == null) {
-            drainer.offer(new ResumeToken(ResumeToken.Kind.PARKED, h, t));
+        if (carriers != null) {
+            carriers.park(h);
         } else {
-            // Direct handoff (gc runnext): the goroutine this one just woke
-            // runs next on this slot. Token first (the drainer then sees it
-            // before any later token of next's), then next's admission flag,
-            // then the unpark (ack-before-unpark, GG-WAKE-0001). next inherits
-            // the slot's quantum (gc: runnext inherits the time slice), so a
-            // ping-ponging pair yields the slot at the quantum like one
-            // goroutine would (GG-SCHED-0001, starvation freedom).
-            h.runnext = null;
-            drainer.offer(ResumeToken.handoff(h, t, next));
-            next.quantumDeadlineNanos = h.quantumDeadlineNanos;
-            next.handoff.set(true);
-            wake(next, true);
+            boundPark(h);
         }
-        awaitAck(h, t, true, next != null);
+        if (terminated) {
+            // terminate() wakes every goroutine to unwind it: this was no wake of the caller's.
+            throw TERMINATED;
+        }
         h.waitReason = null;
         h.externalWake = false;
-        Runnable action = h.wakeAction.getAndSet(null);
+        Runnable action = h.wakeAction;
+        h.wakeAction = null;
         if (action != null) {
             action.run();
         }
+        JfrEvents.parkResumed(h);
     }
 
     /** gc wait reason for a park that did not name one explicitly. */
@@ -696,65 +664,45 @@ public final class SchedulerCore {
     }
 
     /**
-     * Wake a parked goroutine: enqueues an UNPARK token; the drainer
-     * matches it against the parked record (or stashes it if the park
-     * hasn't been processed yet) and re-admits through the WAKE lane.
-     * The goroutine's wake action runs on its own vthread after resume.
-     * Safe to call before the target parks.
+     * Wake a parked goroutine (gc {@code ready}): leaves its permit and, if it is parked,
+     * enqueues it — on the waking goroutine's P as {@code runnext} (it runs next there when the
+     * waker parks, inheriting the slice: ADR-0016's direct handoff), or, from a thread that is
+     * not one of this scheduler's goroutines (timer heap, netpoller, cleaner, a test's thread),
+     * on the global queue with an idle P woken. Safe to call before the target parks.
      */
-    public void unpark(GoroutineHandle h) {
-        GoroutineHandle w = currentHandle.get();
-        if (w == null || w == h || !HANDOFF) {
-            // Not a goroutine of this scheduler (timer heap, netpoller,
-            // cleaner, a test's platform thread): through the drainer.
-            drainer.offer(new ResumeToken(ResumeToken.Kind.UNPARK, h, -1));
+    public void unpark(GoroutineHandle g) {
+        if (g.offerPermit() || g.status() != GoroutineHandle.WAITING
+                || !g.casStatus(GoroutineHandle.WAITING, GoroutineHandle.RUNNABLE)) {
+            // A permit was pending already, or the goroutine is not parked: it sees the permit
+            // at its park (or its carrier does, after the yield).
             return;
         }
-        // A goroutine woke h: defer the wake as its runnext (gc ready():
-        // the newest wake takes runnext, an older one goes to the queue).
-        // If w parks before the handoff window closes it hands h its slot
-        // (parkCurrent); otherwise flushRunnext releases h through the
-        // drainer as before.
-        GoroutineHandle prev = w.runnext;
-        w.runnext = h;
-        if (prev != null) {
-            drainer.offer(new ResumeToken(ResumeToken.Kind.UNPARK, prev, -1));
+        GoroutineHandle w = currentHandle.get();
+        P p = w == null ? null : w.p;
+        if (p != null) {
+            procs.ready(p, g, HANDOFF);
         } else {
-            w.runnextSinceNanos = System.nanoTime();
+            procs.putGlobal(g);
+            procs.wakep();
         }
     }
 
     /**
-     * How long a goroutine may keep a deferred wake ({@link GoroutineHandle#runnext})
-     * while it keeps running: its polls stay full meanwhile, and the first one past this
-     * window releases the wake through the drainer. gc protects a P's runnext from
-     * stealing for ~3 µs for the same reason (the waker usually blocks within
-     * nanoseconds — a channel ping-pong, a request/response); the window is wider here
-     * because the poll, not a timer, closes it. It only delays the woken goroutine,
-     * never the waker, and only while the waker runs on.
+     * How long a goroutine may keep a deferred wake ({@link P#runnext}) while it keeps running:
+     * its polls stay full meanwhile, and the first one past this window moves the wake to the
+     * P's ring, where an idle P can steal it. gc protects a P's runnext from stealing for ~3 µs
+     * for the same reason (the waker usually blocks within nanoseconds — a channel ping-pong, a
+     * request/response); the window is wider here because the poll, not a timer, closes it. It
+     * only delays the woken goroutine, never the waker, and only while the waker runs on.
      */
     static final long HANDOFF_WINDOW_NANOS = 20_000L;
 
     /**
-     * Direct handoff on/off ({@code -Dgraalgo.sched.handoff=false} turns it off: every
-     * wake goes through the drainer, as before WP-SCHED's handoff). For A/B measurement
-     * on one build (performance.md) and as a diagnostic switch; on by default.
+     * Direct handoff on/off ({@code -Dgraalgo.sched.handoff=false} turns it off: a wake by a
+     * goroutine goes to its P's ring, stealable, instead of {@code runnext}). For A/B
+     * measurement on one build (performance.md) and as a diagnostic switch; on by default.
      */
     static final boolean HANDOFF = !"false".equals(System.getProperty("graalgo.sched.handoff"));
-
-    /**
-     * Releases a deferred wake through the drainer (ordinary UNPARK): on every
-     * scheduler interaction of {@code h} other than a handoff park, so that every
-     * waker offers its wakee's UNPARK before its own park/exit token (the deadlock
-     * check's race-freedom argument, Drainer#detectDeadlock).
-     */
-    private void flushRunnext(GoroutineHandle h) {
-        GoroutineHandle g = h.runnext;
-        if (g != null) {
-            h.runnext = null;
-            drainer.offer(new ResumeToken(ResumeToken.Kind.UNPARK, g, -1));
-        }
-    }
 
     /**
      * The calling goroutine's handle. Fail-fast when the current thread
@@ -812,8 +760,7 @@ public final class SchedulerCore {
         // pinning disables preemption, so a pinned goroutine is not
         // migrated mid-section; here a quantum park inside a section
         // would park while holding PinLock, stalling every other Pool
-        // operation (and risking a missed re-admission against the
-        // drainer). Pin sections are short and non-blocking, so the
+        // operation. Pin sections are short and non-blocking, so the
         // yield simply moves to the first poll after unpin — the
         // deadline stays expired, so no quantum is lost.
         if (h.preemptOff > 0 || PinLock.isHeldByCurrentThread()) {
@@ -823,8 +770,8 @@ public final class SchedulerCore {
             if (h == fatalOwner) {
                 // The fatal reporter prints with the world stopped (Go
                 // Error()/String() already ran, world running, before it
-                // claimed the report): it must never quantum-park (no
-                // admission happens any more), so it runs to completion.
+                // claimed the report): it must never quantum-park (nothing
+                // is scheduled any more), so it runs to completion.
                 return h;
             }
             // Process exit in progress (main returned, os.Exit, fatal
@@ -835,119 +782,122 @@ public final class SchedulerCore {
             // reporter's fmt calls pin sync.Pool).
             freezeForExit();
         }
+        P p = h.p;
         long now = System.nanoTime();
-        if (h.runnext != null && now - h.runnextSinceNanos >= HANDOFF_WINDOW_NANOS) {
-            // The waker kept running past the handoff window: release the
-            // deferred wake through the drainer (it may run elsewhere now).
-            flushRunnext(h);
+        if (p != null && p.runnext != null && now - p.runnextSinceNanos >= HANDOFF_WINDOW_NANOS) {
+            // The waker kept running past the handoff window: the deferred wake becomes
+            // stealable (it may run elsewhere now).
+            procs.flushRunnext(p);
         }
-        if (now >= h.quantumDeadlineNanos) {
+        if (now >= h.quantumDeadlineNanos || (p != null && p.id >= procs.cap())) {
+            // Slice spent, or GOMAXPROCS retired this P: yield it.
             quantumPark(h);
         }
         return h;
     }
 
-    private void awaitAck(GoroutineHandle h, long t) {
-        awaitAck(h, t, false, false);
-    }
-
-    /** Upper bound of one {@link #spinForHandoff}. */
-    static final long HANDOFF_SPIN_NANOS = 5_000L;
-
-    /** Goroutines spinning in {@link #spinForHandoff} right now. */
-    private final AtomicInteger handoffSpinners = new AtomicInteger();
+    // ================= bound waits (thread mode; unmountable parks in carrier mode) =========
 
     /**
-     * After handing its slot to the goroutine it woke, a goroutine waits briefly on CPU for
-     * the answer before it unmounts: in a request/response exchange (channel ping-pong) the
-     * partner answers within a few µs with a handoff back, and a mounted waiter takes it
-     * without a virtual-thread park and remount (measured: 2000 Java-level round trips
-     * 9–16 ms → 2.2–2.9 ms median on a loaded host). The waiter holds no slot meanwhile (it
-     * gave it away) but does hold a CPU, so — like gc, whose Ms spin only while Ps are idle —
-     * it spins only while the drainer last saw idle slots, never more spinners than idle
-     * slots, and never longer than {@link #HANDOFF_SPIN_NANOS}.
+     * A park of a goroutine that waits on its own thread (gc's {@code stopm} with a goroutine
+     * attached): published as {@link GoroutineHandle#WAITING} with its permit re-read, then its P
+     * is handed on ({@link Procs#schedule}) and it waits until an unpark enqueued it and a P was
+     * granted to it. Its status is {@code PARKING} (carrier mode) or {@code RUNNING} on entry.
      */
-    private void spinForHandoff(GoroutineHandle h, long t) {
-        int n = handoffSpinners.incrementAndGet();
-        try {
-            if (n > drainer.freeSlots()) {
-                return;
-            }
-            long start = System.nanoTime();
-            int i = 0;
-            while (h.acked.get() < t && !h.handoff.get()) {
-                Thread.onSpinWait();
-                if ((++i & 15) == 0 && System.nanoTime() - start >= HANDOFF_SPIN_NANOS) {
-                    return;
-                }
-            }
-        } finally {
-            handoffSpinners.decrementAndGet();
+    void boundPark(GoroutineHandle h) {
+        markBound(h);
+        h.setStatus(GoroutineHandle.WAITING);
+        if (h.takePermit() && h.casStatus(GoroutineHandle.WAITING, GoroutineHandle.RUNNING)) {
+            // Woken before it let go of its P: it keeps it.
+            unbind(h);
+            return;
         }
+        // Not woken yet, or a waker already enqueued it (the CAS above lost): it waits for a P.
+        procs.schedule(detachP(h));
+        attachP(h, awaitGrant(h));
+        h.clearPermit();
     }
 
     /**
-     * Waits for admission of park generation {@code t}: the drainer's ack, or —
-     * for a {@link #parkCurrent} ({@code handoffOk}) — a waker's direct handoff
-     * ({@link GoroutineHandle#handoff}). A handoff targets the park its waker
-     * dequeued, which is always this goroutine's pending parkCurrent (wakers
-     * reach only goroutines that enqueued themselves and then park), so only
-     * parkCurrent consumes the flag.
+     * A yield of a goroutine that waits on its own thread: queued on the global queue, its P
+     * handed on (possibly back to itself), and it waits for a P.
      */
-    private void awaitAck(GoroutineHandle h, long t, boolean handoffOk, boolean spinForHandoff) {
-        // No wakeup is lost: the drainer (or the handing-off waker) sets
-        // acked (the handoff flag) BEFORE unparking (GG-WAKE-0001), and
-        // every park either keeps an early unpark's permit for its next
-        // park or, Truffle-blocked, reads the admission again itself
-        // (BUG-0191). Spurious wakeups re-park.
-        if (spinForHandoff && carriers == null && h.acked.get() < t && !h.handoff.get()) {
-            // Carrier mode never spins: the goroutine handed off to runs next on this carrier
-            // once this one yields.
-            spinForHandoff(h, t);
+    void boundYield(GoroutineHandle h) {
+        markBound(h);
+        h.setStatus(GoroutineHandle.RUNNABLE);
+        procs.putGlobal(h);
+        procs.schedule(detachP(h));
+        attachP(h, awaitGrant(h));
+    }
+
+    /** {@code h}, on the calling thread, waits for a P on this thread. */
+    private void markBound(GoroutineHandle h) {
+        h.boundThread = Thread.currentThread();
+        h.bound = true;
+        if (carriers != null) {
+            carriers.beginBlocking();
         }
-        h.expectAdmission(t, handoffOk);
-        while (!h.takeAdmission()) {
+    }
+
+    /** Ends {@link #markBound} once the goroutine holds a P again (thread mode stays bound). */
+    private void unbind(GoroutineHandle h) {
+        if (carriers != null) {
+            carriers.endBlocking();
+            h.bound = false;
+        }
+    }
+
+    /** Takes the calling goroutine's P away from it (and its carrier); returns it. */
+    private P detachP(GoroutineHandle h) {
+        P p = h.p;
+        h.p = null;
+        if (carriers != null) {
+            h.carrier.p = null;
+        }
+        if (p == null) {
+            throw new AssertionError("graalgo.sched: goroutine " + h.id + " holds no P");
+        }
+        return p;
+    }
+
+    /** The calling goroutine (and its carrier) now hold {@code p}; it is running again. */
+    private void attachP(GoroutineHandle h, P p) {
+        h.p = p;
+        if (carriers != null) {
+            h.carrier.p = p;
+        }
+        if (h.bound) {
+            unbind(h);
+        }
+        h.setStatus(GoroutineHandle.RUNNING);
+    }
+
+    /**
+     * Waits until a P is granted to the bound goroutine {@code h} ({@link Procs#grant}); throws
+     * {@link GoroutineTerminated} once the scheduler is torn down. Truffle-blocked inside a
+     * context (playbook §10), the grant re-read right before each park (BUG-0191).
+     */
+    private P awaitGrant(GoroutineHandle h) {
+        for (;;) {
             if (terminated) {
                 throw TERMINATED;
             }
-            parkSelf(h);
-        }
-        // P2-M6: commit the park event (if long enough) on resume. The
-        // initial admission has no parked reason and emits nothing; the
-        // goroutine-start event is emitted explicitly by spawn().
-        JfrEvents.parkResumed(h);
-    }
-
-    /**
-     * Thread mode's Truffle-blocked park ({@link Carriers#interruptiblePark}): woken once the
-     * admission the park waits for is there, or the scheduler is torn down.
-     */
-    final TruffleSafepoint.Interruptible<GoroutineHandle> threadPark =
-            Carriers.interruptiblePark(h -> terminated || h.admitted());
-
-    /** Parks the calling goroutine until {@link #wake} (spurious returns possible). */
-    private void parkSelf(GoroutineHandle h) {
-        if (carriers != null) {
-            carriers.park(h);
-        } else if (inContext) {
-            TruffleSafepoint.setBlockedThreadInterruptible(null, threadPark, h);
-        } else {
-            LockSupport.park(this);
+            P p = h.granted;
+            if (p != null) {
+                h.granted = null;
+                return p;
+            }
+            if (inContext) {
+                TruffleSafepoint.setBlockedThreadInterruptible(null, grantPark, h);
+            } else {
+                LockSupport.park(this);
+            }
         }
     }
 
-    /**
-     * Unparks goroutine {@code h} (after its admission was published: GG-WAKE-0001).
-     * {@code handoff}: the caller is a goroutine handing {@code h} its slot right before it
-     * parks.
-     */
-    void wake(GoroutineHandle h, boolean handoff) {
-        if (carriers != null) {
-            carriers.unpark(h, handoff);
-        } else {
-            LockSupport.unpark(h.thread);
-        }
-    }
+    /** {@link #awaitGrant}'s Truffle-blocked park. */
+    final TruffleSafepoint.Interruptible<GoroutineHandle> grantPark =
+            Carriers.interruptiblePark(h -> terminated || h.granted != null);
 
     /** Carrier mount: the goroutine's thread-local view (Carriers#mount). */
     void mountLocals(GoroutineHandle h) {
@@ -973,9 +923,9 @@ public final class SchedulerCore {
     // ================= spawn =================
 
     /**
-     * Spawns a goroutine running {@code body}. The vthread starts
-     * parked; the drainer admits it through the init lane (GG-WAKE-0003).
-     * Returns the handle (for tests and M2+ wakeups).
+     * Spawns a goroutine running {@code body}: runnable at once, at the tail of the spawning
+     * goroutine's P's ring (the global queue when the caller is not a goroutine of this
+     * scheduler), and an idle P is woken for it. Returns the handle (for tests and wakeups).
      *
      * <p>Failure discipline (Go parity): an uncaught Go panic in
      * <em>any</em> goroutine is recorded and printed (the launcher exits
@@ -1017,8 +967,8 @@ public final class SchedulerCore {
             // embedders and unit tests that drive goroutines from outside
             // (unparking them from a platform thread) never trip it.
             mainSpawned = true;
+            startCheckdeadThread();
         }
-        long t = armPark(h);
         Runnable run = () -> {
             if (carriers == null) {
                 currentHandle.set(h);
@@ -1027,14 +977,14 @@ public final class SchedulerCore {
             }
             GoroutineState prev = GoroutineState.install(new GoroutineState());
             try {
-                // Wait for the drainer's first admission.
-                awaitAck(h, t);
-                // P2-M6: the initial admission is not a park (no reason
-                // was noted, so parkResumed emitted nothing); the
-                // goroutine genuinely starts here.
+                if (carriers == null) {
+                    // Thread mode: the goroutine's thread waits for its first P.
+                    attachP(h, awaitGrant(h));
+                }
+                // P2-M6: the first dispatch is not a park (no reason was noted, so
+                // parkResumed emits nothing); the goroutine genuinely starts here.
                 h.startNanos = System.nanoTime();
                 JfrEvents.goroutineStart(h);
-                h.quantumDeadlineNanos = System.nanoTime() + quantumNanos;
                 body.run();
                 if (h.isMain) {
                     // gc: main returning exits the process with status 0,
@@ -1053,7 +1003,7 @@ public final class SchedulerCore {
                 // Goexit: this goroutine just dies. For main, the program
                 // keeps running until the other goroutines finish or
                 // block (gc: "no goroutines (main called
-                // runtime.Goexit) - deadlock!" via the drainer's check).
+                // runtime.Goexit) - deadlock!" via checkdead).
                 if (h.isMain) {
                     mainGoexited = true;
                 }
@@ -1072,10 +1022,9 @@ public final class SchedulerCore {
                     // The polyglot layer cancels or hard-exits the context (Context.close(true)):
                     // its exception ends this goroutine; the context's teardown stops the rest.
                     // Not a crash, and it must not report one or request an exit. It can end a
-                    // goroutine anywhere — parked, slot released (a Truffle-blocked park) — so
-                    // admission accounting is over: the drainer stops before this EXIT.
+                    // goroutine anywhere — even waiting for a P (a Truffle-blocked park) — so
+                    // scheduling is over: nothing is dispatched until terminate() unwinds the rest.
                     markExiting();
-                    drainer.stop();
                 } else {
                     // Any other JVM error (AssertionError, OutOfMemoryError,
                     // ...): the program can no longer be trusted — loud exit,
@@ -1086,10 +1035,16 @@ public final class SchedulerCore {
                 // Unwound by a teardown from inside a pin section (no deferred procUnpin ran):
                 // the lock belongs to this thread and must not outlive the goroutine.
                 PinLock.releaseAllHeldByCurrentThread();
-                // A wake this goroutine deferred is released before its EXIT
-                // (the drainer must see the wakee's UNPARK first).
-                flushRunnext(h);
-                // P2-M6: every start gets an end, before the EXIT token.
+                if (h.inIo) {
+                    // The body ended inside ioEnter…ioExit: a blocking call cancelled by the
+                    // teardown (ADR-0019), or an unpaired ioEnter — a runtime bug, loud.
+                    if (!terminated && !exiting) {
+                        recordCrash("internal error", new IllegalStateException(
+                                "graalgo.sched: goroutine " + h.id + " exited while in blocking I/O"));
+                    }
+                    ioAbandon();
+                }
+                // P2-M6: every start gets an end.
                 JfrEvents.goroutineEnd(h, System.nanoTime() - h.startNanos);
                 GoroutineState.install(prev);
                 if (carriers == null) {
@@ -1100,47 +1055,61 @@ public final class SchedulerCore {
                     liveUser.decrementAndGet();
                 }
                 synchronized (quiescenceLock) {
-                    if (carriers != null) {
-                        unlinkLive(h);
-                    }
+                    unlinkLive(h);
                     if (liveGoroutines.decrementAndGet() == 0) {
                         quiescenceLock.notifyAll();
                     }
                 }
-                drainer.offer(new ResumeToken(ResumeToken.Kind.EXIT, h, -1));
+                if (carriers == null) {
+                    // Thread mode: the thread ends and hands its P on (carrier mode: the carrier
+                    // keeps it and runs the next goroutine).
+                    h.setStatus(GoroutineHandle.DEAD);
+                    if (h.p != null) {
+                        procs.schedule(detachP(h));
+                    }
+                }
             }
         };
         Thread thread = null;
         if (carriers != null) {
-            // A continuation, parked until the drainer's first admission unparks it: no
-            // thread is created, so the cost does not grow with the live goroutine count.
+            // A continuation: no thread is created, so the cost does not grow with the live
+            // goroutine count.
             carriers.prepare(h, run);
         } else {
             thread = goroutineThreads.apply(run);
             thread.setName("goroutine-" + h.id);
             h.thread = thread;
+            // Thread mode: every goroutine waits for its P on its own thread.
+            h.boundThread = thread;
+            h.bound = true;
         }
         synchronized (quiescenceLock) {
             if (terminated) {
                 // terminate takes what it unwinds and joins under this lock after setting
-                // terminated: a goroutine added later would never be unparked (the drainer is
-                // stopped; BUG-0056) nor joined, and its thread could outlive the context
+                // terminated: a goroutine added later would never be unwound (BUG-0056)
+                // nor joined, and its thread could outlive the context
                 // (BUG-0225). Refused instead: the spawner unwinds as at its next park.
                 throw TERMINATED;
             }
-            if (carriers != null) {
-                linkLive(h);
-            } else {
+            if (carriers == null) {
                 // Started before it is counted: a start that throws leaves nothing to undo.
-                // The thread blocks in awaitAck until the INIT token below admits it.
+                // The thread waits in awaitGrant until a P is granted to it.
                 startThread(thread);
             }
+            linkLive(h);
             liveGoroutines.incrementAndGet();
             if (!system) {
                 liveUser.incrementAndGet();
             }
         }
-        drainer.offer(new ResumeToken(ResumeToken.Kind.INIT, h, t));
+        GoroutineHandle w = currentHandle.get();
+        P p = w == null ? null : w.p;
+        if (p != null) {
+            procs.putLocal(p, h);
+        } else {
+            procs.putGlobal(h);
+        }
+        procs.wakep();
         return h;
     }
 
@@ -1407,7 +1376,7 @@ public final class SchedulerCore {
      * Guards the exit decision: {@link #exiting}, the fatal claim and
      * {@link #panicsRendering} change together under it, so a goroutine
      * panic and main returning (or os.Exit) agree on one outcome. A leaf
-     * lock (taken with the drainer lock held, never the reverse).
+     * lock (taken with no scheduler lock held).
      */
     private final Object lifecycleLock = new Object();
     /**
@@ -1429,12 +1398,103 @@ public final class SchedulerCore {
     private volatile boolean mainGoexited;
 
     /**
-     * Asks the drainer to re-evaluate scheduler-global conditions (the
-     * timer heap calls this when its last timer retires, so a deadlock
-     * that a pending timer was masking gets reported).
+     * Asks for the deadlock check (the timer heap calls this when its last timer retires, so a
+     * deadlock that a pending timer was masking gets reported). Never blocks and takes no lock:
+     * callers may hold theirs.
      */
     public void pokeScheduler() {
-        drainer.offer(ResumeToken.poke());
+        requestCheckdead();
+    }
+
+    /** The deadlock watcher ({@link #checkdead}), started with the main goroutine. */
+    private volatile Thread checkdeadThread;
+    private volatile boolean checkdeadRequested;
+    private volatile boolean checkdeadStopped;
+
+    /**
+     * Asks the watcher to run {@link #checkdead} (the last held P went idle, or the timer heap
+     * emptied). The check runs on its own thread so that it never takes the timer heap's lock or
+     * prints while the requesting thread holds a lock of its own. Nothing to do before a main
+     * goroutine exists or once the process exits.
+     */
+    void requestCheckdead() {
+        if (!mainSpawned || exiting) {
+            return;
+        }
+        checkdeadRequested = true;
+        Thread t = checkdeadThread;
+        if (t != null) {
+            LockSupport.unpark(t);
+        }
+    }
+
+    private synchronized void startCheckdeadThread() {
+        if (checkdeadThread == null && !checkdeadStopped) {
+            Thread t = Thread.ofPlatform().daemon(true).name("graalgo-checkdead").unstarted(() -> {
+                while (!checkdeadStopped) {
+                    if (!checkdeadRequested) {
+                        LockSupport.park(this);
+                        continue;
+                    }
+                    checkdeadRequested = false;
+                    checkdead();
+                }
+            });
+            checkdeadThread = t;
+            t.start();
+        }
+    }
+
+    private void stopCheckdead() {
+        Thread t;
+        synchronized (this) {
+            checkdeadStopped = true;
+            t = checkdeadThread;
+        }
+        if (t != null) {
+            LockSupport.unpark(t);
+        }
+    }
+
+    /**
+     * gc {@code checkdead}: when no P is held and no goroutine is queued, every live goroutine
+     * is parked, in a system call or on the netpoller — and if every user goroutine is parked
+     * on another goroutine and no timer can fire, none will ever run again: the deadlock is
+     * reported (or, after main's Goexit, "no goroutines") and the process exits.
+     *
+     * <p>Race-freedom: the timer probe ({@link graalgo.runtime.TimerHeap#hasPending}) is
+     * bracketed by two readings of the P-acquisition epoch with no P held. A goroutine that ran
+     * in between (and might have armed a timer, or woken another) acquired a P and voids the
+     * check — it requests a new one when its P goes idle. A timer firing in between wakes its
+     * goroutine (RUNNABLE, queued) before it retires, so the second phase sees it.
+     */
+    void checkdead() {
+        if (!mainSpawned || exiting) {
+            return;
+        }
+        long epoch = procs.quiescentEpoch();
+        if (epoch < 0) {
+            return;
+        }
+        boolean timers = timerHeap.hasPending();
+        if (timers && !mainGoexited) {
+            return;
+        }
+        java.util.List<GoroutineHandle> parked = new java.util.ArrayList<>();
+        synchronized (procs.lock) {
+            if (!procs.stillQuiescentLocked(epoch)) {
+                return;
+            }
+            synchronized (quiescenceLock) {
+                for (GoroutineHandle h = liveList; h != null; h = h.liveNext) {
+                    if (h.status() != GoroutineHandle.WAITING || h.externalWake || h.hasPermit()) {
+                        return; // in a system call, on the netpoller, or still in transit
+                    }
+                    parked.add(h);
+                }
+            }
+        }
+        onAllParked(parked, timers);
     }
 
     /** True once the main goroutine called runtime.Goexit. */
@@ -1553,7 +1613,7 @@ public final class SchedulerCore {
     public java.util.List<Thread> terminate(long timeoutMillis) throws InterruptedException {
         terminated = true;
         markExiting();
-        drainer.stop();
+        stopCheckdead();
         timerHeap.stop();
         Runnable aborter = syscallAborter.get();
         if (aborter != null) {
@@ -1624,8 +1684,15 @@ public final class SchedulerCore {
             }
         }
         for (GoroutineHandle h : live) {
-            carriers.unpark(h, false);
+            // Parked ones are queued (and run now: dispatch resumes once terminated), and
+            // their parks throw; bound waits see terminated once unparked.
+            unpark(h);
+            Thread bound = h.boundThread;
+            if (bound != null) {
+                LockSupport.unpark(bound);
+            }
         }
+        procs.wakep(); // for goroutines that were queued already
         java.util.List<Thread> stuck;
         try {
             awaitTeardown(lock -> {
@@ -1661,20 +1728,24 @@ public final class SchedulerCore {
         if (h == null) {
             return;
         }
-        h.expectAdmission(Long.MAX_VALUE, false); // no admission ever ends this park
+        // Nothing is dispatched while exiting: a wake queues the goroutine, and only
+        // terminate() (which re-enables dispatch) runs it again — to unwind.
         for (;;) {
             if (terminated) {
                 throw TERMINATED;
             }
-            parkSelf(h);
+            if (carriers != null) {
+                carriers.park(h);
+            } else {
+                boundPark(h);
+            }
         }
     }
 
     /**
-     * Drainer callback: no goroutine can run and nothing outside the
-     * scheduler (timer, I/O, netpoller) can wake one (gc
-     * {@code checkdead}). {@code parked} are the parked goroutines.
-     * Called on the drainer thread with the drainer lock held.
+     * {@link #checkdead}'s verdict: no goroutine can run and nothing outside the scheduler
+     * (I/O, netpoller; a timer only after main's Goexit) can wake one. {@code parked} are the
+     * live goroutines, all parked. Called on the deadlock watcher, with no lock held.
      *
      * @return true if a fatal deadlock was reported
      */
@@ -1733,7 +1804,7 @@ public final class SchedulerCore {
     /**
      * The user goroutines other than the caller's, by id: what {@code runtime.Stack(buf, true)}
      * and a fatal panic under {@code GOTRACEBACK=all} list after the caller. A snapshot taken
-     * while they run. Carrier mode only: thread mode keeps no goroutine list and returns none.
+     * while they run.
      */
     public java.util.List<GoroutineStatus> otherGoroutines() {
         GoroutineHandle self = currentHandle.get();
@@ -1826,9 +1897,9 @@ public final class SchedulerCore {
         return liveGoroutines.get();
     }
 
-    /** Highest in-flight count observed by the drainer. */
+    /** Highest number of Ps held at once: the most goroutines that ran at once. */
     public int maxInflightObserved() {
-        return drainer.maxInflightObserved();
+        return procs.maxHeld();
     }
 
     /**

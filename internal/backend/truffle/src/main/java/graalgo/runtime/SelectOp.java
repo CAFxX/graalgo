@@ -124,7 +124,7 @@ public final class SelectOp {
             throw new IllegalStateException("unreachable: empty select woke");
         }
         // Scheduler-aware park. A waker that claimed us before we park
-        // has its UNPARK stashed by the drainer — no wakeup lost.
+        // left the park permit — no wakeup lost.
         // P2-M6: the select genuinely blocks — record it before parking
         // (channelId -1: multi-channel select has no single channel).
         JfrEvents.channelBlock(self, -1, ChannelOp.SELECT);

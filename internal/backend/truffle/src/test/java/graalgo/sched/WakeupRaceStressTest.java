@@ -12,8 +12,8 @@ import graalgo.runtime.GoChan;
  * on the exact paths the explorer models — thundering herds on one
  * channel, timer storms, quantum expiry racing park/unpark, and
  * multi-channel receiver herds. Any hang trips the quiescence timeout (a
- * lost wakeup is LOUD, never a silent pass); any drainer invariant
- * violation halts the JVM via the drainer's fatal path. All counts are
+ * lost wakeup is LOUD, never a silent pass); any scheduler invariant
+ * violation halts the JVM via the carriers' fatal path. All counts are
  * asserted exactly at the end.
  */
 public final class WakeupRaceStressTest {
@@ -261,7 +261,7 @@ public final class WakeupRaceStressTest {
     /**
      * Direct handoff starvation freedom (WP-SCHED, GG-SCHED-0001): at
      * GOMAXPROCS 1 a channel ping-pong pair passes the only slot back and
-     * forth by direct handoff, never through the drainer's lanes. The pair
+     * forth by direct handoff, never through the global queue. The pair
      * must still yield the slot at the quantum, so a CPU-bound spinner
      * queued in the run lane gets its turns.
      *

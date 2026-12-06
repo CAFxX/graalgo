@@ -380,7 +380,7 @@ Decisions:
    with a clear message if `!env.isCreateThreadAllowed()`: a Go program cannot
    run without goroutines, so embedders must build the context with
    `allowCreateThread(true)`.
-3. **Runtime service threads** (scheduler drainer, preemption monitor, timer
+3. **Runtime service threads** (scheduler deadlock watcher, preemption monitor, timer
    thread) use `env.createSystemThread`. They never run guest code and are
    stopped in `finalizeContext`.
 4. **Foreign threads.** A host thread that calls into Go (an exported
@@ -509,7 +509,7 @@ submitted by a timer, which is the same shape (block inside the action).
 
 What P-B (§13.2) must show before the calling convention is frozen: fairness
 and latency equal to the current poll on the scheduler torture battery
-(`TortureBattery`, `WakeupModelTest`), no lost wake-ups when an action parks,
+(`TortureBattery`, `WakeupRaceStressTest`, `PQueueTest`), no lost wake-ups when an action parks,
 and correct behaviour when cancellation arrives while a goroutine is parked
 inside the action.
 

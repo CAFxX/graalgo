@@ -3,6 +3,11 @@
 **Date:** 2026-11-20
 **Status:** accepted 2026-11-20 (lane sched-handoff, work package WP-SCHED).
 No requirement changes; SPEC §3.5 gains the "Direct handoff" paragraph.
+**Mechanism superseded 2026-12-06** by
+[ADR-0024](ADR-0024-processor-run-queues.md): the deferred wake is the
+waker's P's `runnext` (slice inherited, 20 µs flush window kept); the
+HANDOFF token, the handoff flag and the handoff spin are gone with the
+drainer. The decision (run the woken goroutine next) stands.
 **Scope:** [SPEC.md](../../arch/SPEC.md) §3.5 (token queues and the drainer,
 park/unpark safety); requirements `GG-SCHED-0001`, `GG-SCHED-0003`,
 `GG-WAKE-0001`–`0003`, `GG-FAIR-0001`–`0003` (unchanged, re-verified);

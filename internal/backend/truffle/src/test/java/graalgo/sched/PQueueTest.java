@@ -1,0 +1,241 @@
+package graalgo.sched;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * The run queues of ADR-0024 against reference models: a P's ring (push, pop, overflow, steal)
+ * and the order in which a P picks its next goroutine (runnext, ring, global queue, the 1/61
+ * global-fairness tick, the global batch). The concurrent test checks the one property the
+ * lock-free ring must keep under thieves: every queued goroutine is taken exactly once.
+ *
+ * <p>Seeds are printed and fixed per run; {@code -Dgraalgo.test.seed=N} replays one.
+ */
+public final class PQueueTest {
+    private static void assertTrue(boolean c, String msg) {
+        if (!c) {
+            throw new AssertionError(msg);
+        }
+    }
+
+    private static long seed(String test) {
+        long seed = Long.getLong("graalgo.test.seed", 0x5eed_0024L);
+        System.out.println("PQueueTest." + test + " seed=" + seed);
+        return seed;
+    }
+
+    private static GoroutineHandle[] handles(int n) {
+        GoroutineHandle[] hs = new GoroutineHandle[n];
+        for (int i = 0; i < n; i++) {
+            hs[i] = new GoroutineHandle(i);
+        }
+        return hs;
+    }
+
+    /**
+     * Single-threaded ring operations against a FIFO model: push fails exactly when the ring
+     * holds {@link P#RING}, pop and steal take the oldest entries, an overflow takes the older
+     * half of a full ring, and a steal moves half (rounded up) of the victim's ring, running the
+     * newest stolen one at once. Mutation: steal takes from the tail, or pop is LIFO — red.
+     */
+    public void testRingAgainstModel() {
+        Random r = new Random(seed("testRingAgainstModel"));
+        GoroutineHandle[] hs = handles(100_000);
+        int next = 0;
+        P a = new P(0);
+        P b = new P(1);
+        ArrayDeque<GoroutineHandle> ma = new ArrayDeque<>();
+        ArrayDeque<GoroutineHandle> mb = new ArrayDeque<>();
+        GoroutineHandle[] batch = new GoroutineHandle[P.RING / 2];
+        for (int step = 0; step < 200_000 && next < hs.length; step++) {
+            int op = r.nextInt(10);
+            if (op < 5) {
+                GoroutineHandle g = hs[next++];
+                boolean pushed = a.push(g);
+                assertTrue(pushed == (ma.size() < P.RING), "push at size " + ma.size() + ", step " + step);
+                if (pushed) {
+                    ma.addLast(g);
+                } else {
+                    int n = a.takeHalfForOverflow(batch);
+                    assertTrue(n == P.RING / 2, "overflow takes half: " + n);
+                    for (int i = 0; i < n; i++) {
+                        assertTrue(batch[i] == ma.pollFirst(), "overflow order, step " + step);
+                    }
+                }
+            } else if (op < 7) {
+                GoroutineHandle g = a.pop();
+                assertTrue(g == ma.pollFirst(), "pop order, step " + step);
+            } else if (op < 9) {
+                if (b.localSize() != 0) {
+                    continue; // a thief's own ring is empty when it steals
+                }
+                int want = ma.size() - ma.size() / 2;
+                GoroutineHandle g = b.stealFrom(a);
+                if (want == 0) {
+                    assertTrue(g == null, "nothing to steal");
+                    continue;
+                }
+                for (int i = 0; i < want - 1; i++) {
+                    mb.addLast(ma.pollFirst());
+                }
+                assertTrue(g == ma.pollFirst(), "the newest stolen runs, step " + step);
+            } else {
+                GoroutineHandle g = b.pop();
+                assertTrue(g == mb.pollFirst(), "thief ring order, step " + step);
+            }
+            assertTrue(a.localSize() == ma.size() && b.localSize() == mb.size(), "sizes, step " + step);
+        }
+    }
+
+    /**
+     * The scheduling order on one P against a model of gc's findRunnable (without stealing):
+     * every 61st decision takes the global queue's head when it has one; otherwise runnext,
+     * then the ring, then a batch of the global queue (its fair share, {@code size / cap + 1},
+     * at most half a ring) whose head runs. A wake with {@code next} displaces runnext to the
+     * ring's tail; a full ring moves its older half and the new goroutine to the global queue.
+     * Mutation: the fairness tick removed, or runnext not displaced — red.
+     */
+    public void testPickOrderAgainstModel() {
+        Random r = new Random(seed("testPickOrderAgainstModel"));
+        int cap = 2;
+        Procs procs = new Procs(null, cap, cap, 1_000_000L, null);
+        P p = procs.acquireIdle();
+        assertTrue(procs.acquireIdle() != null && procs.acquireIdle() == null, "every P held: no wakep");
+        GoroutineHandle[] hs = handles(200_000);
+        int next = 0;
+        GoroutineHandle[] runnext = {null};
+        ArrayDeque<GoroutineHandle> ring = new ArrayDeque<>();
+        ArrayDeque<GoroutineHandle> global = new ArrayDeque<>();
+        int tick = 0;
+        for (int step = 0; step < 300_000 && next < hs.length; step++) {
+            int op = r.nextInt(16);
+            if (op < 3) {
+                GoroutineHandle g = hs[next++];
+                procs.putGlobal(g);
+                global.addLast(g);
+            } else if (op < 8) {
+                GoroutineHandle g = hs[next++];
+                boolean wakeNext = r.nextBoolean();
+                procs.ready(p, g, wakeNext);
+                if (wakeNext) {
+                    GoroutineHandle old = runnext[0];
+                    runnext[0] = g;
+                    if (old != null) {
+                        modelPutLocal(ring, global, old);
+                    }
+                } else {
+                    modelPutLocal(ring, global, g);
+                }
+            } else {
+                GoroutineHandle got = procs.takeWork(p, false);
+                GoroutineHandle want;
+                tick++;
+                if (tick % 61 == 0 && !global.isEmpty()) {
+                    want = global.pollFirst();
+                } else if (runnext[0] != null) {
+                    want = runnext[0];
+                    runnext[0] = null;
+                } else if (!ring.isEmpty()) {
+                    want = ring.pollFirst();
+                } else if (!global.isEmpty()) {
+                    int n = Math.min(Math.min(global.size(), global.size() / cap + 1), P.RING / 2);
+                    want = global.pollFirst();
+                    for (int i = 1; i < n; i++) {
+                        ring.addLast(global.pollFirst());
+                    }
+                } else {
+                    want = null;
+                }
+                assertTrue(got == want, "step " + step + ": took " + id(got) + ", model " + id(want));
+            }
+            assertTrue(p.localSize() == ring.size(), "ring size, step " + step);
+            assertTrue(procs.globalEmpty() == global.isEmpty(), "global emptiness, step " + step);
+        }
+    }
+
+    private static String id(GoroutineHandle g) {
+        return g == null ? "none" : String.valueOf(g.id);
+    }
+
+    private static void modelPutLocal(ArrayDeque<GoroutineHandle> ring, ArrayDeque<GoroutineHandle> global,
+            GoroutineHandle g) {
+        if (ring.size() < P.RING) {
+            ring.addLast(g);
+            return;
+        }
+        for (int i = 0; i < P.RING / 2; i++) {
+            global.addLast(ring.pollFirst());
+        }
+        global.addLast(g);
+    }
+
+    /**
+     * One holder pushing and popping while thieves steal from its ring (and run what they stole
+     * from their own): every goroutine is taken exactly once — none lost, none duplicated —
+     * across overflows, wrap-around and contended claims. Mutation: the thief's CAS replaced by
+     * a plain head store — red (duplicates).
+     */
+    public void testConcurrentStealTakesEachOnce() throws Exception {
+        long seed = seed("testConcurrentStealTakesEachOnce");
+        int n = 400_000;
+        int thieves = 3;
+        GoroutineHandle[] hs = handles(n);
+        AtomicIntegerArray taken = new AtomicIntegerArray(n);
+        P victim = new P(0);
+        AtomicBoolean done = new AtomicBoolean();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        List<Thread> threads = new ArrayList<>();
+        for (int t = 0; t < thieves; t++) {
+            P own = new P(t + 1);
+            threads.add(Thread.ofPlatform().unstarted(() -> {
+                try {
+                    for (;;) {
+                        boolean finished = done.get();
+                        GoroutineHandle g = own.stealFrom(victim);
+                        if (g == null && finished) {
+                            return;
+                        }
+                        for (; g != null; g = own.pop()) {
+                            taken.incrementAndGet((int) g.id);
+                        }
+                    }
+                } catch (Throwable e) {
+                    failure.compareAndSet(null, e);
+                }
+            }));
+        }
+        threads.forEach(Thread::start);
+        Random r = new Random(seed);
+        GoroutineHandle[] batch = new GoroutineHandle[P.RING / 2];
+        for (int i = 0; i < n; i++) {
+            while (!victim.push(hs[i])) {
+                int k = victim.takeHalfForOverflow(batch);
+                for (int j = 0; j < k; j++) {
+                    taken.incrementAndGet((int) batch[j].id); // to the global queue: taken here
+                }
+            }
+            if (r.nextInt(4) == 0) {
+                GoroutineHandle g = victim.pop();
+                if (g != null) {
+                    taken.incrementAndGet((int) g.id);
+                }
+            }
+        }
+        for (GoroutineHandle g; (g = victim.pop()) != null; ) {
+            taken.incrementAndGet((int) g.id);
+        }
+        done.set(true);
+        for (Thread t : threads) {
+            t.join();
+        }
+        assertTrue(failure.get() == null, "thief failed: " + failure.get());
+        for (int i = 0; i < n; i++) {
+            assertTrue(taken.get(i) == 1, "goroutine " + i + " taken " + taken.get(i) + " times");
+        }
+    }
+}

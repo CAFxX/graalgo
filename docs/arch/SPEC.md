@@ -1,6 +1,6 @@
 # graalgo — Phase-0 Specification
 
-**Date:** 2026-10-03 · **Status:** ACCEPTED 2026-10-03 (program-owner sign-off; Phase-1 entry gate passed) · **Amended:** 2026-11-18 (recovery amendments, [ADR-0009](../dev/adr/ADR-0009-recovery-spec-amendments.md); spec reconciliation, [ADR-0011](../dev/adr/ADR-0011-spec-reconciliation.md); open-coded defers and the re-issue of the 2026-11-18 requirements, [ADR-0012](../dev/adr/ADR-0012-open-coded-defers.md)) · **Requirements:** 83 records — `requirements/GG-0001`–`GG-0071`, `GG-SCHED-0001`–`0006`, `GG-WAKE-0001`–`0003`, `GG-FAIR-0001`–`0003`; `GG-0012`/0015/0016/0018/0019/0055 and `GG-SCHED-0004` superseded by `GG-0066`/0061/0062/0063/`GG-0067`/`GG-0065` and `GG-SCHED-0005`; those four 2026-11-18 records were in turn superseded by GG-0069, GG-0070 + GG-0071, GG-0068 and GG-SCHED-0006, which the owner signed off and **locked on 2026-11-18** after an independent (Fable) review (text marked `[DECIDED]` below); later re-issues: `GG-0061` superseded by GG-0072 (owner, 2026-11-19), `GG-0017` superseded by `GG-0073` (coordinator under delegated design authority, 2026-11-23, [ADR-0018](../dev/adr/ADR-0018-carrier-goroutines.md)), `GG-0073` reissued as GG-0074 (coordinator, 2026-11-25, global review round 4: pinned parks occupy a carrier and a spare compensates, thread mode is an explicit opt-in, carrier mode without `Continuation` fails loudly, native-image goroutines unsupported (planned); §3.5 no longer requires Loom's default carrier scheduler in carrier mode)
+**Date:** 2026-10-03 · **Status:** ACCEPTED 2026-10-03 (program-owner sign-off; Phase-1 entry gate passed) · **Amended:** 2026-11-18 (recovery amendments, [ADR-0009](../dev/adr/ADR-0009-recovery-spec-amendments.md); spec reconciliation, [ADR-0011](../dev/adr/ADR-0011-spec-reconciliation.md); open-coded defers and the re-issue of the 2026-11-18 requirements, [ADR-0012](../dev/adr/ADR-0012-open-coded-defers.md)) · **Requirements:** 83 records — `requirements/GG-0001`–`GG-0071`, `GG-SCHED-0001`–`0006`, `GG-WAKE-0001`–`0003`, `GG-FAIR-0001`–`0003`; `GG-0012`/0015/0016/0018/0019/0055 and `GG-SCHED-0004` superseded by `GG-0066`/0061/0062/0063/`GG-0067`/`GG-0065` and `GG-SCHED-0005`; those four 2026-11-18 records were in turn superseded by GG-0069, GG-0070 + GG-0071, GG-0068 and GG-SCHED-0006, which the owner signed off and **locked on 2026-11-18** after an independent (Fable) review (text marked `[DECIDED]` below); later re-issues: `GG-0061` superseded by GG-0072 (owner, 2026-11-19), `GG-0017` superseded by `GG-0073` (coordinator under delegated design authority, 2026-11-23, [ADR-0018](../dev/adr/ADR-0018-carrier-goroutines.md)), `GG-0073` reissued as GG-0074 (coordinator, 2026-11-25, global review round 4: pinned parks occupy a carrier and a spare compensates, thread mode is an explicit opt-in, carrier mode without `Continuation` fails loudly, native-image goroutines unsupported (planned); §3.5 no longer requires Loom's default carrier scheduler in carrier mode); 2026-12-06 §3.5 mechanism amended ([ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md), lane perf-sched): processors with local run queues replace the token drainer; the Go-visible obligations are unchanged, and the drainer-worded locked texts of GG-SCHED-0002/0003, GG-WAKE-0001/0003 and GG-FAIR-0003 await supersession by the coordinator (proposed texts in the ADR)
 **Study:** [FEASIBILITY.md](../archive/FEASIBILITY.md) · **Roadmap:** [PHASES.md](../archive/PHASES.md) · **Research:** `research/T1`–`T8`
 **Evidence labels:** `[HIST]` established history · `[VERIFIED]` primary-source confirmed ·
 `[PROPOSAL]` recommended but undecided · `[DECIDED]` settled · `[OPEN]` must be closed ·
@@ -480,62 +480,68 @@ draft's 26.8µs is superseded — the report restates run-to-run as a
 mean = **0.30%** — comfortably under budget `[VERIFIED]` (archived F4 log
 `overhead_q10ms.log`: mean=29884ns; prototype scope;
 server-hardware re-measurement is a Phase-2 done-gate). Wakeup latency is
-quantum-independent (wakeFifo priority lane), so 10ms quanta do not slow
+quantum-independent (a woken goroutine runs next on its waker's P:
+`runnext`, below), so 10ms quanta do not slow
 channel/timer wakeups. Tradeoff stated explicitly: coarser compute-bound
 preemption granularity at 10ms; 10ms matches Go's sysmon granularity `[HIST]`;
 fine-grained handoff remains available via `runtime.Gosched()` and explicit
 safepoint polls.
 
-**Token queues and the drainer.** Three admission lanes: priority `initFifo`
-(new goroutines), priority `wakeFifo` (woken/channel-ready — the runnext
-analog), FIFO `runFifo` (quanta tokens) `[DECIDED]`. `initFifo` exists because
-spike 2b §3.2 caught INIT starvation: unbounded FIFO growth let resume tokens
-flood past INIT tokens (2,643 of 10,000 new goroutines never scheduled before
-the fix, archived log; `never_scheduled=0`, per-spinner quanta fairness
-max/mean 1.05 after) `[VERIFIED]` (prototype scope; the rework triaged an
-800ms drain-window artifact in the original probe — the starvation signal is
-now measured drainer-side via a latch, spike-2b rework §3.4) The drainer is a single platform thread:
-blocking take → admit → `LockSupport.unpark(vthread)` `[DECIDED]`. It is
-non-terminating: `InterruptedException` is swallowed and the loop continues
-(prototype), and production SHALL NOT expose the drainer thread to interruptors
-(GG-SCHED-0002) `[DECIDED]`. It is self-pacing — tokens arrive only as vthreads park, so in-flight unparks stay ≈
-carrier count and the FJP never floods; observed drainer utilization 1.91% at
-10,000 goroutines `[VERIFIED]` (archived `logs/quiescence_10k.log`: `drainerUtilPct=1.91`), so the drainer is not the
-bottleneck.
+**Processors and run queues** `[DECIDED]` (amended 2026-12-06,
+[ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md); replaces the
+token drainer of spike 2b, whose lanes — `initFifo`, `wakeFifo`,
+`runFifo` — and admission thread were a serial hop on every spawn, park
+and wake: 40% of the samples at 100,000 goroutines, performance.md §8.4).
+The scheduler owns one processor (P) per carrier; running Go code requires
+holding a P. Each P has a `runnext` slot and a bounded 256-entry ring; one
+global FIFO serves all Ps. A P runs `runnext`, then its ring, then a batch
+of the global queue (its fair share, at most half a ring), then steals half
+of another P's ring; every 61st pick takes the global queue first, so no
+stream of wakes or spawns postpones a queued goroutine indefinitely (the
+spike-2b INIT starvation cannot recur: a new goroutine is in a FIFO ring or
+the global queue, both drained in order). A new goroutine goes to the tail
+of its spawner's ring; quantum expiry and `Gosched` go to the global
+queue's tail; wakes and spawns from outside the scheduler (timer heap,
+netpoller, embedder threads) go to the global queue. Work placed where
+another P could run it wakes an idle P: in carrier mode at most one new
+*spinning* carrier at a time looks for it (gc's `nmspinning`); a spinner
+that finds nothing idles its P and then re-checks every queue (both sides
+sequentially consistent, so no runnable goroutine is stranded while a P
+idles). There is no scheduler thread; deadlock detection (below) runs on a
+watcher thread started with the main goroutine.
 
 **Direct handoff (gc's runnext)** `[DECIDED]` (amended 2026-11-20,
-[ADR-0016](../dev/adr/ADR-0016-direct-handoff.md)). A goroutine's wake of
-another is deferred as its `runnext`; if the waker parks within a short
-window it hands the woken goroutine its in-flight slot and its quantum
-deadline: one HANDOFF token books both at the drainer (slot count
-unchanged), then the waker sets the target's handoff flag and unparks it
-itself (token before flag, flag before unpark — GG-WAKE-0001). Otherwise
-the wake reaches the drainer as an UNPARK at the waker's next scheduler
-interaction or full poll after the window. The drainer's in-flight count
-never falls below the goroutines running on slots, so the cap assert still
-bounds parallelism; lane order governs drainer admissions, and a handoff
-runs ahead of them only within the inherited quantum. After a handoff park
-the waiter spins ≤ 5 µs for the answer, only while slots are idle.
+[ADR-0016](../dev/adr/ADR-0016-direct-handoff.md); mechanism amended
+2026-12-06, ADR-0024). A goroutine's wake of another puts it in its P's
+`runnext` (the previous occupant moves to the ring's tail): when the waker
+parks, the woken goroutine runs next on the same P and inherits the rest of
+the slice, so a ping-ponging pair yields at the quantum like one goroutine.
+`runnext` is never stolen; a waker that keeps running past a 20 µs window
+moves it to the ring at its next full poll, where an idle P can steal it.
 
-**In-flight cap = GOMAXPROCS**, enforced as a hard assert in the drainer
-`[DECIDED]`. Spike 2b's `maxTrueParallel` never exceeded the cap (caps 1 and 2,
-including mixed I/O+compute) `[VERIFIED]` (prototype scope); production
-preserves the assert — it is the mechanism, not a debug aid. The default cap is
-available processors, matching Go's default `GOMAXPROCS=NumCPU` `[VERIFIED]`
-on the default mapping; the effective cap is `min(GOMAXPROCS, carrier
-parallelism)`, clamped in the constructor `[VERIFIED]` (prototype scope,
-spike-2b rework §2/F5).
+**In-flight cap = GOMAXPROCS** `[DECIDED]`, structural (ADR-0024): only Ps
+whose id is below `min(GOMAXPROCS, carrier parallelism)` are handed out,
+and a P whose id a lowered `GOMAXPROCS` reaches retires at its holder's next
+scheduling decision (its queued goroutines move to the global queue), so at
+most `cap` goroutines run at once. Spike 2b's `maxTrueParallel` never
+exceeded the cap (caps 1 and 2, including mixed I/O+compute) `[VERIFIED]`
+(prototype scope). The default cap is available processors, matching Go's
+default `GOMAXPROCS=NumCPU` `[VERIFIED]` on the default mapping.
 
-**Park/unpark safety.** Per-vthread `armed` ticket + generation counter;
-`acked` set **before** unpark (reversing the order loses wakeups) `[DECIDED]`.
-Production invariant: vthreads in scheduler parks are never interrupted (so
-`awaitAck`'s `LockSupport.park()` loop cannot degrade into a spin); interrupts
-are delivered at Go level, never via `Thread.interrupt()` on a
-scheduler-parked vthread `[DECIDED]`. The lost-wakeup invariant — admissions
-== parks at quiescence — held in stress:
-48,140 parks / 48,140 admissions, 40,588 of 40,588 wakeups won, zero lost
-`[VERIFIED]` (archived `logs/stress.log`: `parks=48140 admissions=48140 wakeupCalls=40588 wakeupWon=40588`). Residual, stated: tested interleavings only, no
-formal verification — a model-checker re-test is a Phase-2 done-gate `[DECIDED]`.
+**Park/unpark safety** `[DECIDED]` (ADR-0024). Each goroutine carries a
+wake permit and a status (`RUNNABLE, RUNNING, PARKING, WAITING, YIELDING,
+SYSCALL, DEAD`). An unpark leaves the permit and enqueues the goroutine
+only by winning the `WAITING → RUNNABLE` compare-and-set, so a goroutine
+is in at most one run queue; a parker publishes `PARKING`/`WAITING` before
+it re-reads the permit, so an unpark that comes first ends the park at once
+and no wake-up is lost. A goroutine that cannot unmount (thread mode, a
+pinned park) waits bound to its thread for a P granted to it (published,
+then unparked), re-reading the grant inside the Truffle-blocked park
+(BUG-0191). Interrupts are delivered at Go level, never via
+`Thread.interrupt()` on a parked goroutine `[DECIDED]`. Verified by
+`PQueueTest` (the rings and the pick order against reference models, the
+steal exactly-once property), `WakeupRaceStressTest` and the torture
+battery; tested interleavings only, no formal verification `[DECIDED]`.
 
 **Scheduler-aware blocking (the F5 limitation; GG-SCHED-0006).** Java blocking that bypasses
 the scheduler (e.g. `CountDownLatch.await()`) still counts against the in-flight
@@ -548,10 +554,10 @@ poller park) `[DECIDED]`; the semaphore and poller parks are named since
 superseding `GG-SCHED-0005`). A goroutine entering a **host or foreign call
 that may block** — every syscall role-table entry marked may-block, and any
 other blocking host call — is bracketed by the **slot-releasing wrapper**
-(originally for NIO): `ioEnter` releases the in-flight slot (the
-drainer decrements `inflight` into a dedicated `ioBlocked` lane — no resume
-token is enqueued), `ioExit` re-acquires via `wakeFifo` on completion
-`[DECIDED]`; both WAKEUP/IOBLOCK orderings are tolerated via `wakePending`.
+(originally for NIO): `ioEnter` hands the goroutine's P on (gc
+`entersyscallblock`: the P runs other goroutines meanwhile), `ioExit` takes
+an idle P, or queues the goroutine on the global queue and waits for one
+(gc `exitsyscall`) `[DECIDED]` (ADR-0024).
 Unlike a virtual thread blocked in NIO, which unmounted, a goroutine in a
 Panama downcall **pins its carrier** for the whole call (below, and
 [abi-spike.md](abi-spike.md) §2.5), so releasing the slot is not enough: the
@@ -565,10 +571,10 @@ The pre-rework "scheduler-transparent NIO, no starvation risk" carve-out is
 goroutines (spike-2b rework §3.5), contradicting the carve-out. The
 `CapExhaustion` falsifier guards the wrapper — red-green validated (raw
 blocking fails, wrapper passes) `[VERIFIED]` (prototype scope; it must be
-re-run on real pinned downcalls at carriers = cap). Unpaired
-`ioEnter` trips a fail-fast drainer assert `[DECIDED]`; re-entrant `ioEnter`,
-`ioExit` without `ioEnter` and goroutine exit inside the bracket fail fast
-too `[DECIDED]` (GG-SCHED-0006). A Phase-2 measurement
+re-run on real pinned downcalls at carriers = cap). Re-entrant `ioEnter`,
+`ioExit` without `ioEnter` and a park inside the bracket fail fast on the
+calling goroutine; a goroutine exit inside the bracket (outside a teardown)
+is recorded as an internal crash `[DECIDED]` (GG-SCHED-0006). A Phase-2 measurement
 trigger covers the wrapper's throughput cost `[DECIDED]`.
 
 **cgo / pinning under option C.** A vthread in a native/FFM call pins its
@@ -597,8 +603,8 @@ poller in the runtime (one daemon platform thread in `epoll_wait`), issuing
 `internal/poll`, `net` and `os` stay verbatim and their `runtime_poll*`
 linknames are the poller's intrinsics. A goroutine waiting for readiness parks
 through the scheduler's slot-releasing path (GG-SCHED-0006: no carrier, no
-in-flight slot while blocked) and is woken via `wakeFifo`; deadlines live on the
-runtime timer heap. Blocking syscalls outside the poller release the slot around
+P while blocked) and is woken onto the global queue; deadlines live on the
+runtime timer heap. Blocking syscalls outside the poller hand the P on around
 the downcall (`ioEnter`/`ioExit`). Evidence: [abi-spike.md](abi-spike.md) §2.5.
 
 **Goroutines in native-image modes** `[OPEN]` (2026-11-18; restated
@@ -685,7 +691,8 @@ is a performance parameter; gc's is 8 defers with returns × defers ≤ 15.
 (rework battery @1ms quanta, contended 2-vCPU VM) over the 1% budget at 1ms quanta
 (p50 10µs, at/under); scoped fix **measured**: 29.9µs mean = 0.30% at 10ms
 quanta (spike-2b rework battery). The coarser-preemption tradeoff kept.
-Re-test trigger: server hardware. (b) *Cold-drainer wakeup:* 38µs p50 when
+Re-test trigger: server hardware. (b) *Cold-drainer wakeup* (moot since
+2026-12-06: ADR-0024 removed the drainer; kept as the record): 38µs p50 when
 the drainer was parked (vs 4.3µs minimal repro, 5µs hot p50) — unexplained on
 the 2-vCPU VM; suspected host/VM thread-wakeup latency (hypothesis —
 alternative: systematic deep-sleep wakeup cost of the parked drainer).
@@ -696,7 +703,8 @@ Re-test trigger: server hardware (risk-row-10 kill trigger kept). (c)
 (archived O1 leg `o1_q1ms.log`; legs range 7,014–13,919); RTT p50 ~55–64µs
 vs <1µs `[VERIFIED]` (archived O1 legs; one noisier leg at 276µs, contention-driven)
 — prototype per-hop cost plus a structural per-quantum cross-thread
-hop (vthread unmount/remount + drainer handoff + FJP resubmission; Go pays an
+hop (vthread unmount/remount + drainer handoff + FJP resubmission — the
+prototype's; since ADR-0024 a wake is a write to the waker's P; Go pays an
 in-P context switch) that production minimizes but cannot eliminate. The
 budget argument holds because quanta are long (10ms), not because the hop goes
 away; **no production performance claim** until the production-path

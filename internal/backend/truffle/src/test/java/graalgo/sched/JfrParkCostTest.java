@@ -16,7 +16,7 @@ import jdk.jfr.Recording;
  * per-park cost of {@code notePark}+{@code parkResumed} (the hooks on the
  * scheduler hot path), with a JFR recording enabled vs disabled.
  *
- * <p>No scheduler, no vthreads, no drainer: just the hooks in a tight
+ * <p>No scheduler, no vthreads, no carriers: just the hooks in a tight
  * loop, timed in thread CPU time, so box load cannot inject scheduling noise. Budgets are
  * machine-relative (multiples of the local {@code nanoTime} cost — the
  * pattern from {@code testDisabledGuardCostNegligible}), because absolute
@@ -57,20 +57,20 @@ public final class JfrParkCostTest {
 
     /**
      * Times {@code notePark}+{@code parkResumed} per park, in nanoseconds.
-     * {@code parkSeq} is pinned to a non-sampled value so every iteration
+     * {@code parks} is pinned to a non-sampled value so every iteration
      * takes the common early-return path (1023/1024 of real parks); the
      * 1-in-1024 emit path is covered separately by the trickle test and
      * its JFR-machinery cost is out of scope for this budget.
      */
     private static double measureOnce() {
         GoroutineHandle h = probe;
-        h.parkSeq.set(1L);
+        h.parks = 1L;
         for (int i = 0; i < ITERS; i++) {
             JfrEvents.notePark(h, ParkReason.QUANTUM);
             JfrEvents.parkResumed(h);
         }
         // Timed run (second loop so the first also serves as warmup).
-        h.parkSeq.set(1L);
+        h.parks = 1L;
         long t0 = cpuNanos();
         for (int i = 0; i < ITERS; i++) {
             JfrEvents.notePark(h, ParkReason.QUANTUM);
@@ -116,7 +116,7 @@ public final class JfrParkCostTest {
         }
 
         // Warmup: JIT-compile the hooks.
-        h.parkSeq.set(1L);
+        h.parks = 1L;
         for (int i = 0; i < WARMUP; i++) {
             JfrEvents.notePark(h, ParkReason.QUANTUM);
             JfrEvents.parkResumed(h);

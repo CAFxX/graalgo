@@ -109,7 +109,8 @@ JVM, an oracle that is not the code under test.
 6. **Strings**: `[]byte`/`[]rune`/`range` over random bytes, invalid UTF-8
    included, against gc.
 7. **Scheduler**: random spawn/park/unpark/GOMAXPROCS scripts with invariant
-   checks, on a stepped drainer and an injectable clock (reshape
+   checks, on stepped run queues (`PQueueTest` models the rings and the
+   pick order) and an injectable clock (reshape
    `SchedulerCore` and the timer heap): deterministic and without sleeps.
 8. **Channels and select**: random histories checked against a sequential
    channel model (each value received once, per-sender order, close rules).

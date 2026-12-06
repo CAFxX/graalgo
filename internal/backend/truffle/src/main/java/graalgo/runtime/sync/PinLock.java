@@ -10,7 +10,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * lock is a runtime class so the scheduler can
  * test it: a goroutine holding it must never park for a quantum yield
  * (see SchedulerCore.pollCurrentThread) — parking while holding it
- * deadlocks against the drainer re-admission path, and in gc pinning
+ * stalls every goroutine that needs the lock, and in gc pinning
  * disables preemption anyway, so deferring the yield past the section
  * is the faithful semantics, not a workaround.
  *

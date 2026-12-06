@@ -531,7 +531,7 @@ public final class LifecycleTest {
 
     /**
      * After the last timer fires without waking anyone, the deadlock is
-     * reported (the timer heap pokes the drainer when it empties).
+     * reported (the timer heap requests the deadlock check when it empties).
      */
     public void testDeadlockAfterLastTimerRetires() throws Exception {
         AtomicBoolean fired = new AtomicBoolean();

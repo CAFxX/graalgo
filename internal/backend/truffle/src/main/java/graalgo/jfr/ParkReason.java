@@ -15,8 +15,8 @@ package graalgo.jfr;
  *   <li>{@code IO} — blocking I/O slot release ({@code ioEnter}/{@code ioExit}).
  *   <li>{@code NETPOLL} — parked in a netpoller wait
  *       ({@code graalgo.syscall.Poller}; P3-M9, RISK-M9-1). Like every other
- *       park it releases the in-flight slot; unlike {@code IO} no syscall
- *       is in flight — wakeup re-enters via the drainer's WAKE lane.
+ *       park it hands its P on; unlike {@code IO} no syscall is in
+ *       flight — the netpoller's wake queues it like any other.
  *   <li>{@code UNKNOWN} — generic {@code parkCurrent} callers (tests).
  * </ul>
  */

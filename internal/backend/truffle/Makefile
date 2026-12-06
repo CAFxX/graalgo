@@ -108,9 +108,9 @@ $(OUT_TEST)/.built: $(SRC_TEST) $(DIRS_TEST) $(OUT_MAIN)/.built
 # Grep gates (done-gate 5 discipline).
 #
 # debug-leftover exclusions: SchedulerCore's panic/crash reporting and
-# Drainer's and Carriers' fatal-halt messages: printing "panic: ..." on an
+# Carriers' fatal-halt messages: printing "panic: ..." on an
 # uncaught Go panic is Go parity (gc prints it), and a violated scheduler
-# invariant must be LOUD before halting (P1-4: drainer or carrier death is
+# invariant must be LOUD before halting (P1-4: carrier death is
 # never silent). TimerHeap's callback-threw message: a throwing timer
 # callback must be loud. PinAudit is a reporting tool. DeferPathTrace is
 # GG-0071's test hook (the defer-path trace of test/m1a/defer_path.sh, off
@@ -127,7 +127,7 @@ check: main $(OUT_TEST)/.built
 		echo "PLACEHOLDER GATE FAILED"; exit 1; fi
 	@echo "placeholder gate clean"
 	@echo "== debug-leftover grep gate (src/main only; launcher output is legitimate) =="
-	@if grep -rn --include='*.java' -E 'System\.(out|err)\.println' src/main/ | grep -v 'src/main/java/graalgo/sched/SchedulerCore.java' | grep -v 'src/main/java/graalgo/sched/Drainer.java' | grep -v 'src/main/java/graalgo/sched/Carriers.java' | grep -v 'src/main/java/graalgo/runtime/TimerHeap.java' | grep -v 'src/main/java/graalgo/sched/audit/PinAudit.java' | grep -v 'src/main/java/graalgo/go/build/DeferPathTrace.java'; then \
+	@if grep -rn --include='*.java' -E 'System\.(out|err)\.println' src/main/ | grep -v 'src/main/java/graalgo/sched/SchedulerCore.java' | grep -v 'src/main/java/graalgo/sched/Carriers.java' | grep -v 'src/main/java/graalgo/runtime/TimerHeap.java' | grep -v 'src/main/java/graalgo/sched/audit/PinAudit.java' | grep -v 'src/main/java/graalgo/go/build/DeferPathTrace.java'; then \
 		echo "DEBUG-LEFTOVER GATE FAILED"; exit 1; fi
 	@echo "debug-leftover gate clean"
 	@echo "== java.net gate (GG-SCHED-0006) =="

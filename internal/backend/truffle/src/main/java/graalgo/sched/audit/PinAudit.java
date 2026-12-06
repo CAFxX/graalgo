@@ -22,7 +22,7 @@ import jdk.jfr.consumer.RecordingFile;
  * classifies every pin.
  *
  * <p>Background: under option C a pinned carrier only transiently consumes
- * dumb-pool capacity (fairness is drainer-owned), so this audit is the
+ * dumb-pool capacity (fairness is the run queues'), so this audit is the
  * cgo-budget check — it proves no goroutine path pins its carrier outside
  * the budgeted set. On JDK 25 (JEP 491) {@code synchronized} no longer pins;
  * the remaining pinning class is park-while-in-JNI-critical (or FFM/JNI

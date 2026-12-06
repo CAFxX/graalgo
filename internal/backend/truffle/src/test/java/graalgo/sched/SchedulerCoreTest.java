@@ -119,7 +119,7 @@ public final class SchedulerCoreTest {
             sched.awaitQuiescence();
             assertEquals(n, done.get(), "10k goroutines all ran");
             assertTrue(sched.maxInflightObserved() <= 2,
-                    "cap held at 10k: maxInflight=" + sched.maxInflightObserved());
+                    "cap held at 10k: max Ps held=" + sched.maxInflightObserved());
         } finally {
             SchedulerCore.install(null);
         }
@@ -147,11 +147,7 @@ public final class SchedulerCoreTest {
             });
             assertTrue(parked.await(5, TimeUnit.SECONDS), "goroutine started");
             // Wait until it is actually parked (armed generation visible).
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (h.armed.get() < 0 && System.nanoTime() < deadline) {
-                Thread.yield();
-            }
-            assertTrue(h.armed.get() >= 0, "goroutine armed its park ticket");
+            awaitParked(h);
             sched.unpark(h);
             assertTrue(resumed.await(5, TimeUnit.SECONDS), "unpark resumed the goroutine");
             sched.awaitQuiescence();
@@ -178,13 +174,11 @@ public final class SchedulerCoreTest {
                 sched.parkCurrent(null);
                 resumed.countDown();
             });
-            // Unpark before the goroutine parks: the drainer stashes it.
+            // Unpark before the goroutine parks: it leaves the permit.
             sched.unpark(h);
             unparked.countDown();
             assertTrue(resumed.await(5, TimeUnit.SECONDS),
                     "unpark-before-park was not lost");
-            assertTrue(sched.wakeProvenance().contains("stashed=1 "),
-                    "the unpark arrived before the park: " + sched.wakeProvenance());
             sched.awaitQuiescence();
         } finally {
             SchedulerCore.install(null);
@@ -206,11 +200,7 @@ public final class SchedulerCoreTest {
                     sched.parkCurrent(null);
                     resumed.countDown();
                 });
-                long deadline = System.nanoTime() + 5_000_000_000L;
-                while (h.armed.get() < 0 && System.nanoTime() < deadline) {
-                    Thread.yield();
-                }
-                assertTrue(h.armed.get() >= 0, "cycle " + i + ": armed");
+                awaitParked(h);
                 sched.unpark(h);
                 assertTrue(resumed.await(5, TimeUnit.SECONDS),
                         "cycle " + i + ": wakeup lost (ack-before-unpark violated?)");
@@ -222,34 +212,6 @@ public final class SchedulerCoreTest {
     }
 
     // ---------- cap enforcement ----------
-
-    /**
-     * verifies: GG-SCHED-0003 (hard assert).
-     * White-box: forcing inflight above the cap must trip the loud
-     * AssertionError. Red-green: fails if checkInvariants is removed or
-     * weakened to a log.
-     */
-    public void testCapExceededHardAsserts() {
-        SchedulerCore sched = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        Drainer d = sched.drainer();
-        d.setInflightForTest(2); // cap is 1
-        try {
-            d.checkInvariants();
-            throw new AssertionError("cap+1 did not hard-assert");
-        } catch (AssertionError expected) {
-            assertTrue(expected.getMessage().contains("inflight=2"),
-                    "assert names the violation: " + expected.getMessage());
-        }
-        d.setInflightForTest(-1);
-        try {
-            d.checkInvariants();
-            throw new AssertionError("negative inflight did not hard-assert");
-        } catch (AssertionError expected) {
-            // expected
-        }
-        d.setInflightForTest(0);
-        d.checkInvariants(); // clean state passes
-    }
 
     /**
      * verifies: GG-SCHED-0003 (cap held under load).
@@ -280,7 +242,7 @@ public final class SchedulerCoreTest {
             sched.awaitQuiescence();
             assertEquals(n, done.get(), "all spinners finished");
             assertTrue(sched.maxInflightObserved() <= 2,
-                    "cap=2 held: maxInflight=" + sched.maxInflightObserved());
+                    "cap=2 held: max Ps held=" + sched.maxInflightObserved());
             assertTrue(sched.maxInflightObserved() >= 1,
                     "sanity: something actually ran");
         } finally {
@@ -353,92 +315,10 @@ public final class SchedulerCoreTest {
         }
     }
 
-    // ---------- drainer lane order ----------
-
-    /**
-     * verifies: GG-SCHED-0002, GG-WAKE-0003 (wake &gt; init &gt; run).
-     * Deterministic white-box test: drives the drainer synchronously
-     * (never started) through a scripted token sequence and asserts the
-     * admission order. Red-green: fails if pollLane order changes.
-     */
-    public void testDrainerLaneOrder() {
-        SchedulerCore sched = new SchedulerCore(1, 3_600_000_000_000L);
-        // NOTE: drainer never started; processOneForTest drives it.
-        Drainer d = sched.drainer();
-        List<Long> admissions = new ArrayList<>();
-        d.setAdmissionListener(h -> admissions.add(h.id));
-
-        GoroutineHandle holder = fakeHandle();
-        GoroutineHandle waker = fakeHandle();
-        GoroutineHandle init = fakeHandle();
-        GoroutineHandle runner = fakeHandle();
-
-        // 1. Holder occupies the single slot.
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.INIT, holder, 0));
-        // 2. Queue WAKE + INIT while the slot is held (no admission).
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.WAKE, waker, 0));
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.INIT, init, 0));
-        // 3. A quantum-expired spinner parks: frees the slot, joins runFifo.
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.RESUME, runner, 0));
-        // 4. Holder exits: frees the slot again.
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.EXIT, holder, -1));
-        // 5. Waker exits: frees the slot again.
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.EXIT, waker, -1));
-
-        // Expected admission order: holder, waker (WAKE lane), init
-        // (INIT lane), runner (RESUME/run lane).
-        assertEquals(4, admissions.size(), "admissions: " + admissions);
-        assertEquals(holder.id, admissions.get(0), "holder first");
-        assertEquals(waker.id, admissions.get(1), "WAKE before INIT");
-        assertEquals(init.id, admissions.get(2), "INIT before RUN");
-        assertEquals(runner.id, admissions.get(3), "RUN last");
-    }
-
-    /**
-     * verifies: GG-SCHED-0003 under a concurrent runtime.GOMAXPROCS change.
-     * The drainer must judge one iteration's admissions against the cap
-     * it admitted under. Pre-fix, admit() re-read the cap per admission
-     * and checkInvariants() read it again: raised 1→4 then lowered to 2
-     * while admitting (a concurrent GOMAXPROCS call, scripted here from
-     * the admission listener), the check saw inflight=3 against cap 2 and
-     * threw — in production a halt(1) of a correct program.
-     */
-    public void testCapChangeDuringAdmissionIsNotAViolation() {
-        SchedulerCore sched = new SchedulerCore(1, 3_600_000_000_000L);
-        if (sched.carrierParallelism() < 4) {
-            return; // cap is clamped to carriers; the race needs 4
-        }
-        Drainer d = sched.drainer(); // never started: driven synchronously
-        GoroutineHandle[] hs = new GoroutineHandle[4];
-        for (int i = 0; i < hs.length; i++) {
-            hs[i] = fakeHandle();
-        }
-        List<Long> admitted = new ArrayList<>();
-        d.setAdmissionListener(h -> {
-            admitted.add(h.id);
-            if (h == hs[2]) {
-                sched.setGomaxprocs(2); // the concurrent lowering
-            }
-        });
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.INIT, hs[0], 0));
-        for (int i = 1; i < hs.length; i++) {
-            d.processOneForTest(new ResumeToken(ResumeToken.Kind.INIT, hs[i], 0));
-        }
-        assertEquals(1, admitted.size(), "cap 1 admits one");
-        sched.setGomaxprocs(4);
-        d.processOneForTest(ResumeToken.poke()); // admits under cap 4
-        d.processOneForTest(ResumeToken.poke()); // re-checked under cap 2
-        assertEquals(4, admitted.size(), "admissions: " + admitted);
-        // Draining below the lowered cap: no admission above it.
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.EXIT, hs[0], -1));
-        d.processOneForTest(new ResumeToken(ResumeToken.Kind.EXIT, hs[1], -1));
-        assertEquals(2, d.inflightForTest(), "excess drains");
-    }
-
     /**
      * Bounded stress (~2 s): spinners run while another goroutine toggles
      * GOMAXPROCS between 1 and the carrier count as fast as it can. Any
-     * spurious drainer invariant violation halts the JVM (loud failure).
+     * spurious scheduler invariant violation halts the JVM (loud failure).
      */
     public void testConcurrentGomaxprocsToggleStress() throws Exception {
         SchedulerCore sched = new SchedulerCore(1, 1_000_000L); // 1 ms quantum
@@ -467,11 +347,13 @@ public final class SchedulerCoreTest {
         assertTrue(sched.maxInflightObserved() <= hi, "max inflight " + sched.maxInflightObserved());
     }
 
-    /** Non-started handle; unpark on its dummy thread is harmless. */
-    private static GoroutineHandle fakeHandle() {
-        GoroutineHandle h = new GoroutineHandle();
-        h.thread = new Thread(() -> {});
-        return h;
+    /** Waits until {@code h} is parked (its status published as WAITING). */
+    private static void awaitParked(GoroutineHandle h) {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (h.status() != GoroutineHandle.WAITING) {
+            assertTrue(System.nanoTime() < deadline, "goroutine " + h.id + " never parked");
+            Thread.onSpinWait();
+        }
     }
 
     // ---------- failure discipline ----------
@@ -501,8 +383,6 @@ public final class SchedulerCoreTest {
             sched.unpark(h); // before the goroutine parks
             unparked.countDown();
             assertTrue(resumed.await(5, TimeUnit.SECONDS), "resumed after early unpark");
-            assertTrue(sched.wakeProvenance().contains("stashed=1 "),
-                    "the unpark arrived before the park: " + sched.wakeProvenance());
             assertTrue(actionRan.get(), "wake action ran (dropped pre-fix)");
             assertTrue(actionGoroutine.get() == h, "wake action ran on the woken goroutine");
             sched.awaitQuiescence();
@@ -587,36 +467,6 @@ public final class SchedulerCoreTest {
             assertEquals(100, yields.get(), "all yields executed");
             assertEquals(1, otherRan.get(), "peer ran: yield actually parked");
             sched.awaitQuiescence();
-        } finally {
-            SchedulerCore.install(null);
-        }
-    }
-
-    /**
-     * verifies: GG-SCHED-0002 (non-terminating drainer).
-     * Reviewer2 P2: the interrupt-swallow was untested. Interrupting the
-     * drainer thread must not kill it; the scheduler keeps working.
-     */
-    public void testDrainerSurvivesInterrupt() throws Exception {
-        SchedulerCore sched = new SchedulerCore(2, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-        sched.start();
-        SchedulerCore.install(sched);
-        try {
-            // Let the drainer block in take().
-            Thread.sleep(100);
-            Thread drainerThread = sched.drainer().drainerThreadForTest();
-            assertTrue(drainerThread != null && drainerThread.isAlive(),
-                    "drainer thread running");
-            drainerThread.interrupt();
-            // Give it a moment to swallow the interrupt and continue.
-            Thread.sleep(100);
-            assertTrue(drainerThread.isAlive(),
-                    "drainer survived interrupt (GG-SCHED-0002)");
-            // Scheduler still works: spawn and join.
-            AtomicInteger done = new AtomicInteger();
-            sched.spawn(done::incrementAndGet);
-            sched.awaitQuiescence();
-            assertEquals(1, done.get(), "scheduler functional after interrupt");
         } finally {
             SchedulerCore.install(null);
         }

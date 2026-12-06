@@ -169,7 +169,7 @@ public final class TortureBattery {
         boolean pass = samples > 0;
         System.out.printf("F1 samples=%d pongerIters=%d spinnerCV=%.4f cap=%d maxInflight=%d%n",
                 samples, pongerIters.get(), cv, sched.cap(), sched.maxInflightObserved());
-        System.out.printf("F1 wakeProvenance: %s%n", sched.wakeProvenance());
+        System.out.printf("F1 schedStats: %s%n", sched.schedStats());
         System.out.printf("RESULT=%s%n", pass ? "PASS" : "FAIL");
         return pass ? 0 : 2;
     }
@@ -196,8 +196,8 @@ public final class TortureBattery {
         for (int i = 0; i < nSpin; i++) {
             final int idx = i;
             sched.spawn(() -> {
-                // Explicit yield per iteration = one drainer admission per
-                // "quantum": measures drainer admission fairness directly.
+                // Explicit yield per iteration = one trip through the run queues per
+                // "quantum": measures run-queue fairness directly.
                 // (Quantum-expiry fairness is covered by F1's poll() spinners.)
                 // admittedOnce tracks "admitted at least once during the run"
                 // (the starvation signal); incremented on the FIRST yield.
@@ -296,7 +296,7 @@ public final class TortureBattery {
         // (the quantum DOES expire here — ~2.4s of looping at ~237ns/poll),
         // so this measures the poll fast path plus park/re-admit costs.
         // The ~237ns/poll reflects ThreadLocal goroutine lookup + nanoTime
-        // compare + occasional drainer re-admission, not a single fast-path read.
+        // compare + occasional re-dispatch, not a single fast-path read.
         final double[] pollNs = new double[1];
         CountDownLatch done2 = new CountDownLatch(1);
         sched.spawn(() -> {
@@ -387,7 +387,7 @@ public final class TortureBattery {
                 finished, errors.get(), sched.maxInflightObserved(), sched.cap());
         // M6 watch item: every WAKE admission must have a causally-preceding
         // UNPARK (direct or stashed). ioExit should be 0 here (no I/O).
-        System.out.printf("F6 wakeProvenance: %s%n", sched.wakeProvenance());
+        System.out.printf("F6 schedStats: %s%n", sched.schedStats());
         System.out.printf("RESULT=%s%n", pass ? "PASS" : "FAIL");
         return pass ? 0 : 2;
     }
@@ -398,7 +398,7 @@ public final class TortureBattery {
     /**
      * F5: measures true parallelism (simultaneously executing goroutines)
      * under CPU load; asserts it never exceeds the in-flight cap.
-     * The cap is a hard assert in the drainer (GG-SCHED-0003); this leg
+     * The cap is structural (only Ps below it are handed out, GG-SCHED-0003); this leg
      * verifies it observationally.
      *
      * <p>No args (gmp/quantum via -D flags).

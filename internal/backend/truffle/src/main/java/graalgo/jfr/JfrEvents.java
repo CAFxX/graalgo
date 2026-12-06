@@ -139,7 +139,7 @@ public final class JfrEvents {
 
     /**
      * Records that {@code h} is parking for {@code reason}. Call before
-     * the park becomes visible (same place as {@code armPark}).
+     * the park becomes visible.
      * The start timestamp is only taken when a recording might want the
      * event, keeping the disabled path to a few nanoseconds.
      */
@@ -168,7 +168,7 @@ public final class JfrEvents {
         }
         long durationNanos = System.nanoTime() - start;
         if (reason == ParkReason.QUANTUM) {
-            if ((h.parkSeq.get() & QUANTUM_SAMPLE_MASK) != 0) {
+            if ((h.parks & QUANTUM_SAMPLE_MASK) != 0) {
                 return;
             }
         } else if (durationNanos < PARK_THRESHOLD_NANOS) {

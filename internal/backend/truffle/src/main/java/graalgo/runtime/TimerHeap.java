@@ -18,8 +18,8 @@ import graalgo.sched.GoroutineHandle;
  *   <li>SLEEP entries: {@code sched.unpark(handle)} — the waiter parked
  *       via {@code SchedulerCore.parkCurrent} (sleep only — P2-4:
  *       a callback never parks).
- *       UNPARK-before-PARKED is safe via the drainer's unparkPending
- *       (P2-D7), so registering before parking cannot lose the wakeup.
+ *       An unpark before the park leaves the park permit (ADR-0024), so
+ *       registering before parking cannot lose the wakeup.
  *   <li>CALLBACK entries: the callback runs on the timer thread (gc
  *       timer-proc parity; it must not block).
  * </ul>
@@ -135,8 +135,8 @@ public final class TimerHeap {
     /**
      * Entries popped for a sleep/callback fire whose wakeup has not been
      * offered yet (guarded by {@link #lock}). Counted as pending so the
-     * drainer's deadlock check never sees "no timers, no tokens" inside
-     * the pop-to-unpark window.
+     * deadlock check never sees "no timers, nothing queued" inside the
+     * pop-to-unpark window.
      */
     private int firing;
 
@@ -144,7 +144,7 @@ public final class TimerHeap {
      * True while any timer may still fire (gc checkdead: a P with timers
      * is not dead). Lock-held read: a fire is counted in
      * {@link #firing} until its wakeup is offered, so a false result
-     * means every fired wakeup is already in the drainer's inbox.
+     * means every fired wakeup has already queued its goroutine.
      */
     public boolean hasPending() {
         synchronized (lock) {
@@ -184,7 +184,7 @@ public final class TimerHeap {
                         try {
                             lock.wait();
                         } catch (InterruptedException ie) {
-                            continue; // non-terminating, like the drainer
+                            continue; // non-terminating
                         }
                         continue;
                     }
@@ -218,8 +218,9 @@ public final class TimerHeap {
     }
 
     /**
-     * After a fire: when no timer remains, poke the drainer so it
-     * re-evaluates deadlock (the last timer may have woken nobody).
+     * After a fire: when no timer remains, request the deadlock check (the
+     * last timer may have woken nobody). The request takes no lock and
+     * never blocks, so it is safe under the heap lock.
      */
     private void retiredLocked() {
         if (byId.isEmpty() && firing == 0) {
@@ -241,8 +242,7 @@ public final class TimerHeap {
             } catch (Throwable t) {
                 // A throwing timer callback must not kill the timer
                 // thread (that would stall every timer). Loud, then
-                // continue — same discipline as the drainer's fatal halt,
-                // but scoped: only this callback is lost.
+                // continue — scoped: only this callback is lost.
                 System.err.println("graalgo-timer: callback threw: " + t);
             }
             return;

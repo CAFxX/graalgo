@@ -166,7 +166,7 @@ final class SyncIntrinsics {
                 }
                 root.queue(a, w, lifo);
             }
-            // The release may unpark before this parks: the drainer keeps the early UNPARK.
+            // The release may unpark before this parks: its permit keeps the early wake.
             sched.parkCurrent(null, ParkReason.UNKNOWN, reason);
             if (w.granted || canAcquire(node, addr)) {
                 return;

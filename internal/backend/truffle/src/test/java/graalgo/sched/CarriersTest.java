@@ -142,7 +142,7 @@ public final class CarriersTest {
     private static void wakePark(SchedulerCore s, GoroutineHandle h, AtomicInteger parks, int n)
             throws InterruptedException {
         awaitTrue(() -> s.crashed() || parks.get() == n
-                && (h.runState == Carriers.PARKED || h.runState == Carriers.PINNED), "park " + n);
+                && h.status() == GoroutineHandle.WAITING, "park " + n);
         assertTrue(!s.crashed(), "a deep park crashed the goroutine");
         s.spawn(() -> s.unpark(h));
     }
@@ -427,23 +427,22 @@ public final class CarriersTest {
     }
 
     /**
-     * BUG-0055: a waker that read PINNED, then lost the CPU while the pinned goroutine took its
-     * permit without its wake (a spurious return, or a sampler's thread-local action interrupting
-     * the Truffle-blocked park), ran to completion and had {@code run()} clear {@code carrier},
-     * dereferenced the null carrier — an NPE on the drainer, whose fail-loud handler halts the
-     * JVM. The waker's stale view is forced, not sampled: the handle is put in the state the
-     * waker sees after its state read (PINNED, no permit, carrier already cleared). Mutation:
-     * {@code h.carrier.thread} without the null check — red (NPE).
+     * BUG-0055: an unpark that reaches a goroutine after it ended (the waker read its state,
+     * then lost the CPU while the goroutine ran to completion and its carrier let go of it)
+     * must leave only the permit — no enqueue of a dead goroutine, no dereference of the
+     * carrier it no longer has. The waker's stale view is forced: the handle is DEAD with its
+     * carrier cleared. Mutation: unpark enqueues whatever is not running — red (queued).
      */
-    public void testUnparkOfPinnedGoroutineThatEndedMeanwhile() throws Exception {
+    public void testUnparkOfGoroutineThatEndedMeanwhile() throws Exception {
         SchedulerCore s = carrierScheduler(1);
         try {
             GoroutineHandle h = new GoroutineHandle();
-            h.runState = Carriers.PINNED;
-            h.permit = false;
+            h.setStatus(GoroutineHandle.DEAD);
             h.carrier = null;
-            s.carriersForTest().unpark(h, false);
-            assertTrue(h.permit, "the permit is granted (the goroutine, if it parks again, sees it)");
+            s.unpark(h);
+            assertTrue(h.hasPermit(), "the permit is left");
+            assertTrue(h.status() == GoroutineHandle.DEAD, "still dead");
+            assertTrue(s.procs().globalEmpty(), "nothing queued");
         } finally {
             assertTrue(s.terminate(10_000).isEmpty(), "carriers stopped");
         }
@@ -451,7 +450,7 @@ public final class CarriersTest {
 
     /**
      * BUG-0056: a goroutine spawned after {@code terminateCarriers} snapshotted the live list was
-     * never unparked (the drainer is stopped), so the teardown waited its whole deadline (10 s
+     * never unparked, so the teardown waited its whole deadline (10 s
      * for a closing context) for a goroutine that could never run. Forced interleaving: the
      * spawner is running (blocked on a latch) when terminate starts; once terminate's unpark of
      * the snapshot reached it (its permit is set, so the snapshot is taken) it spawns. Fixed,
@@ -481,16 +480,15 @@ public final class CarriersTest {
                 }
             });
             assertTrue(inBody.await(20, TimeUnit.SECONDS), "spawner running");
-            // The admission that started the spawner left its permit set (a running goroutine
-            // consumes a permit only when it parks): cleared, so only terminate's unpark of its
-            // live-list snapshot sets it again. Nothing else wakes a goroutine running its body.
-            spawner.permit = false;
+            // Nothing wakes a goroutine running its body but terminate's unpark of its live-list
+            // snapshot: its permit says the snapshot was taken.
+            assertTrue(!spawner.hasPermit(), "no permit before terminate");
         } finally {
             SchedulerCore.install(prev);
         }
         List<List<Thread>> stuck = java.util.Collections.synchronizedList(new ArrayList<>());
         Thread term = startTerminate(s, stuck);
-        awaitTrue(() -> s.terminatedForTest() && spawner.permit, "terminate's live-list snapshot reached the spawner");
+        awaitTrue(() -> s.terminatedForTest() && spawner.hasPermit(), "terminate's live-list snapshot reached the spawner");
         spawnNow.countDown();
         assertTrue(term.join(java.time.Duration.ofSeconds(20)),
                 "terminate returned (it waited for a goroutine that cannot run)");
@@ -579,8 +577,8 @@ public final class CarriersTest {
     }
 
     /**
-     * BUG-0050: a Truffle-blocked goroutine park ({@link Carriers#interruptiblePark}: thread
-     * mode, and a pinned park) whose wake and a thread-local action's interrupt (CPU sampler,
+     * BUG-0050: a Truffle-blocked goroutine park ({@link Carriers#interruptiblePark}: a bound
+     * goroutine's wait for a P) whose wake and a thread-local action's interrupt (CPU sampler,
      * debugger) arrived together threw for the interrupt and lost the wake: Truffle runs the
      * action and calls the interruptible again, which parked with no permit left — forever,
      * although the waker had published the goroutine's admission (a sampled thread-mode program
@@ -590,18 +588,21 @@ public final class CarriersTest {
      */
     public void testInterruptedParkDoesNotLoseTheWake() throws Exception {
         GoroutineHandle h = new GoroutineHandle();
+        // The condition never holds: only the permit/interrupt protocol can end the park.
+        com.oracle.truffle.api.TruffleSafepoint.Interruptible<GoroutineHandle> park =
+                Carriers.interruptiblePark(g -> false);
         java.util.concurrent.atomic.AtomicReference<String> problem = new java.util.concurrent.atomic.AtomicReference<>();
         Thread t = Thread.ofPlatform().start(() -> {
             java.util.concurrent.locks.LockSupport.unpark(Thread.currentThread()); // the waker
             Thread.currentThread().interrupt(); // a thread-local action's delivery
             try {
-                Carriers.PINNED_PARK.apply(h);
+                park.apply(h);
                 problem.set("the interrupt was not reported to Truffle");
             } catch (InterruptedException expected) {
                 // Truffle runs the action, then calls the interruptible again.
             }
             try {
-                Carriers.PINNED_PARK.apply(h);
+                park.apply(h);
             } catch (InterruptedException e) {
                 problem.set("no interrupt is pending: " + e);
             }
@@ -631,17 +632,8 @@ public final class CarriersTest {
         }
         try {
             for (Wake w : new Wake[] {
-                    new Wake("pinned park, unpark", Carriers.PINNED_PARK, h -> h.permit = true),
-                    new Wake("thread mode, drainer ack", live.threadPark, h -> {
-                        h.expectAdmission(3, false);
-                        h.acked.set(3);
-                    }),
-                    new Wake("thread mode, handoff", live.threadPark, h -> {
-                        h.expectAdmission(3, true);
-                        h.handoff.set(true);
-                    }),
-                    new Wake("thread mode, teardown", down.threadPark,
-                            h -> h.expectAdmission(Long.MAX_VALUE, false))}) {
+                    new Wake("bound wait, P granted", live.grantPark, h -> h.granted = new P(0)),
+                    new Wake("bound wait, teardown", down.grantPark, h -> { })}) {
                 GoroutineHandle h = new GoroutineHandle();
                 w.publish().accept(h);
                 java.util.concurrent.atomic.AtomicReference<Throwable> failed =

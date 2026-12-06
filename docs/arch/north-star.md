@@ -324,7 +324,8 @@ Spawn is flat in the live count (the `spawn_flat` check, `make
 bench-spawn-flat`, weekly); the heap per idle
 goroutine is ~2.3 KB (frozen stack 1.26 KB). The round is dominated by the
 wake: one deoptimization per goroutine in the first round (ADR-0018) and
-the drainer hops per wake and exit.
+the drainer hops per wake and exit (the drainer is gone since 2026-12-06,
+[ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md)).
 
 ### 4.4 Footprint baselines
 
@@ -437,7 +438,7 @@ the AOT/hybrid modes (Native Image's SubstrateVM heap) can approach gc.
   explicit opt-in, `-Dgraalgo.sched.goroutines=thread`). Open: the per-goroutine spawn
   path (6× gc), and a whole lifecycle round (spawn, park, broadcast wake,
   exit) still 30–45× gc — the wake is one deoptimization per goroutine in
-  the first round (ADR-0018 "mass deoptimization") plus the drainer hops.
+  the first round (ADR-0018 "mass deoptimization") plus the drainer hops (removed by ADR-0024).
 - **Park/unpark:** the scheduler hop (`chanpingpong` 3× gc after the
   WP-SCHED handoff) matters to servers only per request (≈ 2–4 hops); the
   creation cost above dominates first.
