@@ -8,15 +8,16 @@
 #
 # Requires `make build`. GRAALGO_JAVA_OPTS: extra JVM flags (word-split),
 # e.g. "-Xmx2g -XX:ActiveProcessorCount=4" on shared hosts.
-# GRAALGO_TRUFFLE_CLASSES: where the truffle module's classes are (default
-# truffle/out/classes): the test gates pass a jar of the same classes, which
-# a class-data-sharing archive can map (test/lib/jvmcds.sh; CDS refuses a
-# non-empty directory on the class path).
+# GRAALGO_TRUFFLE_CLASSES: the jar of the truffle module's classes (default
+# truffle/out/truffle.jar). A jar, not the class directory: a directory needs a
+# descriptor for each lazily loaded class, which a program that has used up its
+# descriptors no longer has (BUG-0171). The test gates pass a copy that a
+# class-data-sharing archive maps (test/lib/jvmcds.sh).
 set -euo pipefail
 # An installation links this script into its libexec/ (internal/toolexec/install.sh).
 HERE="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
-CP="${GRAALGO_TRUFFLE_CLASSES:-$HERE/truffle/out/classes}"
+CP="${GRAALGO_TRUFFLE_CLASSES:-$HERE/truffle/out/truffle.jar}"
 for jar in "$HERE"/truffle/lib/*.jar; do
   CP="$CP:$jar"
 done

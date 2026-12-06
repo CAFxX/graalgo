@@ -23,7 +23,7 @@ mkdir -p "$1/bin" "$1/libexec" "$1/lib"
 OUT="$(cd -- "$1" && pwd)"
 GO="${GO:-go}"
 B="$ROOT/internal/backend"
-[ -f "$B/truffle/out/classes/graalgo/launcher/BundleMain.class" ] \
+[ -f "$B/truffle/out/truffle.jar" ] \
     || { echo "install.sh: backend not built (run \`make build\`)" >&2; exit 1; }
 export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=
 stub_id="GRAALGO-STUB-BUILDID/GRAALGO-STUB-BUILDID/GRAALGO-STUB-BUILDID/GRAALGO-STUB-BUILDID"
@@ -36,6 +36,6 @@ upstream="$("$GO" env GOROOT)"
   "$GO" build -ldflags="-buildid=$stub_id" -o "$OUT/libexec/graalgo-stub" ./cmd/graalgo-stub
   "$GO" run ./cmd/graalgo-goroot -stdlib "$ROOT/stdlib" -upstream "$upstream" -o "$OUT/goroot" )
 ln -sfn "$B/graalgo-bundle-run" "$OUT/libexec/graalgo-bundle-run"
-( cd "$B" && find truffle/out/classes truffle/lib -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum ) \
+( cd "$B" && find truffle/out/truffle.jar truffle/lib -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum ) \
     > "$OUT/lib/MANIFEST.sha256"
 echo "graalgo installed: $OUT/bin/graalgo"

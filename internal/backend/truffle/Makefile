@@ -24,6 +24,7 @@
 GRAALVM_HOME ?= $(HOME)/tools/graalvm-jdk-25
 JAVAC := $(GRAALVM_HOME)/bin/javac
 JAVA  := $(GRAALVM_HOME)/bin/java
+JAR   := $(GRAALVM_HOME)/bin/jar
 GO    ?= $(HOME)/tools/go/bin/go
 GO_BIN_DIR := $(dir $(GO))
 
@@ -46,6 +47,7 @@ DIRS_SMOKE := $(shell find src/smoke -type d)
 OUT_MAIN := out/classes
 OUT_TEST := out/test-classes
 OUT_SMOKE := out/smoke-classes
+OUT_JAR := out/truffle.jar
 
 RUN_CP := $(OUT_MAIN):$(CP)
 TEST_CP := $(OUT_TEST):$(RUN_CP)
@@ -57,7 +59,7 @@ JAVAC_FLAGS := -Xlint:deprecation -Werror --add-exports java.base/jdk.internal.v
 
 all: main
 
-main: $(OUT_MAIN)/.built
+main: $(OUT_MAIN)/.built $(OUT_JAR)
 $(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) $(DIRS_MAIN) lib/SHA256SUMS.txt
 	rm -rf $(OUT_MAIN)
 	mkdir -p $(OUT_MAIN)
@@ -67,6 +69,14 @@ $(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) $(DIRS_MAIN) lib/SHA256SUM
 	@if [ -d src/main/resources ]; then \
 		cp -r src/main/resources/. $(OUT_MAIN)/; fi
 	touch $(OUT_MAIN)/.built
+
+# The classes as one jar: the runner's class path (graalgo-bundle-run). A jar
+# keeps its descriptor open, where a class directory needs a fresh one for every
+# lazily loaded class, so a program that used up its descriptors would die at the
+# next class load (BUG-0171). --date: the same classes make the same bytes.
+$(OUT_JAR): $(OUT_MAIN)/.built
+	$(JAR) --create --file $@.new --date 2000-01-01T00:00:00Z -C $(OUT_MAIN) .
+	mv $@.new $@
 
 # toolchain smoke tests (Truffle runtime + DSL processor); green on the pin
 smoke-test: $(OUT_SMOKE)/.built
