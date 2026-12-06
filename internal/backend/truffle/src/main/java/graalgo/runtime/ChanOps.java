@@ -5,9 +5,6 @@ import graalgo.sched.SchedulerCore;
 /**
  * Channel/select intrinsic surface (P2-M2, WS B; GG-0074 chan slice).
  *
- * <p>Every FROZEN signature is the GG-0020 one (bodies are INTERNAL per
- * freeze §3.5); {@code FreezeSignatureTest} checks them.
- *
  * <p>All blocking operations park scheduler-aware via
  * {@link SchedulerCore#parkCurrent} — a blocked send/recv/select never
  * pins a carrier thread (P2-D4).

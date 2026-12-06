@@ -5,12 +5,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 /**
  * GC safepoint seam (PLAN.md D8 [DECIDED]; GG-0074 seam slice).
  *
- * <p>Frozen signature: {@code graalgo.safepoint.poll()}. The AST inserts
- * calls at function entries ({@code GoRootNode}) and loop back-edges
- * (WS E).
- *
- * <p>The signature is the frozen one (bodies are INTERNAL per freeze
- * §3.5); {@code FreezeSignatureTest} checks it.
+ * <p>The AST inserts calls at function entries and loop back-edges.
  *
  * <p>Semantics: quantum check for the calling goroutine
  * (GG-SCHED-0001). When no scheduler is installed (plain Phase-1 runs),

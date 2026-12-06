@@ -15,7 +15,3 @@ points are in [graalgo/go/runtime/](../go/runtime/) and
 - Ports of gc: `GoFloatFmt` (float formatting), `SliceGrowth` (capacity
   policy).
 - `sync.PinLock`: the pin-section lock.
-
-The signature set frozen in Phase 1 (GG-0020/GG-0021) is
-[freeze-stub.md](../../../../../../../../docs/archive/spec/freeze-stub.md),
-checked by `FreezeSignatureTest`.

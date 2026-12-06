@@ -17,7 +17,6 @@ public final class Runner {
 
     static {
         TESTS.add(graalgo.runtime.SliceGrowthTest.class);
-        TESTS.add(graalgo.runtime.FreezeSignatureTest.class);
         TESTS.add(graalgo.runtime.GcDifferentialTest.class);
         TESTS.add(graalgo.go.runtime.GodebugTest.class);
         TESTS.add(graalgo.go.runtime.GodebugBundleTest.class);
