@@ -202,91 +202,100 @@ misses, and the per-hop token through the drainer that keeps its books.
 
 ### 4.1 Whole suite
 
-Best rounds, ms; one rep each (`make bench-suite BENCH_ARGS="--pgo --reps 1"`,
-load average 10 at the start, 13 at the end). "before" is the previous
-table's graalgo column (77f31b62, one rep, load 13–21), "after" lane
-perf-calls' head (strip-mining, leaf entry polls, splitting, read-only
-receivers, bytealg kernels, merged with master). `gc+PGO` profiles a whole
-run of the same program. Single-rep ratios move by up to ~25 % with host
-load; §3 and §3.1 hold the interleaved A/B numbers.
+Re-measured 2026-12-06 (lane perf-baseline, master `7a4e7ef9`):
+`make bench-suite BENCH_ARGS="--reps 3 --pgo"`, ms, best round and steady
+median (median of the last half of the rounds, median over 3 interleaved
+reps). **The host was not quiet**: load average 6.4 at the start, 17 at the
+end (a 3.75-core VM and other lanes' test runs; the load floor on this host is
+~6), graalgo not niced (its own JVMs are part of the load), `-Xmx2g
+-XX:ActiveProcessorCount=4`. Ratios move by ±25 % between runs of the same
+tree (`workerpool` 1.4× in the 2026-11-20 run, 6–9× here: it is a scheduler
+benchmark and ran last at load 17; `sliceappend`'s steady median is 0.4× while
+its best round is 1.1×). `gc+PGO` profiles a whole run of the same program.
 
-† `chanpingpong` re-measured on this lane merged with master's WP-SCHED handoff (§3.1; the
-rest of the table was measured before the merge; before the merge its "after" was 10.81 ms, 35.1×).
+| Benchmark | gc | gc+PGO | graalgo best | graalgo steady | best/gc | steady/gc | steady/gc+PGO | time to peak (ms) | 2026-11-20 after/gc |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `arraymat` | 0.77 | 0.78 | 0.66 | 0.71 | 0.9× | 0.9× | 0.9× | 577 | 0.9× |
+| `bintrees` | 28.10 | 26.31 | 17.66 | 19.86 | 0.6× | 0.7× | 0.7× | 361 | 0.5× |
+| `bytesops` | 1.78 | 1.97 | 5.59 | 7.29 | 3.1× | 2.7× | 3.0× | 370 | 2.4× |
+| `chanpingpong` | 0.31 | 0.28 | 1.11 | 2.04 | 3.6× | 4.5× | 4.9× | 160 | 3.0× |
+| `closures` | 0.73 | 0.73 | 0.89 | 0.92 | 1.2× | 1.2× | 1.2× | 213 | 1.2× |
+| `fannkuch` | 12.23 | 12.36 | 21.46 | 28.81 | 1.8× | 2.1× | 2.0× | 752 | 1.9× |
+| `fib` | 2.23 | 1.18 | 3.72 | 4.13 | 1.7× | 1.7× | 3.1× | 208 | 1.5× |
+| `floatloop` | 7.93 | 7.94 | 7.93 | 8.21 | 1.0× | 1.0× | 1.0× | 126 | 1.0× |
+| `ifacemega` | 0.38 | 0.33 | 2.42 | 4.14 | 6.4× | 8.5× | 9.6× | 459 | 7.1× |
+| `ifacemono` | 0.24 | 0.25 | 0.31 | 0.34 | 1.3× | 1.0× | 0.9× | 124 | 1.1× |
+| `ifacepoly` | 0.33 | 0.33 | 0.35 | 0.39 | 1.1× | 1.1× | 1.1× | 118 | 0.8× |
+| `ifacesplit` | 0.05 | 0.05 | 0.06 | 0.08 | 1.3× | 1.3× | 1.3× | 81 | 1.3× |
+| `loop` | 4.52 | 4.33 | 0.86 | 1.00 | 0.2× | 0.1× | 0.2× | 211 | 0.2× |
+| `mandelbrot` | 2.12 | 2.13 | 2.49 | 2.96 | 1.2× | 1.4× | 1.3× | 135 | 1.3× |
+| `mapint` | 6.86 | 6.61 | 1.54 | 2.20 | 0.2× | 0.3× | 0.3× | 342 | 0.5× |
+| `mapstr` | 0.86 | 0.86 | 0.77 | 1.20 | 0.9× | 0.8× | 0.8× | 268 | 1.5× |
+| `matmul` | 0.39 | 0.50 | 0.61 | 0.94 | 1.6× | 1.6× | 1.5× | 274 | 1.5× |
+| `mutex` | 0.60 | 0.57 | 0.79 | 1.55 | 1.3× | 1.3× | 1.8× | 570 | 1.3× |
+| `nbody` | 4.78 | 4.00 | 10.92 | 17.22 | 2.3× | 3.2× | 3.4× | 658 | 2.2× |
+| `sliceappend` | 1.68 | 1.77 | 1.85 | 2.38 | 1.1× | 0.4× | 0.4× | 320 | 1.0× |
+| `slicesum` | 1.51 | 1.51 | 1.97 | 2.46 | 1.3× | 0.9× | 1.3× | 140 | 1.3× |
+| `sort` | 7.80 | 7.82 | 14.11 | 18.08 | 1.8× | 1.9× | 1.8× | 1954 | 1.9× |
+| `spectralnorm` | 1.19 | 1.20 | 1.22 | 1.67 | 1.0× | 1.3× | 1.3× | 179 | 1.0× |
+| `strbuild` | 0.33 | 0.32 | 0.76 | 1.00 | 2.3× | 0.9× | 0.8× | 361 | 1.5× |
+| `strconv` | 1.15 | 1.03 | 2.15 | 3.37 | 1.9× | 1.6× | 1.9× | 614 | 1.9× |
+| `striter` | 1.34 | 1.22 | 5.30 | 6.85 | 3.9× | 2.8× | 3.5× | 596 | 3.9× |
+| `structs` | 0.24 | 0.29 | 1.62 | 2.21 | 6.7× | 7.6× | 7.4× | 242 | 7.0× |
+| `workerpool` | 0.50 | 0.45 | 3.12 | 7.32 | 6.2× | 8.6× | 10.5× | 236 | 1.4× |
 
-| Benchmark | gc | gc+PGO | before | after | before/gc | after/gc | after/gc+PGO | time to peak (ms) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `arraymat` | 0.77 | 0.78 | 1.34 | 0.66 | 1.7× | 0.9× | 0.8× | 274 |
-| `bintrees` | 30.85 | 27.86 | 21.58 | 16.84 | 0.7× | 0.5× | 0.6× | 392 |
-| `bytesops` | 2.21 | 1.98 | 7.61 | 5.37 | 3.5× | 2.4× | 2.7× | 362 |
-| `chanpingpong` | 0.31 | 0.27 | 8.19 | 0.94† | 26.6× | 3.0×† | 3.3×† | 622 |
-| `closures` | 0.73 | 0.73 | 2.31 | 0.90 | 3.1× | 1.2× | 1.2× | 208 |
-| `fannkuch` | 12.85 | 12.61 | 25.50 | 24.09 | 2.0× | 1.9× | 1.9× | 683 |
-| `fib` | 2.23 | 1.19 | 3.35 | 3.42 | 1.5× | 1.5× | 2.9× | 1159 |
-| `floatloop` | 7.97 | 8.06 | 7.91 | 8.01 | 1.0× | 1.0× | 1.0× | 138 |
-| `ifacemega` | 0.33 | 0.33 | 4.54 | 2.34 | 13.9× | 7.1× | 7.2× | 451 |
-| `ifacemono` | 0.27 | 0.24 | 0.82 | 0.31 | 3.0× | 1.1× | 1.3× | 163 |
-| `ifacepoly` | 0.38 | 0.33 | 0.74 | 0.30 | 1.9× | 0.8× | 0.9× | 129 |
-| `ifacesplit` | 0.05 | 0.05 | — | 0.06 | — | 1.3× | 1.3× | 126 |
-| `loop` | 4.55 | 4.35 | 7.17 | 0.88 | 1.6× | 0.2× | 0.2× | 216 |
-| `mandelbrot` | 2.11 | 2.17 | 2.81 | 2.65 | 1.3× | 1.3× | 1.2× | 143 |
-| `mapint` | 6.96 | 7.00 | 3.51 | 3.47 | 0.5× | 0.5× | 0.5× | 928 |
-| `mapstr` | 0.88 | 0.88 | 1.28 | 1.29 | 1.5× | 1.5× | 1.5× | 183 |
-| `matmul` | 0.39 | 0.50 | 1.45 | 0.59 | 3.8× | 1.5× | 1.2× | 400 |
-| `mutex` | 0.60 | 0.60 | 0.77 | 0.75 | 1.3× | 1.3× | 1.3× | 263 |
-| `nbody` | 4.77 | 3.94 | 11.86 | 10.47 | 2.5× | 2.2× | 2.7× | 1111 |
-| `sliceappend` | 1.84 | 1.83 | 2.82 | 1.93 | 1.5× | 1.0× | 1.1× | 379 |
-| `slicesum` | 1.52 | 1.52 | 6.66 | 1.91 | 4.4× | 1.3× | 1.3× | 168 |
-| `sort` | 7.78 | 7.83 | 15.70 | 14.84 | 2.0× | 1.9× | 1.9× | 1051 |
-| `spectralnorm` | 1.19 | 1.20 | 1.61 | 1.22 | 1.4× | 1.0× | 1.0× | 157 |
-| `strbuild` | 0.51 | 0.35 | 0.78 | 0.75 | 1.5× | 1.5× | 2.1× | 368 |
-| `strconv` | 1.13 | 1.07 | 2.05 | 2.12 | 1.8× | 1.9× | 2.0× | 980 |
-| `striter` | 1.33 | 1.21 | 5.41 | 5.26 | 4.1× | 3.9× | 4.4× | 421 |
-| `structs` | 0.24 | 0.29 | 1.97 | 1.69 | 8.2× | 7.0× | 5.9× | 224 |
-| `workerpool` | 0.51 | 0.50 | 0.84 | 0.72 | 1.7× | 1.4× | 1.4× | 253 |
-
-Geometric mean graalgo/gc: **2.26× before, 1.42× after** (1.50× against
-gc+PGO; median 1.3×; on the 27 benchmarks of the previous table 2.28× →
-1.43× in this run). graalgo is now ahead of gc+PGO on `loop` (0.2×,
-vectorized), `arraymat`, `mapint`, `bintrees` and at parity on `ifacepoly`,
-`floatloop`, `spectralnorm`, `ifacemono`, `sliceappend`; `ifacesplit` is
-within 1.3× (splitting; 13× without it). PGO matters to gc only on `fib`
-(2.23 → 1.19 ms), `nbody` and `strbuild` here. Process wall time is 1–5 s;
-time to peak 0.1–1.2 s.
+Geometric mean graalgo/gc over the 28 programs: **1.51× on best rounds,
+1.44× on steady medians** (1.56× against gc+PGO on both; median program
+1.3×). The 2026-11-25 lanes measured 1.39–1.40× (suite geomean, §8.2, §8.3):
+no change beyond the noise of this host. Ahead of gc and gc+PGO: `loop`
+(0.1–0.2×, vectorized), `mapint` (0.2–0.3×), `bintrees` (0.6–0.7×),
+`arraymat` (0.9×), `mapstr` (0.8–0.9×). At parity (≤ 1.3×): `floatloop`,
+`ifacepoly`, `ifacemono`, `ifacesplit`, `closures`, `spectralnorm`,
+`slicesum`, `sliceappend`, `mutex`. Behind by 2× or more: `structs` 7×,
+`ifacemega` 6–8×, `workerpool` and `chanpingpong` 4–8× (scheduler), `nbody`
+2–3×, `striter` 3–4×, `bytesops` 3×, `fannkuch` 2×, `sort` 2×, `strconv`
+1.6–1.9×. Process wall time is 1–5 s; time to peak 0.1–2 s.
 
 ## 5. Gap analysis, ranked by expected leverage
 
-1. **Scheduler hop** (`chanpingpong` 3.6× after the WP-SCHED handoff, §3.1;
-   `workerpool` 1.7×, `mutex` 1.3×): a handoff hop still costs a virtual-thread
-   unpark/park when the 5 µs spin misses, and every hop still sends one token
-   to the drainer. Next: let the drainer learn handoffs lazily (batch the
-   bookkeeping) and keep `workerpool`'s buffered-channel wakes on the handoff
-   path (its producer rarely parks within the window). BUG-0038 is fixed.
-2. **Value structs** (`structs` ~7×, `nbody` ~2×): struct values are
-   `Flat` objects with `long[]`/`Object[]` regions; copies that escape
-   analysis cannot scalar-replace (non-inlined calls, stores into slices)
-   allocate twice. Candidates: callee-side copies only when the callee
-   writes its parameter (the receiver analysis of §3.1 generalized to all
-   struct parameters), and single-region layouts for all-scalar structs.
-3. **Recursion and call overhead** (`fib` 1.5×, 2.7× gc+PGO): the
-   remaining cost is Truffle's recursion inlining depth (§3.1 negative
-   result: a global depth of 6 reaches gc at 5–7× code size) and the
-   boxed `Object[]` calling convention of non-inlined calls. Next: a
-   per-function inlining policy for small self-recursive bodies.
-4. **Strings** (`striter` ~4×, `bytesops` 2.5×, `strconv` 1.8×): range over
-   a string decodes rune by rune through a node; `for i := 0; i < len(g)`
-   over a *global* is not strip-mined (globals are not provably invariant);
-   `strings.Fields`/`Split` are Go loops over `Str` windows.
-5. **Megamorphic dispatch** (`ifacemega` 7×): `IndirectCallNode` plus an
-   argument array per call; gc's is an indirect call with register
-   arguments. A per-site cache of more than 3 entries keyed by type id
-   (8 types here) would turn it back into direct calls.
-6. **Loop vectorization parity** (`matmul` 1.5×): the strip-mined inner
-   loop is a Java loop in the `LoopNode` body and vectorizes less well than
-   a poll-free `LoopNode` loop (0.58 vs 0.21 ms); needs an IGV look.
-7. **Splitting in real programs**: on, with Truffle's default budget;
-   `ifacesplit` shows the cascade. `sort` reaches each helper through one
-   call site, so nothing splits there; an `fmt`/`io.Reader` benchmark is
-   the next falsifier (§7).
+Re-ranked 2026-12-06 (lane perf-baseline; evidence and file pointers in
+§8.4): slowdown × the weight of the code shape in real Go programs. The
+three below explain most of the realistic gap (4–6× on five of seven std
+pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
+
+1. **Checked `unsafe.Pointer` conversions and the pointer model's
+   accesses in `reflect`-heavy std code** (`jsonrt` 5.5×, `tmplrender`
+   4.9×, `reqpipe` 4.3×, `deflate` 4.7× steady): 35–40 % of `jsonrt` and
+   `tmplrender` samples (11–16 % of `reqpipe`) are `Unsafes.ToPtr`
+   conversions and `Unsafe.load*/store*` accesses that leave compiled code
+   through a `@TruffleBoundary` and walk `GoType` leaf tables. The
+   identity cache of `ToPtr` holds 4 `Flat`/`Ptr` hits and nothing else.
+2. **Scheduler: one drainer thread, 4–5 boxed tokens per goroutine
+   lifecycle** (`goroutines` 25–33×, spawn 6×; `chanpingpong` 4.5×;
+   `workerpool` 6–9× under load): the drainer is saturated (~40 % of all
+   samples) while carriers wait; every token is two allocations, a
+   `LinkedBlockingQueue` hand-off and `HashMap`/`HashSet` updates under a
+   lock.
+3. **Heap allocation of value-semantics temporaries that escape analysis
+   does not remove** (`structs` 7.6×, `nbody` 3.2×, `sort` 1.9×, `bytesops`
+   2.7×: 47, 30, 10 and 23 MB allocated per round where gc allocates
+   nothing): a `Ptr` for `p := &s[j]` inside a nested loop, and every struct
+   value returned from a call (`Flat` + `long[]`, ~100 B).
+4. **Calls that stay calls** (30 % of call-path samples at the top of the
+   stack in `reqpipe`/`jsonrt`, but removing the entry poll and the stack
+   bound recovers only ~9 % on `reqpipe`: the rest is the `Object[]`
+   convention, argument-type checks and the call sequence itself).
+   `fib` 1.7× (3.2× gc+PGO's inlining), `ifacemega` 6–8× (7 MB/round of
+   argument arrays).
+5. **Strings** (`striter` 2.8–3.9×, `bytesops` 2.7–3.1×, `strconv` 1.6–1.9×).
+6. **Warmup** (default 4 s window: 5.6× steady vs 3.3–3.8× in the 20 s
+   window on the same programs; time to peak 1–4.7 s).
+7. **Footprint** (1–2.7 GB RSS at `-Xmx2g` for programs gc runs in 18 MB).
+
+Older items still open: value-struct layouts (the single-region idea of the
+2026-11-20 analysis is now item 3's fix), recursion inlining policy (4),
+megamorphic per-site caches over 3 entries (4), strip-mined loop
+vectorization parity (`matmul` 1.6×), splitting in real programs.
 
 ## 6. Where beating gc is plausible, and where it is not
 
@@ -536,3 +545,117 @@ compilations, plant fails as it must); `TracePerformanceWarnings=all` 0 on
 `loop`, `sort`, `closures`, `structs` (0 failed compilations; 1, 4, 4 and
 0 deoptimizations while warming up, no root recompiled in a cycle).
 
+### 8.4 Lane perf-baseline (2026-12-06): re-measurement and diagnosis
+
+Master `7a4e7ef9`, no code changed. Host load 6–28 (a 3.75-core VM that is
+always on, plus other lanes), graalgo not niced, `-Xmx2g
+-XX:ActiveProcessorCount=4`, gc at `GOMAXPROCS=4`; every ratio is from one
+interleaved run (3 reps default, 2 reps `--min-total 20`), so read ±25 %.
+Suite: §4.1.
+
+| Program | default ×gc (3 reps, 4 s) | long ×gc (2 reps, 20 s) | CPU ×gc (default) | time to peak (long) | 2026-11-25 (§8.2/8.3) |
+|---|---:|---:|---:|---:|---|
+| `jsonrt` | 9.8× | 5.5× | 5.9 | 4.2 s | 4.4× long (2026-11-23) |
+| `regexscan` | 5.5× | 4.4× | 3.7 | 1.3 s | 4.5× long |
+| `reqpipe` | 10.5× | 4.3× | 6.3 | 4.8 s | 4.0× long, 4.15× default |
+| `tmplrender` | 5.1× | 4.9× | 5.1 | 2.5 s | 4.5× long |
+| `deflate` | 5.8× | 4.7× | 4.9 | 2.2 s | 4.5× long |
+| `textproc` | 1.8× | 1.2× | 3.4 | 1.6 s | 1.6× long, 1.56× default |
+| `allocmix` | 1.6× | 1.35× | 1.4 | 0.5 s | 1.5× (2026-11-20) |
+| `goroutines` | 24.8× (best 33×) | not run | 3.6 | 2.1 s | 57–98× (§8.3), 47× round (north-star §4.3) |
+| geomean, 6 pipelines of §8.1 | 5.6× | **3.8×** | | | 3.7× long, 10.5× default |
+| geomean, 8 programs | 5.8× (best 6.6×) | | | | 5.36–5.48× |
+| geomean, 8 without `goroutines` | 4.7× | | | | 3.7× |
+
+Flat against the previous numbers (the host is busier now); the 2026-11-23
+long-run gain (21.8× → 3.7×) has not moved since. `goroutines`: spawn of
+100,000 goroutines 0.75–1.3 s (gc 0.21 s), round 1.5–2.0 s (gc 0.05–0.08 s),
+2.7 KB idle per goroutine in both.
+
+Diagnosis (JFR 10 ms execution samples on `-Xmx2g -XX:ActiveProcessorCount=4`
+runs of ≥ 25 s, samples after the first 12 s; 87–97 % of the samples are in
+partial-evaluated roots, not the interpreter; `TraceCompilation` shows 0
+failed compilations on every program):
+
+1. **Pointer model in reflect code.** `jsonrt`: `Unsafe.*` frames are on 35 %
+   of the stacks (`GoType.leafAt/layout/gcSize/gcOffOfLeaf/nRef/nByte` alone
+   22 %); `tmplrender` 40 % (`Unsafes$ToPtr` 28 %); `reqpipe` 16 %. A
+   counter on `ToPtr`'s slow path (instrumented build, reverted) over 10 s of
+   `jsonrt` (6 M conversions through the boundary): `Flat→same` to `abi.Type`
+   with the 4-entry `Hit` cache full 27 % (reflect's `toType`/`rtype.common`
+   sees more than 4 referent types), `View→same` to `unsafeheader.Slice` 24 %
+   and `View→Ptr` (allocating a `Ptr`) to `unsafe.Pointer`, `string`, `int`,
+   `float64`, `bool` 40 %: `ToPtr` caches only an operand that is returned
+   as is *and* is a `Flat` or `Ptr`
+   ([Unsafes.java:38,96](../../internal/backend/truffle/src/main/java/graalgo/go/nodes/Unsafes.java));
+   every `View` operand and every `Ptr`-producing conversion calls
+   `Unsafe.convert` → `typed` → `coincides`/`leafAt` behind
+   `@TruffleBoundary` ([Unsafe.java:135,164,191](../../internal/backend/truffle/src/main/java/graalgo/go/runtime/Unsafe.java))
+   and `loadBits`/`storeBits` re-derive extents and leaves from the `GoType`
+   on each access (:431). Violated invariant:
+   playbook §6 (no boundary on a hot path) — a hot path that is a pure function of a type and an offset
+   must be a PE constant or a cached node specialization, not a runtime
+   walk. Fix: (a) cache the *result form* per site (referent type,
+   offset class → "identity", "view", "ptr at leaf (p,r,b)") with an exploded
+   `@Cached` list or a per-`GoType` memo read in PE code (`coincidesMemo` is
+   already per layout type); (b) key the cache on the pair, not the
+   operand's identity, so `Ptr` creation is a constructor call PEA can
+   remove; (c) raise `HITS` or fall back to a non-boundary memo probe
+   instead of the boundary when full. Expected: −15 to −30 % of `jsonrt`,
+   `tmplrender` time (5× → ~3.8×), −10 % `reqpipe`.
+2. **Scheduler tokens.** `goroutines` JFR, all threads: `graalgo-drainer`
+   40 % of samples (`LinkedBlockingQueue.poll`, `Drainer.next` — one thread
+   at 100 %), carriers 60 % of which 24 % of all samples sit in
+   `sync/atomic.AddUint64` (`VarHandle` `getAndAdd`, the WaitGroup counter
+   contended by 4 carriers,
+   [AtomicIntrinsics.java:317](../../internal/backend/truffle/src/main/java/graalgo/go/intrinsics/AtomicIntrinsics.java)).
+   A goroutine lifecycle offers INIT, PARKED, UNPARK, EXIT (+ RESUME, HANDOFF)
+   tokens ([SchedulerCore.java:585,663,710,1110,1143](../../internal/backend/truffle/src/main/java/graalgo/sched/SchedulerCore.java)),
+   each a boxed `ResumeToken` plus a queue node, processed by one thread under
+   `synchronized (lock)` with `HashMap<Long,Long>`/`HashSet<Long>` updates
+   ([Drainer.java:132,148,162](../../internal/backend/truffle/src/main/java/graalgo/sched/Drainer.java)):
+   100,000 goroutines × ~4 tokens = ~400 k tokens per 1.5 s round = 3.8 µs
+   per token, the drainer's capacity. Fix: take the accounting off the
+   per-goroutine path — carrier-local run queues with steal, the in-flight
+   cap enforced by the carrier count (the `cap` is the carrier count), the
+   drainer kept only for parked/IO/timer/deadlock bookkeeping that is
+   batched per carrier (a per-carrier token buffer flushed on idle) — and
+   make the `AddUint64` line private to a carrier when uncontended. Expected:
+   `goroutines` round 25× → ≤ 8×, `chanpingpong`/`workerpool` 4–6× → ≤ 2×;
+   needs its own A/B at load < 8 to separate the drainer from the atomic.
+3. **Allocation of value temporaries.** `structs` (7.6×): an A/B of
+   source variants (same harness) isolates it — `p.pos = p.pos.add(p.vel)`
+   (value method returning a struct, inlined: `main.step` Tier 2 `Inlined
+   3Y 0N`) allocates 30 MB/round (100 B/iteration: a `Flat`, its `long[3]`
+   and the `Ptr` of `p`) and takes 1.8 ms (gc 0.21 ms); the same update as
+   a literal stored directly 9 MB/round, 1.2 ms; in place through pointer
+   receivers 0.2 MB/round, 0.47 ms; field arithmetic alone 0.58 ms (gc
+   0.18 ms). `nbody` (3.2×): no calls in `advance`; `bj := &bs[j]` in the
+   inner loop costs 47 MB/round, and writing `bs[j].x` instead removes it
+   (0.8 MB/round, 16.5 → 11.0 ms; gc 5.4 ms). The graph after the last
+   `PartialEscapePhase` of `main.step` still has 12 `CommitAllocation` and
+   10 invokes. Cause (to confirm in IGV, `-Djdk.graal.Dump=Truffle:2
+   -Djdk.graal.PrintCanonicalGraphStrings=true` writes node-class text
+   graphs): the `Ptr`/`Flat` a frame static slot holds across the loop
+   back-edge (a phi of virtual objects with different shapes) and the
+   result `Flat` of an inlined call (`Calls.FuncRoot.result`, the
+   `Object` result slot, `Flat.copyFixed`/`subFixed`, Flat.java:76-99) are
+   materialized at merges. Fix: represent a struct of ≤ 8 scalar fields as
+   a generated class with fields (no `long[]`), pass a struct result
+   through a caller-provided destination (`p.pos = f()` stores into the
+   element in place), and re-materialize `&s[i]` as (slice, index) in the
+   frame, never an object, until it escapes. Expected: `structs` 7.6× →
+   ~2.5×, `nbody` 3.2× → ~2×, plus the hidden allocation in `sort` (10 MB
+   per round) and `bytesops` (23 MB per round).
+4. **Call plumbing** (not top-3: measured gain is small). A/B with the entry
+   poll and the stack-bound count removed through temporary system
+   properties (reverted), `reqpipe` steady median, 2 interleaved reps,
+   load 20: base 10.3, no stack count 10.3, poll without the slot
+   lookup 10.0, neither 9.3 ms (−9 %): the `ContextThreadLocal` read, the
+   epoch compare and the stack counter are not the 30 % the samples suggest;
+   the remaining cost is the boxed call sequence
+   ([Calls.java:646-681](../../internal/backend/truffle/src/main/java/graalgo/go/nodes/Calls.java):
+   one `Object[]` per call, `DirectCallNode.call`, argument-type profiling).
+   Raising the inlining budgets 5× made `reqpipe`/`jsonrt` ~1.8× slower in
+   a 12 s window (compile time and code size), so inlining policy needs
+   per-function treatment, not a global budget.
