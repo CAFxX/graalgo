@@ -1,0 +1,241 @@
+# ADR-0025 — graalgo as a polyglot citizen: context streams, exported values, Go calling out
+
+**Date:** 2026-12-06
+**Status:** accepted (lane interop, WP-TR-AUDIT-13 of
+[truffle-audit.md](../../arch/truffle-audit.md): F-9.4, F-11; BUG-0240,
+BUG-0241, BUG-0242, BUG-0243). Implements, in three stages, the interop
+design of [truffle-design.md](../../arch/truffle-design.md) §5 and SPEC §4.3
+(GG-0005); where this ADR narrows or changes §5 it says so.
+**Scope:** `graalgo.syscall` (the standard descriptors), `graalgo.language`
+(eval, the module object), a new `graalgo.interop` package (the exported
+value views and the boundary conversions), the `graalgo/java` Go package and
+its intrinsics, `examples/embed-*`. Truffle pin 25.0.4.1.1: the language
+messages are `hasLanguage`/`getLanguage` (`hasLanguageId` is 25.1+, playbook
+§18).
+
+## Context
+
+An embedded Go program was a closed box (truffle-audit PB §11): `Context.eval`
+of a bundle ran `main` and returned the exit status; every system call,
+including writes to descriptors 1 and 2, was a libc downcall on the *process's*
+descriptors, so `Context.Builder.out(...)` captured nothing (BUG-0240); no Go
+value exported `InteropLibrary` (BUG-0241); and a Go program could reach
+neither the host nor another language (BUG-0242). Playbook §1.8/§13 says all
+I/O goes through `TruffleLanguage.Env`; §11 says every value that crosses a
+boundary exports coherent interop capabilities.
+
+The three stages land separately, each green on `make pre-land`:
+
+| Stage | Bug | Delivers |
+|---|---|---|
+| S1 | BUG-0240 | descriptors 0–2 of a program are the context's `in`/`out`/`err` |
+| S2 | BUG-0241 | `go.RunMain=false`: eval returns the module object; exported functions, variables and constants with Go↔host conversions; panics and errors as guest exceptions |
+| S3 | BUG-0242, BUG-0243 | `graalgo/java`: Go evaluates, looks up and calls host and guest-language values, and is called back |
+
+## Decision
+
+### S1 — the standard descriptors honour the context's streams
+
+1. **Two modes, chosen by the embedder** (option `go.Stdio`):
+   `context` (the default) — descriptors 0, 1, 2 of the program are the
+   context's `Env.in()`/`out()`/`err()`; `process` — they are the process's
+   kernel descriptors 0–2, exactly as under gc (terminal detection, `dup2`
+   onto them, children inheriting them). The launchers (`BundleMain`,
+   `BundleBatchMain`) set `process`; every differential gate therefore runs
+   unchanged. An embedder gets the Truffle contract by default.
+2. **In `context` mode the three descriptors are emulated, not piped.**
+   `graalgo.syscall.Stdio` holds one slot per standard descriptor: *stream*
+   (the context's stream), *kernel k* (after `dup2(k', 1)` made it another
+   file: the slot owns a kernel copy `k`), or *closed*. The syscall role
+   table marks every descriptor word (`fd` role, generated); the executor,
+   before marshalling, routes a call that names a standard descriptor:
+   *kernel k* words are rewritten to `k` and the call runs natively;
+   *closed* answers `EBADF`; *stream* runs the emulation below. The program
+   sees its standard descriptors as pipes (`fstat`: `S_IFIFO`), which is
+   what gc sees when a parent process captures its output.
+3. **The emulation**, per linux call on a *stream* slot:
+
+   | call | answer |
+   |---|---|
+   | `write` to 1/2 | the bytes to the stream, then `flush`; an `IOException` is `EIO` |
+   | `read` from 0 | `InputStream.read`; end of stream is 0 (EOF). Inline when `available() > 0`, else off the carrier pool as a cancellable blocking call (ADR-0019's wait) |
+   | `write` to 0, `read` from 1/2 | `EBADF` (the read end / the write end of a pipe) |
+   | `pread64`, `pwrite64`, `lseek` | `ESPIPE` |
+   | `fstat` | `S_IFIFO \| 0600`, `st_blksize` 4096, the rest 0 |
+   | `fcntl` `F_GETFD`/`F_SETFD` | 0 / accepted; `F_GETFL`: `O_RDONLY` (0) or `O_WRONLY` (1, 2); `F_SETFL` without `O_NONBLOCK` accepted, with it `EINVAL` |
+   | `close` | the slot becomes *closed* (the stream is the embedder's: never closed) |
+   | `dup2`/`dup3` of a kernel descriptor onto a slot | the slot becomes *kernel* `dup(k)` |
+   | any other call with a *stream* word (`dup`, `F_DUPFD*`, `dup2` of a slot onto a kernel descriptor, sockets, `*at` dirfds, `fsync`, `splice`, `sendfile`, `copy_file_range`, …) | `EINVAL`: never the process's descriptor. `os`'s copy paths fall back to `read`/`write` on `EINVAL` |
+   | the poller (`internal/poll` registration) | `EPERM` (not pollable, as a regular file), so `os` keeps the descriptor blocking |
+
+   The runtime's own output (`print`, panic and fatal reports) already goes
+   to `Env.err()`; with descriptor 2 emulated on the same stream and both
+   synchronous, their order is the program's order.
+4. **Children.** A spawn request that maps a *stream* slot into a child
+   gets a pipe in its place and a pump on a daemon thread of the syscall
+   pool: child output is copied to the stream until EOF, the context's input
+   into the child's stdin until either side ends. Every emulated write and
+   the end of the run first drain what the pumps have already read
+   (non-blocking), so output a child wrote before the parent's `Wait`
+   returned precedes the parent's next line, as with a shared descriptor.
+5. **Thread safety.** One lock per slot orders writes and slot changes; it
+   is never held across guest code or a blocking read.
+
+Alternatives rejected:
+
+- *Pipes for 0–2 plus pump threads, all calls native.* Every kernel
+  semantics for free (`dup`, children), but: output becomes asynchronous
+  (the host reads its buffer right after `eval` returns: needs a drain that
+  can block on a `dup`ed write end), stdout and stderr lose their relative
+  order when the embedder passes one stream for both, and a stdin pump
+  consumes the host's `System.in` eagerly whether the program reads or
+  not.
+- *`dup2` the process's descriptors* (`ProcessStdio`, what the batch runner
+  does between programs): redirects the host's own `System.out` too; only
+  valid when the caller owns the process.
+- *Detecting "the embedder supplied streams"*: `Env` cannot tell a
+  supplied stream from the default; an explicit option is the contract.
+
+### S2 — Go values exported to the host
+
+1. **Library mode.** `go.RunMain` (default `true`: eval runs `main` and
+   returns the status, as today). With `false`, eval runs package
+   initialization on a goroutine (not `spawnMain`: no deadlock detection,
+   there is no `main` to strand) and returns the **module object**; the
+   scheduler stays installed until the context closes (the one-program slot
+   of `GoContext` is held until then). This is truffle-design §5.4.
+2. **Module object.** `GoModule`: members are the bundle's package import
+   paths; each `GoPackage`'s members are its exported (`flags & 1`)
+   package-level functions (executable; generic ones are omitted: they have
+   no instance without type arguments), variables (readable and modifiable
+   through the context's global storage) and constants (readable). Types
+   are not members yet (BUG-0311).
+3. **Values are views typed at the boundary.** Go values carry no type
+   (`Slice`, `Flat`, `Long` carriers), so nothing is exported on the hot
+   value classes: `ToInterop(GoType, carrier)` wraps a value in a view that
+   carries its static type, `ToGo(GoType, foreign)` converts back. Per kind
+   (SPEC §4.3, truffle-design §5.2):
+
+   | Go | host sees | semantics |
+   |---|---|---|
+   | `bool` | `Boolean` | value |
+   | signed integers, unsigned ≤ 63 bits | `Long` (interop narrows with `fitsIn*`) | value |
+   | `uint`/`uint64`/`uintptr` ≥ 2⁶³ | `GoUnsigned`: `isNumber`, `fitsInBigInteger`, `fitsInDouble` when exact | value |
+   | `float32`, `float64` | `Double` | value |
+   | `string` | `String` (UTF-8 decoded, invalid bytes as U+FFFD) | copy |
+   | `[]byte` | `GoBytes`: array elements over a copy | copy (SPEC) |
+   | other slices | `GoSlice`: array elements, readable/modifiable in `len` | view |
+   | `[N]T` | `GoArray` over a private copy | copy |
+   | struct | `GoStruct` over a private copy: exported fields as members | copy |
+   | `*T` (struct T) | `GoStruct` over the shared object: modifiable members, `isIdentical` | reference |
+   | `map[K]V` | `GoMap` view: hash entries (read, write, remove, iterate) | view |
+   | `func` | `GoFunction`: executable | adapter |
+   | interface | its dynamic value, converted by its dynamic type | per value |
+   | `nil` pointer/slice/map/func/interface | `GoNil.INSTANCE`: `isNull` | |
+   | chan, complex, other pointers, `unsafe.Pointer` | `GoOpaque`: `toDisplayString`, meta-object only | handle (BUG-0312) |
+
+   Every view answers `hasLanguage`/`getLanguage`, `toDisplayString`
+   (type-directed, behind a boundary; `fmt` is not reimplemented — a struct
+   shows as `T{…}`) and `hasMetaObject` (a `GoTypeMeta`: `isMetaObject`,
+   simple and qualified name = gc's `%T`, `isMetaInstance`).
+   **Into Go** (`ToGo`): `Boolean`/numbers/strings to the target kind with a
+   range check (`UnsupportedTypeException` otherwise), `isNull` to a nilable
+   kind's nil, a view of the same Go type unwrapped, host arrays to slices
+   and arrays (element-wise copy), host hashes to maps (copy); to `any`, the
+   natural Go type (`bool`, `int`, `float64`, `string`, a view's own value).
+4. **Calls.** `GoFunction.execute` converts the arguments by the static
+   parameter types (`ArityException`, `UnsupportedTypeException`), then
+   runs the call **on a new goroutine** of the context's scheduler — a host
+   thread is not a goroutine, and anything that parks (channels, mutexes,
+   `time.Sleep`) needs one — while the host thread waits Truffle-blocked
+   (cancellable, playbook §10). Results: none → `GoNil`; one → converted;
+   several → a `GoTuple` (array elements); a trailing `error` result is
+   dropped when nil and thrown as `GoError` otherwise (truffle-design §5.3).
+5. **Exceptions.** An unrecovered panic of a host-initiated call is caught
+   on its goroutine (it never reaches `fatalPanic`: there is no Go caller to
+   crash) and thrown to the host as `GoPanicException`
+   (`AbstractTruffleException`: `isException`, `getExceptionType` =
+   `RUNTIME_ERROR`, message = gc's `panic: …` line rendered on that
+   goroutine; the panic value is its guest object). A non-nil `error`
+   result is `GoError` (message = `Error()`). `os.Exit` in a call is the
+   context's hard exit (`isExit()`), as from `main`.
+6. **Context independence.** Views hold only Go values and `GoType`s;
+   the scheduler and globals are reached through `GoContext.get(node)` at
+   message time, never cached in a view, node or the language
+   (playbook §1.7). Exports use `@GenerateUncached`-compatible static
+   specializations.
+
+Alternatives rejected: `@ExportLibrary` on `Slice`/`Flat`/`Str` (they carry
+no Go type, so a `[]int8` and a `[]int64` could not convert elements; it
+would also put interop dispatch on the hot value classes, truffle-design
+§5.1); running host calls on the host thread (parks fail: it is not a
+goroutine); `ProxyObject`/`ProxyArray` (host-side adapters, not a
+language's exports).
+
+### S3 — Go calling the host and other languages
+
+`graalgo/java` (SPEC §4.3 names it; truffle-design §5.5) is an ordinary Go
+package in graalgo's GOROOT whose body-less functions are intrinsics (D9).
+The stage implements the minimal surface:
+
+```go
+type Value struct{ /* a foreign or host object */ }
+func Eval(language, source string) (Value, error)  // Env.parsePublic + call
+func Import(name string) (Value, error)            // Env.importSymbol (polyglot bindings)
+func Export(name string, v any) error              // Env.exportSymbol (S2's conversions)
+func Class(name string) (Value, error)             // Env.lookupHostSymbol
+func (v Value) IsNull() bool
+func (v Value) Call(args ...any) (Value, error)                  // execute
+func (v Value) Invoke(member string, args ...any) (Value, error) // invokeMember
+func (v Value) New(args ...any) (Value, error)                   // instantiate
+func (v Value) Get(member string) (Value, error)                 // readMember
+func (v Value) String() string                                   // asString, else toDisplayString
+func (v Value) Int() (int64, error); func (v Value) Float() (float64, error); func (v Value) Bool() (bool, error)
+```
+
+A foreign exception (`InteropLibrary.isException`) is returned as a Go
+`error` (`*java.Throwable` semantics of §5.5: message, never a panic). Go
+arguments convert with S2's `ToInterop`, so a Go `func` passed to a guest is
+a `GoFunction` the guest can call back (on a new goroutine, as a host call).
+Host access stays the embedder's policy (`HostAccess`, `allowHostClassLookup`);
+`allowAllAccess` is never used (truffle-design §5.6).
+
+**Guest languages.** No JavaScript or Python distribution is pinned
+(BUG-0243: an owner decision on size, licence and CI cache; options in
+`docs/dev/guest-languages.md` (planned, S3)). Both-way calls with another
+Truffle language are tested against a minimal test-only language registered
+from the test tree; the host (Java) side is real in the examples.
+
+## Invariants
+
+| Invariant | Holds because | Test |
+|---|---|---|
+| In `process` mode nothing changes | the executor routes only when a `Stdio` exists | every differential gate (launchers set `process`) |
+| In `context` mode no call reaches the process's 0–2 | every descriptor word is an `fd` role; *stream* slots never become native words; spawn maps them to pipes; the poller refuses them | `StdioTest` (each row of the emulation table), the `fd`-role table test (`go test ./syscalls`), `test/m1r/stdio.sh` |
+| Output order is the program's | writes are synchronous under the slot lock; the runtime's reports use the same stream; pumps drain before each write | `test/m1r/stdio.sh` (interleaved `print`, stdout, stderr into one stream) |
+| A blocked stdin read never holds a P and is cancellable | off-pool read (`BlockingCall.runTask`), Truffle-blocked wait as every may-block call (ADR-0019) | `test/m1r/stdio.sh` (the read at EOF takes the off-pool path) |
+| Views are typed by the boundary, never by the value | `ToInterop(GoType, v)` | interop protocol tests, per kind |
+| Claimed capabilities are coherent | members never both modifiable and insertable; `isNull` values export nothing else; exact checked exceptions | interop protocol tests (one per message row) |
+| A host call never crashes the program with a panic | caught on its goroutine, thrown as `GoPanicException` | `InteropBundleTest` panic case; the context stays usable |
+| No context state in views, nodes or the language | context via `GoContext.get` at message time | two sequential contexts in `InteropBundleTest` |
+
+## Test matrix
+
+| Layer | S1 | S2 | S3 |
+|---|---|---|---|
+| unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | conversion round trips per kind against `GoType` (property: `ToGo(ToInterop(v)) == v`, printed seed) | — |
+| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report | `InteropBundleTest`: module members, calls per signature shape, variables, panics, errors, maps/slices views, callbacks | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
+| example gate (`test-regression`) | `embed-go-in-java` captures the program's output | `embed-go-calls` | `embed-guest-language` |
+| modes | carrier (default) — the bundle tests run in the default mode only; thread mode is the `test-goroutine-modes` gate's | same | same |
+
+The Polyglot TCK (`truffle-tck-tests`) is not pinned; adding it is BUG-0313.
+
+## Consequences
+
+- An embedder captures, redirects and feeds a Go program's standard streams
+  through the context, as for every Truffle language.
+- `isatty(1)` is false in `context` mode (the descriptor is a pipe):
+  programs that colour terminal output do not, as under a pipe with gc.
+- Known gaps, each a bug row: `dup` of a stream descriptor (BUG-0310), type
+  members of a package and instantiation (BUG-0311), channels/complex/other
+  pointers as opaque handles (BUG-0312), the TCK (BUG-0313).
