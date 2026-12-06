@@ -20,13 +20,10 @@ import graalgo.sched.SchedulerCore;
 public final class ChanOps {
     private ChanOps() {}
 
-    /** Opaque channel handle ({@link GoChan} is the only implementation). */
-    public interface Chan {}
-
     /** {@code ch <- v}. */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static void send(Chan ch, Object value) {
-        requireGoChan(ch).send(value);
+    public static void send(GoChan ch, Object value) {
+        ch.send(value);
     }
 
     /**
@@ -34,8 +31,8 @@ public final class ChanOps {
      * channel is closed and drained.
      */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static GoChan.RecvResult recvOk(Chan ch) {
-        return requireGoChan(ch).recv();
+    public static GoChan.RecvResult recvOk(GoChan ch) {
+        return ch.recv();
     }
 
     /**
@@ -98,15 +95,5 @@ public final class ChanOps {
     }
 
     /** One select case (channel + direction). */
-    public record SelectCase(Chan chan, boolean send, Object sendValue) {}
-
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    private static GoChan requireGoChan(Chan ch) {
-        if (!(ch instanceof GoChan g)) {
-            throw new IllegalArgumentException(
-                    "channel operation on non-GoChan: "
-                            + (ch == null ? "null" : ch.getClass().getName()));
-        }
-        return g;
-    }
+    public record SelectCase(GoChan chan, boolean send, Object sendValue) {}
 }

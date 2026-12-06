@@ -38,7 +38,7 @@ import graalgo.jfr.ParkReason;
  *
  * <p>Subclassing: the class is non-final for {@code TypedChan}, which adds the element type.
  */
-public class GoChan implements ChanOps.Chan {
+public class GoChan {
     private static final java.util.concurrent.atomic.AtomicLong ID_GEN =
             new java.util.concurrent.atomic.AtomicLong(1);
 

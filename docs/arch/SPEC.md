@@ -859,8 +859,8 @@ Each is versioned; each names its compatibility check.
 The intrinsic signatures (GG-0020) are the contract between the Truffle AST
 lowering (Phase 1) and the Java runtime library (Phase 2) `[DECIDED]`. At the
 **Phase-1 interface freeze** the signatures are versioned and documented; Phase 4
-(driver) starts in parallel only after this freeze. Compatibility is checked in
-CI: the AST may only call frozen signatures. **Kill trigger** ([PHASES.md](../archive/PHASES.md) §3):
+(driver) starts in parallel only after this freeze. Compatibility is checked at
+build time: the AST calls the registered intrinsics, and the generated dispatch table fails the build on an unregistered or retyped one. **Kill trigger** ([PHASES.md](../archive/PHASES.md) §3):
 interface freeze impossible without breaking the toil bound → architecture
 replan.
 

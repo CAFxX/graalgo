@@ -147,7 +147,7 @@ public final class SelectOp {
         GoChan[] chans = new GoChan[cases.length];
         for (ChanOps.SelectCase c : cases) {
             if (c.chan() != null) {
-                chans[n++] = requireGoChan(c.chan());
+                chans[n++] = c.chan();
             }
         }
         if (n < chans.length) {
@@ -185,7 +185,7 @@ public final class SelectOp {
                 defaultIndex = i;
                 continue;
             }
-            GoChan ch = requireGoChan(c.chan());
+            GoChan ch = c.chan();
             if (!c.send()) {
                 GoChan.RecvResult r = ch.tryRecv(sched);
                 if (r != null) {
@@ -204,21 +204,12 @@ public final class SelectOp {
         }
         for (int i : order) {
             ChanOps.SelectCase c = cases[i];
-            GoChan ch = requireGoChan(c.chan());
+            GoChan ch = c.chan();
             SelectCaseWaiter w = new SelectCaseWaiter(this, i, ch, c.send(), c.sendValue(), self);
             ch.enqueueSelectWaiter(w, c.send());
             mine.add(w);
         }
         return BLOCKED;
-    }
-
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    private static GoChan requireGoChan(ChanOps.Chan ch) {
-        if (!(ch instanceof GoChan g)) {
-            throw new IllegalArgumentException(
-                    "select on non-GoChan channel: " + ch.getClass());
-        }
-        return g;
     }
 
     // ---- result accessors (read by ChanOps after execute) ----

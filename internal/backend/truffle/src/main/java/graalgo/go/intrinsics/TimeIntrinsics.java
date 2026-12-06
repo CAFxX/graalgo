@@ -158,7 +158,7 @@ final class TimeIntrinsics {
             return false;
         }
         ChanOps.SelectCase[] cases = {
-            new ChanOps.SelectCase((ChanOps.Chan) s.chan, false, null), new ChanOps.SelectCase(null, false, null)
+            new ChanOps.SelectCase((GoChan) s.chan, false, null), new ChanOps.SelectCase(null, false, null)
         };
         return ChanOps.selectGo(cases) == 0;
     }
