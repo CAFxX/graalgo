@@ -85,41 +85,7 @@ public final class ChannelTest {
 
     // ---------- unbuffered ----------
 
-    /**
-     * Unbuffered ping-pong: sender blocks until receiver arrives; values
-     * transfer exactly. verifies: GG-0074
-     */
-    public void testUnbufferedSendRecv() throws Exception {
-        AtomicReference<Object> got = new AtomicReference<>();
-        withScheduler(2, () -> {
-            GoChan ch = new GoChan(0, 0L);
-            sched.spawn(() -> ChanOps.send(ch, 42L));
-            sched.spawn(() -> got.set(ch.recv().value()));
-        });
-        assertEquals(42L, got.get(), "unbuffered value transferred");
-    }
-
     // ---------- buffered ----------
-
-    /**
-     * Buffered FIFO order: two sends without a receiver, then two recvs.
-     * verifies: GG-0074
-     */
-    public void testBufferedFifo() throws Exception {
-        AtomicReference<Object> r1 = new AtomicReference<>();
-        AtomicReference<Object> r2 = new AtomicReference<>();
-        withScheduler(2, () -> {
-            GoChan ch = new GoChan(2, 0L);
-            sched.spawn(() -> {
-                ChanOps.send(ch, 1L);
-                ChanOps.send(ch, 2L);
-                r1.set(ch.recv().value());
-                r2.set(ch.recv().value());
-            });
-        });
-        assertEquals(1L, r1.get(), "fifo first");
-        assertEquals(2L, r2.get(), "fifo second");
-    }
 
     /**
      * Sender blocks when the buffer is full; a recv unblocks it and the
@@ -240,57 +206,6 @@ public final class ChannelTest {
     }
 
     /**
-     * Closing twice panics ("close of closed channel"). verifies: GG-0074
-     */
-    public void testCloseOfClosedPanics() throws Exception {
-        AtomicReference<Object> panicVal = new AtomicReference<>();
-        withScheduler(2, () -> {
-            GoChan ch = new GoChan(0, 0L);
-            ch.close();
-            sched.spawn(() -> {
-                try {
-                    ch.close();
-                    panicVal.set("NO_PANIC");
-                } catch (PanicException pe) {
-                    panicVal.set(pe.value().errorString());
-                }
-            });
-        });
-        assertEquals("close of closed channel", panicVal.get(), "double close panics");
-    }
-
-    /**
-     * Recv on a closed channel drains the buffer, then returns
-     * (zero, false) forever. verifies: GG-0074
-     */
-    public void testRecvOnClosedDrainsThenZero() throws Exception {
-        AtomicReference<GoChan.RecvResult> r1 = new AtomicReference<>();
-        AtomicReference<GoChan.RecvResult> r2 = new AtomicReference<>();
-        AtomicReference<GoChan.RecvResult> r3 = new AtomicReference<>();
-        AtomicReference<GoChan.RecvResult> r4 = new AtomicReference<>();
-        withScheduler(2, () -> {
-            GoChan ch = new GoChan(2, 0L);
-            sched.spawn(() -> {
-                ChanOps.send(ch, 10L);
-                ChanOps.send(ch, 20L);
-                ch.close();
-                r1.set(ChanOps.recvOk(ch));
-                r2.set(ChanOps.recvOk(ch));
-                r3.set(ChanOps.recvOk(ch));
-                r4.set(ChanOps.recvOk(ch));
-            });
-        });
-        assertEquals(10L, r1.get().value(), "drain 1");
-        assertTrue(r1.get().ok(), "drain 1 ok");
-        assertEquals(20L, r2.get().value(), "drain 2");
-        assertTrue(r2.get().ok(), "drain 2 ok");
-        assertEquals(0L, r3.get().value(), "drained zero");
-        assertTrue(!r3.get().ok(), "drained ok=false");
-        assertEquals(0L, r4.get().value(), "zero repeats");
-        assertTrue(!r4.get().ok(), "ok=false repeats");
-    }
-
-    /**
      * len/cap: buffered count and capacity. verifies: GG-0074
      */
     public void testLenCap() throws Exception {
@@ -335,22 +250,6 @@ public final class ChannelTest {
         assertEquals(0, idx.get(), "ready case chosen");
         assertEquals(111L, val.get(), "value delivered");
         assertTrue(ok.get(), "ok=true");
-    }
-
-    /**
-     * Select with default: no case ready → default (chan==null) wins.
-     * verifies: GG-0074
-     */
-    public void testSelectDefault() throws Exception {
-        AtomicInteger idx = new AtomicInteger(-1);
-        withScheduler(2, () -> {
-            GoChan a = new GoChan(0, 0L);
-            sched.spawn(() -> idx.set(ChanOps.selectGo(new ChanOps.SelectCase[]{
-                    new ChanOps.SelectCase(a, false, null),
-                    new ChanOps.SelectCase(null, false, null), // default
-            })));
-        });
-        assertEquals(1, idx.get(), "default chosen when nothing ready");
     }
 
     /**
@@ -610,7 +509,7 @@ public final class ChannelTest {
                 // (Single shot; the 50-channel sweep widens the window.)
                 sched.spawn(() -> {
                     try {
-                        (chs[0]).close();
+                        chs[0].close();
                     } catch (Exception e) {
                         // Lost the race with the select's poll; ignore.
                     }

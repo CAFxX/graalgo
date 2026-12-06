@@ -14,7 +14,7 @@ import com.oracle.truffle.api.nodes.ControlFlowException;
 public final class Goexit extends ControlFlowException {
     private Goexit() {}
 
-    /** Throws the Goexit control-flow exception (frozen). */
+    /** Throws the Goexit control-flow exception. */
     public static void goexit() {
         throw new Goexit();
     }

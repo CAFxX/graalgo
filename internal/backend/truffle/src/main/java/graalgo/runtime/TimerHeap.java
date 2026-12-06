@@ -17,7 +17,7 @@ import graalgo.sched.GoroutineHandle;
  * <ul>
  *   <li>SLEEP entries: {@code sched.unpark(handle)} — the waiter parked
  *       via {@code SchedulerCore.parkCurrent} (sleep only — P2-4:
- *       startTimer never parks).
+ *       a callback never parks).
  *       UNPARK-before-PARKED is safe via the drainer's unparkPending
  *       (P2-D7), so registering before parking cannot lose the wakeup.
  *   <li>CALLBACK entries: the callback runs on the timer thread (gc
@@ -142,8 +142,7 @@ public final class TimerHeap {
 
     /**
      * True while any timer may still fire (gc checkdead: a P with timers
-     * is not dead). Lock-held read: a channel fire offers its wakeup with
-     * the lock held and a sleep/callback fire is counted in
+     * is not dead). Lock-held read: a fire is counted in
      * {@link #firing} until its wakeup is offered, so a false result
      * means every fired wakeup is already in the drainer's inbox.
      */

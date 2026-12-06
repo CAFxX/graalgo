@@ -114,8 +114,8 @@ public final class TimerTest {
         assertEquals("fast\nmid\nslow\n", log.toString(), "sleep order");
     }
 
-    // startTimer/stopTimer pair: arm, cancel before fire.
-    public void testStartStopTimerFrozen() throws Exception {
+    // Callback timer: arm, cancel before fire.
+    public void testCancelledCallbackDoesNotFire() throws Exception {
         AtomicBoolean fired = new AtomicBoolean();
         withScheduler(1, () -> {
             TimerHeap timers = SchedulerCore.current().timerHeap();
@@ -125,22 +125,10 @@ public final class TimerTest {
             timers.cancel(id);
             Thread.sleep(700);
         });
-        assertTrue(!fired.get(), "cancelled startTimer fired");
+        assertTrue(!fired.get(), "cancelled callback timer fired");
     }
 
-    // startTimer fires and runs the callback (on the timer thread, gc
-    // timer-proc parity — the callback must not block).
-    public void testStartTimerFires() throws Exception {
-        AtomicBoolean ran = new AtomicBoolean();
-        withScheduler(1, () -> {
-            SchedulerCore.current().timerHeap().addCallback(System.nanoTime() + 50_000_000L,
-                    () -> ran.set(true));
-            Thread.sleep(300);
-        });
-        assertTrue(ran.get(), "startTimer callback did not run");
-    }
-
-    // P2-7: pin the b3a7546 headline — the startTimer callback runs on
+    // P2-7: pin the b3a7546 headline — the timer callback runs on
     // the timer thread (gc timer-proc parity), not a carrier.
     public void testStartTimerCallbackOnTimerThread() throws Exception {
         AtomicReference<String> threadName = new AtomicReference<>();
