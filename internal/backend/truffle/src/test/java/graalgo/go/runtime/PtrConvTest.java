@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * verifies: GG-0062 (the pointer model's conversions agree with the generic path through plans)
+ * verifies: GG-0075 (the pointer model's conversions agree with the generic path through plans)
  *
  * <p>{@link PtrConv} plans stand in for {@link Unsafe#convert}/{@link Unsafe#convertSliced} in
  * compiled code. The generic path is the oracle: a conversion node is simulated (plans recorded
