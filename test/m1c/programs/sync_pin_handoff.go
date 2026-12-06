@@ -1,6 +1,6 @@
 //m1c:ldflags -checklinkname=0
 
-// The starving mutex's direct handoff inside a pin section (BUG-0290). gc's
+// The starving mutex's direct handoff inside a pin section (BUG-0270). gc's
 // semrelease1 yields to the waiter that received the handoff only when the
 // releaser holds no runtime lock (m.locks == 0), and procPin is such a lock:
 // sync.Pool.pinSlow releases allPoolsMu in a deferred call while still pinned,

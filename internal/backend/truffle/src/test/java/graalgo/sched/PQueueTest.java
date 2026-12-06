@@ -1,6 +1,8 @@
 package graalgo.sched;
 
 import java.util.ArrayDeque;
+import java.lang.ref.Reference;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -90,6 +92,109 @@ public final class PQueueTest {
             }
             assertTrue(a.localSize() == ma.size() && b.localSize() == mb.size(), "sizes, step " + step);
         }
+    }
+
+    private static WeakReference<GoroutineHandle>[] weak(GoroutineHandle[] hs, int from, int to) {
+        @SuppressWarnings("unchecked")
+        WeakReference<GoroutineHandle>[] w = new WeakReference[to - from];
+        for (int i = from; i < to; i++) {
+            w[i - from] = new WeakReference<>(hs[i]);
+        }
+        return w;
+    }
+
+    /** Collects until every reference of {@code w} is cleared; the number still alive otherwise. */
+    private static int alive(WeakReference<GoroutineHandle>[] w) {
+        int alive = w.length;
+        // Bounded: System.gc() is a synchronous full collection, so a few rounds settle it.
+        for (int round = 0; round < 20 && alive > 0; round++) {
+            System.gc();
+            alive = 0;
+            for (WeakReference<GoroutineHandle> r : w) {
+                alive += r.get() != null ? 1 : 0;
+            }
+        }
+        return alive;
+    }
+
+    /**
+     * An entry the ring has handed out is no longer retained by it (a dead goroutine's handle
+     * would otherwise stay reachable until its slot is next overwritten): after pop, after the
+     * overflow's claimed half and after a steal (the entry that runs at once and the ones the
+     * thief later pops), every taken handle is collectible while the entries still queued stay
+     * reachable and in order. Mutation: pop, takeHalfForOverflow or stealFrom leaves its slot
+     * set — red (BUG-0300).
+     */
+    public void testTakenEntriesAreNotRetained() {
+        // The Ps stay reachable (fenced) while the handles are checked: a collected ring
+        // would prove nothing.
+        P popped = new P(0);
+        assertTrue(alive(popScenario(popped)) == 0, "popped entries still reachable");
+        P overflowed = new P(1);
+        assertTrue(alive(overflowScenario(overflowed)) == 0, "overflowed entries still reachable");
+        P victim = new P(2);
+        P thief = new P(3);
+        assertTrue(alive(stealScenario(victim, thief)) == 0, "stolen entries still reachable");
+        Reference.reachabilityFence(popped);
+        Reference.reachabilityFence(overflowed);
+        Reference.reachabilityFence(victim);
+        Reference.reachabilityFence(thief);
+    }
+
+    // The scenarios build and drop their strong references in their own frames: an interpreter
+    // frame keeps every reference-typed local alive, so a caller's locals would hide the result.
+
+    /** Pushes a ring full, pops it all; the handles are then referenced by nothing but the ring. */
+    private static WeakReference<GoroutineHandle>[] popScenario(P p) {
+        GoroutineHandle[] hs = handles(P.RING);
+        WeakReference<GoroutineHandle>[] w = weak(hs, 0, hs.length);
+        for (GoroutineHandle g : hs) {
+            assertTrue(p.push(g), "push");
+        }
+        for (int i = 0; i < hs.length; i++) {
+            assertTrue(p.pop() == hs[i], "pop order");
+        }
+        return w;
+    }
+
+    /** The older half of a full ring is claimed into a batch that is then dropped. */
+    private static WeakReference<GoroutineHandle>[] overflowScenario(P p) {
+        GoroutineHandle[] hs = handles(P.RING);
+        WeakReference<GoroutineHandle>[] w = weak(hs, 0, P.RING / 2);
+        for (GoroutineHandle g : hs) {
+            assertTrue(p.push(g), "push");
+        }
+        assertTrue(p.takeHalfForOverflow(new GoroutineHandle[P.RING / 2]) == P.RING / 2, "claimed half");
+        for (int i = P.RING / 2; i < P.RING; i++) {
+            assertTrue(p.pop() == hs[i], "unclaimed entries stay queued, in order");
+        }
+        return w;
+    }
+
+    /**
+     * The victim's holder laps its ring after the steal (a thief cannot clear the victim's slots),
+     * then the thief runs the newest stolen entry and pops the others.
+     */
+    private static WeakReference<GoroutineHandle>[] stealScenario(P victim, P thief) {
+        GoroutineHandle[] hs = handles(64);
+        WeakReference<GoroutineHandle>[] w = weak(hs, 0, hs.length);
+        for (GoroutineHandle g : hs) {
+            assertTrue(victim.push(g), "push");
+        }
+        assertTrue(thief.stealFrom(victim) == hs[31], "newest stolen runs");
+        while (victim.pop() != null) {
+            // the victim runs the 32 it kept
+        }
+        for (GoroutineHandle g : handles(P.RING)) {
+            assertTrue(victim.push(g), "lap push");
+        }
+        while (victim.pop() != null) {
+            // and its own lap, which overwrote every slot the thief had claimed
+        }
+        while (thief.pop() != null) {
+            // the thief runs the 31 it queued
+        }
+        return w;
     }
 
     /**

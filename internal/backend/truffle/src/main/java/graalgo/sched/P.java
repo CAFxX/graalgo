@@ -101,6 +101,7 @@ final class P {
             }
             GoroutineHandle g = ring[h & MASK];
             if (HEAD.compareAndSet(this, h, h + 1)) {
+                ring[h & MASK] = null; // the slot is the holder's again: a taken entry is not retained
                 return g;
             }
         }
@@ -121,13 +122,22 @@ final class P {
         for (int i = 0; i < n; i++) {
             batch[i] = ring[(h + i) & MASK];
         }
-        return HEAD.compareAndSet(this, h, h + n) ? n : 0;
+        if (!HEAD.compareAndSet(this, h, h + n)) {
+            return 0;
+        }
+        for (int i = 0; i < n; i++) {
+            ring[(h + i) & MASK] = null; // claimed: the caller's batch owns them now
+        }
+        return n;
     }
 
     /**
      * Holder of this P, whose ring is empty: steals half of {@code victim}'s ring into this
      * one and returns one of the stolen goroutines to run now, or null when there was nothing
-     * to steal. Lock-free: a failed claim means another taker made progress.
+     * to steal. Lock-free: a failed claim means another taker made progress. The victim's claimed
+     * slots keep their (stale) references until its holder takes or overwrites them: a thief
+     * cannot clear them, the holder may already have refilled them. That retention is bounded by
+     * {@link #RING} per P.
      */
     GoroutineHandle stealFrom(P victim) {
         int myTail = (int) TAIL.getOpaque(this);
@@ -153,6 +163,7 @@ final class P {
         steals += n;
         n--;
         GoroutineHandle g = ring[(myTail + n) & MASK];
+        ring[(myTail + n) & MASK] = null; // it runs now: this slot lies beyond the tail
         if (n > 0) {
             TAIL.setVolatile(this, myTail + n);
         }
