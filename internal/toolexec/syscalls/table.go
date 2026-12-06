@@ -83,8 +83,10 @@ type Role struct {
 	Type  string
 	Size  int64
 	Scale int64
-	// FD: a Val that is a descriptor, which a site may take from a caller's
-	// uintptr parameter (os.File.Fd() is a uintptr).
+	// FD: a Val that is a descriptor of the program (a dirfd too; AT_FDCWD
+	// passes through): the executor tells descriptors from other integers by
+	// it, and a site may take one from a caller's uintptr parameter
+	// (os.File.Fd() is a uintptr).
 	FD bool
 	// Sel: the values the executor accepts.
 	Values []int64
@@ -265,7 +267,7 @@ func Parse(text string) (*Table, error) {
 		}
 		for k, r := range e.Roles {
 			if r.Kind == Iov {
-				if r.LenArg >= len(e.Roles) || r.LenArg == k || e.Roles[r.LenArg].Kind != Val {
+				if r.LenArg >= len(e.Roles) || r.LenArg == k || e.Roles[r.LenArg].Kind != Val || e.Roles[r.LenArg].FD {
 					return nil, bad("%s: count argument %d is not a val role of the entry", r, r.LenArg+1)
 				}
 			}
@@ -277,11 +279,11 @@ func Parse(text string) (*Table, error) {
 			}
 			if lr := e.Roles[r.LenArg]; r.LenIndirect && (lr.Kind != Struct || lr.Size != 4) {
 				return nil, bad("%s: length argument %d is not a 4-byte struct role", r, r.LenArg+1)
-			} else if !r.LenIndirect && lr.Kind != Val {
+			} else if !r.LenIndirect && (lr.Kind != Val || lr.FD) {
 				return nil, bad("%s: length argument %d is not a val role of the entry", r, r.LenArg+1)
 			}
 		}
-		if e.Ready != 0 && (len(e.Roles) == 0 || e.Roles[0].Kind != Val) {
+		if e.Ready != 0 && (len(e.Roles) == 0 || !e.Roles[0].FD) {
 			// a1 is the descriptor that is polled; the transfer length, when
 			// the call has one, is the first buffer's (a write the pipe has
 			// room for does not wait).

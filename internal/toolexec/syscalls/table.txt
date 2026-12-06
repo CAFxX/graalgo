@@ -43,7 +43,8 @@
 #        with a fallback, never a way to silence a missing entry.
 # ROLE   one per argument word that the call uses, a1 first:
 #          val                    an integer
-#          fd                     ... a descriptor (a site may pass its caller's uintptr)
+#          fd                     ... a descriptor of the program (a dirfd too; AT_FDCWD
+#                                 passes through; a site may pass its caller's uintptr)
 #          cstr                   pointer to NUL-terminated bytes (in)
 #          bytes(LEN,in)          pointer to a[LEN] bytes, read by the kernel
 #          bytes(LEN,out,result)  ... written by the kernel; the result
@@ -102,11 +103,11 @@
 #        Not in the table yet (each fails loudly when reached): pointers to
 #        other values that hold pointers, ioctls beyond the terminal ones.
 
-0   read       rd     val bytes(3,out,result) val
-1   write      wr     val bytes(3,in) val
-3   close      -      val
-5   fstat      -      val struct(syscall.Stat_t,144,out)
-8   lseek      -      val val val
+0   read       rd     fd  bytes(3,out,result) val
+1   write      wr     fd  bytes(3,in) val
+3   close      -      fd
+5   fstat      -      fd  struct(syscall.Stat_t,144,out)
+8   lseek      -      fd  val val
 # ioctl selects by request (variants, see the grammar): the terminal requests of
 # golang.org/x/term and isatty (the kernel's struct termios is 36 bytes, winsize
 # 8), the process-group requests and FIONREAD. Any other request is refused.
@@ -116,31 +117,31 @@
 16  ioctl      -      val sel(0x5414) struct(winsize,8,in) abi
 16  ioctl      -      val sel(0x540f,0x5429,0x541b) struct(int32,4,out) abi
 16  ioctl      -      val sel(0x5410) struct(int32,4,in)
-17  pread64    rd     val bytes(3,out,result) val val
-18  pwrite64   wr     val bytes(3,in) val val
+17  pread64    rd     fd  bytes(3,out,result) val val
+18  pwrite64   wr     fd  bytes(3,in) val val
 # writev (net.Buffers) and sendmsg/recvmsg (ReadMsgUDP, descriptor passing): the
 # first transfer through pointers to Go objects that hold pointers. Their size is
 # the sum over the elements, so a write is never taken for one that does not wait.
-20  writev     wr     val iov(3,in) val
+20  writev     wr     fd  iov(3,in) val
 35  nanosleep  block  struct(syscall.Timespec,16,in) struct(syscall.Timespec,16,out,eintr)
-32  dup        -      val
-33  dup2       -      val val
+32  dup        -      fd
+33  dup2       -      fd  fd
 39  getpid     -
-40  sendfile   wr     val val struct(int64,8,out) val
+40  sendfile   wr     fd  fd  struct(int64,8,out) val
 41  socket     -      val val val
-42  connect    wr     val bytes(3,in) val
-44  sendto     wr     val bytes(3,in) val val bytes(6,in) val
-45  recvfrom   rd     val bytes(3,out,result) val val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
-46  sendmsg    wr     val msghdr(in) val
-47  recvmsg    rd     val msghdr(out) val
-48  shutdown   -      val val
-49  bind       -      val bytes(3,in) val
-50  listen     -      val val
-51  getsockname -     val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
-52  getpeername -     val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
+42  connect    wr     fd  bytes(3,in) val
+44  sendto     wr     fd  bytes(3,in) val val bytes(6,in) val
+45  recvfrom   rd     fd  bytes(3,out,result) val val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
+46  sendmsg    wr     fd  msghdr(in) val
+47  recvmsg    rd     fd  msghdr(out) val
+48  shutdown   -      fd  val
+49  bind       -      fd  bytes(3,in) val
+50  listen     -      fd  val
+51  getsockname -     fd  struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
+52  getpeername -     fd  struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out)
 53  socketpair -      val val val struct([2]int32,8,out)
-54  setsockopt -      val val val bytes(5,in) val
-55  getsockopt -      val val val bytes(*5,out,all) struct(syscall._Socklen,4,out)
+54  setsockopt -      fd  val val bytes(5,in) val
+55  getsockopt -      fd  val val bytes(*5,out,all) struct(syscall._Socklen,4,out)
 # wait4 / waitid: os.Process.Wait on a child (no pidfd, see pidfd_open). They
 # block until the child changes state, so they leave the carrier pool.
 61  wait4      block  val struct(syscall._C_int,4,out) val struct(syscall.Rusage,144,out)
@@ -153,20 +154,20 @@
 # lock commands, whose argument is a *Flock_t (syscall.FcntlFlock, which issues
 # the call through the variable fcntl64Syscall): F_GETLK/F_OFD_GETLK fill it,
 # F_SETLK/F_OFD_SETLK read it, F_SETLKW/F_OFD_SETLKW wait for the lock.
-72  fcntl      -      val sel(0,1,2,3,4,1030,1031,1032) val
+72  fcntl      -      fd  sel(0,1,2,3,4,1030,1031,1032) val
 72  fcntl      -      fd sel(5,36) struct(syscall.Flock_t,32,out)
 72  fcntl      -      fd sel(6,37) struct(syscall.Flock_t,32,in)
 72  fcntl      block  fd sel(7,38) struct(syscall.Flock_t,32,in)
 site fcntl64syscall 72
-74  fsync      block  val
-75  fdatasync  block  val
+74  fsync      block  fd
+75  fdatasync  block  fd
 76  truncate   -      cstr val
-77  ftruncate  -      val val
+77  ftruncate  -      fd  val
 79  getcwd     -      bytes(2,out,result) val
 80  chdir      -      cstr
-81  fchdir     -      val
-91  fchmod     -      val val
-93  fchown     -      val val val
+81  fchdir     -      fd
+91  fchmod     -      fd  val
+93  fchown     -      fd  val val
 95  umask      -      val
 # gettimeofday: gc reaches it through the vDSO (syscall.gettimeofday, an intrinsic of
 # the backend that issues this entry), so no call site names it.
@@ -194,36 +195,36 @@ site fcntl64syscall 72
 157 prctl      -      sel(15) cstr abi
 157 prctl      -      sel(16) struct(comm,16,out) abi
 186 gettid     -
-217 getdents64 -      val bytes(3,out,result) val
+217 getdents64 -      fd  bytes(3,out,result) val
 247 waitid     block  val val struct(unix.SiginfoChild,128,out) val struct(syscall.Rusage,144,out)
-257 openat     block  val cstr val val
-258 mkdirat    -      val cstr val
-260 fchownat   -      val cstr val val val
-262 newfstatat -      val cstr struct(syscall.Stat_t,144,out) val
-263 unlinkat   -      val cstr val
-264 renameat   -      val cstr val cstr
-265 linkat     -      val cstr val cstr val
-266 symlinkat  -      cstr val cstr
-267 readlinkat -      val cstr bytes(4,out,result) val
-268 fchmodat   -      val cstr val
-269 faccessat  -      val cstr val
+257 openat     block  fd  cstr val val
+258 mkdirat    -      fd  cstr val
+260 fchownat   -      fd  cstr val val val
+262 newfstatat -      fd  cstr struct(syscall.Stat_t,144,out) val
+263 unlinkat   -      fd  cstr val
+264 renameat   -      fd  cstr fd  cstr
+265 linkat     -      fd  cstr fd  cstr val
+266 symlinkat  -      cstr fd  cstr
+267 readlinkat -      fd  cstr bytes(4,out,result) val
+268 fchmodat   -      fd  cstr val
+269 faccessat  -      fd  cstr val
 # splice blocks unless SPLICE_F_NONBLOCK is set in its flags, which the table
 # cannot see: it always leaves the carrier pool.
-275 splice     block  val struct(int64,8,out) val struct(int64,8,out) val val
-280 utimensat  -      val cstr struct([2]syscall.Timespec,32,in) val
-285 fallocate  -      val val val val
-288 accept4    rd     val struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out) val
-292 dup3       -      val val val
+275 splice     block  fd  struct(int64,8,out) fd  struct(int64,8,out) val val
+280 utimensat  -      fd  cstr struct([2]syscall.Timespec,32,in) val
+285 fallocate  -      fd  val val val
+288 accept4    rd     fd  struct(syscall.RawSockaddrAny,112,out) struct(syscall._Socklen,4,out) val
+292 dup3       -      fd  fd  val
 293 pipe2      -      struct([2]syscall._C_int,8,out) val
 302 prlimit64  -      val val struct(syscall.Rlimit,16,in) struct(syscall.Rlimit,16,out)
 318 getrandom  -      bytes(2,out,result) val val
-326 copy_file_range block val struct(int64,8,out) val struct(int64,8,out) val val
+326 copy_file_range block fd  struct(int64,8,out) fd  struct(int64,8,out) val val
 # pidfd_open: the first call of os's pidfd probe (os.checkPidfd), which
 # os.StartProcess and os.FindProcess run. On ENOSYS os uses no process
 # handles: a child is waited for by wait4/waitid on its pid.
 434 pidfd_open enosys
-439 faccessat2 -      val cstr val val
-452 fchmodat2  -      val cstr val val
+439 faccessat2 -      fd  cstr val val
+452 fchmodat2  -      fd  cstr val val
 
 # afterfork FUNC: a function of syscall's fork/exec glue whose system calls
 # all run in a forked child, or in the parent once the child exists. Their

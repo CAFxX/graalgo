@@ -15,9 +15,16 @@ final class Role {
     static final int K_VAL = 0, K_CSTR = 1, K_BYTES = 2, K_STRUCT = 3, K_IOV = 4, K_MSGHDR = 5;
 
     static final Role VAL = new Role(K_VAL, -1, false, false);
+    /**
+     * A value that is a descriptor of the program: passed to the kernel as {@link #VAL} is, except
+     * that the executor can recognise it (a program's standard descriptors are routed to its context).
+     */
+    static final Role FD = new Role();
     static final Role CSTR = new Role(K_CSTR, -1, false, false);
 
     final int kind;
+    /** True only for {@link #FD}, whose kind is {@link #K_VAL}. */
+    final boolean fd;
     /** Bytes: the 0-based index of the length argument. */
     final int lenArg;
     /** Bytes: the kernel writes the buffer (copied back after the call). */
@@ -44,6 +51,7 @@ final class Role {
 
     private Role(int kind, int lenArg, boolean out, boolean filledResult, boolean lenIndirect, long size, long scale,
             boolean outOnEintr) {
+        this.fd = false;
         this.outOnEintr = outOnEintr;
         this.scale = scale;
         this.kind = kind;
@@ -56,6 +64,19 @@ final class Role {
 
     private Role(int kind, int lenArg, boolean out, boolean filledResult) {
         this(kind, lenArg, out, filledResult, false, 0);
+    }
+
+    /** {@link #FD}. */
+    private Role() {
+        this.fd = true;
+        this.kind = K_VAL;
+        this.lenArg = -1;
+        this.out = false;
+        this.filledResult = false;
+        this.lenIndirect = false;
+        this.scale = 1;
+        this.size = 0;
+        this.outOnEintr = false;
     }
 
     static Role bytes(int lenArg, boolean out, boolean filledResult) {

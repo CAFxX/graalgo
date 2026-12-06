@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -70,6 +71,7 @@ func TestCheckCatchesPlantedErrors(t *testing.T) {
 		{"struct of the wrong type", "302 prlimit64 - val val struct(syscall.Timespec,16,in) struct(syscall.Rlimit,16,out)", "passes ptr:syscall.Rlimit at a3, declared struct(syscall.Timespec,16,in)"},
 		{"struct declared val", "302 prlimit64 - val val val struct(syscall.Rlimit,16,out)", "passes ptr:syscall.Rlimit at a3, declared val"},
 		{"struct pointer undeclared", "302 prlimit64 - val val struct(syscall.Rlimit,16,in)", "passes ptr:syscall.Rlimit at a4, which the entry does not declare"},
+		{"pointer declared fd", "257 openat block fd fd val val", "passes cstr at a2, declared fd"},
 		{"selector passed a pointer", "0 read block val sel(1,2) val", "passes buf:byte at a2, declared sel(1,2)"},
 		{"trap constant of another call", "262 unlinkat - val cstr struct(syscall.Stat_t,144,out) val", "as SYS_fstatattrap, not unlinkat"},
 		{"socket address declared val", "49 bind - val val val", "passes rawptr at a2, declared val"},
@@ -77,10 +79,10 @@ func TestCheckCatchesPlantedErrors(t *testing.T) {
 		{"indirect length of the wrong type", "55 getsockopt - val val val bytes(*5,out,all) struct(syscall.Linger,4,out)", "passes ptr:syscall._Socklen at a5, declared struct(syscall.Linger,4,out)"},
 		{"socket option length declared a value", "55 getsockopt - val val val bytes(5,out,all) val", "the length of the rawptr buffer at a4 is not a value"},
 		{"struct with pointers", "46 sendmsg - val struct(syscall.Msghdr,56,in) val", "syscall.Msghdr at a2 holds pointers"},
-		{"iovec count from the wrong argument", "20 writev wr val iov(1,in) val", "is not a1 = uintptr(len(iovecs))"},
-		{"iovec array declared bytes", "20 writev wr val bytes(3,in) val", "passes buf:syscall.Iovec at a2, declared bytes(3,in)"},
-		{"msghdr declared bytes", "46 sendmsg wr val bytes(3,in) val", "passes ptr:syscall.Msghdr at a2, declared bytes(3,in)"},
-		{"msghdr declared val", "47 recvmsg rd val val val", "passes ptr:syscall.Msghdr at a2, declared val"},
+		{"iovec count from the wrong argument", "20 writev block val iov(1,in) val", "is not a1 = uintptr(len(iovecs))"},
+		{"iovec array declared bytes", "20 writev wr fd bytes(3,in) val", "passes buf:syscall.Iovec at a2, declared bytes(3,in)"},
+		{"msghdr declared bytes", "46 sendmsg wr fd bytes(3,in) val", "passes ptr:syscall.Msghdr at a2, declared bytes(3,in)"},
+		{"msghdr declared val", "47 recvmsg rd fd val val", "passes ptr:syscall.Msghdr at a2, declared val"},
 		{"array of the wrong element size", "115 getgroups - val array(1,syscall._Gid_t,8,out)", "is 4 bytes, declared 8"},
 		{"array of the wrong element type", "115 getgroups - val array(1,syscall.Timespec,4,out)", "declared array(1,syscall.Timespec,4,out)"},
 		{"variant derived from no site", "72 fcntl - val sel(0,1,2,3,4,1030,1031,1032) val\n72 fcntl - fd sel(5,36) struct(syscall.Flock_t,32,out)", "variant sel(5,36) has no call site"},
@@ -120,6 +122,9 @@ func TestParseErrors(t *testing.T) {
 		"0 read block struct(syscall.Rlimit,16,in,eintr)",                                 // the kernel writes no in struct
 		"0 read block struct(syscall.Rlimit,16,out,intr)",                                 // unknown fourth word
 		"0 read block\n0 read block",                                                      // duplicate
+		"0 read rd val bytes(3,out,result) val",                                           // rd without an fd at a1
+		"1 write wr val bytes(3,in) val",                                                  // wr without an fd at a1
+		"0 read block fd bytes(3,out,result) fd",                                          // a length that is an fd, not a val
 		"76 truncate wr cstr bytes(1,in)",                                                 // wr without a descriptor at a1
 		"55 getsockopt - val val val bytes(*6,out,all) val",                               // an indirect length beyond the roles
 		"55 getsockopt - val val val bytes(*3,out,all) val val",                           // an indirect length that is a val
@@ -131,11 +136,11 @@ func TestParseErrors(t *testing.T) {
 		"72 fcntl - val sel(1) val\n72 fcntl - sel(2) val val",                            // selectors at different positions
 		"72 fcntl - val sel(1) val\n73 fcntl - val sel(2) val",                            // one name, two numbers
 		"72 fcntl - val sel(1) val\n73 flock - val sel(1) val\n72 flock - val sel(2) val", // a number under two names
-		"20 writev wr val iov(2,in) val",                                                  // the count is the iovec itself
-		"20 writev wr val iov(3,in) struct(syscall.Rlimit,16,in)",                         // the count is not a value
-		"20 writev wr val iov(7,in) val",                                                  // the count is out of range
-		"20 writev wr val iov(3,sideways) val",                                            // bad direction
-		"46 sendmsg wr val msghdr(sideways) val",                                          // bad direction
+		"20 writev wr fd iov(2,in) val",                                                   // the count is the iovec itself
+		"20 writev wr fd iov(3,in) struct(syscall.Rlimit,16,in)",                          // the count is not a value
+		"20 writev wr fd iov(7,in) val",                                                   // the count is out of range
+		"20 writev wr fd iov(3,sideways) val",                                             // bad direction
+		"46 sendmsg wr fd msghdr(sideways) val",                                           // bad direction
 		"115 getgroups - val array(1,syscall._Gid_t,1,out)",                               // an element of one byte is bytes
 		"115 getgroups - val array(1,,4,out)",                                             // no type
 		"115 getgroups - val array(1,syscall._Gid_t,4,rw)",                                // bad direction
@@ -189,6 +194,54 @@ func TestRoleRoundTrip(t *testing.T) {
 		if err != nil || r.String() != s {
 			t.Errorf("parseRole(%q) = %v, %v", s, r, err)
 		}
+	}
+}
+
+// TestFdRole: fd reads and prints as "fd", behaves as val for the checker, and
+// reaches the Java table as Role.FD.
+func TestFdRole(t *testing.T) {
+	tab, err := Parse("3 close - fd\n8 lseek - fd val val")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := tab.Entries[0].Roles[0]; r.Kind != Val || !r.FD {
+		t.Fatalf("close a1 parsed as %+v, want a descriptor", r)
+	}
+	// The scan sees a descriptor as a val: the checker accepts it at an fd.
+	for _, p := range Check(tab, stdSites(t)) {
+		t.Error(p)
+	}
+	java := tab.Java()
+	for _, want := range []string{"Entry(8, \"lseek\", false, 0, new Role[] {Role.FD, Role.VAL, Role.VAL})", "Entry(3, \"close\", false, 0, new Role[] {Role.FD})"} {
+		if !strings.Contains(java, want) {
+			t.Errorf("Java table lacks %q:\n%s", want, java)
+		}
+	}
+}
+
+// TestRolesRoundTrip: every role of the checked-in table prints as the text
+// it was parsed from.
+func TestRolesRoundTrip(t *testing.T) {
+	kinds, fds := map[Kind]bool{}, 0
+	for _, e := range Default.Entries {
+		for _, r := range e.Roles {
+			kinds[r.Kind] = true
+			if r.FD {
+				fds++
+			}
+			back, err := parseRole(r.String())
+			if err != nil || !reflect.DeepEqual(back, r) {
+				t.Errorf("%s: role %q parses back as %+v (err %v), want %+v", e.Name, r, back, err, r)
+			}
+		}
+	}
+	for _, k := range []Kind{Val, CStr, Bytes, Struct, Sel, Iov, Msghdr} {
+		if !kinds[k] {
+			t.Errorf("the table uses no role of kind %d: the round trip does not cover it", k)
+		}
+	}
+	if fds == 0 {
+		t.Error("the table uses no fd role: the round trip does not cover it")
 	}
 }
 

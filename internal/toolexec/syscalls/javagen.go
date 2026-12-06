@@ -82,6 +82,10 @@ func javaEntry(e Entry) string {
 	for _, r := range e.Roles {
 		switch r.Kind {
 		case Val:
+			if r.FD {
+				roles = append(roles, "Role.FD")
+				break
+			}
 			roles = append(roles, "Role.VAL")
 		case CStr:
 			roles = append(roles, "Role.CSTR")

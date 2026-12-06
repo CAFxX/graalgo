@@ -13,11 +13,11 @@ final class SyscallTable {
     private static final Entry[] BY_NR = new Entry[453];
 
     static {
-        BY_NR[0] = new Entry(0, "read", true, 114, new Role[] {Role.VAL, Role.bytes(2, true, true), Role.VAL});
-        BY_NR[1] = new Entry(1, "write", true, 119, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL});
-        BY_NR[3] = new Entry(3, "close", false, 0, new Role[] {Role.VAL});
-        BY_NR[5] = new Entry(5, "fstat", false, 0, new Role[] {Role.VAL, Role.struct(144, true)});
-        BY_NR[8] = new Entry(8, "lseek", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
+        BY_NR[0] = new Entry(0, "read", true, 114, new Role[] {Role.FD, Role.bytes(2, true, true), Role.VAL});
+        BY_NR[1] = new Entry(1, "write", true, 119, new Role[] {Role.FD, Role.bytes(2, false, false), Role.VAL});
+        BY_NR[3] = new Entry(3, "close", false, 0, new Role[] {Role.FD});
+        BY_NR[5] = new Entry(5, "fstat", false, 0, new Role[] {Role.FD, Role.struct(144, true)});
+        BY_NR[8] = new Entry(8, "lseek", false, 0, new Role[] {Role.FD, Role.VAL, Role.VAL});
         BY_NR[16] = Entry.variants(16, "ioctl", 1,
                 new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21505L), Role.struct(36, true)}),
                 new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21506L, 21507L, 21508L), Role.struct(36, false)}),
@@ -25,46 +25,46 @@ final class SyscallTable {
                 new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21524L), Role.struct(8, false)}),
                 new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21519L, 21545L, 21531L), Role.struct(4, true)}),
                 new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21520L), Role.struct(4, false)}));
-        BY_NR[17] = new Entry(17, "pread64", true, 114, new Role[] {Role.VAL, Role.bytes(2, true, true), Role.VAL, Role.VAL});
-        BY_NR[18] = new Entry(18, "pwrite64", true, 119, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL, Role.VAL});
-        BY_NR[20] = new Entry(20, "writev", true, 119, new Role[] {Role.VAL, Role.iov(2, false), Role.VAL});
-        BY_NR[32] = new Entry(32, "dup", false, 0, new Role[] {Role.VAL});
-        BY_NR[33] = new Entry(33, "dup2", false, 0, new Role[] {Role.VAL, Role.VAL});
+        BY_NR[17] = new Entry(17, "pread64", true, 114, new Role[] {Role.FD, Role.bytes(2, true, true), Role.VAL, Role.VAL});
+        BY_NR[18] = new Entry(18, "pwrite64", true, 119, new Role[] {Role.FD, Role.bytes(2, false, false), Role.VAL, Role.VAL});
+        BY_NR[20] = new Entry(20, "writev", true, 119, new Role[] {Role.FD, Role.iov(2, false), Role.VAL});
+        BY_NR[32] = new Entry(32, "dup", false, 0, new Role[] {Role.FD});
+        BY_NR[33] = new Entry(33, "dup2", false, 0, new Role[] {Role.FD, Role.FD});
         BY_NR[35] = new Entry(35, "nanosleep", true, 0, new Role[] {Role.struct(16, false), Role.structOnEintr(16)});
         BY_NR[39] = new Entry(39, "getpid", false, 0, new Role[] {});
-        BY_NR[40] = new Entry(40, "sendfile", true, 119, new Role[] {Role.VAL, Role.VAL, Role.struct(8, true), Role.VAL});
+        BY_NR[40] = new Entry(40, "sendfile", true, 119, new Role[] {Role.FD, Role.FD, Role.struct(8, true), Role.VAL});
         BY_NR[41] = new Entry(41, "socket", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
-        BY_NR[42] = new Entry(42, "connect", true, 119, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL});
-        BY_NR[44] = new Entry(44, "sendto", true, 119, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL, Role.VAL, Role.bytes(5, false, false), Role.VAL});
-        BY_NR[45] = new Entry(45, "recvfrom", true, 114, new Role[] {Role.VAL, Role.bytes(2, true, true), Role.VAL, Role.VAL, Role.struct(112, true), Role.struct(4, true)});
-        BY_NR[46] = new Entry(46, "sendmsg", true, 119, new Role[] {Role.VAL, Role.msghdr(false), Role.VAL});
-        BY_NR[47] = new Entry(47, "recvmsg", true, 114, new Role[] {Role.VAL, Role.msghdr(true), Role.VAL});
-        BY_NR[48] = new Entry(48, "shutdown", false, 0, new Role[] {Role.VAL, Role.VAL});
-        BY_NR[49] = new Entry(49, "bind", false, 0, new Role[] {Role.VAL, Role.bytes(2, false, false), Role.VAL});
-        BY_NR[50] = new Entry(50, "listen", false, 0, new Role[] {Role.VAL, Role.VAL});
-        BY_NR[51] = new Entry(51, "getsockname", false, 0, new Role[] {Role.VAL, Role.struct(112, true), Role.struct(4, true)});
-        BY_NR[52] = new Entry(52, "getpeername", false, 0, new Role[] {Role.VAL, Role.struct(112, true), Role.struct(4, true)});
+        BY_NR[42] = new Entry(42, "connect", true, 119, new Role[] {Role.FD, Role.bytes(2, false, false), Role.VAL});
+        BY_NR[44] = new Entry(44, "sendto", true, 119, new Role[] {Role.FD, Role.bytes(2, false, false), Role.VAL, Role.VAL, Role.bytes(5, false, false), Role.VAL});
+        BY_NR[45] = new Entry(45, "recvfrom", true, 114, new Role[] {Role.FD, Role.bytes(2, true, true), Role.VAL, Role.VAL, Role.struct(112, true), Role.struct(4, true)});
+        BY_NR[46] = new Entry(46, "sendmsg", true, 119, new Role[] {Role.FD, Role.msghdr(false), Role.VAL});
+        BY_NR[47] = new Entry(47, "recvmsg", true, 114, new Role[] {Role.FD, Role.msghdr(true), Role.VAL});
+        BY_NR[48] = new Entry(48, "shutdown", false, 0, new Role[] {Role.FD, Role.VAL});
+        BY_NR[49] = new Entry(49, "bind", false, 0, new Role[] {Role.FD, Role.bytes(2, false, false), Role.VAL});
+        BY_NR[50] = new Entry(50, "listen", false, 0, new Role[] {Role.FD, Role.VAL});
+        BY_NR[51] = new Entry(51, "getsockname", false, 0, new Role[] {Role.FD, Role.struct(112, true), Role.struct(4, true)});
+        BY_NR[52] = new Entry(52, "getpeername", false, 0, new Role[] {Role.FD, Role.struct(112, true), Role.struct(4, true)});
         BY_NR[53] = new Entry(53, "socketpair", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL, Role.struct(8, true)});
-        BY_NR[54] = new Entry(54, "setsockopt", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL, Role.bytes(4, false, false), Role.VAL});
-        BY_NR[55] = new Entry(55, "getsockopt", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL, Role.bytesIndirect(4, true), Role.struct(4, true)});
+        BY_NR[54] = new Entry(54, "setsockopt", false, 0, new Role[] {Role.FD, Role.VAL, Role.VAL, Role.bytes(4, false, false), Role.VAL});
+        BY_NR[55] = new Entry(55, "getsockopt", false, 0, new Role[] {Role.FD, Role.VAL, Role.VAL, Role.bytesIndirect(4, true), Role.struct(4, true)});
         BY_NR[61] = new Entry(61, "wait4", true, 0, new Role[] {Role.VAL, Role.struct(4, true), Role.VAL, Role.struct(144, true)});
         BY_NR[62] = new Entry(62, "kill", false, 0, new Role[] {Role.VAL, Role.VAL});
         BY_NR[63] = new Entry(63, "uname", false, 0, new Role[] {Role.struct(390, true)});
         BY_NR[72] = Entry.variants(72, "fcntl", 1,
-                new Entry(72, "fcntl", false, 0, new Role[] {Role.VAL, Role.sel(0L, 1L, 2L, 3L, 4L, 1030L, 1031L, 1032L), Role.VAL}),
-                new Entry(72, "fcntl", false, 0, new Role[] {Role.VAL, Role.sel(5L, 36L), Role.struct(32, true)}),
-                new Entry(72, "fcntl", false, 0, new Role[] {Role.VAL, Role.sel(6L, 37L), Role.struct(32, false)}),
-                new Entry(72, "fcntl", true, 0, new Role[] {Role.VAL, Role.sel(7L, 38L), Role.struct(32, false)}));
+                new Entry(72, "fcntl", false, 0, new Role[] {Role.FD, Role.sel(0L, 1L, 2L, 3L, 4L, 1030L, 1031L, 1032L), Role.VAL}),
+                new Entry(72, "fcntl", false, 0, new Role[] {Role.FD, Role.sel(5L, 36L), Role.struct(32, true)}),
+                new Entry(72, "fcntl", false, 0, new Role[] {Role.FD, Role.sel(6L, 37L), Role.struct(32, false)}),
+                new Entry(72, "fcntl", true, 0, new Role[] {Role.FD, Role.sel(7L, 38L), Role.struct(32, false)}));
         BY_NR[73] = new Entry(73, "flock", true, 0, new Role[] {Role.VAL, Role.VAL});
-        BY_NR[74] = new Entry(74, "fsync", true, 0, new Role[] {Role.VAL});
-        BY_NR[75] = new Entry(75, "fdatasync", true, 0, new Role[] {Role.VAL});
+        BY_NR[74] = new Entry(74, "fsync", true, 0, new Role[] {Role.FD});
+        BY_NR[75] = new Entry(75, "fdatasync", true, 0, new Role[] {Role.FD});
         BY_NR[76] = new Entry(76, "truncate", false, 0, new Role[] {Role.CSTR, Role.VAL});
-        BY_NR[77] = new Entry(77, "ftruncate", false, 0, new Role[] {Role.VAL, Role.VAL});
+        BY_NR[77] = new Entry(77, "ftruncate", false, 0, new Role[] {Role.FD, Role.VAL});
         BY_NR[79] = new Entry(79, "getcwd", false, 0, new Role[] {Role.bytes(1, true, true), Role.VAL});
         BY_NR[80] = new Entry(80, "chdir", false, 0, new Role[] {Role.CSTR});
-        BY_NR[81] = new Entry(81, "fchdir", false, 0, new Role[] {Role.VAL});
-        BY_NR[91] = new Entry(91, "fchmod", false, 0, new Role[] {Role.VAL, Role.VAL});
-        BY_NR[93] = new Entry(93, "fchown", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
+        BY_NR[81] = new Entry(81, "fchdir", false, 0, new Role[] {Role.FD});
+        BY_NR[91] = new Entry(91, "fchmod", false, 0, new Role[] {Role.FD, Role.VAL});
+        BY_NR[93] = new Entry(93, "fchown", false, 0, new Role[] {Role.FD, Role.VAL, Role.VAL});
         BY_NR[95] = new Entry(95, "umask", false, 0, new Role[] {Role.VAL});
         BY_NR[96] = new Entry(96, "gettimeofday", false, 0, new Role[] {Role.struct(16, true), Role.struct(8, true)});
         BY_NR[98] = new Entry(98, "getrusage", false, 0, new Role[] {Role.VAL, Role.struct(144, true)});
@@ -87,31 +87,31 @@ final class SyscallTable {
                 new Entry(157, "prctl", false, 0, new Role[] {Role.sel(15L), Role.CSTR}),
                 new Entry(157, "prctl", false, 0, new Role[] {Role.sel(16L), Role.struct(16, true)}));
         BY_NR[186] = new Entry(186, "gettid", false, 0, new Role[] {});
-        BY_NR[217] = new Entry(217, "getdents64", false, 0, new Role[] {Role.VAL, Role.bytes(2, true, true), Role.VAL});
+        BY_NR[217] = new Entry(217, "getdents64", false, 0, new Role[] {Role.FD, Role.bytes(2, true, true), Role.VAL});
         BY_NR[247] = new Entry(247, "waitid", true, 0, new Role[] {Role.VAL, Role.VAL, Role.struct(128, true), Role.VAL, Role.struct(144, true)});
-        BY_NR[257] = new Entry(257, "openat", true, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL, Role.VAL});
-        BY_NR[258] = new Entry(258, "mkdirat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL});
-        BY_NR[260] = new Entry(260, "fchownat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL, Role.VAL, Role.VAL});
-        BY_NR[262] = new Entry(262, "newfstatat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.struct(144, true), Role.VAL});
-        BY_NR[263] = new Entry(263, "unlinkat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL});
-        BY_NR[264] = new Entry(264, "renameat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL, Role.CSTR});
-        BY_NR[265] = new Entry(265, "linkat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL, Role.CSTR, Role.VAL});
-        BY_NR[266] = new Entry(266, "symlinkat", false, 0, new Role[] {Role.CSTR, Role.VAL, Role.CSTR});
-        BY_NR[267] = new Entry(267, "readlinkat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.bytes(3, true, true), Role.VAL});
-        BY_NR[268] = new Entry(268, "fchmodat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL});
-        BY_NR[269] = new Entry(269, "faccessat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL});
-        BY_NR[275] = new Entry(275, "splice", true, 0, new Role[] {Role.VAL, Role.struct(8, true), Role.VAL, Role.struct(8, true), Role.VAL, Role.VAL});
-        BY_NR[280] = new Entry(280, "utimensat", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.struct(32, false), Role.VAL});
-        BY_NR[285] = new Entry(285, "fallocate", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL, Role.VAL});
-        BY_NR[288] = new Entry(288, "accept4", true, 114, new Role[] {Role.VAL, Role.struct(112, true), Role.struct(4, true), Role.VAL});
-        BY_NR[292] = new Entry(292, "dup3", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
+        BY_NR[257] = new Entry(257, "openat", true, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL, Role.VAL});
+        BY_NR[258] = new Entry(258, "mkdirat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL});
+        BY_NR[260] = new Entry(260, "fchownat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL, Role.VAL, Role.VAL});
+        BY_NR[262] = new Entry(262, "newfstatat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.struct(144, true), Role.VAL});
+        BY_NR[263] = new Entry(263, "unlinkat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL});
+        BY_NR[264] = new Entry(264, "renameat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.FD, Role.CSTR});
+        BY_NR[265] = new Entry(265, "linkat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.FD, Role.CSTR, Role.VAL});
+        BY_NR[266] = new Entry(266, "symlinkat", false, 0, new Role[] {Role.CSTR, Role.FD, Role.CSTR});
+        BY_NR[267] = new Entry(267, "readlinkat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.bytes(3, true, true), Role.VAL});
+        BY_NR[268] = new Entry(268, "fchmodat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL});
+        BY_NR[269] = new Entry(269, "faccessat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL});
+        BY_NR[275] = new Entry(275, "splice", true, 0, new Role[] {Role.FD, Role.struct(8, true), Role.FD, Role.struct(8, true), Role.VAL, Role.VAL});
+        BY_NR[280] = new Entry(280, "utimensat", false, 0, new Role[] {Role.FD, Role.CSTR, Role.struct(32, false), Role.VAL});
+        BY_NR[285] = new Entry(285, "fallocate", false, 0, new Role[] {Role.FD, Role.VAL, Role.VAL, Role.VAL});
+        BY_NR[288] = new Entry(288, "accept4", true, 114, new Role[] {Role.FD, Role.struct(112, true), Role.struct(4, true), Role.VAL});
+        BY_NR[292] = new Entry(292, "dup3", false, 0, new Role[] {Role.FD, Role.FD, Role.VAL});
         BY_NR[293] = new Entry(293, "pipe2", false, 0, new Role[] {Role.struct(8, true), Role.VAL});
         BY_NR[302] = new Entry(302, "prlimit64", false, 0, new Role[] {Role.VAL, Role.VAL, Role.struct(16, false), Role.struct(16, true)});
         BY_NR[318] = new Entry(318, "getrandom", false, 0, new Role[] {Role.bytes(1, true, true), Role.VAL, Role.VAL});
-        BY_NR[326] = new Entry(326, "copy_file_range", true, 0, new Role[] {Role.VAL, Role.struct(8, true), Role.VAL, Role.struct(8, true), Role.VAL, Role.VAL});
+        BY_NR[326] = new Entry(326, "copy_file_range", true, 0, new Role[] {Role.FD, Role.struct(8, true), Role.FD, Role.struct(8, true), Role.VAL, Role.VAL});
         BY_NR[434] = Entry.enosys(434, "pidfd_open");
-        BY_NR[439] = new Entry(439, "faccessat2", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL, Role.VAL});
-        BY_NR[452] = new Entry(452, "fchmodat2", false, 0, new Role[] {Role.VAL, Role.CSTR, Role.VAL, Role.VAL});
+        BY_NR[439] = new Entry(439, "faccessat2", false, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL, Role.VAL});
+        BY_NR[452] = new Entry(452, "fchmodat2", false, 0, new Role[] {Role.FD, Role.CSTR, Role.VAL, Role.VAL});
     }
 
     /** The entry of system call {@code nr}, or null if the table has none. */
