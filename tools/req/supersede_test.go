@@ -194,6 +194,32 @@ func TestPlanFileEdits_UpdateAndDelete(t *testing.T) {
 	}
 }
 
+// A line that names the ID twice yields two hits; the first disposition governs the
+// line (ReplaceAll or delete), and the second must neither fail nor touch another line.
+func TestPlanFileEdits_TwoHitsOnOneLine(t *testing.T) {
+	for _, action := range []byte{'u', 'd'} {
+		c := planCtx(t, map[string]string{
+			"code.go": "a\n// GG-0001 and GG-0001\nGG-0001 next\n",
+		})
+		ds := []disposition{
+			{ref: Ref{ID: "GG-0001", File: "code.go", Line: 2}, action: action},
+			{ref: Ref{ID: "GG-0001", File: "code.go", Line: 2}, action: action},
+			{ref: Ref{ID: "GG-0001", File: "code.go", Line: 3}, action: 'u'},
+		}
+		ws, err := planFileEdits(c, ds, "GG-0001", "GG-0003")
+		if err != nil {
+			t.Fatalf("action %c: %v", action, err)
+		}
+		want := "a\n// GG-0003 and GG-0003\nGG-0003 next\n"
+		if action == 'd' {
+			want = "a\nGG-0003 next\n"
+		}
+		if got := string(ws[0].data); got != want {
+			t.Fatalf("action %c: staged content %q, want %q", action, got, want)
+		}
+	}
+}
+
 func TestPlanFileEdits_LineOutOfRange(t *testing.T) {
 	c := planCtx(t, map[string]string{"code.go": "a\nb\n"})
 	ds := []disposition{{ref: Ref{ID: "GG-0001", File: "code.go", Line: 99}, action: 'u'}}

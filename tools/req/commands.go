@@ -586,7 +586,13 @@ func planFileEdits(c *workCtx, ds []disposition, oldID, newID string) ([]pending
 			return nil, err
 		}
 		lines := strings.Split(string(data), "\n")
-		for _, d := range list {
+		for i, d := range list {
+			if i > 0 && list[i-1].ref.Line == d.ref.Line {
+				// A second hit on one line (the ID twice in it): the first
+				// disposition already handled every occurrence (ReplaceAll, or the
+				// whole line deleted), so it governs the line.
+				continue
+			}
 			idx := d.ref.Line - 1
 			if idx < 0 || idx >= len(lines) {
 				return nil, fmt.Errorf("%s:%d: line out of range (file changed during supersede?)", d.ref.File, d.ref.Line)
