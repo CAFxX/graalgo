@@ -94,7 +94,7 @@ public final class ChannelTest {
         withScheduler(2, () -> {
             GoChan ch = new GoChan(0, 0L);
             sched.spawn(() -> ChanOps.send(ch, 42L));
-            sched.spawn(() -> got.set(ChanOps.recv(ch)));
+            sched.spawn(() -> got.set(ch.recv().value()));
         });
         assertEquals(42L, got.get(), "unbuffered value transferred");
     }
@@ -113,8 +113,8 @@ public final class ChannelTest {
             sched.spawn(() -> {
                 ChanOps.send(ch, 1L);
                 ChanOps.send(ch, 2L);
-                r1.set(ChanOps.recv(ch));
-                r2.set(ChanOps.recv(ch));
+                r1.set(ch.recv().value());
+                r2.set(ch.recv().value());
             });
         });
         assertEquals(1L, r1.get(), "fifo first");
@@ -141,7 +141,7 @@ public final class ChannelTest {
             waitFor(() -> ch.sendWaitersCount() == 1, "sender parked");
             assertTrue(!thirdSent.get(), "sender must be parked on full buffer");
             assertEquals(2, ch.buffered(), "buffer still full while sender parked");
-            sched.spawn(() -> firstRecv.set(ChanOps.recv(ch)));
+            sched.spawn(() -> firstRecv.set(ch.recv().value()));
             waitFor(thirdSent::get, "blocked sender to complete after recv");
         });
         assertEquals(1L, firstRecv.get(), "receiver got first buffered value");
@@ -171,7 +171,7 @@ public final class ChannelTest {
             waitFor(peerRan::get, "peer progress while sender parked");
             assertTrue(sched.maxInflightObserved() <= 1, "cap=1 honored");
             // Unblock the sender so quiescence is reachable.
-            sched.spawn(() -> ChanOps.recv(ch));
+            sched.spawn(() -> ch.recv().value());
         });
         assertTrue(peerRan.get(), "peer ran");
         assertTrue(senderDone.get(), "sender completed after recv");
@@ -189,7 +189,7 @@ public final class ChannelTest {
             GoChan ch = new GoChan(0, 0L);
             sched.spawn(() -> rr.set(ChanOps.recvOk(ch)));
             Thread.sleep(200); // let the receiver park
-            ChanOps.close(ch); // close is non-blocking: safe on any thread
+            ch.close(); // close is non-blocking: safe on any thread
         });
         assertEquals(0L, rr.get().value(), "closed recv gives zero");
         assertTrue(!rr.get().ok(), "closed recv ok=false");
@@ -213,7 +213,7 @@ public final class ChannelTest {
                 }
             });
             waitFor(() -> ch.sendWaitersCount() == 1, "sender parked on full buffer");
-            ChanOps.close(ch); // main thread: close is non-blocking
+            ch.close(); // main thread: close is non-blocking
         });
         assertEquals("send on closed channel", panicVal.get(),
                 "parked sender panics on close");
@@ -226,7 +226,7 @@ public final class ChannelTest {
         AtomicReference<Object> panicVal = new AtomicReference<>();
         withScheduler(2, () -> {
             GoChan ch = new GoChan(1, 0L);
-            ChanOps.close(ch);
+            ch.close();
             sched.spawn(() -> {
                 try {
                     ChanOps.send(ch, 1L);
@@ -246,10 +246,10 @@ public final class ChannelTest {
         AtomicReference<Object> panicVal = new AtomicReference<>();
         withScheduler(2, () -> {
             GoChan ch = new GoChan(0, 0L);
-            ChanOps.close(ch);
+            ch.close();
             sched.spawn(() -> {
                 try {
-                    ChanOps.close(ch);
+                    ch.close();
                     panicVal.set("NO_PANIC");
                 } catch (PanicException pe) {
                     panicVal.set(pe.value().errorString());
@@ -273,7 +273,7 @@ public final class ChannelTest {
             sched.spawn(() -> {
                 ChanOps.send(ch, 10L);
                 ChanOps.send(ch, 20L);
-                ChanOps.close(ch);
+                ch.close();
                 r1.set(ChanOps.recvOk(ch));
                 r2.set(ChanOps.recvOk(ch));
                 r3.set(ChanOps.recvOk(ch));
@@ -296,15 +296,15 @@ public final class ChannelTest {
     public void testLenCap() throws Exception {
         withScheduler(2, () -> {
             GoChan ch = new GoChan(3, 0L);
-            assertEquals(0, ChanOps.len(ch), "len empty");
-            assertEquals(3, ChanOps.cap(ch), "cap");
+            assertEquals(0, ch.buffered(), "len empty");
+            assertEquals(3, ch.capacity(), "cap");
             ChanOps.send(ch, 1L);
             ChanOps.send(ch, 2L);
-            assertEquals(2, ChanOps.len(ch), "len after sends");
-            ChanOps.recv(ch);
-            assertEquals(1, ChanOps.len(ch), "len after recv");
+            assertEquals(2, ch.buffered(), "len after sends");
+            ch.recv().value();
+            assertEquals(1, ch.buffered(), "len after recv");
             GoChan unbuf = new GoChan(0, 0L);
-            assertEquals(0, ChanOps.cap(unbuf), "unbuffered cap 0");
+            assertEquals(0, unbuf.capacity(), "unbuffered cap 0");
         });
     }
 
@@ -410,10 +410,10 @@ public final class ChannelTest {
                 int n = 2000;
                 for (int i = 0; i < n; i++) {
                     // Keep both ready: refill whichever was consumed.
-                    if (ChanOps.len(a) == 0) {
+                    if (a.buffered() == 0) {
                         ChanOps.send(a, 1L);
                     }
-                    if (ChanOps.len(b) == 0) {
+                    if (b.buffered() == 0) {
                         ChanOps.send(b, 2L);
                     }
                     int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
@@ -441,7 +441,7 @@ public final class ChannelTest {
         withScheduler(2, () -> {
             GoChan ch = new GoChan(0, 0L);
             // Park a plain receiver first (deterministic: waiter enqueued).
-            sched.spawn(() -> got.set(ChanOps.recv(ch)));
+            sched.spawn(() -> got.set(ch.recv().value()));
             waitFor(() -> ch.recvWaitersCount() == 1, "receiver parked");
             // Select with a send case: must hand off to the receiver.
             sched.spawn(() -> idx.set(ChanOps.selectGo(new ChanOps.SelectCase[]{
@@ -471,7 +471,7 @@ public final class ChannelTest {
                 ok.set(ChanOps.selectRecvOk());
             });
             waitFor(() -> ch.recvWaitersCount() == 1, "select parked");
-            ChanOps.close(ch);
+            ch.close();
         });
         assertEquals(0, idx.get(), "closed case chosen");
         assertEquals(0L, val.get(), "zero value");
@@ -498,7 +498,7 @@ public final class ChannelTest {
             });
             waitFor(() -> a.recvWaitersCount() == 1 && b.recvWaitersCount() == 1,
                     "select parked on both channels");
-            ChanOps.close(b);
+            b.close();
         });
         assertEquals(1, idx.get(), "closed channel's case chosen");
         assertTrue(!ok.get(), "ok=false");
@@ -514,7 +514,7 @@ public final class ChannelTest {
         AtomicReference<Object> panicVal = new AtomicReference<>();
         withScheduler(2, () -> {
             GoChan ch = new GoChan(0, 0L);
-            ChanOps.close(ch);
+            ch.close();
             sched.spawn(() -> {
                 try {
                     ChanOps.selectGo(new ChanOps.SelectCase[]{
@@ -539,7 +539,7 @@ public final class ChannelTest {
         AtomicReference<Object> panicVal = new AtomicReference<>();
         withScheduler(2, () -> {
             GoChan ch = new GoChan(0, 0L);
-            ChanOps.close(ch);
+            ch.close();
             sched.spawn(() -> {
                 try {
                     ChanOps.selectGo(new ChanOps.SelectCase[]{
@@ -610,7 +610,7 @@ public final class ChannelTest {
                 // (Single shot; the 50-channel sweep widens the window.)
                 sched.spawn(() -> {
                     try {
-                        ChanOps.close(chs[0]);
+                        (chs[0]).close();
                     } catch (Exception e) {
                         // Lost the race with the select's poll; ignore.
                     }
@@ -620,7 +620,7 @@ public final class ChannelTest {
                 // stale unpark with a recv on untouched chC.
                 waitFor(() -> selDone.get(), "select done");
                 sched.spawn(() -> {
-                    ChanOps.recv(chC);
+                    chC.recv().value();
                     recvReturned.set(true);
                 });
                 waitFor(() -> chC.recvWaitersCount() == 1, "recv parked");
@@ -629,7 +629,7 @@ public final class ChannelTest {
                     selError.set("spurious wakeup: recv on untouched"
                             + " channel returned");
                 }
-                ChanOps.close(chC); // clean shutdown
+                chC.close(); // clean shutdown
             });
             assertTrue(selError.get() == null,
                     "iter " + iter + ": " + selError.get());
@@ -684,7 +684,7 @@ public final class ChannelTest {
                 });
             }
             waitFor(() -> ch.recvWaitersCount() == n, "all receivers parked");
-            ChanOps.close(ch);
+            ch.close();
         });
         assertEquals(n, woken.get(), "all receivers woken with zero");
         assertEquals(0, okCount.get(), "none saw ok=true");
@@ -712,7 +712,7 @@ public final class ChannelTest {
             }
             sched.spawn(() -> {
                 for (int i = 0; i < goroutines * trips; i++) {
-                    Object v = ChanOps.recv(ch);
+                    Object v = ch.recv().value();
                     sum.addAndGet(((Long) v).intValue());
                     received.incrementAndGet();
                 }

@@ -15,6 +15,7 @@ import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
 
 import graalgo.runtime.ChanOps;
+import graalgo.runtime.GoChan;
 import graalgo.sched.SchedulerCore;
 
 /**
@@ -95,10 +96,10 @@ public final class JfrEventsTest {
             rec.enable("jdk.VirtualThreadStart").with("stackTrace", "false");
             rec.start();
             try {
-                ChanOps.Chan ch = ChanOps.makeChan(0, 0, null);
+                GoChan ch = new GoChan(0, null);
                 // g1 blocks in recv until g2's delayed send.
                 sched.spawn(() -> {
-                    Object v = ChanOps.recv(ch);
+                    Object v = ch.recv().value();
                     if (!"ping".equals(String.valueOf(v))) {
                         throw new AssertionError("unexpected value: " + v);
                     }
@@ -295,9 +296,9 @@ public final class JfrEventsTest {
             // active, so a missing guard would still emit.
             rec.start();
             try {
-                ChanOps.Chan ch = ChanOps.makeChan(0, 0, null);
+                GoChan ch = new GoChan(0, null);
                 sched.spawn(() -> {
-                    ChanOps.recv(ch);
+                    ch.recv().value();
                 });
                 sched.spawn(() -> {
                     long deadline = System.currentTimeMillis() + 10000;

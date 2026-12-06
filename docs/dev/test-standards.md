@@ -120,7 +120,6 @@ JVM, an oracle that is not the code under test.
 
 Fixed with this document (each was a guessed duration):
 `test/gotest/mod/calc/stack_test.go` (waits for the parked goroutine),
-`TimerDifferentialTest` tm14 (clock read before `Reset`),
 `LifecycleTest.testGomaxprocsChangesCap` and two unpark-before-park tests of
 `SchedulerCoreTest` (condition waits; the latter now also assert the unpark
 was stashed, which a stalled test thread could silently skip),
@@ -138,7 +137,7 @@ Remaining, ranked:
 | 3 | BUG-0105 | carrier close race, seen once | join carriers that left before `stop()` |
 | 4 | `JfrParkCostTest` | CPU-time ratio | min of rounds on both sides, re-run its planted fault |
 | 5 | [test/fuzz/run.py](../../test/fuzz/run.py) (nightly) | a 60 s timeout is a finding | rerun alone at 2x; label slow or hang |
-| 6 | `GcTortureTest`, `TimerTest`, `TimerDifferentialTest` | 18 s of sleep literals (also the biggest sleep cost, in `test-pin-smoke`) | wait for parked/exited state; fake clock (property 7) |
+| 6 | `GcTortureTest`, `TimerTest` | 18 s of sleep literals (also the biggest sleep cost, in `test-pin-smoke`) | wait for parked/exited state; fake clock (property 7) |
 
 `make coverage` runs the gates slower than they run plain: a program that
 fails only there is still a failure, and a wall-clock assumption to remove.

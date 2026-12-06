@@ -973,7 +973,7 @@ loose at D5).** The v1 pipeline is gone (D11/D12).
 
 | Kept | Why |
 |---|---|
-| `graalgo.runtime`: `ChanOps`, `GoChan`, `SelectOp`, `TimerHeap`, `GoTimer`, `TimerChan` | channels, select and timers of the node package and scheduler |
+| `graalgo.runtime`: `ChanOps`, `GoChan`, `SelectOp`, `TimerHeap` | channels, select and timers of the node package and scheduler |
 | `GoErrorValue`, `GoErrors`, `PanicException`, `Goexit` | run-time errors and exits the node package raises |
 | `GoFloatFmt`, `SliceGrowth` | gc's float formatting and capacity policy, used by the node package |
 | `GoroutineState` (what a `select` leaves), `sync.PinLock` | per-goroutine `select` result; `sync`'s pin sections |

@@ -36,13 +36,7 @@ import graalgo.jfr.ParkReason;
  * hold, and a caller that then waits enqueues under the same hold (a
  * select holds the monitors of all its channels while it does both).
  *
- * <p>Subclassing (P3-M2a): the class is intentionally non-final for the
- * single dedicated {@link TimerChan} flavor. The masking contract is:
- * {@code buffered()} is called only from {@code ChanOps.len} and
- * {@code capacity()} only from {@code ChanOps.cap}; ALL internal logic
- * (send/recv/select/waiters/{@code trySend}/{@code tryRecv}) uses the
- * buffer fields directly. A subclass may therefore mask the observation
- * probes without changing delivery behavior.
+ * <p>Subclassing: the class is non-final for {@code TypedChan}, which adds the element type.
  */
 public class GoChan implements ChanOps.Chan {
     private static final java.util.concurrent.atomic.AtomicLong ID_GEN =

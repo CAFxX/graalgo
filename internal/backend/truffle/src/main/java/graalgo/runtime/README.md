@@ -6,8 +6,7 @@ points are in [graalgo/go/runtime/](../go/runtime/) and
 [graalgo/go/intrinsics/](../go/intrinsics/); package split:
 [the module README](../../../../../README.md).
 
-- Channels, select and timers: `GoChan`, `ChanOps`, `SelectOp`, `TimerHeap`
-  (with `GoTimer`/`TimerChan`).
+- Channels, select and timers: `GoChan`, `ChanOps`, `SelectOp`, `TimerHeap`.
 - Panics and exits: `PanicException` (what this library raises; the node
   package re-raises it as a Go panic), `GoErrorValue`/`GoErrors` (gc-exact
   runtime error values), `Goexit`, `GoroutineState` (what a `select` leaves

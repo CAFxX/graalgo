@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *       unit level: O2 (channels) by {@code ChannelTest} + F1/F6's
  *       unbuffered ping-pong; O3 (select fairness) by
  *       {@code ChannelTest.testSelectFairness} (2-case); O4 (timers) by
- *       {@code TimerTest}/{@code TimerDifferentialTest}. O5 (spin-barrier
+ *       {@code TimerTest}. O5 (spin-barrier
  *       scale) has no torture-level equivalent — recorded as a re-test
  *       trigger in the P2-M8 REPORT (§5).
  *   <li>F3: quiescence — 10k spinners, all admitted, fair quanta

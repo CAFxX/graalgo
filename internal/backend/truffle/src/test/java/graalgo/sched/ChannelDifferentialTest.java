@@ -22,11 +22,11 @@ import graalgo.runtime.PanicException;
  * <p>Translation convention (1:1 syntactic; concurrency semantics come
  * from the runtime under test, not the translation):
  * <ul>
- *   <li>{@code make(chan int, n)} → {@code ChanOps.makeChan(8, n, 0L)}
+ *   <li>{@code make(chan int, n)} → {@code new GoChan(n, 0L)}
  *   <li>{@code ch <- v} → {@code ChanOps.send(ch, v)}
- *   <li>{@code <-ch} → {@code ChanOps.recv(ch)};
+ *   <li>{@code <-ch} → {@code ch.recv().value()};
  *       {@code v, ok := <-ch} → {@code ChanOps.recvOk(ch)}
- *   <li>{@code close(ch)} → {@code ChanOps.close(ch)}
+ *   <li>{@code close(ch)} → {@code ch.close()}
  *   <li>{@code go f()} → {@code sched.spawn(() -> ...)}
  *   <li>{@code fmt.Println(a, b)} → out.append(a).append(' ').append(b)...
  *   <li>{@code select} → {@code ChanOps.selectGo} + selectRecvValue/Ok
@@ -82,9 +82,9 @@ public final class ChannelDifferentialTest {
     public void testCh01Unbuffered() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
+            GoChan ch = new GoChan(0, 0L);
             sched.spawn(() -> ChanOps.send(ch, 42L));
-            sched.spawn(() -> out.append(ChanOps.recv(ch)).append('\n'));
+            sched.spawn(() -> out.append(ch.recv().value()).append('\n'));
         });
         assertEquals(expected("ch01_unbuffered"), out.toString(), "ch01");
     }
@@ -93,14 +93,14 @@ public final class ChannelDifferentialTest {
     public void testCh02Buffered() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 3, 0L);
+            GoChan ch = new GoChan(3, 0L);
             sched.spawn(() -> {
                 ChanOps.send(ch, 1L);
                 ChanOps.send(ch, 2L);
                 ChanOps.send(ch, 3L);
-                out.append(ChanOps.recv(ch)).append('\n');
-                out.append(ChanOps.recv(ch)).append('\n');
-                out.append(ChanOps.recv(ch)).append('\n');
+                out.append(ch.recv().value()).append('\n');
+                out.append(ch.recv().value()).append('\n');
+                out.append(ch.recv().value()).append('\n');
             });
         });
         assertEquals(expected("ch02_buffered"), out.toString(), "ch02");
@@ -110,11 +110,11 @@ public final class ChannelDifferentialTest {
     public void testCh03CloseDrain() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 2, 0L);
+            GoChan ch = new GoChan(2, 0L);
             sched.spawn(() -> {
                 ChanOps.send(ch, 10L);
                 ChanOps.send(ch, 20L);
-                ChanOps.close(ch);
+                ch.close();
                 for (int i = 0; i < 4; i++) {
                     GoChan.RecvResult r = ChanOps.recvOk(ch);
                     out.append(r.value()).append(' ').append(r.ok()).append('\n');
@@ -128,12 +128,12 @@ public final class ChannelDifferentialTest {
     public void testCh04ProducerConsumer() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 5, 0L);
+            GoChan ch = new GoChan(5, 0L);
             sched.spawn(() -> {
                 for (long i = 1; i <= 5; i++) {
                     ChanOps.send(ch, i * i);
                 }
-                ChanOps.close(ch);
+                ch.close();
             });
             sched.spawn(() -> {
                 long sum = 0;
@@ -154,8 +154,8 @@ public final class ChannelDifferentialTest {
     public void testCh05SelectRecv() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan a = ChanOps.makeChan(8, 1, 0L);
-            ChanOps.Chan b = ChanOps.makeChan(8, 1, 0L);
+            GoChan a = new GoChan(1, 0L);
+            GoChan b = new GoChan(1, 0L);
             ChanOps.send(a, 7L);
             sched.spawn(() -> {
                 int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
@@ -173,7 +173,7 @@ public final class ChannelDifferentialTest {
     public void testCh06SelectDefault() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
+            GoChan ch = new GoChan(0, 0L);
             sched.spawn(() -> {
                 int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
                         new ChanOps.SelectCase(ch, false, null),
@@ -194,14 +194,14 @@ public final class ChannelDifferentialTest {
     public void testCh07SelectSend() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 1, 0L);
+            GoChan ch = new GoChan(1, 0L);
             sched.spawn(() -> {
                 int idx = ChanOps.selectGo(new ChanOps.SelectCase[]{
                         new ChanOps.SelectCase(ch, true, 99L),
                         new ChanOps.SelectCase(null, false, null),
                 });
                 out.append(idx == 0 ? "sent" : "default").append('\n');
-                out.append(ChanOps.recv(ch)).append('\n');
+                out.append(ch.recv().value()).append('\n');
             });
         });
         assertEquals(expected("ch07_select_send"), out.toString(), "ch07");
@@ -211,8 +211,8 @@ public final class ChannelDifferentialTest {
     public void testCh08CloseWhileBlocked() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
-            ChanOps.Chan done = ChanOps.makeChan(8, 1, false);
+            GoChan ch = new GoChan(0, 0L);
+            GoChan done = new GoChan(1, false);
             sched.spawn(() -> {
                 GoChan.RecvResult r = ChanOps.recvOk(ch);
                 out.append(r.value()).append(' ').append(r.ok()).append('\n');
@@ -222,8 +222,8 @@ public final class ChannelDifferentialTest {
                 // Races the receiver's park; both orders observe
                 // (0, false): parked → woken by close; not yet parked →
                 // tryRecv sees the closed channel directly.
-                ChanOps.close(ch);
-                ChanOps.recv(done);
+                ch.close();
+                done.recv().value();
             });
         });
         assertEquals(expected("ch08_close_while_blocked"), out.toString(), "ch08");
@@ -234,8 +234,8 @@ public final class ChannelDifferentialTest {
         String want = expectedPanic("ch09_send_on_closed");
         AtomicReference<String> panicLine = new AtomicReference<>();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
-            ChanOps.close(ch);
+            GoChan ch = new GoChan(0, 0L);
+            ch.close();
             sched.spawn(() -> {
                 try {
                     ChanOps.send(ch, 1L);
@@ -252,11 +252,11 @@ public final class ChannelDifferentialTest {
         String want = expectedPanic("ch10_close_of_closed");
         AtomicReference<String> panicLine = new AtomicReference<>();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
-            ChanOps.close(ch);
+            GoChan ch = new GoChan(0, 0L);
+            ch.close();
             sched.spawn(() -> {
                 try {
-                    ChanOps.close(ch);
+                    ch.close();
                 } catch (PanicException pe) {
                     panicLine.set("panic: " + pe.value().errorString());
                 }
@@ -270,8 +270,8 @@ public final class ChannelDifferentialTest {
         String want = expectedPanic("ch11_select_poison_default");
         AtomicReference<String> panicLine = new AtomicReference<>();
         withScheduler(2, () -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
-            ChanOps.close(ch);
+            GoChan ch = new GoChan(0, 0L);
+            ch.close();
             sched.spawn(() -> {
                 try {
                     ChanOps.selectGo(new ChanOps.SelectCase[]{
@@ -291,9 +291,9 @@ public final class ChannelDifferentialTest {
     public void testCh12SelectPoisonReady() throws Exception {
         StringBuilder out = new StringBuilder();
         withScheduler(2, () -> {
-            ChanOps.Chan ch1 = ChanOps.makeChan(8, 0, 0L);
-            ChanOps.close(ch1);
-            ChanOps.Chan ch2 = ChanOps.makeChan(8, 1, 0L);
+            GoChan ch1 = new GoChan(0, 0L);
+            ch1.close();
+            GoChan ch2 = new GoChan(1, 0L);
             ChanOps.send(ch2, 99L);
             sched.spawn(() -> {
                 while (out.isEmpty()) {

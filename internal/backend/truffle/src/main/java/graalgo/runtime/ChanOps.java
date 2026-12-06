@@ -9,8 +9,7 @@ import graalgo.sched.SchedulerCore;
  * {@link SchedulerCore#parkCurrent} — a blocked send/recv/select never
  * pins a carrier thread (P2-D4).
  *
- * <p>Conventions for the future exporter (documented here because the
- * frozen {@link SelectCase} record cannot carry them):
+ * <p>Select conventions (the {@link SelectCase} record cannot carry them):
  * <ul>
  *   <li>{@code default:} is a {@code SelectCase} with {@code chan == null}.
  *   <li>After {@link #selectGo} returns the chosen index, a chosen recv
@@ -21,80 +20,26 @@ import graalgo.sched.SchedulerCore;
 public final class ChanOps {
     private ChanOps() {}
 
-    /** Opaque channel handle (frozen type). */
+    /** Opaque channel handle ({@link GoChan} is the only implementation). */
     public interface Chan {}
 
-    /**
-     * {@code make(chan T, n)} (frozen signature). The element zero value
-     * defaults to {@code null}; prefer
-     * {@link #makeChan(long, int, Object)} with the type-directed zero
-     * when the program can observe a closed-channel receive.
-     */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static Chan makeChan(long elemSizeBytes, int capacity) {
-        return makeChan(elemSizeBytes, capacity, null);
-    }
-
-    /**
-     * {@code make(chan T, n)} with an explicit element zero value
-     * (additive; Phase 2). The exporter should pass the type-directed
-     * zero so {@code <-ch} on a closed, drained channel observes Go's
-     * zero value.
-     */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static Chan makeChan(long elemSizeBytes, int capacity, Object zeroValue) {
-        if (capacity < 0) {
-            throw PanicException.runtime(GoErrors.plain("makechan: size out of range"));
-        }
-        return new GoChan(capacity, zeroValue);
-    }
-
-    /** {@code ch <- v} (frozen signature). */
+    /** {@code ch <- v}. */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     public static void send(Chan ch, Object value) {
         requireGoChan(ch).send(value);
     }
 
     /**
-     * {@code v = <-ch} (frozen signature). Returns the element zero
-     * value once the channel is closed and drained (Go's
-     * {@code (zero, false)}; the ok bit is not observable through this
-     * signature — the two-value receive form is a P2-M3 exporter item).
-     */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static Object recv(Chan ch) {
-        return requireGoChan(ch).recv().value();
-    }
-
-    /**
-     * Two-value receive {@code v, ok = <-ch} (additive; Phase 2). The
-     * future exporter lowers the comma-ok form to this.
+     * Two-value receive {@code v, ok = <-ch}; the value is the element zero value once the
+     * channel is closed and drained.
      */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     public static GoChan.RecvResult recvOk(Chan ch) {
         return requireGoChan(ch).recv();
     }
 
-    /** {@code close(ch)} (frozen signature). */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static void close(Chan ch) {
-        requireGoChan(ch).close();
-    }
-
-    /** {@code len(ch)}: buffered element count (frozen signature). */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static int len(Chan ch) {
-        return requireGoChan(ch).buffered();
-    }
-
-    /** {@code cap(ch)}: buffer capacity (frozen signature). */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static int cap(Chan ch) {
-        return requireGoChan(ch).capacity();
-    }
-
     /**
-     * {@code select} over cases (frozen signature). Returns the chosen
+     * {@code select} over cases. Returns the chosen
      * case index. A {@code SelectCase} with {@code chan == null}
      * denotes {@code default:}.
      */
@@ -152,7 +97,7 @@ public final class ChanOps {
         return s != null ? (SelectResult) s.selectResult : SELECT_RESULT.get();
     }
 
-    /** One select case (channel + direction); frozen record. */
+    /** One select case (channel + direction). */
     public record SelectCase(Chan chan, boolean send, Object sendValue) {}
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary

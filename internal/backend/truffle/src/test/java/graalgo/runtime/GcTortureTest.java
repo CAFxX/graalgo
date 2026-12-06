@@ -72,7 +72,7 @@ public final class GcTortureTest {
 
     public void testChannelParkRootEnumeration() throws Exception {
         withScheduler(() -> {
-            ChanOps.Chan ch = ChanOps.makeChan(8, 0, 0L);
+            GoChan ch = new GoChan(0, 0L);
             GraphHolder h = new GraphHolder();
             h.graph = makeGraph();
             WeakReference<List<byte[]>> weak = new WeakReference<>(h.graph);
@@ -82,7 +82,7 @@ public final class GcTortureTest {
                 if (size == 0) {
                     throw new AssertionError("graph empty");
                 }
-                ChanOps.recv(ch); // parks indefinitely
+                ch.recv().value(); // parks indefinitely
             });
 
             Thread.sleep(500);
@@ -91,7 +91,7 @@ public final class GcTortureTest {
             assertTrue(weak.get() != null,
                     "channel-parked goroutine's graph was collected (root under-enumeration!)");
 
-            ChanOps.close(ch);
+            ch.close();
             h.graph = null; // drop; closure ref dies with goroutine
 
             for (int i = 0; i < 20 && weak.get() != null; i++) {
