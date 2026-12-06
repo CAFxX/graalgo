@@ -65,9 +65,14 @@ public final class Unsafe {
 
     private static GoType layout(Flat obj) {
         if (obj.type == null) {
-            throw new IllegalStateException("pointer into an object without a layout");
+            throw noLayout();
         }
         return obj.type;
+    }
+
+    @TruffleBoundary
+    private static IllegalStateException noLayout() {
+        return new IllegalStateException("pointer into an object without a layout");
     }
 
     /** gc's byte offset of the location a (non-nil, flat) pointer names, inside its referent. */
@@ -81,8 +86,11 @@ public final class Unsafe {
         return ((View) p).off();
     }
 
-    /** The size in gc bytes of an object: its type's, or element size times count for a backing store. */
-    @TruffleBoundary
+    /**
+     * The size in gc bytes of an object: its type's, or element size times count for a backing
+     * store. No boundary: a few field reads, so the callers that are not boundaries
+     * ({@link #add}) stay compilable.
+     */
     public static long extent(Flat obj) {
         GoType t = layout(obj);
         if (t.kind != GoType.BACKING) {
@@ -300,10 +308,26 @@ public final class Unsafe {
     /**
      * {@code unsafe.Add(p, delta)}: inside the referent (its end included) a pointer into it;
      * elsewhere the address {@code uintptr(p)+delta} (gc computes it freely), which names
-     * whatever object holds it, or none ({@link Addr}).
+     * whatever object holds it, or none ({@link Addr}). The answers that stay inside the object
+     * of a view or an object start — every {@code reflect} and {@code internal/abi} use — take
+     * no boundary; the rest is {@link #addSlow}.
      */
-    @TruffleBoundary
     public static Object add(Node n, Object p, long delta) {
+        if (delta == 0 && (p instanceof Flat || p instanceof View)) {
+            return p;
+        } else if (p instanceof View v) {
+            long off = v.off() + delta;
+            if (off >= 0 && off <= extent(v.obj())) {
+                return pointer(v.obj(), off);
+            }
+        } else if (p instanceof Flat f && delta > 0 && delta <= extent(f)) {
+            return new View(f, delta);
+        }
+        return addSlow(n, p, delta);
+    }
+
+    @TruffleBoundary
+    private static Object addSlow(Node n, Object p, long delta) {
         if (p == null || p instanceof Addr) {
             return fromInt(n, toInt(n, p) + delta);
         } else if (delta == 0) {
@@ -618,6 +642,17 @@ public final class Unsafe {
      */
     @TruffleBoundary
     public static Object loadRef(Node n, Flat obj, long off, GoType t) {
+        Object v = loadRefRaw(n, obj, off, t);
+        GoType u = t.u();
+        return u.kind == GoType.POINTER ? convert(n, v, u.elem) : v;
+    }
+
+    /**
+     * {@link #loadRef} without the conversion of a typed pointer to its pointee type: the
+     * pointer as the leaf or words hold it (a caller with a {@link PtrConvCache} converts it).
+     */
+    @TruffleBoundary
+    public static Object loadRefRaw(Node n, Flat obj, long off, GoType t) {
         GoType u = t.u();
         checkRange(n, obj, off, u.gcSize());
         Leaf l = exactRef(obj, off, u);
@@ -649,7 +684,7 @@ public final class Unsafe {
                     v = loadWord(n, obj, off);
             }
         }
-        return u.kind == GoType.POINTER ? convert(n, v, u.elem) : v;
+        return v;
     }
 
     @TruffleBoundary

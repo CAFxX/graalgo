@@ -134,6 +134,10 @@ public final class GoType {
     private volatile int ifaceId = -1;
     /** {@link #coincidesMemo}, created on first use. */
     private volatile PairMemo coincidesMemo;
+
+    /** {@link #leafAt}'s and {@link #gcOffOfLeaf}'s tables, built on first use of a fixed-size type. */
+    private volatile Leaf[] leafByByte;
+    private volatile long[] offOfLeaf;
     /** Display string override for package-name qualification; see {@link #str()}. */
     String pkgName;
     /**
@@ -625,6 +629,9 @@ public final class GoType {
         public final int ref;
         public final int byt;
 
+        private final long size;
+        private final int region;
+
         Leaf(GoType type, long gcOff, int prim, int ref, int byt) {
             this.type = type;
             this.gcOff = gcOff;
@@ -632,16 +639,18 @@ public final class GoType {
             this.prim = prim;
             this.ref = ref;
             this.byt = byt;
+            this.size = type.gcSize();
+            this.region = type.nRef() == 1 ? R_REF : type.nByte() == 1 ? R_BYTE : R_PRIM;
         }
 
         /** gc's size of the leaf in bytes. */
         public long size() {
-            return type.gcSize();
+            return size;
         }
 
         /** Which array of the object holds the leaf: {@link #R_PRIM}, {@link #R_REF}, {@link #R_BYTE}. */
         public int region() {
-            return type.nRef() == 1 ? R_REF : type.nByte() == 1 ? R_BYTE : R_PRIM;
+            return region;
         }
 
         /** The leaf's index in the array of its region. */
@@ -665,12 +674,35 @@ public final class GoType {
     /**
      * The leaf table, forward direction (SPEC §3.4, GG-0072): the leaf that holds gc byte
      * {@code off} of a value of this type, or null when the byte is padding or outside the
-     * value. Structural, so an array of any length costs one division per level.
+     * value. A fixed-size type of up to {@link #INDEX_MAX} bytes answers from a table built on
+     * first use (no walk, no allocation); an array of any length costs one division per level.
      */
     @TruffleBoundary
     public Leaf leafAt(long off) {
+        GoType t = u();
+        if (t.kind == BACKING) {
+            long es = t.elem.gcSize();
+            if (off < 0 || es == 0) {
+                return null;
+            }
+            long i = off / es;
+            Leaf e = t.elem.leafAt(off - i * es);
+            return e == null || i == 0 ? e
+                    : new Leaf(e.type, e.gcOff + i * es, e.prim + Math.toIntExact(i * t.elem.nPrim()),
+                            e.ref + Math.toIntExact(i * t.elem.nRef()), e.byt + Math.toIntExact(i * t.elem.nByte()));
+        }
+        Leaf[] table = t.leafByByte();
+        if (table != null) {
+            return off < 0 || off >= table.length ? null : table[(int) off];
+        }
         return leafAt(off, 0, 0, 0, 0);
     }
+
+    /** Fixed-size types up to this many gc bytes (and leaves) have {@link #leafAt} and {@link #gcOffOfLeaf} tables. */
+    private static final int INDEX_MAX = 1024;
+
+    /** {@link #leafByByte}'s answer for a type too large to tabulate. */
+    private static final Leaf[] TOO_LARGE = new Leaf[0];
 
     private Leaf leafAt(long off, long base, int p, int r, int b) {
         GoType t = u();
@@ -711,6 +743,30 @@ public final class GoType {
         }
     }
 
+    /** The forward leaf table by gc byte (null entry: padding), built once; null for a type too large for one. */
+    private Leaf[] leafByByte() {
+        Leaf[] table = leafByByte;
+        if (table == null) {
+            table = buildLeafByByte();
+            leafByByte = table;
+        }
+        return table == TOO_LARGE ? null : table;
+    }
+
+    private Leaf[] buildLeafByByte() {
+        long size = gcSize();
+        if (size > INDEX_MAX) {
+            return TOO_LARGE;
+        }
+        Leaf[] table = new Leaf[(int) size];
+        for (int b = 0; b < table.length; b++) {
+            Leaf l = leafAt(b, 0, 0, 0, 0);
+            // The bytes of one leaf share it.
+            table[b] = l != null && l.gcOff < b ? table[(int) l.gcOff] : l;
+        }
+        return table;
+    }
+
     /**
      * The leaf table, inverse direction: gc's byte offset of the position that {@code k} leaves
      * precede — a pointer's slot offsets name it, {@code k} being their sum, since every leaf
@@ -731,6 +787,37 @@ public final class GoType {
         if (k < 0 || k > n) {
             throw new IllegalArgumentException("leaf " + k + " of " + key);
         }
+        long[] table = t.offOfLeaf();
+        if (table != null) {
+            return table[k];
+        }
+        return t.walkOffOfLeaf(k);
+    }
+
+    /** The inverse leaf table (offset of each leaf and, last, of the end), built once; null for a type with too many leaves. */
+    private long[] offOfLeaf() {
+        long[] table = offOfLeaf;
+        if (table == null) {
+            int n = nLeaves();
+            if (n > INDEX_MAX) {
+                table = NO_OFFSETS;
+            } else {
+                table = new long[n + 1];
+                for (int k = 0; k <= n; k++) {
+                    table[k] = walkOffOfLeaf(k);
+                }
+            }
+            offOfLeaf = table;
+        }
+        return table == NO_OFFSETS ? null : table;
+    }
+
+    private static final long[] NO_OFFSETS = new long[0];
+
+    /** {@link #gcOffOfLeaf} by walking the type; {@code 0 <= k <= nLeaves()}, not a backing store. */
+    private long walkOffOfLeaf(int k) {
+        GoType t = u();
+        int n = t.nLeaves();
         if (k == n) {
             return k == 0 ? 0 : t.gcSize();
         }

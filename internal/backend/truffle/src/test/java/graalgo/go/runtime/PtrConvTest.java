@@ -1,0 +1,240 @@
+package graalgo.go.runtime;
+
+import graalgo.go.types.GoType;
+import graalgo.go.types.RandomTypes;
+import graalgo.go.values.Flat;
+import graalgo.go.values.Ptr;
+import graalgo.go.values.View;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * verifies: GG-0062 (the pointer model's conversions agree with the generic path through plans)
+ *
+ * <p>{@link PtrConv} plans stand in for {@link Unsafe#convert}/{@link Unsafe#convertSliced} in
+ * compiled code. The generic path is the oracle: a conversion node is simulated (plans recorded
+ * on a miss, at most as many as the node keeps, tried in order) over random layouts, pointees and
+ * operands, and every answer of a plan must be the generic answer, and a plan must decline
+ * exactly where the generic path raises its fatal error (a miss: the node then takes the generic
+ * path). Also {@code Unsafe.add}, whose in-range answers take no boundary, against its definition.
+ */
+public final class PtrConvTest {
+    private static final int PLANS = 8;
+
+    private static void check(boolean ok, String what) {
+        if (!ok) {
+            throw new AssertionError(what);
+        }
+    }
+
+    /** The generic answer, or null when it raises the checkptr fatal error (here: the lookup of the process that follows it, there being no context). */
+    private static Object generic(Object p, GoType u, boolean sliced) {
+        try {
+            return sliced ? Unsafe.convertSliced(null, p, u) : Unsafe.convert(null, p, u);
+        } catch (AssertionError e) {
+            // Panics.fatal looks the process up through the node, and no context is entered here.
+            if (e.getMessage() != null && e.getMessage().startsWith("No polyglot context is entered")) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    /** What {@code Unsafes.ToPtr} does, over the plans of one site. */
+    private static final class Site {
+        final GoType u;
+        final boolean sliced;
+        final List<PtrConv> plans = new ArrayList<>();
+        int hits;
+        int built;
+        int fatal;
+
+        Site(GoType u, boolean sliced) {
+            this.u = u;
+            this.sliced = sliced;
+        }
+
+        Object convert(Object p, long seed) {
+            Object want = generic(p, u, sliced);
+            for (PtrConv c : plans) {
+                Object r = c.apply(p);
+                if (r != PtrConv.MISS) {
+                    check(want != null, "seed " + seed + ": a plan answers where the generic path raises: " + p);
+                    check(PtrConv.identical(r, want), "seed " + seed + ": plan answer differs from the generic one for " + p);
+                    hits++;
+                    return r;
+                }
+            }
+            if (want == null) {
+                fatal++;
+                return null;
+            }
+            if (plans.size() < PLANS) {
+                PtrConv c = PtrConv.build(p, want, u, sliced);
+                if (c != null) {
+                    plans.add(c);
+                    built++;
+                }
+            }
+            return want;
+        }
+    }
+
+    private static List<Object> operands(RandomTypes rt, Flat obj, int count) {
+        Random rnd = rt.rnd;
+        GoType lt = obj.type;
+        boolean backing = lt.kind == GoType.BACKING;
+        long ext = Unsafe.extent(obj);
+        long es = backing ? lt.elem.gcSize() : 0;
+        int leaves = backing ? 0 : lt.nLeaves();
+        List<Object> ps = new ArrayList<>();
+        ps.add(obj);
+        for (int i = 0; i < count; i++) {
+            long off;
+            switch (rnd.nextInt(4)) {
+                case 0 -> off = rnd.nextLong(-2, ext + 4);
+                case 1 -> off = backing ? rnd.nextLong(0, 4) * es + rnd.nextLong(0, es) : rnd.nextLong(0, ext + 1);
+                case 2 -> off = !backing && leaves > 0 ? lt.gcOffOfLeaf(rnd.nextInt(leaves + 1)) : rnd.nextLong(0, ext + 1);
+                default -> off = rnd.nextLong(0, ext + 1);
+            }
+            ps.add(new View(obj, off));
+            if (!backing && leaves > 0 && rnd.nextBoolean()) {
+                GoType.Leaf l = lt.leafAt(lt.gcOffOfLeaf(rnd.nextInt(leaves)));
+                ps.add(Ptr.make(obj, l.prim, l.ref, l.byt));
+            }
+        }
+        return ps;
+    }
+
+    private static void run(long seed, int sites) {
+        RandomTypes rt = new RandomTypes(seed);
+        int hits = 0;
+        int built = 0;
+        int fatal = 0;
+        int views = 0;
+        for (int s = 0; s < sites; s++) {
+            GoType lt = rt.type(3);
+            boolean backing = rt.rnd.nextInt(3) == 0 && lt.gcSize() > 0;
+            Flat obj = backing ? RandomTypes.backing(lt, 1 + rt.rnd.nextInt(6)) : lt.zeroFlat();
+            // Pointees: a random type, a type of the referent itself (the identity case), or an
+            // array that may overrun it (what a sliced conversion allows).
+            GoType u = switch (rt.rnd.nextInt(4)) {
+                case 0 -> lt;
+                case 1 -> rt.table.array(1 + rt.rnd.nextInt(40), rt.leaf());
+                default -> rt.type(2);
+            };
+            boolean sliced = rt.rnd.nextBoolean();
+            Site site = new Site(u, sliced);
+            // Other objects of the same layout: another extent, as a plan for a backing store sees.
+            List<Flat> objs = new ArrayList<>(List.of(obj));
+            if (backing) {
+                objs.add(RandomTypes.backing(lt, 1 + rt.rnd.nextInt(6)));
+                objs.add(RandomTypes.backing(lt, 40));
+            }
+            for (int rep = 0; rep < 3; rep++) {
+                for (Flat o : objs) {
+                    for (Object p : operands(rt, o, 25)) {
+                        site.convert(p, seed);
+                        views += p instanceof View ? 1 : 0;
+                    }
+                }
+            }
+            hits += site.hits;
+            built += site.built;
+            fatal += site.fatal;
+        }
+        check(hits > 1000 && built > 100 && fatal > 100 && views > 1000,
+                "seed " + seed + ": the property exercises plans (hits " + hits + ", built " + built + ", fatal " + fatal + ")");
+    }
+
+    public void testPlansAgreeWithTheGenericPath() {
+        run(RandomTypes.seed(), 400);
+    }
+
+    /**
+     * A plan for a slice's backing store keeps the extent live: the same layout with fewer
+     * elements is where the generic path raises (the stale identity of a cache keyed on the
+     * layout alone would answer).
+     */
+    public void testBackingExtentIsNotCached() {
+        RandomTypes rt = new RandomTypes(RandomTypes.seed());
+        GoType elem = rt.table.basic(GoType.INT64);
+        GoType four = rt.table.array(4, elem);
+        Flat big = RandomTypes.backing(elem, 8);
+        Flat small = RandomTypes.backing(elem, 2);
+        Object want = generic(big, four, false);
+        check(want == big, "the first four elements of eight are the same pointer");
+        PtrConv plan = PtrConv.build(big, want, four, false);
+        check(plan != null && plan.apply(big) == big, "a plan answers for the long store");
+        check(generic(small, four, false) == null, "four elements do not fit in two");
+        check(plan.apply(small) == PtrConv.MISS, "the plan declines where the generic path raises");
+        check(plan.apply(new View(big, 8)) == PtrConv.MISS || generic(new View(big, 8), four, false) != null,
+                "a view of the same store is answered or declined consistently");
+    }
+
+    /** {@code unsafe.Add} inside the referent: the pointer {@code pointer(obj, off+delta)}, and at the end of it. */
+    public void testAddInsideTheReferent() {
+        RandomTypes rt = new RandomTypes(RandomTypes.seed());
+        int checked = 0;
+        for (int i = 0; i < 300; i++) {
+            GoType lt = rt.type(3);
+            boolean backing = rt.rnd.nextInt(3) == 0 && lt.gcSize() > 0;
+            Flat obj = backing ? RandomTypes.backing(lt, 1 + rt.rnd.nextInt(5)) : lt.zeroFlat();
+            long ext = Unsafe.extent(obj);
+            for (int j = 0; j < 20; j++) {
+                long off = rt.rnd.nextLong(0, ext + 1);
+                Object p = Unsafe.pointer(obj, off);
+                long delta = rt.rnd.nextLong(-off, ext - off + 1);
+                Object got = Unsafe.add(null, p, delta);
+                Object want = Unsafe.pointer(obj, off + delta);
+                check(PtrConv.identical(got, want), "Add(" + off + ", " + delta + ") in " + lt.key);
+                checked++;
+            }
+        }
+        check(checked == 6000, "every case ran");
+    }
+
+    /**
+     * A site keeps at most {@code PLANS} plans, one per key, in the order it met them; beyond
+     * that every operand takes the generic path and the answers stay the generic ones.
+     */
+    public void testSiteKeepsABoundedNumberOfPlans() {
+        RandomTypes rt = new RandomTypes(RandomTypes.seed());
+        GoType int64 = rt.table.basic(GoType.INT64);
+        PtrConvCache cache = new PtrConvCache(int64, false);
+        List<Flat> objs = new ArrayList<>();
+        for (int i = 0; i < 3 * PtrConvCache.PLANS; i++) {
+            // One layout type per object: struct { int64; [i]int8 }, whose start is an int64.
+            GoType t = rt.table.struct(new GoType.Field[] {new GoType.Field("A", "", int64, false, ""),
+                new GoType.Field("B", "", rt.table.array(i, rt.table.basic(GoType.INT8)), false, "")});
+            objs.add(t.zeroFlat());
+        }
+        for (int round = 0; round < 3; round++) {
+            for (Flat o : objs) {
+                check(cache.convert(null, o) == o, "the start of an object whose first leaf is an int64 converts to itself");
+            }
+            check(cache.planCount() == PtrConvCache.PLANS, "plans stop at the limit: " + cache.planCount());
+            check(!cache.isRecording(), "a full site stops recording");
+        }
+        Object word = "a word that is no pointer";
+        check(cache.convert(null, null) == null && cache.convert(null, word) == word, "nil and non-pointer words convert to themselves");
+    }
+
+    /** A site whose operands no plan covers gives up after a bounded number of tries. */
+    public void testSiteGivesUpOnOperandsWithoutAPlan() {
+        RandomTypes rt = new RandomTypes(RandomTypes.seed());
+        GoType int64 = rt.table.basic(GoType.INT64);
+        GoType pair = rt.table.array(2, int64);
+        PtrConvCache cache = new PtrConvCache(int64, false);
+        Flat store = RandomTypes.backing(pair, 64);
+        int n = 0;
+        // Interior pointers into a backing store have no plan (the positions repeat per element).
+        for (int e = 1; e < 64; e++) {
+            Object p = Ptr.make(store, 2 * e, 0, 0);
+            check(cache.convert(null, p) == p, "an interior pointer to an int64 converts to itself");
+            n++;
+        }
+        check(cache.planCount() == 0 && !cache.isRecording(), "gave up after " + PtrConvCache.GIVE_UP + " of " + n + " operands");
+    }
+}

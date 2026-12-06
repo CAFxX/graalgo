@@ -8,8 +8,10 @@ import graalgo.go.nodes.N.I64;
 import graalgo.go.nodes.N.Ref;
 import graalgo.go.nodes.N.Stmt;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import graalgo.go.runtime.Panics;
+import graalgo.go.runtime.PtrConvCache;
 import graalgo.go.runtime.Unsafe;
 import graalgo.go.runtime.Values;
 import graalgo.go.types.GoType;
@@ -111,7 +113,7 @@ public final class Mem {
         final int auxB;
         final int auxV;
         final int auxG;
-        @com.oracle.truffle.api.CompilerDirectives.CompilationFinal int need = ALL;
+        @CompilationFinal int need = ALL;
 
         @Override
         public final Flat viewObj(VirtualFrame frame) {
@@ -221,6 +223,7 @@ public final class Mem {
         private final BranchProfile interior = BranchProfile.create();
         private final BranchProfile viewed = BranchProfile.create();
         private final BranchProfile nil = BranchProfile.create();
+        @CompilationFinal private long pathOff = -1;
 
         public PtrLoc(Ref ptr, GoType pointee, int p, int r, int b, Aux aux) {
             super(aux);
@@ -241,9 +244,18 @@ public final class Mem {
             throw o == null ? Panics.nilDeref(this) : Panics.fatal(this, Unsafe.INVALID);
         }
 
-        @TruffleBoundary
+        /**
+         * The byte offset of the field path in the pointee: constant per node, derived from the
+         * leaf table once (the first view dereference) and read as a constant afterwards.
+         */
         private long pathOff() {
-            return pointee.gcOffOfLeaf(p + r + b);
+            long off = pathOff;
+            if (off < 0) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                off = pointee.gcOffOfLeaf(p + r + b);
+                pathOff = off;
+            }
+            return off;
         }
 
         @Override
@@ -660,11 +672,14 @@ public final class Mem {
         @Child private Loc loc;
 
         private final GoType type;
+        /** A typed pointer read through a view is converted to its pointee type: null for any other type. */
+        private final PtrConvCache pointers;
         private final BranchProfile viewed = BranchProfile.create();
 
         public LoadRef(Loc loc, GoType type) {
             this.loc = loc;
             this.type = type;
+            this.pointers = type.u().kind == GoType.POINTER ? new PtrConvCache(type.u().elem, false) : null;
             loc.need(Loc.R);
         }
 
@@ -673,7 +688,8 @@ public final class Mem {
             Flat o = loc.resolve(frame);
             if (o == null) {
                 viewed.enter();
-                return Unsafe.loadRef(this, loc.viewObj(frame), loc.viewOff(frame), type);
+                Object v = Unsafe.loadRefRaw(this, loc.viewObj(frame), loc.viewOff(frame), type);
+                return pointers == null ? v : pointers.convert(this, v);
             }
             return o.refs[loc.ref(frame)];
         }
