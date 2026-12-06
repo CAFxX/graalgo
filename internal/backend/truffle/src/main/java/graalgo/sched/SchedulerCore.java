@@ -1235,6 +1235,7 @@ public final class SchedulerCore {
             System.err.println("graalgo: fatal fd exhaustion in goroutine: " + t
                     + " (too many open files)");
         } else {
+            // An internal error is a graalgo bug: its stack is the only evidence a report has.
             System.err.println("graalgo: fatal " + what + " in goroutine: " + t);
             t.printStackTrace(System.err);
         }
