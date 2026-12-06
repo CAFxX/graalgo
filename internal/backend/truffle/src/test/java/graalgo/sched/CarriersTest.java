@@ -456,7 +456,7 @@ public final class CarriersTest {
      * spawner is running (blocked on a latch) when terminate starts; once terminate's unpark of
      * the snapshot reached it (its permit is set, so the snapshot is taken) it spawns. Fixed,
      * that spawn is refused with the teardown unwind and terminate returns at once. Mutation:
-     * no terminated check in spawn — red (terminate takes the full 10 s, a goroutine stays live).
+     * no terminated check in spawn — red (terminate waits out its deadline and the join fails, a goroutine stays live).
      */
     public void testSpawnRacingTerminateDoesNotStallTeardown() throws Exception {
         SchedulerCore s = carrierScheduler(1);
@@ -489,19 +489,11 @@ public final class CarriersTest {
             SchedulerCore.install(prev);
         }
         List<List<Thread>> stuck = java.util.Collections.synchronizedList(new ArrayList<>());
-        Thread term = Thread.ofPlatform().start(() -> {
-            try {
-                stuck.add(s.terminate(10_000));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        });
-        long t0 = System.nanoTime();
+        Thread term = startTerminate(s, stuck);
         awaitTrue(() -> s.terminatedForTest() && spawner.permit, "terminate's live-list snapshot reached the spawner");
         spawnNow.countDown();
-        assertTrue(term.join(java.time.Duration.ofSeconds(20)), "terminate returned");
-        long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
-        assertTrue(ms < 1_000, "terminate took " + ms + " ms (waited for a goroutine that cannot run)");
+        assertTrue(term.join(java.time.Duration.ofSeconds(20)),
+                "terminate returned (it waited for a goroutine that cannot run)");
         assertTrue(stuck.size() == 1 && stuck.get(0).isEmpty(), "carriers stopped: " + stuck);
         assertTrue(s.numGoroutines() == 0, "live goroutines after teardown: " + s.numGoroutines());
         assertTrue(refused.get() == 1, "the late spawn was refused");
@@ -525,6 +517,22 @@ public final class CarriersTest {
      */
     public void testLastCarrierLeavingEndsTerminatesWait() throws Exception {
         terminateWithStoppedPool(true);
+    }
+
+    /**
+     * {@code s.terminate} on its own thread with a deadline no test outlasts (an hour): "terminate
+     * does not wait for what cannot run" is then the condition "it returned", awaited by the
+     * caller's join, not a wall budget that a loaded host can exceed. A daemon, so that a
+     * terminate that does wait cannot keep the JVM alive after the failed join.
+     */
+    private static Thread startTerminate(SchedulerCore s, List<List<Thread>> stuck) {
+        return Thread.ofPlatform().daemon().start(() -> {
+            try {
+                stuck.add(s.terminate(3_600_000));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
     private static void terminateWithStoppedPool(boolean carrierBusy) throws Exception {
@@ -556,21 +564,13 @@ public final class CarriersTest {
                 }
             }
             List<List<Thread>> stuck = java.util.Collections.synchronizedList(new ArrayList<>());
-            long t0 = System.nanoTime();
-            Thread term = Thread.ofPlatform().start(() -> {
-                try {
-                    stuck.add(s.terminate(10_000));
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            });
+            Thread term = startTerminate(s, stuck);
             if (carrierBusy) {
                 awaitTrue(() -> term.getState() == Thread.State.TIMED_WAITING, "terminate waits");
                 release.countDown();
             }
-            assertTrue(term.join(java.time.Duration.ofSeconds(20)), "terminate returned");
-            long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
-            assertTrue(ms < 2_000, "terminate took " + ms + " ms (waited for goroutines no carrier can run)");
+            assertTrue(term.join(java.time.Duration.ofSeconds(20)),
+                    "terminate returned (it waited for goroutines no carrier can run)");
             assertTrue(stuck.size() == 1 && stuck.get(0).isEmpty(), "no carrier stuck: " + stuck);
         } finally {
             release.countDown();
