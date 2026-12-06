@@ -32,9 +32,11 @@ public final class PtrConvTest {
     private static Object generic(Object p, GoType u, boolean sliced) {
         try {
             return sliced ? Unsafe.convertSliced(null, p, u) : Unsafe.convert(null, p, u);
-        } catch (AssertionError e) {
-            // Panics.fatal looks the process up through the node, and no context is entered here.
-            if (e.getMessage() != null && e.getMessage().startsWith("No polyglot context is entered")) {
+        } catch (AssertionError | NullPointerException e) {
+            // Panics.fatal looks the process up through the node, and no context is entered here:
+            // an AssertionError under the test launcher, a null context under the Runner.
+            String m = e.getMessage();
+            if (m != null && (m.startsWith("No polyglot context is entered") || m.contains("GoContext.process()"))) {
                 return null;
             }
             throw e;
