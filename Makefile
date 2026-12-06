@@ -59,7 +59,11 @@
 #               `go test` regressions ([test/regression/](test/regression/))
 #               through the installed launcher (`make graalgo`, then
 #               `graalgo test`), planted failure included; the self-contained
-#               repros are test/m1r/programs/regress_*.go. Per-push.
+#               repros are test/m1r/programs/regress_*.go. Also the examples
+#               gate ([examples/](examples/README.md), test/examples/run.sh):
+#               every example builds and runs through the installed launcher
+#               and prints what gc prints (planted failure included); its
+#               structure is checked by `check` (check_examples.py). Per-push.
 #     test-m1a  the new path's differential gate (~2.5 min): import-free
 #               corpus programs, test/m1a/programs, multi-package modules
 #               and girinterp's programs built through graalgo-tool and run
@@ -260,6 +264,7 @@ check-repo:
 	python3 .github/scripts/check_doc_paths.py
 	python3 .github/scripts/check_gg_ids.py
 	python3 .github/scripts/check_bug_ids.py
+	python3 .github/scripts/check_examples.py
 	python3 .github/scripts/check_makefile.py
 	python3 .github/scripts/check_ratchets.py
 	# no gate runs `go test` with cmd/go's result cache: it cannot see the
@@ -393,11 +398,13 @@ bench: bench-suite
 
 # Regressions that need `go test` ([test/regression/](test/regression/)),
 # tested by the installed launcher — `graalgo test`, as a user runs it — with
-# a planted failure (test/regression/run.sh). It is the gate of the
-# installation `make graalgo` assembles. Self-contained repros are
+# a planted failure (test/regression/run.sh), then the examples/ tree through
+# the same installation (test/examples/run.sh, planted failure too). It is the
+# gate of the installation `make graalgo` assembles. Self-contained repros are
 # test/m1r/programs/regress_*.go instead.
 test-regression: build graalgo
 	GO="$(GO)" test/regression/run.sh "$(GRAALGO_OUT)"
+	GO="$(GO)" test/examples/run.sh "$(GRAALGO_OUT)"
 
 # -toolexec wrapper module tests: [internal/toolexec](internal/toolexec)
 # (own go.mod) — the graalgo-tool walking skeleton of
@@ -672,7 +679,7 @@ define run_java_tests
 	  -cp "$(2)" ClassListRunner $(3)
 endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
-JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.go.types.LeafTableTest graalgo.go.values.ValueEqualityTest graalgo.go.runtime.HandlesTest graalgo.go.runtime.EnvironTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
+JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.go.types.LeafTableTest graalgo.go.values.ValueEqualityTest graalgo.go.runtime.HandlesTest graalgo.go.runtime.EnvironTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.launcher.BundleReadTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
 JAVA_SLOW_TRUFFLE := graalgo.runtime.GcDifferentialTest graalgo.go.runtime.GodebugBundleTest graalgo.launcher.BundleOsArgsTest
 JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.PQueueTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.sched.TeardownContextTest graalgo.syscall.BlockingCallTest graalgo.syscall.SpawnTest graalgo.sched.JfrParkCostTest
 JAVA_SLOW_RUNTIME := graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest

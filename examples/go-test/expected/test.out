@@ -1,0 +1,10 @@
+=== RUN TestPopOrder
+--- PASS: TestPopOrder (Ts)
+=== RUN TestPushPopReverses
+--- PASS: TestPushPopReverses (Ts)
+=== RUN ExampleStack
+--- PASS: ExampleStack (Ts)
+BenchmarkPushPop
+BenchmarkPushPop 100 N ns/op
+PASS
+ok example/go-test Ts

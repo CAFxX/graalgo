@@ -1,0 +1,3 @@
+-v
+-bench=.
+-benchtime=100x

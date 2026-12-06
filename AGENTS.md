@@ -31,7 +31,8 @@ only rise.
   thread mode under `jdk.VirtualThreadPinned`), the module tests
   `test-toolexec` and `test-gir`, then `test-ci` (smoke + `test-jit`, the JIT
   guard), `test-java-fast`, `test-regression` (`go test` through the installed
-  launcher, `make graalgo`), and the differential gates `test-m1a`
+  launcher, `make graalgo`; also every [examples/](examples/README.md)
+  example, built and run through it against gc), and the differential gates `test-m1a`
   (import-free corpus vs gc through the `-toolexec` path), `pe-check-m1a`,
   `test-m1w13`, `test-imgcheck`, `test-m1r`, `test-m1c` and `test-m1d` (std
   from upstream's source vs gc: pointer model, descriptor images, leaf

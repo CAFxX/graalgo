@@ -176,6 +176,15 @@ Related: [Makefile](../Makefile) (root build entry point),
     what these directories contain: no tool has a package list, and
     [internal/toolexec/fork/](../internal/toolexec/fork/) refuses a fork
     that does not apply exactly to the tracked release.
+- [examples/](../examples/README.md) — one self-contained, runnable demo per
+  feature (its own `go.mod`, a README with the command and the expected
+  output): drop-in `go run`/`build`/`test`, concurrency, generics, the
+  standard library, and a Java host running a Go program; the embedding
+  examples that are blocked (calls both ways, another language inside Go)
+  are README-only `(planned)` directories naming their bug rows. Gated by
+  `make test-regression` ([test/examples/](../test/examples/run.sh)) and,
+  structurally, by `make check`
+  ([check_examples.py](../.github/scripts/check_examples.py)).
 - [test/](../test/) — organized by what each suite proves, not by which phase
   wrote it.
   - [corpus/](../test/corpus/) — differential corpus programs (moved here
@@ -347,6 +356,11 @@ Related: [Makefile](../Makefile) (root build entry point),
     `make test-regression` (per push): the gate of the installation `make
     graalgo` assembles. Self-contained repros are
     `test/m1r/programs/regress_*.go` (`make test-m1r`) instead.
+  - [examples/](../test/examples/run.sh) — the examples gate, run by `make
+    test-regression` too: every [examples/](../examples/README.md) example
+    built and run through the installed launcher (built programs in one
+    JVM, a Java host compiled against the runtime, `graalgo test`) against
+    its `expected/` files and gc, planted failure included.
   - [jit/](../test/jit/) — JIT regression guard:
     [run_pe_guard.sh](../test/jit/run_pe_guard.sh) builds
     [peguard/main.go](../test/jit/peguard/main.go) through graalgo-tool and

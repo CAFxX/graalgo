@@ -1,0 +1,15 @@
+{
+  "id": 7,
+  "item": "widget",
+  "qty": 3,
+  "due": "2026-12-24T10:30:00Z",
+  "notes": [
+    "fragile",
+    "gift"
+  ]
+}
+due weekday: Thursday in 36h: Fri, 25 Dec 2026 22:30:00 UTC
+order 7: 3 x WIDGET [fragile], [gift]
+mail example:ann or test:bob
+loading config: open /nonexistent/file: no such file or directory true
+json: cannot unmarshal string into Go struct field Order.id of type int

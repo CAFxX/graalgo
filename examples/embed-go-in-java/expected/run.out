@@ -1,0 +1,11 @@
+host: running greeter Ada Grace
+hello from Go, Ada and Grace
+host: greeter ended with status 0
+host: the context's out stream captured 0 bytes
+host: running greeter exit 3
+greeter: exiting with 3
+host: greeter ended with status 3
+host: the context's out stream captured 0 bytes
+host: running greeter panic
+host: greeter ended with status 2
+host: the context's out stream captured 0 bytes
