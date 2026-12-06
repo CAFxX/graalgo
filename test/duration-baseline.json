@@ -17,7 +17,7 @@
   "test-java-fast": 21.6,
   "test-m1a": 60.9,
   "test-m1c": 17.4,
-  "test-m1d": 13.5,
+  "test-m1d": 55.9,
   "test-m1r": 56.3,
   "test-m1w13": 11.6,
   "test-pin-smoke": 28.2,
@@ -27,6 +27,7 @@
  "reason": {
   "test-goroutine-modes": "2026-11-25 test-speed3: + test/m1r/batch.sh (the batch runner planted hazards, ~7 s / ~10 CPU s); its m1* legs batched; measured at load ~12",
   "test-gotest": "2026-12-03 m2-gotest: new gate (M2, go test through toolexec vs gc): 5 go test command legs and one batch JVM of 14 test-binary runs; warm gc oracle and GOCACHE, load ~11",
+  "test-m1d": "2026-12-06 m4: six new differential programs (net_sockets, net_deadline, net_http, exec_process, sys_basic, sys_signal: sockets, deadlines, http, os/exec, signals vs gc) take m1d from 8 to 14 programs, ~+40 CPU s; the TLS+HTTP/2 round trip (~28 CPU s) is kept out of the per-push gate in test/m1d/slow (weekly make test); measured warm, load ~26",
   "test-m1r": "m3-plan D6 (2026-12-04, v1 deleted; dev host, warm, load 12-14): test-m1r compiles the 21 importing test/corpus/phase1 programs v1's weekly corpus classes ran, plus the panic-report programs",
   "test-pin-smoke": "2026-11-25 test-speed2: split out of check (same command): 181 CPU s, check 280 -> 74 (and ~19 on an unchanged frontend: go test cached)"
  },
@@ -48,7 +49,7 @@
   "test-java-fast": 19.2,
   "test-m1a": 55.2,
   "test-m1c": 11.1,
-  "test-m1d": 7.0,
+  "test-m1d": 26.8,
   "test-m1r": 40.2,
   "test-m1w13": 8.5,
   "test-pin-smoke": 33.7,

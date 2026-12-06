@@ -231,19 +231,38 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `SetMaxThreads`, `SetCrashOutput`) record and report their settings but
   steer nothing (the JVM's heap flags size the heap); `WriteHeapDump`
   writes nothing.
-- **Signals:** none is delivered to Go code (the JVM's default handling
-  applies): `signal.Notify` and `signal.Ignore` panic; undoing a
-  registration does nothing.
+- **Signals:** `os/signal` works over the JVM's own signal handlers
+  ([Signals.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java)):
+  `Notify`, `Stop`, `Ignore`, `Reset` and `NotifyContext` behave as under gc
+  for every signal the JVM lets a program take. SIGQUIT, SIGILL, SIGFPE and
+  SIGSEGV are the JVM's: asking for one is a fatal error naming it (BUG-0255).
+  Dispositions are process-global, as under gc, so contexts that share a JVM
+  (the batch gates) share them; a signal with no `Notify` keeps the JVM's
+  default handling (SIGINT/SIGTERM end the process through its shutdown path,
+  not by the signal).
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses
-  ([table.txt](../../internal/toolexec/syscalls/table.txt)): sockets,
-  `writev`, `sendmsg`, `ioctl`, the `fcntl` lock commands, `mmap`. A call
-  the table marks `enosys` (`pidfd_open`) answers `ENOSYS` instead, as an
-  older kernel would.
-- **Processes:** starting one (`os/exec`, `os.StartProcess`) returns an
-  error, `fork/exec ...: function not implemented`, until the spawn helper
-  of GG-0064 (BUG-0015); `os.FindProcess` works without process handles.
+  ([table.txt](../../internal/toolexec/syscalls/table.txt)): `writev`
+  (`net.Buffers`, BUG-0250), `sendmsg`/`recvmsg` (`ReadMsgUDP`,
+  `WriteMsgUDP`, descriptor passing, BUG-0251), `ioctl`, the `fcntl` lock
+  commands and `flock`, `mmap`, `execve` (`syscall.Exec`, BUG-0252),
+  `gettimeofday` (a link error, BUG-0253). A call the table marks `enosys`
+  (`pidfd_open`) answers `ENOSYS` instead, as an older kernel would.
+- **Sockets** (TCP, UDP, unix stream and datagram, `net/http` and TLS over
+  them) run on the runtime poller: deadlines, `Close` of a waiting call and
+  `Accept` work as under gc. A `splice` always leaves the carrier pool (the
+  table cannot see `SPLICE_F_NONBLOCK`), so `io.Copy` between two TCP
+  connections costs a thread hand-off per splice (BUG-0256).
+- **Processes:** `os/exec` and `os.StartProcess` start a child with one
+  `posix_spawn` ([Spawn.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Spawn.java),
+  GG-0064; the JVM never forks) and wait with `wait4`/`waitid`. Descriptor
+  maps (`Files`, `ExtraFiles`), `Dir`, `Env`, `Setsid` and `Setpgid` are
+  supported. What `posix_spawn` cannot express fails with `ENOSYS`, never an
+  approximation: `Chroot`, `Credential`, `Ptrace`, `Setctty`, `Noctty`,
+  `Foreground`, `Pdeathsig`, `Cloneflags`, `Unshareflags`, ID mappings,
+  `AmbientCaps`, `UseCgroupFD`, `PidFD` (BUG-0254). `os.FindProcess` and
+  `Process.Wait` work without process handles (no pidfd).
 - **SIGPIPE:** a write to a broken stdout/stderr pipe ends the process with
   exit status 141, the status a shell reports for death by SIGPIPE; the
   process does not die of the signal.

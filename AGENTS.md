@@ -152,6 +152,8 @@ only rise.
   against [typeparam-exclusions.yaml](test/differential/typeparam-exclusions.yaml))
   + `test-gotest-std` (std's own tests through `go test` on the toolexec path,
   over the list and exclusions of [std.txt](test/gotest/std.txt))
+  + `test-m1d-slow` ([test/m1d/slow/](test/m1d/slow/): the CPU-heavy m1d
+  programs, a TLS + HTTP/2 round trip)
   (the Java classes: every
   class `graalgo.test.Runner` and `graalgo.sched.SchedTestRunner` register,
   judged against the quarantine): never per-push, never on a shared host without

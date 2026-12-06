@@ -167,10 +167,13 @@ Related: [Makefile](../Makefile) (root build entry point),
     `patches/<import path>/<file>.patch`:
     [patches/reflect/](../stdlib/patches/reflect/) (the call path and the
     type constructors, which gc's ABI frames, itabs and self-made
-    descriptors cannot serve; toolexec-design §13) and
+    descriptors cannot serve; toolexec-design §13),
     [patches/internal/abi/](../stdlib/patches/internal/abi/) (the body of a
-    generic compiler intrinsic). Which packages are replaced or patched is exactly
-    what these two directories contain: no tool has a package list, and
+    generic compiler intrinsic) and
+    [patches/syscall/](../stdlib/patches/syscall/) (the fork half of
+    `forkAndExecInChild1`, replaced by one `posix_spawn`, GG-0064). Which
+    packages are replaced or patched is exactly
+    what these directories contain: no tool has a package list, and
     [internal/toolexec/fork/](../internal/toolexec/fork/) refuses a fork
     that does not apply exactly to the tracked release.
 - [test/](../test/) — organized by what each suite proves, not by which phase
@@ -285,10 +288,15 @@ Related: [Makefile](../Makefile) (root build entry point),
     its mutants are the `M1C-*` entries of
     [tools/mutation/mutants.json](../tools/mutation/mutants.json) (nightly
     `make mutation`).
-  - [m1d/](../test/m1d/) — the M1d gate (`make test-m1d`, ~15 s, per-push in `make all`):
+  - [m1d/](../test/m1d/) — the M1d gate (`make test-m1d`, ~27 s, per-push in `make all`):
     hello world and a verb matrix with the real `fmt`, `os` over
     `internal/poll` and the syscall role table, the reflect probe, and the
-    packages on top (`encoding/json`, `regexp`, `text/template`, …);
+    packages on top (`encoding/json`, `regexp`, `text/template`, …); since M4
+    also `net` (`net_sockets`, `net_deadline`, `net_http` with TLS and HTTP/2),
+    `os/exec` (`exec_process`), raw syscalls (`sys_basic`) and `os/signal`
+    (`sys_signal`); [slow/](../test/m1d/slow/) holds the programs too
+    CPU-heavy for the per-push gate (`net_tls`: a TLS + HTTP/2 round trip;
+    `make test-m1d-slow`, weekly in `make test`);
     [run.sh](../test/m1d/run.sh) follows the m1r conventions and reads
     `// args:`, `// env:` and `// stdin:` directives of a program;
     its mutants are the `M1D-*` entries of

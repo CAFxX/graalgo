@@ -65,7 +65,7 @@ exit), m1c's probes (they decide what runs), and the probes that need a
 JVM of their own (cancel.sh, tools.sh, leak.sh, pe-check-m1a's JIT
 checks, test-imgcheck's 6 runs).
 
-Equivalence: m1a (188), m1r (26), m1c (16), m1d (6) and m1w13 (15) run
+Equivalence: m1a (188), m1r (26), m1c (16), m1d (6 then) and m1w13 (15) run
 both ways with `BATCH_SAVE`: identical verdicts, and the 246 batched legs'
 stdout, stderr and status byte-identical except one printed heap address
 (random per run). The first diff found a real per-context leak: goroutine
@@ -89,7 +89,7 @@ Dev host (`nice -n 19`, warm gc-oracle cache, load 6–12; wall / CPU s):
 | test-m1a | 108.9 / 189 | 55 / 61 |
 | test-m1r | 21.1 / 47 | 12.5 / 26 |
 | test-m1c | 13.0 / 25 | 9.3 / 15 |
-| test-m1d | 7.8 / 17 | 7.2 / 17 |
+| test-m1d | 7.8 / 17 | 7.2 / 17 (26.8 / 55.9 after M4: +6 programs, load ~26) |
 | test-m1w13 | 10.6 / 18 | 7.0 / 10 |
 | test-toolexec | 30 (module go test) / 120 | 16 / 129 |
 | test-goroutine-modes | 35 / 89 | 42 / 102 (+ batch.sh ~7 / 10; its 13 program legs in 4 JVMs; load ~12) |

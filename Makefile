@@ -91,10 +91,11 @@
 #     test-m1c  the M1c gate (~15 s): sync's semaphores, internal/bytealg,
 #               time and the syscall executor, the same way
 #               ([test/m1c/](test/m1c/))
-#     test-m1d  the M1d gate (~15 s; ~35 s on a cold build cache): hello world and a verb matrix with
+#     test-m1d  the M1d gate (~27 s; ~60 s on a cold build cache): hello world and a verb matrix with
 #               the real fmt, os over internal/poll and the syscall role
 #               table, the reflect probe, encoding/json, regexp,
-#               text/template and friends, the same way
+#               text/template and friends, the same way; and, since M4, net
+#               (sockets, deadlines, net/http), os/exec and os/signal
 #               ([test/m1d/](test/m1d/))
 #     test-gotest
 #               the M2 gate (~40 s): `go test` through graalgo-tool against
@@ -115,7 +116,8 @@
 #   class of graalgo.test.Runner and SchedTestRunner, judged against
 #   test/java/quarantine.txt) +
 #   test-typeparam (GOROOT/test/typeparam vs gc on the new path, against
-#   test/differential/typeparam-exclusions.yaml). LONG; the weekly CI
+#   test/differential/typeparam-exclusions.yaml) + test-gotest-std +
+#   test-m1d-slow (test/m1d/slow: the TLS + HTTP/2 probe). LONG; the weekly CI
 #   full-suite job, not per-push.
 #   `make check-links-external`, `make test-diffharness`, `make coverage` —
 #   per-push CI (markdown-links.yml, ci.yml's harness self-test and its
@@ -194,7 +196,7 @@ GENERATED_EXTERNAL := test/imgcheck/corpus.go
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-java-timing java-test-classes java-test-lists-check test-regression test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
+.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-m1d-slow test-java-timing java-test-classes java-test-lists-check test-regression test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
 
 all: generate build snapshot-check check test-pin-smoke test-toolexec test-gir test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
@@ -605,7 +607,7 @@ goroot:
 # fast and slow lists below, enforced by java-test-lists-check), with the slow
 # half judged against test/java/quarantine.txt. LONG; weekly CI (full-suite),
 # not per-push.
-test: test-java-fast test-java-slow test-typeparam test-gotest-std
+test: test-java-fast test-java-slow test-typeparam test-gotest-std test-m1d-slow
 
 # M2's std oracle (weekly, in `make test`; ~3 min): the standard library's
 # own tests, `go test -short` through graalgo-tool, over the packages of
@@ -614,6 +616,12 @@ test: test-java-fast test-java-slow test-typeparam test-gotest-std
 test-gotest-std: build
 	GO="$(GO)" test/gotest/std.sh $(GOTEST_STD_PKGS)
 GOTEST_STD_PKGS ?=
+
+# The m1d programs too CPU-heavy for the per-push gate (weekly, in `make
+# test`; ~20 s): test/m1d/slow, the same differential as test-m1d (net_tls:
+# a TLS + HTTP/2 round trip, whose handshake is the JVM warming its crypto).
+test-m1d-slow: build
+	GO="$(GO)" test/m1d/run.sh test/m1d/slow/*.go
 
 # The typeparam differential (m3-plan D2; weekly, in `make test`):
 # GOROOT/test/typeparam built by gc and by the new path

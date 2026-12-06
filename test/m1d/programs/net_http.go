@@ -1,12 +1,12 @@
 // net_http.go — net/http on loopback: a server with routing, bodies, status
-// codes, keep-alive and Shutdown; httptest servers (plain, and TLS with
-// HTTP/2), redirects, cookies, streamed and chunked bodies, ServeContent
-// (sendfile) and client timeouts.
+// codes, keep-alive and Shutdown; httptest servers, redirects, cookies,
+// streamed and chunked bodies, ServeContent (sendfile) and client timeouts.
+// The TLS and HTTP/2 handshake lives in test/m1d/slow/net_tls.go (about
+// half of this program's CPU: crypto warming up in the JVM).
 package main
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -126,25 +126,6 @@ func httpMore() {
 	_, err = short.Get(srv.URL + "/slow")
 	fmt.Println("client timeout", err != nil && strings.Contains(err.Error(), "Client.Timeout"))
 	srv.Close()
-
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "secure ", r.Proto, " ", r.TLS != nil)
-	}))
-	ts.EnableHTTP2 = true
-	ts.StartTLS()
-	defer ts.Close()
-	tc := ts.Client()
-	tr := tc.Transport.(*http.Transport)
-	tr.ForceAttemptHTTP2 = true
-	tr.TLSClientConfig.InsecureSkipVerify = true
-	resp, err = tc.Get(ts.URL)
-	if err != nil {
-		fmt.Println("tls", err)
-		return
-	}
-	b, _ = io.ReadAll(resp.Body)
-	resp.Body.Close()
-	fmt.Println(string(b), resp.ProtoMajor, resp.TLS != nil && resp.TLS.Version >= tls.VersionTLS12)
 }
 
 func main() {
