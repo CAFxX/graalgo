@@ -181,7 +181,7 @@ the counter. Good.
 Per-hop `yieldCurrent()` cost vs 1% of the *configured* quantum is the
 spike §1.3/§3.6 discipline. `run_battery.sh:run_info` records the 1ms
 FAIL without failing the battery and prints "(informational FAIL
-discounted: ...)". Justification holds: GG-SCHED-0001's falsifier is
+discounted: ...)". Justification holds: GG-SCHED-0007's falsifier is
 defined at the 10ms production default (`DEFAULT_QUANTUM_NANOS`,
 P2-D5), where the leg passes at 34.7µs < 100µs; the ~49µs hop is
 structural drainer/FJP cost that cannot fit a 10µs budget at 1ms — the

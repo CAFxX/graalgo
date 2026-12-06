@@ -8,7 +8,7 @@ import graalgo.go.nodes.N.Stmt;
 import graalgo.go.runtime.Positions;
 
 /**
- * The entry poll of a Go function (GG-SCHED-0001): present exactly when the body can call Go
+ * The entry poll of a Go function (GG-SCHED-0007): present exactly when the body can call Go
  * code. Its absence for a call-free body is the optimization; its presence wherever a call
  * hides — nested in a loop, in the result expression, in a deferred or {@code go} call — is
  * what keeps every recursion cycle polling (test/m1r/programs/preempt_spin.go is the

@@ -113,7 +113,7 @@ public final class Ctl {
     /**
      * Every Go loop: a Truffle {@link LoopNode} (OSR, back-edge profiling) whose repeating node
      * evaluates condition, body and post statement and polls the scheduler safepoint at the
-     * back-edge (SPEC §3.5, GG-SCHED-0001). A counted loop polls once per strip in compiled
+     * back-edge (SPEC §3.5, GG-SCHED-0007). A counted loop polls once per strip in compiled
      * code ({@link Repeat#strip}).
      */
     public static final class For extends Stmt {
@@ -209,7 +209,7 @@ public final class Ctl {
          * loop has no call and no volatile load, so it is a counted loop the compiler optimizes
          * like a Java one (invariant motion, guard hoisting, vectorization) — the per-iteration
          * poll's slow-path call blocked all of that. {@code idx < limit} is exactly
-         * {@code cond} ({@link For}). The preemption bound of GG-SCHED-0001 stays: a strip runs
+         * {@code cond} ({@link For}). The preemption bound of GG-SCHED-0007 stays: a strip runs
          * at most {@link #STRIP_NODES} node executions plus inner loops and calls, which poll.
          * The interpreter keeps a poll per iteration, so OSR still counts every iteration.
          */

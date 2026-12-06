@@ -1,0 +1,11 @@
+id: GG-SCHED-0007
+title: Quantum yield on Safepoint.poll expiry
+statement: 'On quantum expiry, noticed at the first full Safepoint.poll() after it (loop back-edges and function entries in the Truffle AST; a poll is full at least once per poll tick, which is a quarter of the smallest quantum clamped to between 50 us and 1 ms), the goroutine SHALL yield its P: it SHALL park its continuation (carrier mode) or wait bound to its thread (thread mode) and be queued at the tail of the global queue; if nothing else could run on its P it SHALL instead keep the P with a fresh slice. A goroutine in a pinned or preemption-off section SHALL NOT yield inside it: its slice stays spent and the first full poll after the section yields. The default quantum SHALL be 10ms.'
+rationale: 'Spike 2b: an indefinite park (not a spin or a busy yield) removes the goroutine from contention entirely, which eliminates the starvation pathology; 10ms is the F4 scoped fix (1ms mean overhead 2.7% over the 1% budget; 10ms gives 0.27%). Reworded for the processor scheduler of ADR-0024 (docs/dev/adr/ADR-0024-processor-run-queues.md): the yield is gc''s goschedImpl (global queue tail), not a drainer resume token.'
+parent: GG-0017
+status: locked
+superseded_by: ""
+verification_plan: Spike 2b F1/F4; preemption-torture battery (TortureBattery) and SchedulerCoreTest quantum and Gosched tests; test/m1r preempt_spin; BUG-0270 pinned-yield test.
+history:
+    - '2026-12-06: created (draft), supersedes GG-SCHED-0001'
+    - '2026-12-07: locked'

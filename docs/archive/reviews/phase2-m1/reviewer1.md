@@ -120,9 +120,9 @@ private static void assertPhase2Overlay() {
 
 ### P1-5. Class/instance docs describe the unimplemented CAS discipline (also see P0-2b)
 
-**Location:** `graalgo/sched/GoroutineHandle.java:28-33`; `graalgo/sched/SchedulerCore.java:28-34` ("Armed-ticket discipline (P2-D7, GG-WAKE-0001)…"); `phases/phase2/PLAN.md` §2 WS A ("per-vthread armed ticket + generation counter (ack-before-unpark)").
+**Location:** `graalgo/sched/GoroutineHandle.java:28-33`; `graalgo/sched/SchedulerCore.java:28-34` ("Armed-ticket discipline (P2-D7, GG-WAKE-0004)…"); `phases/phase2/PLAN.md` §2 WS A ("per-vthread armed ticket + generation counter (ack-before-unpark)").
 
-**What's wrong.** As established in P0-2: `armed` is never read by production code; no CAS happens; matching is id-keyed. A reader (or the WS I model-checking workstream) formalizing "GG-WAKE-0001" from these docs would verify a mechanism that isn't in the binary. The *generation counter* half is real (`parkSeq` → token generation → `acked`); the *armed ticket* half is not.
+**What's wrong.** As established in P0-2: `armed` is never read by production code; no CAS happens; matching is id-keyed. A reader (or the WS I model-checking workstream) formalizing "GG-WAKE-0004" from these docs would verify a mechanism that isn't in the binary. The *generation counter* half is real (`parkSeq` → token generation → `acked`); the *armed ticket* half is not.
 
 **Suggested fix.** Either implement generation-scoped matching (preferred — it's also the P0-2 fix) or rewrite the three doc sites to describe the actual map-based mechanism precisely, including the (currently hazardous) semantics of `unparkPending` and the wake-action lifecycle.
 
@@ -150,7 +150,7 @@ private static void assertPhase2Overlay() {
 6. **`GoStatementNode`** — nil function → `Panic.throwPanic(GoErrors.nilDereference())` (correct Go semantics); non-`GoFunc` → loud `FrontendException`; args > 0 → fail-fast `FrontendException` (M1 zero-arg scope, documented); source sections set via the same `createSection(line, col, len)` idiom as Phase-1's `NodeFactory`; the function value is evaluated in the *spawning* goroutine before `Scheduler.spawn` (correct Go evaluation order); `@Child` adoption is standard.
 7. **Exporter diff (`2e5f012`)** — minimal (16 lines in `export.go`, 1 in `main.go`) and justified: additive `"gostmt"` wire kind reusing `exportCall`, `toolVersion` 0.1.0→0.2.0 per freeze §5, wire stays v1. `e.node` always sets `Pos`, so `GoStatementNode.build`'s `pos` lookup is safe. No NodeFactory change needed (public `registerStmtKind` hook exists and is used). No finding.
 8. **`SchedMain`** — spawn-before-await ordering correct; `--gmp` validation sane (`<1` rejected, default = carriers, effective `min(gmp, carriers)`); `InterruptedException` during quiescence re-interrupts and returns `EXIT_INPUT_ERROR`; exit-code table matches Phase-1 (0/1/2); `--check` short-circuits before scheduler install; `install(prev)` restored in `finally`. No finding beyond P1-2.
-9. **Drainer liveness basics** — blocking `take` outside the lock (no lock-holding block); `InterruptedException` swallowed with loop-continue (non-terminating against stray interrupts, as designed); daemon platform thread; lane order wake > init > run per GG-WAKE-0003 as specified. No finding.
+9. **Drainer liveness basics** — blocking `take` outside the lock (no lock-holding block); `InterruptedException` swallowed with loop-continue (non-terminating against stray interrupts, as designed); daemon platform thread; lane order wake > init > run per GG-WAKE-0005 as specified. No finding.
 
 ---
 

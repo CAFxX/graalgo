@@ -1,0 +1,11 @@
+id: GG-SCHED-0009
+title: In-flight cap equals GOMAXPROCS
+statement: A goroutine SHALL run Go code only while it holds a P, and only Ps with an id below the cap, min(GOMAXPROCS, ncpu), SHALL be handed out; at most cap goroutines SHALL run Go code at once, except transiently after GOMAXPROCS is lowered, when the holder of a P at or above the new cap MAY run on until its next scheduling decision or its first full quantum poll outside a pinned or preemption-off section, where the P SHALL retire.
+rationale: 'Spike 2b F5: maxTrueParallel never exceeded the cap at cap=1 and cap=2; this is the GOMAXPROCS fidelity mechanism. Under ADR-0024 (docs/dev/adr/ADR-0024-processor-run-queues.md) the cap is structural (P ownership, held by at most one thread) instead of a drainer-enforced counter assert.'
+parent: GG-0017
+status: locked
+superseded_by: ""
+verification_plan: SchedulerCoreTest cap under load and GOMAXPROCS toggling; PQueueTest release above and retire below a changed cap; CarriersTest; IoSlotsTest; TortureBattery F5; pinned-GOMAXPROCS matrix incl. mixed I/O+compute.
+history:
+    - '2026-12-06: created (draft), supersedes GG-SCHED-0003'
+    - '2026-12-07: locked'

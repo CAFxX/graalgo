@@ -5,11 +5,10 @@
 [performance.md](../../arch/performance.md) §8.4). Supersedes the drainer
 parts of [ADR-0016](ADR-0016-direct-handoff.md) (handoff tokens, handoff
 spin) and decision 1 of [ADR-0018](ADR-0018-carrier-goroutines.md) (the
-drainer's admission above one FIFO carrier queue). Requirements: the
-locked texts of `GG-SCHED-0002`, `GG-SCHED-0003`, `GG-WAKE-0001`,
-`GG-WAKE-0003` and `GG-FAIR-0003` name the drainer mechanism; their
-supersession (`req supersede`, interactive, then `req lock`) is the
-coordinator's — proposed texts in [Requirements](#requirements). The
+drainer's admission above one FIFO carrier queue). Requirements: the drainer-worded texts of `GG-SCHED-0001`, `GG-SCHED-0002`,
+`GG-SCHED-0003`, `GG-WAKE-0001`, `GG-WAKE-0003` and `GG-FAIR-0003` were superseded
+(`req supersede`, then `req lock`; lane sched-followup, maintainer-approved) by
+[GG-SCHED-0007 to 0009, GG-WAKE-0004 and 0005, GG-FAIR-0004](#requirements). The
 Go-visible obligations they carry hold unchanged.
 **Scope:** `graalgo.sched` (`SchedulerCore`, `Carriers`, `P`,
 `GoroutineHandle`; `Drainer` and `ResumeToken` deleted), SPEC §3.5.
@@ -105,38 +104,24 @@ detection — is what gc does with processors (Ps) and no central thread.
 
 ## Requirements
 
-Proposed replacements (same parents; the verification plans name the
-tests above). `GG-SCHED-0001`'s statement ("park via `LockSupport.park()`
-and enqueue a resume token") was already stale for carrier mode
-(GG-0074) and should be reworded with them.
+Superseded (same parents; the texts live in `requirements/`, the verification
+plans name the tests above):
 
-- **GG-SCHED-0002 → "Processor run queues".** Runnable goroutines SHALL
-  be queued on processors: each P has a bounded 256-entry ring and a
-  `runnext` slot, and one global FIFO serves all Ps. A P SHALL take its
-  next goroutine from `runnext`, its ring, a batch of the global queue, or
-  half of another P's ring, in that order, and every 61st pick SHALL look
-  at the global queue first. No central thread SHALL be on the spawn,
-  park or wake path.
-- **GG-SCHED-0003 → "In-flight cap equals GOMAXPROCS".** At most
-  `min(GOMAXPROCS, carrier parallelism)` goroutines SHALL run Go code at
-  once: a goroutine runs only while it holds a P, only Ps below the cap
-  are handed out, and a P a lowered cap reaches retires at its holder's
-  next scheduling decision.
-- **GG-WAKE-0001 → "Park/unpark pairing safety".** Each goroutine SHALL
-  carry a wake permit and a status; an unpark SHALL leave the permit and
-  enqueue the goroutine only by winning `WAITING → RUNNABLE`; a parker
-  SHALL publish its parked status before re-reading the permit.
-- **GG-WAKE-0003 → "Wake and spawn placement".** A goroutine woken by a
-  running goroutine SHALL run next on the waker's P, inheriting the rest
-  of the slice; a new goroutine SHALL go to the tail of the spawner's
-  ring; wakes and spawns from outside the scheduler SHALL go to the global
-  queue; work another P could run SHALL wake an idle P.
-- **GG-FAIR-0003 → "Starvation freedom at scale".** Every runnable
-  goroutine SHALL run within a bounded number of scheduling decisions: rings
-  and the global queue are FIFO, preempted goroutines go to the global
-  queue's tail, every 61st pick takes the global queue first, and `runnext`
-  inherits the waker's slice; in the 10,000-spinner probe every spinner
-  SHALL run.
+| Old | New | Title |
+|---|---|---|
+| `GG-SCHED-0001` | GG-SCHED-0007 | Quantum yield on Safepoint.poll expiry: the yield goes to the global queue's tail (or keeps the P with a fresh slice when nothing else could run); a pinned section never yields (BUG-0270) |
+| `GG-SCHED-0002` | GG-SCHED-0008 | Processor run queues: 256-entry ring, `runnext`, one global FIFO, order, 1/61 global check, no central thread |
+| `GG-SCHED-0003` | GG-SCHED-0009 | In-flight cap equals GOMAXPROCS: P ownership, ids below the cap, retirement at the next decision |
+| `GG-WAKE-0001` | GG-WAKE-0004 | Park/unpark pairing safety: permit plus status, enqueue by the `WAITING` to `RUNNABLE` CAS, publish before re-reading the permit |
+| `GG-WAKE-0003` | GG-WAKE-0005 | Wake and spawn placement: `runnext` (20 us handoff window), spawner's ring tail, global queue for outside wakes, `wakep` |
+| `GG-FAIR-0003` | GG-FAIR-0004 | Starvation freedom at scale: FIFO queues, global tail for preempted work, 1/61 global check, inherited slice; the 10,000-spinner probe |
+
+Review against the code corrected the first proposal in three places: the
+`runnext` wake moves to the ring after the 20 us handoff window
+(`SchedulerCore.pollIfGoroutine`), a parker's own re-check of a permit that
+arrived while it was `PARKING` also enqueues (`Carriers.run`), and the cap is
+`min(GOMAXPROCS, ncpu)` with retirement at the holder's next decision *or
+quantum poll*.
 
 ## Consequences
 

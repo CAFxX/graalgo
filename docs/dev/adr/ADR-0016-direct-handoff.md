@@ -36,9 +36,9 @@ slice.
    set, it offers one HANDOFF token (parker, generation, target), then sets
    the target's `handoff` flag, then `LockSupport.unpark`s it — the token
    strictly before the flag (the model check finds the reverse order), and
-   the flag before the unpark (GG-WAKE-0001). The target inherits the
+   the flag before the unpark (GG-WAKE-0004). The target inherits the
    waker's quantum deadline, so a ping-ponging pair yields the slot at the
-   quantum like one goroutine (GG-SCHED-0001; starvation freedom).
+   quantum like one goroutine (GG-SCHED-0007; starvation freedom).
 3. **Drainer bookkeeping.** HANDOFF leaves the in-flight count unchanged
    (the slot moves), books the parker like PARKED, and books the target as
    admitted: removed from the parked record, or — when the target's own
@@ -46,7 +46,7 @@ slice.
    token only releases (PARKED) or passes on (HANDOFF) the target's old
    slot. In every interleaving the drainer counts at least the goroutines
    actually running on slots, so the cap assert still bounds real
-   parallelism (GG-SCHED-0003).
+   parallelism (GG-SCHED-0009).
 4. **Flush points.** The deferred wake becomes an ordinary UNPARK on the
    waker's quantum park, `ioEnter`, exit, a second wake, process exit, and
    at the first full poll after a 20 µs window (polls stay full while a
@@ -65,7 +65,7 @@ slice.
 
 - `chanpingpong` best 10.5 → 1.13 ms (gc 0.31), steady median ~50 → ~2 ms;
   `workerpool`, `mutex` unchanged (performance.md §3.1).
-- Lane order (GG-WAKE-0003) governs drainer admissions only; a handoff runs
+- Lane order (GG-WAKE-0005) governs drainer admissions only; a handoff runs
   the target on the waker's slot, ahead of queued goroutines, bounded by
   the inherited quantum — the same trade gc's runnext makes.
 - Verified by `WakeupModelTest` (HANDOFF scripts; slot-accounting check

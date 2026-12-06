@@ -9,7 +9,7 @@ import java.util.concurrent.locks.LockSupport;
  * on which P, and how idle Ps are woken.
  *
  * <p>A thread runs Go code only while it holds a P; {@link #acquireIdle} hands out only Ps whose
- * id is below the cap, so at most {@code cap} goroutines run at once (GG-SCHED-0003's
+ * id is below the cap, so at most {@code cap} goroutines run at once (GG-SCHED-0009's
  * obligation, structurally). Order on a P: {@link P#runnext}, the P's ring, the global queue
  * (a batch), stealing half of another P's ring; every 61st decision looks at the global queue
  * first, so nothing waits behind an unbounded stream.
@@ -352,7 +352,7 @@ final class Procs {
 
     /**
      * Hands P {@code p}, held by the caller, to the bound goroutine {@code g}: published, then its
-     * thread unparked (the wake-after-publish order of GG-WAKE-0001). False when {@code g}
+     * thread unparked (the wake-after-publish order of GG-WAKE-0004). False when {@code g}
      * abandoned its wait (it unwound in a teardown): the caller keeps {@code p}.
      */
     boolean grant(GoroutineHandle g, P p) {

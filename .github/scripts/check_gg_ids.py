@@ -2,7 +2,7 @@
 """GG-id existence gate (make check-repo).
 
 Every requirement id cited anywhere in the tracked tree (docs, code,
-comments, YAML: `GG-0042`, `GG-SCHED-0001`) must exist as
+comments, YAML: `GG-0042`, `GG-SCHED-0007`) must exist as
 requirements/<id>.yaml. `tools/req lint` checks traceability annotations
 in the scanned code but skips inline code spans and fenced blocks in docs;
 this gate is the blunt complement: a cited id that was never minted (or a

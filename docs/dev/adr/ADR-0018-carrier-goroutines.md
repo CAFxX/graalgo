@@ -20,7 +20,7 @@ requirement conflict; see *Requirement* below.)
 **Scope:** [SPEC.md](../../arch/SPEC.md) §3.5;
 [truffle-design.md](../../arch/truffle-design.md) §2.5–§2.6 (T3);
 [north-star.md](../../arch/north-star.md) §4.3 and §5.3;
-requirements `GG-0073` (superseding `GG-0017`), GG-SCHED-0001–0003, GG-SCHED-0006, GG-WAKE-0001–0003
+requirements `GG-0073` (superseding `GG-0017`), GG-SCHED-0007–0009, GG-SCHED-0006, GG-WAKE-0002, GG-WAKE-0004–0005
 (re-verified in carrier mode, unchanged).
 
 ## Context
@@ -67,14 +67,14 @@ Options weighed:
    (`newTruffleThreadBuilder(loop).virtual(false)`; plain platform threads
    without a context), started on demand up to the scheduler's carrier
    parallelism. The drainer's admission protocol is unchanged: it still
-   decides who runs and holds in-flight to the cap (GG-SCHED-0002/0003);
+   decides who runs and holds in-flight to the cap (GG-SCHED-0008/0009);
    carriers only execute admitted goroutines from one FIFO run queue.
 2. **Park/unpark is `LockSupport`'s permit protocol per goroutine**: a park
    yields the continuation unless a permit is pending; an unpark grants the
    permit and queues the goroutine if it has yielded (states RUNNING →
    PARKING → PARKED → QUEUED, one CAS decides who queues it). Every park site
    already loops on its condition, so a spurious return is harmless and no
-   wake is lost (GG-WAKE-0001; checked by the wake-race suites in carrier
+   wake is lost (GG-WAKE-0004; checked by the wake-race suites in carrier
    mode).
 3. **Goroutine-local state moves with the goroutine.** The carrier swaps,
    on every mount and unmount, the values that were per thread: the

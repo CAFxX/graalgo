@@ -556,7 +556,7 @@ public final class SchedulerCore {
     }
 
     /**
-     * Quantum expiry or a voluntary yield (GG-SCHED-0001; gc goschedImpl): the goroutine goes to
+     * Quantum expiry or a voluntary yield (GG-SCHED-0007; gc goschedImpl): the goroutine goes to
      * the back of the global queue and its P runs something else. When nothing else could run
      * on this P — its runnext, ring and the global queue are empty and the P is still usable —
      * the goroutine keeps the P with a fresh slice: gc would schedule it again at once.
@@ -1332,7 +1332,7 @@ public final class SchedulerCore {
      * per-poll countdown. The epoch moves (a) every {@link #pollTickNanos} on the
      * {@code graalgo-poll-ticker} daemon thread, so a running goroutine checks its quantum
      * deadline at its first poll after each tick: quantum expiry is noticed at most one tick
-     * late (the tick is at most a quarter of the smallest quantum, GG-SCHED-0001); and (b) in
+     * late (the tick is at most a quarter of the smallest quantum, GG-SCHED-0007); and (b) in
      * {@link #markExiting}, together with {@link #exitEpoch}, so a pending exit still freezes a
      * running goroutine at its very next poll. Volatile so that a compiled loop re-reads it on
      * every back-edge (a plain read could be hoisted out of a loop whose full-poll branch was

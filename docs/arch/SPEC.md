@@ -1,6 +1,6 @@
 # graalgo — Phase-0 Specification
 
-**Date:** 2026-10-03 · **Status:** ACCEPTED 2026-10-03 (program-owner sign-off; Phase-1 entry gate passed) · **Amended:** 2026-11-18 (recovery amendments, [ADR-0009](../dev/adr/ADR-0009-recovery-spec-amendments.md); spec reconciliation, [ADR-0011](../dev/adr/ADR-0011-spec-reconciliation.md); open-coded defers and the re-issue of the 2026-11-18 requirements, [ADR-0012](../dev/adr/ADR-0012-open-coded-defers.md)) · **Requirements:** 83 records — `requirements/GG-0001`–`GG-0071`, `GG-SCHED-0001`–`0006`, `GG-WAKE-0001`–`0003`, `GG-FAIR-0001`–`0003`; `GG-0012`/0015/0016/0018/0019/0055 and `GG-SCHED-0004` superseded by `GG-0066`/0061/0062/0063/`GG-0067`/`GG-0065` and `GG-SCHED-0005`; those four 2026-11-18 records were in turn superseded by GG-0069, GG-0070 + GG-0071, GG-0068 and GG-SCHED-0006, which the owner signed off and **locked on 2026-11-18** after an independent (Fable) review (text marked `[DECIDED]` below); later re-issues: `GG-0061` superseded by GG-0072 (owner, 2026-11-19), `GG-0017` superseded by `GG-0073` (coordinator under delegated design authority, 2026-11-23, [ADR-0018](../dev/adr/ADR-0018-carrier-goroutines.md)), `GG-0073` reissued as GG-0074 (coordinator, 2026-11-25, global review round 4: pinned parks occupy a carrier and a spare compensates, thread mode is an explicit opt-in, carrier mode without `Continuation` fails loudly, native-image goroutines unsupported (planned); §3.5 no longer requires Loom's default carrier scheduler in carrier mode); 2026-12-06 §3.5 mechanism amended ([ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md), lane perf-sched): processors with local run queues replace the token drainer; the Go-visible obligations are unchanged, and the drainer-worded locked texts of GG-SCHED-0002/0003, GG-WAKE-0001/0003 and GG-FAIR-0003 await supersession by the coordinator (proposed texts in the ADR)
+**Date:** 2026-10-03 · **Status:** ACCEPTED 2026-10-03 (program-owner sign-off; Phase-1 entry gate passed) · **Amended:** 2026-11-18 (recovery amendments, [ADR-0009](../dev/adr/ADR-0009-recovery-spec-amendments.md); spec reconciliation, [ADR-0011](../dev/adr/ADR-0011-spec-reconciliation.md); open-coded defers and the re-issue of the 2026-11-18 requirements, [ADR-0012](../dev/adr/ADR-0012-open-coded-defers.md)) · **Requirements:** 83 records — `requirements/GG-0001`–`GG-0071`, `GG-SCHED-0001`–`0009`, `GG-WAKE-0001`–`0005`, `GG-FAIR-0001`–`0004`; `GG-0012`/0015/0016/0018/0019/0055 and `GG-SCHED-0004` superseded by `GG-0066`/0061/0062/0063/`GG-0067`/`GG-0065` and `GG-SCHED-0005`; those four 2026-11-18 records were in turn superseded by GG-0069, GG-0070 + GG-0071, GG-0068 and GG-SCHED-0006, which the owner signed off and **locked on 2026-11-18** after an independent (Fable) review (text marked `[DECIDED]` below); later re-issues: `GG-0061` superseded by GG-0072 (owner, 2026-11-19), `GG-0017` superseded by `GG-0073` (coordinator under delegated design authority, 2026-11-23, [ADR-0018](../dev/adr/ADR-0018-carrier-goroutines.md)), `GG-0073` reissued as GG-0074 (coordinator, 2026-11-25, global review round 4: pinned parks occupy a carrier and a spare compensates, thread mode is an explicit opt-in, carrier mode without `Continuation` fails loudly, native-image goroutines unsupported (planned); §3.5 no longer requires Loom's default carrier scheduler in carrier mode); 2026-12-06 §3.5 mechanism amended ([ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md), lane perf-sched): processors with local run queues replace the token drainer; the Go-visible obligations are unchanged, and the drainer-worded texts of `GG-SCHED-0001`/0002/0003, `GG-WAKE-0001`/0003 and `GG-FAIR-0003` were superseded the same day by GG-SCHED-0007/0008/0009, GG-WAKE-0004/0005 and GG-FAIR-0004 (texts in the registry)
 **Study:** [FEASIBILITY.md](../archive/FEASIBILITY.md) · **Roadmap:** [PHASES.md](../archive/PHASES.md) · **Research:** `research/T1`–`T8`
 **Evidence labels:** `[HIST]` established history · `[VERIFIED]` primary-source confirmed ·
 `[PROPOSAL]` recommended but undecided · `[DECIDED]` settled · `[OPEN]` must be closed ·
@@ -395,7 +395,7 @@ Evidence: [abi-spike.md](abi-spike.md) §1 (verbatim reflect on byte-exact
 descriptor images: 607/607 answers identical to gc). **Falsifier:** a std or
 corpus program that gc runs without checkptr errors but that traps here.
 
-### 3.5 Concurrency runtime (GG-0074, GG-0063, GG-0070, GG-0071; GG-SCHED-0001–0003, GG-SCHED-0006, GG-WAKE-0001–0003, GG-FAIR-0001–0003)
+### 3.5 Concurrency runtime (GG-0074, GG-0063, GG-0070, GG-0071; GG-SCHED-0007–0009, GG-SCHED-0006, GG-WAKE-0002, GG-WAKE-0004–0005, GG-FAIR-0001, GG-FAIR-0002, GG-FAIR-0004)
 
 **Goroutine = continuation + scheduler token** `[DECIDED]` (GG-0074, which
 reissued `GG-0073` on 2026-11-25; `GG-0073` superseded `GG-0017` on
@@ -711,8 +711,8 @@ against this design; kill trigger = systematic divergence the user-space
 scheduler cannot close, or a residual risk hardening into a mechanism blocker.
 This supersedes spike 2's yield-based falsifier.
 
-*Requirements track:* the scheduler SHALLs above are encoded as GG-SCHED-0001–0003,
-GG-WAKE-0001–0003, GG-FAIR-0001–0003 (all locked 2026-10-03) and GG-SCHED-0006
+*Requirements track:* the scheduler SHALLs above are encoded as GG-SCHED-0007–0009,
+GG-WAKE-0002, GG-WAKE-0004–0005, GG-FAIR-0001, GG-FAIR-0002, GG-FAIR-0004 (the originals locked 2026-10-03, reissued for the processor scheduler 2026-12-06) and GG-SCHED-0006
 (locked 2026-11-18 on owner sign-off; it supersedes `GG-SCHED-0005`,
 which superseded `GG-SCHED-0004`: the slot-releasing wrapper brackets every
 may-block host or foreign call with carrier accounting, readiness waits park
@@ -1531,18 +1531,24 @@ configuration, with a re-test trigger. Phase-0 entries:
 | GG-0072 | Flat Java-object value model with a byte region (locked 2026-11-19; supersedes `GG-0061`) | §3.4 |
 | `GG-0073` | Goroutines as continuations on scheduler carriers — superseded by GG-0074 (reissued 2026-11-25: pinned parks, opt-in thread mode, native images) | — |
 | GG-0074 | Goroutines as continuations on scheduler carriers, with a user-space scheduler (locked 2026-11-25; reissues `GG-0073`, locked 2026-11-23, which superseded `GG-0017`) | §3.5 |
-| GG-SCHED-0001 | Quantum park on Safepoint.poll expiry | §3.5 |
-| GG-SCHED-0002 | Drainer admission discipline | §3.5 |
-| GG-SCHED-0003 | In-flight cap equals GOMAXPROCS | §3.5 |
+| `GG-SCHED-0001` | Quantum park on Safepoint.poll expiry — superseded by GG-SCHED-0007 (ADR-0024) | — |
+| GG-SCHED-0007 | Quantum yield on Safepoint.poll expiry | §3.5 |
+| `GG-SCHED-0002` | Drainer admission discipline — superseded by GG-SCHED-0008 (ADR-0024) | — |
+| GG-SCHED-0008 | Processor run queues | §3.5 |
+| `GG-SCHED-0003` | In-flight cap equals GOMAXPROCS — superseded by GG-SCHED-0009 (ADR-0024) | — |
+| GG-SCHED-0009 | In-flight cap equals GOMAXPROCS (processor ownership) | §3.5 |
 | `GG-SCHED-0004` | Scheduler-aware blocking only (NIO wording) — superseded by `GG-SCHED-0005`, then GG-SCHED-0006 | — |
 | `GG-SCHED-0005` | Scheduler-aware blocking; slot release around blocking downcalls — superseded by GG-SCHED-0006 | — |
 | GG-SCHED-0006 | Scheduler-aware blocking; slot and carrier accounting around blocking host calls (locked 2026-11-18) | §3.5 |
-| GG-WAKE-0001 | Park/unpark pairing safety | §3.5 |
+| `GG-WAKE-0001` | Park/unpark pairing safety — superseded by GG-WAKE-0004 (ADR-0024) | — |
+| GG-WAKE-0004 | Park/unpark pairing safety (permit and status) | §3.5 |
 | GG-WAKE-0002 | Lost-wakeup invariant | §3.5 |
-| GG-WAKE-0003 | Wake and init priority lanes | §3.5 |
+| `GG-WAKE-0003` | Wake and init priority lanes — superseded by GG-WAKE-0005 (ADR-0024) | — |
+| GG-WAKE-0005 | Wake and spawn placement | §3.5 |
 | GG-FAIR-0001 | Quanta distribution bounds | §3.5 |
 | GG-FAIR-0002 | Per-hop overhead budget | §3.5 |
-| GG-FAIR-0003 | Starvation freedom at scale | §3.5 |
+| `GG-FAIR-0003` | Starvation freedom at scale — superseded by GG-FAIR-0004 (ADR-0024) | — |
+| GG-FAIR-0004 | Starvation freedom at scale | §3.5 |
 
 ## Appendix C — Pinned-dependency record
 

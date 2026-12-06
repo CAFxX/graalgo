@@ -1,6 +1,6 @@
 # graalgo requirements → phase map (Phase 1 focus)
 
-Source: all 70 requirement files in [requirements/](../../../../requirements) (GG-0001–GG-0060, GG-SCHED-0001–0004, GG-WAKE-0001–0003, GG-FAIR-0001–0003), all `locked`. Read-only pass — no IDs or statuses changed.
+Source: all 70 requirement files in [requirements/](../../../../requirements) (GG-0001–GG-0060, GG-SCHED-0007–0009 and -0004, GG-WAKE-0002/0004/0005, GG-FAIR-0001–0003), all `locked`. Read-only pass — no IDs or statuses changed.
 
 Phase definitions used (from task brief):
 - **Phase 1** — complete Go language (through generics) on a Truffle AST: `go/parser`+`go/types` frontend service, Truffle nodes for all statements/expressions, descriptor-based value model, defer/panic/Goexit, intrinsic surface stubs for language tests, differential harness on language suites.
@@ -71,16 +71,16 @@ Phase definitions used (from task brief):
 | GG-0025 | 2 | momo module generations map to GraalVM isolates; memory quotas via MaxHeapSize; no CPU quotas in v1. | Isolation/interop concern; needs the value model + Phase-2 scheduling. |
 | GG-0048 | 2 (ambiguous) | Spec defines the exact scheduling observables the differential oracle must hold equivalent; unclosable divergence = kill trigger. | Scheduler observables; but "the spec SHALL define" may demand the definition before Phase 2 begins (see §3). |
 | GG-0057 | 2 | `jdk.VirtualThreadPinned` JFR shows zero unexpected pins on conformance corpus; cgo/FFM and blocking file I/O off the carrier pool. | Scheduler/carrier discipline; cgo/FFM half reaches into Phase 3+. |
-| GG-SCHED-0001 | 2 | On quantum expiry at Safepoint.poll, vthread parks via LockSupport.park + enqueues resume token; default quantum 10ms. | Child of `GG-0017`. |
-| GG-SCHED-0002 | 2 | Single platform-thread drainer admits vthreads via LockSupport.unpark in lane-priority order; non-terminating. | Child of `GG-0017`. |
-| GG-SCHED-0003 | 2 | Admitted-but-not-parked vthreads never exceed min(GOMAXPROCS, carrier parallelism); drainer hard-asserts. | Child of `GG-0017`. |
+| GG-SCHED-0007 | 2 | On quantum expiry at Safepoint.poll, vthread parks via LockSupport.park + enqueues resume token; default quantum 10ms. | Child of `GG-0017`. |
+| GG-SCHED-0008 | 2 | Single platform-thread drainer admits vthreads via LockSupport.unpark in lane-priority order; non-terminating. | Child of `GG-0017`. |
+| GG-SCHED-0009 | 2 | Admitted-but-not-parked vthreads never exceed min(GOMAXPROCS, carrier parallelism); drainer hard-asserts. | Child of `GG-0017`. |
 | `GG-SCHED-0004` | 2 | All blocking via scheduler-aware primitives; blocking I/O via slot-releasing NIO wrapper (ioEnter/ioExit, unpaired ioEnter = fail-fast assert). | Child of `GG-0017`; the NIO wrapper slice reaches Phase 3 (net). |
-| GG-WAKE-0001 | 2 | Per-vthread armed ticket + generation counter; acked flag set before unpark (order reversal loses wakeups). | Child of `GG-0017`. |
+| GG-WAKE-0004 | 2 | Per-vthread armed ticket + generation counter; acked flag set before unpark (order reversal loses wakeups). | Child of `GG-0017`. |
 | GG-WAKE-0002 | 2 | At quiescence admissions == parks; zero lost wakeups under randomized park/unpark + channel-wakeup stress. | Child of `GG-0017`. |
-| GG-WAKE-0003 | 2 | wakeFifo lane for woken/channel-ready goroutines ahead of runFifo; initFifo for new goroutines ahead of runFifo. | Child of `GG-0017`. |
+| GG-WAKE-0005 | 2 | wakeFifo lane for woken/channel-ready goroutines ahead of runFifo; initFifo for new goroutines ahead of runFifo. | Child of `GG-0017`. |
 | GG-FAIR-0001 | 2 | At 10,000-goroutine scale, per-goroutine admitted quanta max/mean within 2x. | Scheduler fairness metric. |
 | GG-FAIR-0002 | 2 | Mean per park/resume hop overhead ≤1% of configured quantum. | Scheduler overhead metric. |
-| GG-FAIR-0003 | 2 | Every runnable goroutine admitted within 4×N drainer admissions; 10,000-spinner quiescence probe never_scheduled=0. | Scheduler starvation metric. |
+| GG-FAIR-0004 | 2 | Every runnable goroutine admitted within 4×N drainer admissions; 10,000-spinner quiescence probe never_scheduled=0. | Scheduler starvation metric. |
 
 ### 1e. Phase 3 — stdlib adaptation (net/os), cgo/FFI
 

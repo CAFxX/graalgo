@@ -54,15 +54,15 @@
 
 ### P1-5 — `verifies: GG-SCHED-0001` on `testSpawnAndJoin` / `testQuiescenceAt10k` is inaccurate
 
-**What's wrong.** GG-SCHED-0001's locked statement is: "On quantum expiry at a Safepoint.poll() …, the virtual thread SHALL park indefinitely via LockSupport.park() and enqueue a resume token…; the default quantum SHALL be 10ms." Neither test exercises quantum expiry at all — they test spawn/admission and quiescence scale. Per PLAN.md's activation policy, a GG ID goes active "exactly when its first real test lands" — the tests that genuinely exercise GG-SCHED-0001's falsifier are `testQuantumExpiryPreempts` and `testSafepointPollWiring`. Spawn/admission as such has no locked SHALL among the five WS-A IDs (closest is GG-SCHED-0002's drainer admission discipline).
+**What's wrong.** GG-SCHED-0007's locked statement is: "On quantum expiry at a Safepoint.poll() …, the virtual thread SHALL park indefinitely via LockSupport.park() and enqueue a resume token…; the default quantum SHALL be 10ms." Neither test exercises quantum expiry at all — they test spawn/admission and quiescence scale. Per PLAN.md's activation policy, a GG ID goes active "exactly when its first real test lands" — the tests that genuinely exercise GG-SCHED-0007's falsifier are `testQuantumExpiryPreempts` and `testSafepointPollWiring`. Spawn/admission as such has no locked SHALL among the five WS-A IDs (closest is GG-SCHED-0008's drainer admission discipline).
 
-**Why it matters.** Requirement traceability: a reader auditing "GG-SCHED-0001 verified by" gets pointed at tests that cannot falsify the requirement. If those were ever the *only* tests, the ID would be marked active without ever being tested.
+**Why it matters.** Requirement traceability: a reader auditing "GG-SCHED-0007 verified by" gets pointed at tests that cannot falsify the requirement. If those were ever the *only* tests, the ID would be marked active without ever being tested.
 
-**Concrete fix.** Re-annotate `testSpawnAndJoin`/`testQuiescenceAt10k` (e.g. `verifies: GG-SCHED-0002` for the admission-discipline aspect, or no GG annotation with a note), leaving GG-SCHED-0001's annotation on the two preemption tests.
+**Concrete fix.** Re-annotate `testSpawnAndJoin`/`testQuiescenceAt10k` (e.g. `verifies: GG-SCHED-0002` for the admission-discipline aspect, or no GG annotation with a note), leaving GG-SCHED-0007's annotation on the two preemption tests.
 
 ### P2-6 — `testAckBeforeUnparkStress` detects the reversed ack/unpark order only probabilistically
 
-**What's wrong.** Mutation M5 (unpark *before* `acked.set`, reversing GG-WAKE-0001's mandated order) was caught in 2 of 3 stress runs (`cycle 29: wakeup lost`, `cycle 98: wakeup lost`) but passed once. The class javadoc claims "every test fails against a broken scheduler … (lost wakeups)" without qualification. The pairing logic is well covered; the *ordering* SHALL ("the acked flag SHALL be set before unpark") has no deterministic test — the 200-cycle stress wins the race most runs, not every run.
+**What's wrong.** Mutation M5 (unpark *before* `acked.set`, reversing GG-WAKE-0004's mandated order) was caught in 2 of 3 stress runs (`cycle 29: wakeup lost`, `cycle 98: wakeup lost`) but passed once. The class javadoc claims "every test fails against a broken scheduler … (lost wakeups)" without qualification. The pairing logic is well covered; the *ordering* SHALL ("the acked flag SHALL be set before unpark") has no deterministic test — the 200-cycle stress wins the race most runs, not every run.
 
 **Why it matters.** A single green run does not prove the ordering is correct; the red-green claim overstates what the test guarantees.
 
@@ -88,9 +88,9 @@
 
 **Concrete fix.** Name the 9 programs and archive the differential script + outputs (same treatment as P1-3).
 
-### P2-10 — GG-SCHED-0002's non-terminating drainer has no test; minor untested surface
+### P2-10 — GG-SCHED-0008's non-terminating drainer has no test; minor untested surface
 
-**What's wrong.** GG-SCHED-0002 explicitly requires: "The drainer SHALL be non-terminating: it SHALL NOT exit on InterruptedException (swallow-and-continue…)". The `drainLoop` catch-and-continue has no test (the drainer thread is private; no hook exists). Likewise untested: `SchedulerCore.current()` fail-fast when nothing installed, the `min(GOMAXPROCS, carriers)` clamp, `spawnGoFunc` null-check, `start()` idempotency.
+**What's wrong.** GG-SCHED-0008 explicitly requires: "The drainer SHALL be non-terminating: it SHALL NOT exit on InterruptedException (swallow-and-continue…)". The `drainLoop` catch-and-continue has no test (the drainer thread is private; no hook exists). Likewise untested: `SchedulerCore.current()` fail-fast when nothing installed, the `min(GOMAXPROCS, carriers)` clamp, `spawnGoFunc` null-check, `start()` idempotency.
 
 **Why it matters.** A SHALL with no test is a SHALL on paper only; the interrupt-swallow is precisely the kind of "obviously correct" code that regresses silently.
 

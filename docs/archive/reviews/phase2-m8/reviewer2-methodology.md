@@ -139,7 +139,7 @@ parenthetical; an evidence document should not cite unarchived runs.
 ### P2-3. F4 tail is unacknowledged
 The archived F4 distributions are extremely skewed: at 10ms,
 p50=5.5µs / mean=34.7µs / p99=394µs / max=25.6ms; at 1ms, p99=1.02ms /
-max=24.5ms. The budget is defined on the *mean* (GG-SCHED-0001: "mean hop
+max=24.5ms. The budget is defined on the *mean* (GG-SCHED-0007: "mean hop
 overhead > 1% of quantum at 10 ms"), so the PASS verdict follows the
 falsifier's letter — but the report quotes only the mean. The spike 2b
 report was honest about VM-contention noise driving the tail (§3.6); this
@@ -175,7 +175,7 @@ conditional pending the P1 fixes and owner acceptance of the scope
 deviation.
 
 **Q2. Is the F4_q1ms informational treatment honest?**
-The *classification* is honest: GG-SCHED-0001's falsifier fires only "at
+The *classification* is honest: GG-SCHED-0007's falsifier fires only "at
 10 ms" (PLAN.md §9), and spike 2b P2-D5 explicitly decided the 1%-of-quantum
 budget fires at 1ms as a measured, accepted structural cost — the
 `run_info` discount in `run_battery.sh` is mechanical, not ad hoc. It does

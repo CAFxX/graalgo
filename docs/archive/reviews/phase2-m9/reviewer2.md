@@ -57,7 +57,7 @@ UNPARK tokens carry no generation (`-1`; matching is by handle id), so "generati
 
 ### P2-3 — §7 omits three residuals that are trusted, not modeled
 
-The gap section is admirably honest, but three items on the wakeup path are neither modeled nor disclosed: (1) the `awaitAck` *loop condition itself* (`while (acked.get() < t)`) — an off-by-one here is invisible to the explorer (currently covered only empirically by §6, which does run the real loop); (2) ack→unpark *ordering* inside `admit()` — the model has no real parking, so a reversed order would not be caught by the tool (covered by code review per the GG-WAKE-0001 falsifier); (3) the JFR hooks on the park path (`notePark`/`parkResumed` called from `parkCurrent`/`awaitAck`) — observability-only, but unmodeled interactions on the wakeup path. **Remediation:** extend §7 with these three + where each is actually covered.
+The gap section is admirably honest, but three items on the wakeup path are neither modeled nor disclosed: (1) the `awaitAck` *loop condition itself* (`while (acked.get() < t)`) — an off-by-one here is invisible to the explorer (currently covered only empirically by §6, which does run the real loop); (2) ack→unpark *ordering* inside `admit()` — the model has no real parking, so a reversed order would not be caught by the tool (covered by code review per the GG-WAKE-0004 falsifier); (3) the JFR hooks on the park path (`notePark`/`parkResumed` called from `parkCurrent`/`awaitAck`) — observability-only, but unmodeled interactions on the wakeup path. **Remediation:** extend §7 with these three + where each is actually covered.
 
 ### P2-4 — Wrong requirement ID in `WakeupModelTest` javadoc; missing `verifies:` annotations
 

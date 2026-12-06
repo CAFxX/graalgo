@@ -36,7 +36,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * ({@code sync.Mutex.Lock}, {@code sync.WaitGroup.Wait}, ...), so they release their scheduler
  * slot, count toward deadlock detection and appear with that reason in the deadlock report; a
  * waker {@link SchedulerCore#unpark}s them through the wake lane. No JVM blocking primitive is
- * involved (GG-SCHED-0006, GG-WAKE-0001). The roots' monitors only guard queue edits — no
+ * involved (GG-SCHED-0006, GG-WAKE-0004). The roots' monitors only guard queue edits — no
  * goroutine parks while holding one.
  */
 final class SyncIntrinsics {

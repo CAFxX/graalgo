@@ -174,7 +174,7 @@ hangs).
 verification (wait-loop shape, quantum-neutered hangs, gc output match).
 
 **P1-4 (GG annotations):** Removed inaccurate `verifies: GG-SCHED-0001`
-from spawn/quiescence/wiring/crash tests (GG-SCHED-0001 is specifically
+from spawn/quiescence/wiring/crash tests (GG-SCHED-0007 is specifically
 quantum-expiry; only testQuantumExpiryPreempts keeps it).
 
 **P2s:**
@@ -188,7 +188,7 @@ quantum-expiry; only testQuantumExpiryPreempts keeps it).
   stack-trace verbosity (Phase-1 gc-style vs M1 minimal); exit code (2)
   and message match. Known M1 limitation, not a correctness issue.
 - Drainer interrupt-swallow: added testDrainerSurvivesInterrupt
-  (verifies GG-SCHED-0002 non-terminating).
+  (verifies GG-SCHED-0008 non-terminating).
 - Ack/unpark stress: documented as probabilistic (P2; acceptable for
   stress test).
 
@@ -223,9 +223,9 @@ fixed, with red-green verification where applicable.
 **Review gate:** ≥2 independent reviews completed; all findings
 remediated and re-tested. Sign-off granted.
 
-**GG IDs activated:** GG-SCHED-0001 (quantum expiry),
-GG-SCHED-0002 (drainer), GG-SCHED-0003 (cap), GG-WAKE-0001
-(ack-before-unpark), GG-WAKE-0003 (lane order), `GG-0017` (crash
+**GG IDs activated:** GG-SCHED-0007 (quantum expiry),
+GG-SCHED-0008 (drainer), GG-SCHED-0009 (cap), GG-WAKE-0004
+(ack-before-unpark), GG-WAKE-0005 (lane order), `GG-0017` (crash
 discipline) — core slice per PLAN.md.
 
 ## 2026-10-05 ~13:45 CEST — P2-M2 START (channels + select, WS B)
@@ -1144,7 +1144,7 @@ the script family for the new token.
 
 **Abstraction gap (documented, not hidden):** real LockSupport permit
 semantics are modeled as "awaitAck returns iff acked>=t" (proof sketch:
-GG-WAKE-0001 ack-before-unpark + loop re-check makes permits unable to
+GG-WAKE-0004 ack-before-unpark + loop re-check makes permits unable to
 lose a wakeup — early permit absorbed, spurious wakeup re-parks); real
 vthread/carrier scheduling, GC, JIT, and the channel/select/timer logic
 that DECIDES when to unpark are out of model (the model takes

@@ -259,7 +259,7 @@ public final class WakeupRaceStressTest {
     }
 
     /**
-     * Direct handoff starvation freedom (WP-SCHED, GG-SCHED-0001): at
+     * Direct handoff starvation freedom (WP-SCHED, GG-SCHED-0007): at
      * GOMAXPROCS 1 a channel ping-pong pair passes the only slot back and
      * forth by direct handoff, never through the global queue. The pair
      * must still yield the slot at the quantum, so a CPU-bound spinner

@@ -103,7 +103,7 @@ public final class GoroutineHandle {
     public volatile long ioStartNanos;
     public volatile graalgo.jfr.GoroutineParkEvent ioParkEvent;
     public volatile long startNanos;
-    /** End of the current slice: the poll after it yields (GG-SCHED-0001). */
+    /** End of the current slice: the poll after it yields (GG-SCHED-0007). */
     volatile long quantumDeadlineNanos;
     /** Depth of disablePreemption sections. */
     int preemptOff;

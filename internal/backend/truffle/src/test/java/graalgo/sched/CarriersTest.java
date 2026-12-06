@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * scheduler's own suites (LifecycleTest, ChannelTest, WakeupRaceStressTest) run in it; {@code
  * make test-goroutine-modes} reruns them in the thread-per-goroutine fallback.
  *
- * <p>verifies: GG-SCHED-0003 (carrier slice: in-flight cap with carriers), GG-WAKE-0001
+ * <p>verifies: GG-SCHED-0009 (carrier slice: in-flight cap with carriers), GG-WAKE-0004
  * (carrier slice: no lost wakeup through the permit), GG-SCHED-0006 (carrier slice: a
  * goroutine blocked in a system call holds a carrier, a spare replaces it)
  */

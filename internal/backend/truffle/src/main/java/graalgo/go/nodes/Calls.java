@@ -65,7 +65,7 @@ public final class Calls {
     private Calls() {}
 
     /**
-     * A Go function body. Its entry polls the scheduler safepoint (GG-SCHED-0001) only when the
+     * A Go function body. Its entry polls the scheduler safepoint (GG-SCHED-0007) only when the
      * body contains a call: loops poll at their back-edges or strip ends, so a function without
      * calls runs a bounded stretch of code before its first poll, and every recursion cycle
      * passes through the entry of a function that does call (gc's analogue: a leaf function

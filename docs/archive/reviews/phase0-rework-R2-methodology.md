@@ -32,7 +32,7 @@ by digits:
 
 **Why it matters (proven empirically, not inferred):** I built a temp registry
 with an *active* `GG-SCHED-0001` and a `// verifies: GG-SCHED-0001` annotation
-in code — `req lint` reports `rule (c): active requirement GG-SCHED-0001 has
+in code — `req lint` reports `rule (c): active requirement GG-SCHED-0007 has
 no verifies: annotation`. Consequences:
 1. Rule (c) false-positives for every active namespaced requirement — the 10
    GG-SCHED/WAKE/FAIR IDs can *never* satisfy lint once they leave draft.

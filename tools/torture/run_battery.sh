@@ -85,7 +85,7 @@ run F3_quiesce  -Dgraalgo.gmp=2  -Dgraalgo.quantumNs=100000    -- F3 2000 15
 # F4: overhead budget at 1ms and 10ms quanta.
 # NOTE (spike 2b §2/F4 precedent): the 1ms leg is INFORMATIONAL — measured
 # 48.9µs mean exceeds 1% of a 1ms quantum by design (structural
-# scheduling costs). The budget that matters (GG-SCHED-0001) is 1% at the
+# scheduling costs). The budget that matters (GG-SCHED-0007) is 1% at the
 # 10ms production default (measured 34.7µs vs 100µs budget: PASS).
 run_info F4_q1ms  -Dgraalgo.gmp=2  -Dgraalgo.quantumNs=1000000   -- F4 20000
 run F4_q10ms    -Dgraalgo.gmp=2  -Dgraalgo.quantumNs=10000000  -- F4 20000

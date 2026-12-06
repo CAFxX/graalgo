@@ -53,10 +53,10 @@ classpath (the Phase-1 208-test suite stays green).
   `poll()`; on expiry it parks indefinitely (`LockSupport.park`, P2-D2)
   and enqueues a RESUME token.
 - Drainer: blocking take → route to lane → admit while `inflight < cap` →
-  hard-assert `inflight <= cap` (GG-SCHED-0003). Lane order per GG-WAKE-0003:
+  hard-assert `inflight <= cap` (GG-SCHED-0009). Lane order per GG-WAKE-0005:
   wake > init > run. Non-terminating (interrupt → swallow-and-continue).
 - Armed ticket (P2-D7): every park reserves a generation BEFORE becoming
-  visible; admission does ack-before-unpark (GG-WAKE-0001). The drainer
+  visible; admission does ack-before-unpark (GG-WAKE-0004). The drainer
   matches PARKED/UNPARK by handle, tolerating both orders.
 - Cap = min(GOMAXPROCS, carrier parallelism) (P2-D6).
 

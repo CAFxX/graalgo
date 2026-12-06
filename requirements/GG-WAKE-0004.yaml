@@ -1,0 +1,11 @@
+id: GG-WAKE-0004
+title: Park/unpark pairing safety
+statement: Each goroutine SHALL carry a wake permit and a status. A waker SHALL unpark a goroutine exactly once per wait the goroutine registered, after the registration, and a park SHALL return only because of that one unpark, never spuriously (it MAY instead throw when the scheduler or its context is torn down, cancelled or exits); outside a teardown, a second unpark while the first one's permit is still pending SHALL fail fast. An unpark SHALL leave the permit, and a parked goroutine SHALL be enqueued only by the thread that wins its WAITING to RUNNABLE status CAS (the waker, or the parker's own re-check of the permit after it published WAITING); a parker SHALL publish its parked status before it re-reads the permit, and a bound parker that finds the permit before it lets go of its P SHALL keep the P. Goroutines that are not parked (new, yielding, leaving blocking I/O) SHALL be enqueued directly, without that CAS.
+rationale: 'Spike 2b §1.2: the pairing discipline that held the lost-wakeup invariant under stress (reversing publish and re-read loses wakeups). Under ADR-0024 (docs/dev/adr/ADR-0024-processor-run-queues.md) the per-vthread armed/acked generations are replaced by the permit plus status CAS, which decides who enqueues.'
+parent: GG-0017
+status: locked
+superseded_by: ""
+verification_plan: WakeupRaceStressTest and SchedulerCoreTest unpark-before-park and second-unpark fail-fast; CarriersTest forced interleavings (BUG-0050/0055/0056/0191); TimerTest failing sleep wake; torture battery F6 lost-wakeup stress; Phase-2 model-checking pass.
+history:
+    - '2026-12-06: created (draft), supersedes GG-WAKE-0001'
+    - '2026-12-07: locked'

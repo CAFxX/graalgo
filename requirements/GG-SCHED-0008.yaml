@@ -1,0 +1,11 @@
+id: GG-SCHED-0008
+title: Processor run queues
+statement: 'Runnable goroutines SHALL be queued on processors: each P has a bounded 256-entry ring and a runnext slot, and one global FIFO serves all Ps. A P SHALL take its next goroutine from runnext, its ring, a batch of the global queue, or half of another P''s ring, in that order, and every 61st pick SHALL look at the global queue first. No central thread SHALL be on the spawn, park or wake path.'
+rationale: 'Spike 2b §1.2/§3.2: FIFO alone starved 2,768/10,000 new goroutines behind a RESUME flood; the priority order fixed it (never_scheduled=0). ADR-0024 (docs/dev/adr/ADR-0024-processor-run-queues.md) keeps that order (wake, then new, then preempted) with gc''s per-P queues instead of a central drainer thread, whose token path cost 3.8 us per token and one core.'
+parent: GG-0017
+status: locked
+superseded_by: ""
+verification_plan: PQueueTest model and steal properties (printed seed) and pick order against a model; SchedulerCoreTest; TortureBattery F3 (the 10,000-spinner probe); Phase-2 scale tests; ADR-0024 invariants table.
+history:
+    - '2026-12-06: created (draft), supersedes GG-SCHED-0002'
+    - '2026-12-06: locked'

@@ -1,4 +1,4 @@
-// Quantum preemption (GG-SCHED-0001, WP-POLLCOST): at GOMAXPROCS(1), two
+// Quantum preemption (GG-SCHED-0007, WP-POLLCOST): at GOMAXPROCS(1), two
 // CPU-bound goroutines that never block hold the only run slot — one whose
 // only safepoint is a loop back-edge (no call in the loop), one whose only
 // safepoints are function entries (recursion, no loop), and two counted

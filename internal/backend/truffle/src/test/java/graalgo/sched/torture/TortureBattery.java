@@ -36,8 +36,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * scheduler config. Exit 0 = PASS, 2 = FAIL. Each leg prints a
  * {@code RESULT=PASS|FAIL} line and a stats line for the report.
  *
- * <p>verifies: GG-SCHED-0001 (F1/F4), GG-SCHED-0002 (F3), GG-SCHED-0003 (F5),
- * GG-FAIR-0001/0002 (F1/F5), GG-WAKE-0001 (F6).
+ * <p>verifies: GG-SCHED-0007 (F1/F4), GG-SCHED-0008 (F3), GG-SCHED-0009 (F5),
+ * GG-FAIR-0001/0002 (F1/F5), GG-WAKE-0004 (F6).
  */
 public final class TortureBattery {
 
@@ -398,7 +398,7 @@ public final class TortureBattery {
     /**
      * F5: measures true parallelism (simultaneously executing goroutines)
      * under CPU load; asserts it never exceeds the in-flight cap.
-     * The cap is structural (only Ps below it are handed out, GG-SCHED-0003); this leg
+     * The cap is structural (only Ps below it are handed out, GG-SCHED-0009); this leg
      * verifies it observationally.
      *
      * <p>No args (gmp/quantum via -D flags).

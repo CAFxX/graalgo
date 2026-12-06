@@ -57,7 +57,7 @@ Verdict of P-B: FAIL, on criteria set before measuring. Failing criteria:
   safepoint mode against 0 with the explicit poll** on the same one-second
   spinner (`GOMAXPROCS=1`), every one "Native or VM frame on stack" in
   `LockSupport.park` under `quantumPark`. Each preempted goroutine holds a
-  carrier while waiting for re-admission, which GG-SCHED-0001 (a park that
+  carrier while waiting for re-admission, which GG-SCHED-0007 (a park that
   takes the virtual thread out of the pool) and the pin audit (GG-0057)
   forbid. No setting of this runtime removes the native frame.
 - **Plain programs hang.** A program with 3,000 CPU-bound goroutines
@@ -133,7 +133,7 @@ Reopen A7 only if one of these happens, and then re-run P-B unchanged
   status and column), TR-6 replaced by WP-POLLCOST for the poll, P-B row
   records the result; the tradeoff column "if rejected" is now the plan.
 - RECOVERY: decision-log row; new work package WP-POLLCOST in the table and
-  the coverage matrix; `GG-0017` and GG-SCHED-0001 rows point to WP-POLLCOST
+  the coverage matrix; `GG-0017` and GG-SCHED-0007 rows point to WP-POLLCOST
   instead of "A7 conditional on P-B". WP-SCHED no longer waits on an A7
   decision.
 - ADR-0012 decision 2 is resolved by this record (note added there).

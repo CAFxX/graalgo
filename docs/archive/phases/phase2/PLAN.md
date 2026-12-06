@@ -38,7 +38,7 @@ bump), not a quiet edit.
   stubs; the signatures are the contract.
 - `Safepoint.poll()` seam already in the AST at function entries and loop
   back-edges (WS D/E, D8); Phase-1 impl is a no-op. Phase 2 gives it
-  semantics (GG-SCHED-0001).
+  semantics (GG-SCHED-0007).
 - 208-test Phase-1 suite + differential corpus: the single-threaded
   regression base. The scheduler must not change single-threaded semantics —
   the Phase-1 corpus stays green throughout (GOMAXPROCS=1 must be
@@ -56,15 +56,15 @@ bump), not a quiet edit.
 
 | WS | Workstream | GG IDs | Gate |
 |---|---|---|---|
-| A | Scheduler core: goroutine = vthread + token; quantum park on `Safepoint.poll()` expiry (10 ms default, indefinite `LockSupport.park()` + resume token); single platform-thread drainer (blocking take, lane order per GG-WAKE-0003, non-terminating, swallow-and-continue); hard in-flight cap = `min(GOMAXPROCS, carrier parallelism)`; per-vthread armed ticket + generation counter (ack-before-unpark) | GG-SCHED-0001, GG-SCHED-0002, GG-SCHED-0003, GG-WAKE-0001, `GG-0017` (core slice) | 1 (part), 4 (part) |
+| A | Scheduler core: goroutine = vthread + token; quantum park on `Safepoint.poll()` expiry (10 ms default, indefinite `LockSupport.park()` + resume token); single platform-thread drainer (blocking take, lane order per GG-WAKE-0005, non-terminating, swallow-and-continue); hard in-flight cap = `min(GOMAXPROCS, carrier parallelism)`; per-vthread armed ticket + generation counter (ack-before-unpark) | GG-SCHED-0007, GG-SCHED-0008, GG-SCHED-0009, GG-WAKE-0004, `GG-0017` (core slice) | 1 (part), 4 (part) |
 | B | Channels + select: scheduler-aware send/recv park (buffered + unbuffered), close semantics (waking parked senders via aborted path), select with fairness across cases, select in-flight stale-signal handling | `GG-0017` (chan slice) | 1 |
 | C | Timers/sleep + netpoller deletion: timer heap, `sleep`; blocking NIO with slot-releasing `ioEnter`/`ioExit` (wakeFifo re-acquire, unpaired-ioEnter fail-fast assert); netpoller deleted per `GG-0018` | `GG-0018`, `GG-SCHED-0004` | 1 |
 | D | GC interop: exact root enumeration (goroutine stacks, globals, channel/timer structures) via the JVM GC; write-barrier integrity — JVM barriers cover all Go stores, no Truffle-level barrier (ADR-0002 D3); Go-observable GC surface (SetFinalizer/KeepAlive/GC/weak/memstats) on JVM primitives; barrier + root-correctness differential vs gc | [OPEN: heap layout — see §3; closed by ADR-0002] | 1 (part) |
 | E | `GODEBUG` surface triage: versioned registry (emulated / no-op / unsupported-with-justification per knob); unknown knobs deny-with-error; `godebug-diff` tooling | `GG-0055` | 5 |
 | F | JFR events: goroutine lifecycle + channel events flowing; `jdk.VirtualThreadPinned` consumption for the pinning audit | GG-0008 (JFR slice) | 3 |
 | G | Pinning audit: `jdk.VirtualThreadPinned` shows zero unexpected pins on the conformance corpus; cgo/FFM + blocking file I/O off the carrier pool or in the budgeted +k carriers | GG-0057 | 2 |
-| H | Preemption-torture re-run on the production path: spike 2b F1–F6 reproduced against production (O1 torture, O2–O5 correctness, quiescence, overhead budget, GOMAXPROCS fidelity incl. pinned matrix + mixed I/O+compute, cap-exhaustion); `runtime`/`sync`/`context` stress suites differential vs gc | GG-0048, GG-FAIR-0001/0002/0003, GG-SCHED-0001/0003 (re-verified) | 1 |
-| I | Lost-wakeup model-checking + race-detector-equivalent stress: formal protocol-level model scoped to GG-WAKE-0002's six interleavings (a–f); JVM race tools on the runtime (not the guest) | GG-WAKE-0002, GG-WAKE-0003 | 4 |
+| H | Preemption-torture re-run on the production path: spike 2b F1–F6 reproduced against production (O1 torture, O2–O5 correctness, quiescence, overhead budget, GOMAXPROCS fidelity incl. pinned matrix + mixed I/O+compute, cap-exhaustion); `runtime`/`sync`/`context` stress suites differential vs gc | GG-0048, GG-FAIR-0001/0002/0003, GG-SCHED-0007/0009 (re-verified) | 1 |
+| I | Lost-wakeup model-checking + race-detector-equivalent stress: formal protocol-level model scoped to GG-WAKE-0002's six interleavings (a–f); JVM race tools on the runtime (not the guest) | GG-WAKE-0002, GG-WAKE-0005 | 4 |
 | J | Scheduling-observable divergence list + closeout: GG-0048 observables (fairness, starvation-freedom, latency distribution, GOMAXPROCS behavior) — every entry closed or explicitly accepted with rationale; final reviews; cross-doc audit | GG-0048, GG-0007, GG-0042 | 4, 5 |
 
 Activation policy (carried from Phase 1): GG ID →active per-workstream, exactly
@@ -87,7 +87,7 @@ before.
 - **P2-D3 [DECIDED, spike 2b]: three-lane token queue.** `runFifo` (spinner
   quanta), `wakeFifo` (woken/channel-ready — Go runnext analog), `initFifo`
   (new goroutines). FIFO alone starved 2,643/10,000 new goroutines behind
-  RESUME flood (spike 2b §3.2); lane order per GG-WAKE-0003.
+  RESUME flood (spike 2b §3.2); lane order per GG-WAKE-0005.
 - **P2-D4 [DECIDED, spike 2b]: scheduler-aware blocking only.** Raw Java
   blocking that bypasses the scheduler (e.g. `CountDownLatch.await()`) is
   banned in the adaptation layer — it counts against the in-flight cap and
@@ -101,7 +101,7 @@ before.
   hardware before any production performance claim.
 - **P2-D6 [DECIDED, spike 2b]: effective cap = `min(GOMAXPROCS, carrier
   parallelism)`.** Oversubscription becomes drainer-FIFO time-slicing, never
-  untrusted FJP queue discipline. Hard assert in the drainer (GG-SCHED-0003).
+  untrusted FJP queue discipline. Hard assert in the drainer (GG-SCHED-0009).
 - **P2-D7 [DECIDED, spike 2b]: lost-wakeup discipline.** Per-vthread armed
   ticket + generation counter; `acked` set before `unpark` (reversing loses
   wakeups). Invariant: admissions == parks at quiescence (spike 2b F6:
@@ -130,7 +130,7 @@ before.
 
 - P2-M1: scheduler core (WS A) — goroutine spawn/park/resume, drainer, cap
   assert, ticket discipline; quiescence probe green at 10k goroutines
-  (GG-SCHED-0001/0002/0003, GG-WAKE-0001, `GG-0017` core→active)
+  (GG-SCHED-0007/0008/0009, GG-WAKE-0004, `GG-0017` core→active)
 - P2-M2: channels + select (WS B) — differential vs gc on channel semantics
   corpus incl. close-while-parked and select-fairness (`GG-0017` chan→active)
 - P2-M3: timers/sleep + blocking NIO (WS C) — timer correctness vs gc;
@@ -247,7 +247,7 @@ generation skew — all fail-fast asserted.
 - "in-flight-cap economics make `GOMAXPROCS` fidelity impossible within the
   perf budget (e.g., the F5 under-utilization class proves unfixable and
   observably violates the cap semantics)" — falsifying experiment: the
-  pinned GOMAXPROCS matrix incl. mixed I/O+compute (P2-M8, GG-SCHED-0003
+  pinned GOMAXPROCS matrix incl. mixed I/O+compute (P2-M8, GG-SCHED-0009
   hard assert). If the cap cannot be honored without breaking the overhead
   budget (GG-FAIR-0002), the design is killed → escalate.
 
@@ -274,22 +274,22 @@ divergence list closed or accepted (`phases/phase2/DIVERGENCES.md`)
 
 ## 9. Falsifiers per owned GG ID
 
-- GG-SCHED-0001: quantum park not taken at a `Safepoint.poll()` on expiry →
+- GG-SCHED-0007: quantum park not taken at a `Safepoint.poll()` on expiry →
   torture red; mean hop overhead > 1% of quantum at 10 ms → budget red
-- GG-SCHED-0002: drainer exits on interrupt, or lane order violated under
+- GG-SCHED-0008: drainer exits on interrupt, or lane order violated under
   INIT flood → quiescence red
-- GG-SCHED-0003: admitted-but-unparked ever exceeds
+- GG-SCHED-0009: admitted-but-unparked ever exceeds
   `min(GOMAXPROCS, carrier parallelism)` → hard-assert red (kill-adjacent)
 - `GG-SCHED-0004`: raw Java blocking found in adaptation layer (static audit)
   or unpaired `ioEnter` → red
-- GG-WAKE-0001: ack-after-unpark ordering violated in code review → red
+- GG-WAKE-0004: ack-after-unpark ordering violated in code review → red
 - GG-WAKE-0002: model-checker finds a lost wakeup in (a–f), or
   admissions != parks at quiescence → red
-- GG-WAKE-0003: wake/init token admitted behind runFifo under flood →
+- GG-WAKE-0005: wake/init token admitted behind runFifo under flood →
   latency/quiescence red
 - GG-FAIR-0001: 10k-spinner quanta max/mean > 2x → red
 - GG-FAIR-0002: mean hop overhead > 1% of 10 ms quantum on quiet hardware → red
-- GG-FAIR-0003: any runnable goroutine unadmitted after 4N admissions, or
+- GG-FAIR-0004: any runnable goroutine unadmitted after 4N admissions, or
   never_scheduled > 0 in quiescence probe → red
 - `GG-0017`: any scheduler semantic ≠ gc differentially → red
 - `GG-0018`: netpoller code path reachable, or NIO bypassing slot discipline → red

@@ -8,7 +8,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
  * <p>The AST inserts calls at function entries and loop back-edges.
  *
  * <p>Semantics: quantum check for the calling goroutine
- * (GG-SCHED-0001). When no scheduler is installed (plain Phase-1 runs),
+ * (GG-SCHED-0007). When no scheduler is installed (plain Phase-1 runs),
  * this is a no-op — Phase-1 parity.
  *
  * <p><strong>JIT shape</strong> (WP-POLLCOST): {@code poll()} sits on every
@@ -22,7 +22,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
  * poll tick (a quarter of the smallest quantum, at most 1 ms, on the
  * scheduler's ticker thread) and whenever a scheduler begins process exit.
  * Semantics: a goroutine whose quantum expired parks at its first poll
- * after the next tick — at most one tick late, inside the GG-SCHED-0001
+ * after the next tick — at most one tick late, inside the GG-SCHED-0007
  * quantum (exact preemption timing is not an observable, SPEC §7.2).
  * Process exit is immediate: the exit bumps the epoch, so the next poll of
  * every thread is full, and while the thread's own scheduler is exiting

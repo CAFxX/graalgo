@@ -5,12 +5,12 @@
 **Scope reviewed:**
 1. `SPEC.md` §3.5 (concurrency runtime), §7.2 (preemption-equivalence bar), §8.2 risk rows 2/10/11, §10.1 provenance ledger
 2. `spikes/02b-userspace-scheduler/REPORT.md` + full prototype source (`src/usched/*.java`, `src/work/*.java`) + archived logs (`logs/`) + `run.sh`
-3. Requirements: GG-SCHED-0001–0004, GG-WAKE-0001–0003, GG-FAIR-0001–0003, revised `GG-0017`, GG-0048; ADR-0001 (D5)
+3. Requirements: GG-SCHED-0007–0009 and -0004, GG-WAKE-0002/0004/0005, GG-FAIR-0001–0003, revised `GG-0017`, GG-0048; ADR-0001 (D5)
 4. Greenfield protocol (`~/workspace/skills/greenfield/SKILL.md`) honesty bars
 
 **Method:** I read every line of `UserScheduler.java`, `GoChannel.java`, `GoSelect.java`, `GoTimer.java`, `Goroutine.java`, `Safepoint.java`, `Go.java`, `MpscQueue.java`, all six falsifier harnesses, `run.sh`, and all archived logs; traced every park/unpark/wakeup path by hand; checked every `[VERIFIED]` number in §3.5 against the logs; checked file timestamps for evidence provenance.
 
-**Headline:** the park/drainer *mechanism* genuinely closes the spike-2 kill mechanism, and the park/unpark pairing argument survived everything I threw at it. But there are **two P0s**: (1) the archived evidence does not support the post-fix PASS claims — the battery was never re-run after the fixes, so F2(O5)/F3(quiescence) PASS verdicts are unverified provenance; (2) §3.5's "scheduler-transparent NIO … no starvation risk" is false — cap-exhaustion by blocked I/O indefinitely postpones runnable goroutines, contradicting §7.2(ii) and GG-FAIR-0003, and it breaks the standard Go server pattern. §3.5 is not committable as written.
+**Headline:** the park/drainer *mechanism* genuinely closes the spike-2 kill mechanism, and the park/unpark pairing argument survived everything I threw at it. But there are **two P0s**: (1) the archived evidence does not support the post-fix PASS claims — the battery was never re-run after the fixes, so F2(O5)/F3(quiescence) PASS verdicts are unverified provenance; (2) §3.5's "scheduler-transparent NIO … no starvation risk" is false — cap-exhaustion by blocked I/O indefinitely postpones runnable goroutines, contradicting §7.2(ii) and GG-FAIR-0004, and it breaks the standard Go server pattern. §3.5 is not committable as written.
 
 ---
 
@@ -46,7 +46,7 @@ This is not a corner case; it is the standard Go network-server shape. Concrete 
 
 It directly contradicts two load-bearing requirements:
 - §7.2(ii) (GG-0048): "starvation-freedom — every runnable goroutine eventually runs."
-- GG-FAIR-0003: "Every runnable goroutine SHALL be admitted within a bounded number of drainer admissions (no indefinite postponement)."
+- GG-FAIR-0004: "Every runnable goroutine SHALL be admitted within a bounded number of drainer admissions (no indefinite postponement)."
 
 A bounded-wait claim cannot coexist with an unbounded-postponement mechanism. The `[DECIDED]` label is also the wrong class for what is presented as a factual safety assertion.
 
@@ -55,7 +55,7 @@ A bounded-wait claim cannot coexist with an unbounded-postponement mechanism. Th
 **Suggested fix** (pick one; (a) is recommended — it preserves "netpoller deleted"):
 - (a) **Slot-releasing NIO wrapper.** Extend `GG-SCHED-0004`'s ban to cover NIO: the adaptation layer wraps every blocking NIO call as `slotRelease()` → blocking call → `slotReacquire()` (re-park on the scheduler until `inflight < cap`). The carrier is still freed by the Loom unmount during the block (no netpoller needed — the vthread wakes itself from the kernel on I/O completion); only the *slot accounting* becomes scheduler-aware. Transient carrier oversubscription between I/O completion and re-admission is bounded and self-draining (every such vthread immediately re-parks). Delete the "scheduler-transparent" carve-out; restate the deviation honestly if any remains.
 - (b) Reintroduce a readiness poller (park IDLE + `Selector` thread issuing WAKEUP) — i.e., scope `GG-0018`'s "deleted" to "the event loop no longer replaces blocking I/O; a readiness mechanism remains for slot accounting."
-- Either way: add a falsifier to §8.2 — *cap-exhaustion starvation probe*: at cap=N, N goroutines blocked in the NIO stand-in indefinitely + 1 runnable spinner; the spinner MUST make progress (this is the F5 scenario that would have caught P0-2). And scope §7.2(ii)/GG-FAIR-0003 explicitly if any residual deviation is kept.
+- Either way: add a falsifier to §8.2 — *cap-exhaustion starvation probe*: at cap=N, N goroutines blocked in the NIO stand-in indefinitely + 1 runnable spinner; the spinner MUST make progress (this is the F5 scenario that would have caught P0-2). And scope §7.2(ii)/GG-FAIR-0004 explicitly if any residual deviation is kept.
 - Related gap: §3.5 enumerates only socket NIO. Blocking **file** I/O on virtual threads *pins* the carrier (no unmount — JEP 491 fixed only `synchronized`), so it holds a carrier *and* a slot. The adaptation-layer audit (`GG-SCHED-0004`'s verification plan) must enumerate every blocking form: socket NIO, file I/O, `Process.waitFor`, DNS, etc.
 
 ---
@@ -82,7 +82,7 @@ A bounded-wait claim cannot coexist with an unbounded-postponement mechanism. Th
 
 ### P1-3. The 10ms default quantum was never tested, yet it is `[DECIDED]` and SHALL'd on the basis of F1/F4 runs at 1ms/100µs
 
-**Location:** §3.5 ("Default quantum 10ms `[DECIDED]`: the spike-2b F4 scoped fix"); GG-SCHED-0001 (statement SHALLs 10ms; verification plan cites "Spike 2b F1/F4"); `run.sh` (no 10ms run exists).
+**Location:** §3.5 ("Default quantum 10ms `[DECIDED]`: the spike-2b F4 scoped fix"); GG-SCHED-0007 (statement SHALLs 10ms; verification plan cites "Spike 2b F1/F4"); `run.sh` (no 10ms run exists).
 
 **What's wrong.** F4's verdict was "MARGINAL PASS *with scoped fix*" — the mean fired the kill trigger at 1ms (2.7% > 1%), and 10ms compliance (0.27%) is pure arithmetic (`26.8µs/10ms`), correctly labeled `[ESTIMATE]` in §3.5 but then hardened into a `[DECIDED]` default and a SHALL whose verification plan points at experiments that ran at 1ms/100µs. Nothing in the battery exercises 10ms quanta — not the torture (F1), not the overhead projection, not the quiescence fairness shape at the new granularity.
 
@@ -100,23 +100,23 @@ A bounded-wait claim cannot coexist with an unbounded-postponement mechanism. Th
 
 ### P1-5. Drainer liveness: an interrupt kills the entire scheduler; no requirement covers it
 
-**Location:** `UserScheduler.drainLoop` (`catch (InterruptedException ie) { …; return; }`); GG-SCHED-0002.
+**Location:** `UserScheduler.drainLoop` (`catch (InterruptedException ie) { …; return; }`); GG-SCHED-0008.
 
 **What's wrong.** If the drainer platform thread is ever interrupted, `qTake()` throws, the catch block re-interrupts and **returns** — the single drainer thread dies, and every parked goroutine hangs forever with no recovery path. Nothing in the design holds a reference that could interrupt it today (`drainerThread` is private), but "nobody does it" is not a mechanism, and the MPSC `qTake` path *explicitly* checks `Thread.interrupted()`. A scheduler whose total failure mode is one stray `interrupt()` call needs a stated robustness property.
 
-**Suggested fix.** Extend GG-SCHED-0002: "the drainer SHALL be non-terminating — it SHALL NOT exit on `InterruptedException` (swallow-and-continue or supervisor-restart), and production SHALL NOT expose the drainer thread to interruptors." Add a fault-injection case to the Phase-2 suite (interrupt the drainer mid-torture; liveness must hold).
+**Suggested fix.** Extend GG-SCHED-0008: "the drainer SHALL be non-terminating — it SHALL NOT exit on `InterruptedException` (swallow-and-continue or supervisor-restart), and production SHALL NOT expose the drainer thread to interruptors." Add a fault-injection case to the Phase-2 suite (interrupt the drainer mid-torture; liveness must hold).
 
 ### P1-6. SCHED-0002 vs WAKE-0003 specify the same lane-priority discipline twice
 
-**Location:** GG-SCHED-0002 ("admission order SHALL be FIFO runFifo, with the wakeFifo … and initFifo … priority lanes checked first") vs GG-WAKE-0003 ("Woken and channel-ready goroutines SHALL be admitted via the wakeFifo priority lane ahead of runFifo … newly created goroutines SHALL be admitted via the initFifo lane ahead of runFifo").
+**Location:** GG-SCHED-0008 ("admission order SHALL be FIFO runFifo, with the wakeFifo … and initFifo … priority lanes checked first") vs GG-WAKE-0005 ("Woken and channel-ready goroutines SHALL be admitted via the wakeFifo priority lane ahead of runFifo … newly created goroutines SHALL be admitted via the initFifo lane ahead of runFifo").
 
 **What's wrong.** Two SHALLs, one discipline. Divergent evolution risk: a future edit reorders lanes in one and not the other.
 
-**Suggested fix.** Merge: keep the lane *existence + priority order* in exactly one requirement (suggest GG-SCHED-0002, the drainer discipline), and reduce GG-WAKE-0003 to the wakeup-side contract (wakers enqueue WAKEUP tokens; the drainer honors lane priority per GG-SCHED-0002) — or vice versa. Do not leave both stating the order.
+**Suggested fix.** Merge: keep the lane *existence + priority order* in exactly one requirement (suggest GG-SCHED-0008, the drainer discipline), and reduce GG-WAKE-0005 to the wakeup-side contract (wakers enqueue WAKEUP tokens; the drainer honors lane priority per GG-SCHED-0008) — or vice versa. Do not leave both stating the order.
 
-### P1-7. GG-FAIR-0003's "bounded number of drainer admissions" is not falsifiable — no bound is given
+### P1-7. GG-FAIR-0004's "bounded number of drainer admissions" is not falsifiable — no bound is given
 
-**Location:** GG-FAIR-0003 statement: "Every runnable goroutine SHALL be admitted within a bounded number of drainer admissions (no indefinite postponement)."
+**Location:** GG-FAIR-0004 statement: "Every runnable goroutine SHALL be admitted within a bounded number of drainer admissions (no indefinite postponement)."
 
 **What's wrong.** "Bounded" with no bound is not a SHALL — no experiment can fail it except literal infinite postponement, which is unobservable in finite time. (And as P0-2 shows, the current design *does* admit indefinite postponement via NIO cap-exhaustion, so the requirement as written is already false under §3.5.)
 
@@ -140,7 +140,7 @@ A bounded-wait claim cannot coexist with an unbounded-postponement mechanism. Th
 
 ### P1-10. All ten new requirements have empty `parent:` — traceability gap to `GG-0017`/GG-0048
 
-**Location:** All of GG-SCHED-0001–0004, GG-WAKE-0001–0003, GG-FAIR-0001–0003 (`parent: ""`).
+**Location:** All of GG-SCHED-0007–0009 and -0004, GG-WAKE-0002/0004/0005, GG-FAIR-0001–0003 (`parent: ""`).
 
 **What's wrong.** The requirements form a flat list with no links to the parent requirements they refine (`GG-0017` owns the scheduler mechanism; GG-0048 owns the preemption-equivalence bar). The Greenfield registry's value is impact analysis ("retiring/superseding searches the whole codebase"); unparented SHALLs defeat it. `GG-0017`'s own statement also substantially overlaps the new IDs (it restates the token model, Safepoint.poll, FJP-demotion, and the GOMAXPROCS→cap mapping) — acceptable *if* the children point at it.
 
@@ -196,7 +196,7 @@ An adversarial review should state what it failed to break:
 ## Overall judgment
 
 1. **Does the spike-2b PASS verdict stand? — Conditionally.** The *mechanism* verdict (user-space park/drainer eliminates the yield-to-FJP starvation; cap assert holds; no wakeups lost under stress) survived adversarial review of the protocol and is supported by archived logs for F1, F4 (mean-fire is the honest trigger), F5, and F6. **But** the verdict as *evidenced* does not stand: P0-1 (no archived post-fix logs for F2-O5/F3-quiescence; checksummed sources postdate every log) means two falsifiers' PASS claims are currently unverified provenance. Re-running the battery (~4 min) and archiving is necessary and sufficient to close this.
-2. **Does §3.5 describe a committable design? — Not as written.** P0-2 (scheduler-transparent NIO with "no starvation risk") is a load-bearing false claim that contradicts §7.2(ii) and GG-FAIR-0003 and breaks the standard Go server pattern; it must be reworked (recommended: slot-releasing NIO wrapper per `GG-SCHED-0004`'s own rule, plus the cap-exhaustion falsifier) before the ADR-0001 D5 sign-off. P1-1 (clamp effective cap to carrier count) and P1-5 (drainer liveness) are also commit-blockers in the weaker sense — they must be in the requirements before Phase 2, though they don't overturn the mechanism verdict.
+2. **Does §3.5 describe a committable design? — Not as written.** P0-2 (scheduler-transparent NIO with "no starvation risk") is a load-bearing false claim that contradicts §7.2(ii) and GG-FAIR-0004 and breaks the standard Go server pattern; it must be reworked (recommended: slot-releasing NIO wrapper per `GG-SCHED-0004`'s own rule, plus the cap-exhaustion falsifier) before the ADR-0001 D5 sign-off. P1-1 (clamp effective cap to carrier count) and P1-5 (drainer liveness) are also commit-blockers in the weaker sense — they must be in the requirements before Phase 2, though they don't overturn the mechanism verdict.
 3. **The Phase-2 model-checking gate (GG-WAKE-0002) is adequate** for the residual pairing risk, provided its scope is written as the P2-9 interleaving list — the current "tested interleavings only, no formal verification" caveat is honest and should be preserved verbatim until the gate is discharged.
 
 **Bottom line:** option C remains the right architecture and the spike validated the right thing, but the rework is not yet committable: fix the evidence archive (P0-1), fix the NIO slot-accounting hole (P0-2), then the P1s, then sign.

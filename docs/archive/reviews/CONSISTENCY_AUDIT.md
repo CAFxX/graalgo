@@ -113,13 +113,13 @@ option C: YES; ADR-0001 ↔ SPEC consistent: YES.**
 
 ### Track D — SPEC ↔ requirements registry — COMPLETE
 
-**[P2] D1 — GG-SCHED-0003 weaker than SPEC's effective-cap rule (no contradiction)**
-[requirements/GG-SCHED-0003.yaml:3](../../../requirements/GG-SCHED-0003.yaml): "The number of admitted-but-not-yet-parked virtual threads
+**[P2] D1 — GG-SCHED-0009 weaker than SPEC's effective-cap rule (no contradiction)**
+[requirements/GG-SCHED-0009.yaml:3](../../../requirements/GG-SCHED-0009.yaml): "The number of admitted-but-not-yet-parked virtual threads
 SHALL never exceed GOMAXPROCS; the drainer SHALL enforce this as a hard assert."
 SPEC §3.5 (~:352): effective cap is `min(GOMAXPROCS, carrier parallelism)`, clamped in the
 constructor. `min(GOMAXPROCS, carrier)` ≤ GOMAXPROCS, so no contradiction — but the requirement
 doesn't pin the tighter formula SPEC treats as the mechanism.
-Fix: revise GG-SCHED-0003's statement (keep the ID) to "…SHALL never exceed
+Fix: revise GG-SCHED-0009's statement (keep the ID) to "…SHALL never exceed
 `min(GOMAXPROCS, carrier parallelism)`…".
 
 **[P2] D2 (informational)** — the audit's stated ID pattern `GG-[A-Z]+-[0-9]+` covers only 10/70
@@ -130,7 +130,7 @@ Track D clean checks: 70 files; 70 distinct GG-IDs cited in SPEC ↔ exact bijec
 0 missing, 0 orphans; Appendix B rows = 70, titles match yaml titles verbatim; 0 dangling §N /
 parent / GG-ID refs; **0 stale killed-design hits** — all mechanism text is option C (e.g.
 `GG-0017`: "Loom ForkJoinPool SHALL be treated as an untrusted thread pool with no scheduling
-discipline assumed"; GG-SCHED-0001: park + resume token; GG-WAKE-0003: wakeFifo/initFifo lanes),
+discipline assumed"; GG-SCHED-0007: park + resume token; GG-WAKE-0005: wakeFifo/initFifo lanes),
 with explicit kill history notes (`GG-0017`:11 "revised for option C (spike 2b PASS); yield-to-FJP
 design removed"); no mutual-exclusion between requirements or vs SPEC §3.5 (quantum 10ms, 2x
 fairness bound vs measured 1.05, 1% overhead budget vs measured 0.30% — all consistent); 0
@@ -384,7 +384,7 @@ current 29.9µs = 0.30%), and all kill triggers are unaffected.
 10. [SPEC.md](../../arch/SPEC.md) §3.5/§10.2: record spike-2's four root causes (LIFO/no-runnext, no public scheduler
     API, JVM-global carrier sizing, 7 workaround families) and carry the (a)/(b)/(c) re-test
     triggers annotated "superseded by option C as a program decision". [P2]
-11. P2 sweep: GG-SCHED-0003 pin `min(GOMAXPROCS, carrier parallelism)` (D1); ADR:52 citation
+11. P2 sweep: GG-SCHED-0009 pin `min(GOMAXPROCS, carrier parallelism)` (D1); ADR:52 citation
     → [PHASES.md](../PHASES.md) §6 (C1); [PHASES.md](../PHASES.md):232 "(Loom-specific)" reword (C2); Appendix A glossary vs §8
     labels (A12); GG-0057 primary home "§3.5, §8" (A13); "asserted safe" → "hypothesized safe;
     unmeasured until the Phase-2 pinning matrix" (A14); confirm E9's two additions intentional.
@@ -491,7 +491,7 @@ log line is cited in-text.
   (pointer correction only; no decision text changed).
 - **C2** — FIXED: [PHASES.md](../PHASES.md) §9 row 2 → "Preemption-torture (user-space
   scheduler) + pinning-audit suites (JDK/Loom pinning events, cgo-budget check)".
-- **D1** — FIXED: GG-SCHED-0003 statement pins
+- **D1** — FIXED: GG-SCHED-0009 statement pins
   `min(GOMAXPROCS, carrier parallelism)` (ID kept; history line added).
 - **D2** — informational; no fix (audit's own brief pattern corrected in the
   handoff).

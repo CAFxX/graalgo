@@ -130,7 +130,7 @@ public final class SchedulerCoreTest {
     // ---------- park / unpark ----------
 
     /**
-     * verifies: GG-WAKE-0001 (no lost wakeup under stress).
+     * verifies: GG-WAKE-0004 (no lost wakeup under stress).
      * 200 park/unpark cycles, each unpark after the park is published; a
      * lost wakeup hangs the cycle.
      */
@@ -159,7 +159,7 @@ public final class SchedulerCoreTest {
     // ---------- cap enforcement ----------
 
     /**
-     * verifies: GG-SCHED-0003 (cap held under load).
+     * verifies: GG-SCHED-0009 (cap held under load).
      * 8 spinners at cap=2: max in-flight never exceeds 2, all finish.
      */
     public void testCapEnforcedUnderLoad() throws Exception {
@@ -198,7 +198,7 @@ public final class SchedulerCoreTest {
     // ---------- quantum expiry ----------
 
     /**
-     * verifies: GG-SCHED-0001 (quantum park at Safepoint.poll).
+     * verifies: GG-SCHED-0007 (quantum park at Safepoint.poll).
      * cap=1, infinite spinner + one-shot: the one-shot only runs if the
      * spinner is preempted. Red-green: fails (timeout) when the quantum
      * check is disabled.
@@ -304,7 +304,7 @@ public final class SchedulerCoreTest {
     // ---------- failure discipline ----------
 
     /**
-     * verifies: GG-WAKE-0001 (wake action not dropped).
+     * verifies: GG-WAKE-0004 (wake action not dropped).
      * Reviewer1 P0-2: unpark-before-park must still run the wake action,
      * on the woken vthread. Red-green: fails pre-fix (action dropped).
      */

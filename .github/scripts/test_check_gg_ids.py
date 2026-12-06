@@ -35,13 +35,13 @@ def tree(files):
 
 
 REG = {"requirements/GG-0011.yaml": "id: GG-0011\nstatus: active\n",
-       "requirements/GG-SCHED-0001.yaml": "id: GG-SCHED-0001\n",
+       "requirements/GG-SCHED-0007.yaml": "id: GG-SCHED-0007\n",
        f"requirements/{OLD}.yaml": f"id: {OLD}\nstatus: superseded\nsuperseded_by: GG-0011\n"}
 
 
 class Gate(unittest.TestCase):
     def test_known_ids_pass(self):
-        d = tree({**REG, "docs/a.md": "GG-0011 and GG-SCHED-0001\n"})
+        d = tree({**REG, "docs/a.md": "GG-0011 and GG-SCHED-0007\n"})
         self.assertEqual(g.scan(d, ["docs/a.md"]), [])
 
     def test_unknown_id_fails(self):
