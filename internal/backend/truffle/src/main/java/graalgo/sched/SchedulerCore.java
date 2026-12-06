@@ -451,7 +451,9 @@ public final class SchedulerCore {
         if (carriers != null) {
             carriers.endBlocking();
         }
-        P p = procs.acquireIdle();
+        // During process exit nothing is dispatched: the goroutine queues and waits (it unwinds
+        // at terminate), as it would without an idle P.
+        P p = dispatchAllowed() ? procs.acquireIdle() : null;
         if (p != null) {
             p.sliceDeadlineNanos = h.quantumDeadlineNanos = System.nanoTime() + quantumNanos;
         } else {
@@ -875,29 +877,51 @@ public final class SchedulerCore {
     /**
      * Waits until a P is granted to the bound goroutine {@code h} ({@link Procs#grant}); throws
      * {@link GoroutineTerminated} once the scheduler is torn down. Truffle-blocked inside a
-     * context (playbook §10), the grant re-read right before each park (BUG-0191).
+     * context (playbook §10), the grant re-read right before each park (BUG-0191). A wait that
+     * ends without a P (teardown, or an exception a thread-local action throws: cancellation)
+     * abandons the grant first, so no P is handed to a goroutine that is gone.
      */
     private P awaitGrant(GoroutineHandle h) {
         for (;;) {
             if (terminated) {
+                abandonGrant(h);
                 throw TERMINATED;
             }
-            P p = h.granted;
+            P p = h.takeGrant();
             if (p != null) {
-                h.granted = null;
                 return p;
             }
-            if (inContext) {
-                TruffleSafepoint.setBlockedThreadInterruptible(null, grantPark, h);
-            } else {
+            if (!inContext) {
                 LockSupport.park(this);
+                continue;
             }
+            try {
+                TruffleSafepoint.setBlockedThreadInterruptible(null, grantPark, h);
+            } catch (RuntimeException | Error e) {
+                abandonGrant(h);
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * The bound goroutine {@code h} stops waiting for a P: no grant is accepted any more, and a P
+     * granted meanwhile is handed on. Ends the wait's blocked-carrier count; {@code h} stays
+     * {@code bound}, so a queue that still holds it offers it a grant (refused), never runs it.
+     */
+    private void abandonGrant(GoroutineHandle h) {
+        P p = h.abandonGrant();
+        if (p != null) {
+            procs.schedule(p);
+        }
+        if (carriers != null) {
+            carriers.endBlocking();
         }
     }
 
     /** {@link #awaitGrant}'s Truffle-blocked park. */
     final TruffleSafepoint.Interruptible<GoroutineHandle> grantPark =
-            Carriers.interruptiblePark(h -> terminated || h.granted != null);
+            Carriers.interruptiblePark(h -> terminated || h.hasGrant());
 
     /** Carrier mount: the goroutine's thread-local view (Carriers#mount). */
     void mountLocals(GoroutineHandle h) {

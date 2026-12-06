@@ -632,7 +632,7 @@ public final class CarriersTest {
         }
         try {
             for (Wake w : new Wake[] {
-                    new Wake("bound wait, P granted", live.grantPark, h -> h.granted = new P(0)),
+                    new Wake("bound wait, P granted", live.grantPark, h -> h.offerGrant(new P(0))),
                     new Wake("bound wait, teardown", down.grantPark, h -> { })}) {
                 GoroutineHandle h = new GoroutineHandle();
                 w.publish().accept(h);
@@ -693,5 +693,49 @@ public final class CarriersTest {
 
     private static boolean allDead(SchedulerCore s) {
         return s.carriersForTest().stop().stream().noneMatch(Thread::isAlive);
+    }
+
+    /**
+     * Teardown with a goroutine waiting bound (a pinned park) at GOMAXPROCS=1: terminate queues
+     * it and wakes its thread, which unwinds; the P a carrier then dequeues it with must not be
+     * granted to the dead goroutine — the only P would be lost and the other parked goroutines
+     * never unwound (terminate waits its whole deadline). Mutation: grant without the handshake
+     * — red (terminate does not return).
+     */
+    public void testTerminateWithBoundWaiterKeepsTheP() throws Exception {
+        SchedulerCore s = carrierScheduler(1);
+        SchedulerCore prev = SchedulerCore.install(s);
+        AtomicInteger unwound = new AtomicInteger();
+        try {
+            for (int i = 0; i < 10; i++) {
+                s.spawn(() -> {
+                    try {
+                        s.parkCurrent(null);
+                    } finally {
+                        unwound.incrementAndGet();
+                    }
+                });
+            }
+            // Spawned last, so terminate (which walks the live list newest first) queues it
+            // ahead of the others: the P that dequeues it is the one the others need.
+            GoroutineHandle pinned = s.spawn(() -> {
+                Carriers.pinCurrent();
+                try {
+                    s.parkCurrent(null);
+                } finally {
+                    Carriers.unpinCurrent();
+                    unwound.incrementAndGet();
+                }
+            });
+            awaitTrue(() -> pinned.bound && pinned.status() == GoroutineHandle.WAITING, "pinned park waits bound");
+            awaitTrue(() -> s.procs().held() == 0, "everyone parked");
+        } finally {
+            SchedulerCore.install(prev);
+        }
+        List<List<Thread>> stuck = java.util.Collections.synchronizedList(new ArrayList<>());
+        Thread term = startTerminate(s, stuck);
+        assertTrue(term.join(java.time.Duration.ofSeconds(20)), "terminate returned");
+        assertTrue(stuck.size() == 1 && stuck.get(0).isEmpty(), "carriers stopped: " + stuck);
+        assertTrue(unwound.get() == 11, "every goroutine unwound: " + unwound.get());
     }
 }

@@ -330,30 +330,37 @@ final class Procs {
                 return;
             }
             GoroutineHandle g = takeWork(p, true);
-            if (g != null) {
-                dispatchElsewhere(p, g);
+            if (g == null) {
+                p = release(p, null);
+            } else if (dispatchElsewhere(p, g)) {
                 return;
             }
-            p = release(p, null);
-        }
-    }
-
-    /** Runs {@code g} on {@code p}, held by the caller, on another thread. */
-    private void dispatchElsewhere(P p, GoroutineHandle g) {
-        if (g.bound) {
-            grant(g, p);
-        } else {
-            starter.startM(p, g, false);
         }
     }
 
     /**
-     * Hands P {@code p}, held by the caller, to the bound goroutine {@code g}: published, then its
-     * thread unparked (the wake-after-publish order of GG-WAKE-0001).
+     * Runs {@code g} on {@code p}, held by the caller, on another thread; false when {@code g}
+     * is a bound goroutine that unwound meanwhile (the caller keeps {@code p}).
      */
-    void grant(GoroutineHandle g, P p) {
-        g.granted = p;
+    private boolean dispatchElsewhere(P p, GoroutineHandle g) {
+        if (g.bound) {
+            return grant(g, p);
+        }
+        starter.startM(p, g, false);
+        return true;
+    }
+
+    /**
+     * Hands P {@code p}, held by the caller, to the bound goroutine {@code g}: published, then its
+     * thread unparked (the wake-after-publish order of GG-WAKE-0001). False when {@code g}
+     * abandoned its wait (it unwound in a teardown): the caller keeps {@code p}.
+     */
+    boolean grant(GoroutineHandle g, P p) {
+        if (!g.offerGrant(p)) {
+            return false;
+        }
         LockSupport.unpark(g.boundThread);
+        return true;
     }
 
     /**
@@ -363,22 +370,28 @@ final class Procs {
      * (returned; spinning again for a carrier). When no P is held any more, the deadlock check
      * runs (gc checkdead).
      */
-    private P release(P p, Carriers.Carrier c) {
+    P release(P p, Carriers.Carrier c) {
         boolean allowed = sched.dispatchAllowed();
         int nowHeld;
+        boolean retired;
         synchronized (lock) {
-            if (allowed && gsize != 0) {
-                return p;
-            }
             if (p.state != P.HELD) {
                 throw new AssertionError("graalgo.sched: P" + p.id + " released in state " + p.state);
             }
-            // Only while dispatch is stopped (process exit) can an idling P still hold work:
-            // it moves to the global queue, where terminate() finds it.
+            // GOMAXPROCS may have been lowered since the holder checked the cap: a P at or
+            // above it retires (an idle one would be handed out above the cap).
+            retired = p.id >= cap;
+            if (!retired && allowed && gsize != 0) {
+                return p;
+            }
+            // Only while dispatch is stopped (process exit) or when retiring can the P still
+            // hold work: it moves to the global queue, where another P (or terminate) finds it.
             moveLocalToGlobalLocked(p);
-            p.state = P.IDLE;
+            p.state = retired ? P.RETIRED : P.IDLE;
             held--;
-            npidle++;
+            if (!retired) {
+                npidle++;
+            }
             nowHeld = held;
         }
         boolean wasSpinning = c != null && c.spinning;
@@ -406,11 +419,18 @@ final class Procs {
      * {@code p}'s id is no longer below the cap (GOMAXPROCS lowered): its holder retires it, and
      * its queued goroutines move to the global queue.
      */
-    private void retire(P p) {
+    void retire(P p) {
         int nowHeld;
         synchronized (lock) {
             moveLocalToGlobalLocked(p);
-            p.state = P.RETIRED;
+            // GOMAXPROCS may have been raised again since the holder saw the lower cap: a P
+            // below it stays usable.
+            if (p.id < cap) {
+                p.state = P.IDLE;
+                npidle++;
+            } else {
+                p.state = P.RETIRED;
+            }
             held--;
             nowHeld = held;
         }
@@ -486,7 +506,15 @@ final class Procs {
         synchronized (lock) {
             spinnerStarts++;
         }
-        starter.startM(p, null, true);
+        try {
+            starter.startM(p, null, true);
+        } catch (RuntimeException | Error e) {
+            // No carrier could be started (a closing context refuses threads): the P and the
+            // spinner count go back, or no later wake would ever start one again.
+            nspinning.decrementAndGet();
+            release(p, null);
+            throw e;
+        }
     }
 
     /**

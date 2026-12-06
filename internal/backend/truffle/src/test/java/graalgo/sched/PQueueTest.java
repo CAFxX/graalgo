@@ -238,4 +238,56 @@ public final class PQueueTest {
             assertTrue(taken.get(i) == 1, "goroutine " + i + " taken " + taken.get(i) + " times");
         }
     }
+
+    /** A scheduler whose Ps are all held by the test (no carrier is ever woken), or null. */
+    private static SchedulerCore heldProcs(int n) {
+        SchedulerCore s = new SchedulerCore(n, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+        if (s.procs().cap() < n) {
+            return null; // the cap is clamped to the carriers: the race needs n
+        }
+        for (int i = 0; i < n; i++) {
+            assertTrue(s.procs().acquireIdle() != null, "P" + i + " acquired");
+        }
+        return s;
+    }
+
+    /**
+     * A P whose holder found no work after GOMAXPROCS was lowered under it (the holder checked
+     * the cap before its search) retires instead of going idle: an idle P above the cap would be
+     * handed out by the next wake — an assertion halt. Mutation: release ignores the cap — red.
+     */
+    public void testReleaseAboveCapRetires() throws InterruptedException {
+        SchedulerCore s = heldProcs(4);
+        if (s == null) {
+            return;
+        }
+        Procs procs = s.procs();
+        procs.setCap(1);
+        P p2 = procs.all[2];
+        assertTrue(procs.release(p2, null) == null, "nothing to run");
+        assertTrue(p2.state == P.RETIRED, "P2 retired, state " + p2.state);
+        assertTrue(procs.acquireIdle() == null, "no P to hand out");
+        assertTrue(procs.held() == 3, "held " + procs.held());
+        assertTrue(s.terminate(10_000).isEmpty(), "carriers stopped");
+    }
+
+    /**
+     * A holder that saw a lowered cap and retires its P after GOMAXPROCS was raised again keeps
+     * the P usable: it goes idle, not retired. Mutation: retire ignores the cap — red (the P is
+     * lost until the next GOMAXPROCS call).
+     */
+    public void testRetireBelowCapIdles() throws InterruptedException {
+        SchedulerCore s = heldProcs(4);
+        if (s == null) {
+            return;
+        }
+        Procs procs = s.procs();
+        procs.setCap(1);
+        procs.setCap(4);
+        P p2 = procs.all[2];
+        procs.retire(p2);
+        // Idle, or already taken again by the wake that follows a retirement.
+        assertTrue(p2.state != P.RETIRED, "P2 usable, state " + p2.state);
+        assertTrue(s.terminate(10_000).isEmpty(), "carriers stopped");
+    }
 }

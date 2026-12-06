@@ -58,8 +58,12 @@ detection — is what gc does with processors (Ps) and no central thread.
    *bound* to their thread: they release their P (`handoffP`: the P keeps
    running other work on another carrier) and are queued as bound; the P
    that dequeues one *grants* itself to it (publish, then unpark) and its
-   carrier looks for another P. `ioExit` takes an idle P directly when one
-   exists.
+   carrier looks for another P. The grant is a handshake (CAS on the
+   waiter's slot): a waiter that unwinds (teardown, cancellation) abandons
+   it first, so a P is never handed to a goroutine that is gone. `ioExit`
+   takes an idle P directly when one exists and the process is not
+   exiting. A P released or retired after a `GOMAXPROCS` change re-reads
+   the cap under the lock: above it the P retires, below it it idles.
 6. **Deadlock detection (gc `checkdead`)** runs on a watcher thread
    (`graalgo-checkdead`, started with the main goroutine), requested —
    without a lock, never blocking — by the thread that makes the last held
@@ -90,13 +94,13 @@ detection — is what gc does with processors (Ps) and no central thread.
 
 | Invariant | Mechanism | Test |
 |---|---|---|
-| Go code runs only on a thread holding a P; ≤ `cap` such threads | P ownership; `pidleget` only hands out ids `< cap`; `GOMAXPROCS` lowering retires excess Ps at their next schedule point | `SchedulerCoreTest` (cap under load, GOMAXPROCS toggling), `IoSlotsTest`, `CarriersTest`; pin-smoke runs them in thread mode |
+| Go code runs only on a thread holding a P; ≤ `cap` such threads | P ownership; `pidleget` only hands out ids `< cap`; `GOMAXPROCS` lowering retires excess Ps at their next schedule point | `SchedulerCoreTest` (cap under load, GOMAXPROCS toggling), `PQueueTest` (release above / retire below a changed cap), `IoSlotsTest`, `CarriersTest`; pin-smoke runs them in thread mode |
 | No lost wake-up | permit + status CAS; parker re-reads the permit after publishing `WAITING`; bound waiters re-read the grant before parking (BUG-0191) | `WakeupRaceStressTest`, `SchedulerCoreTest` unpark-before-park, `CarriersTest` (BUG-0050/0055/0056/0191 forced interleavings), torture battery |
 | No runnable goroutine stranded while a P idles | push-then-`wakep` vs spinner's release-then-recheck (both sequentially consistent) | every scheduler suite and differential gate (a stranded goroutine hangs its program) |
 | Ring never loses or duplicates an entry | owner-only tail; head CAS; thief copies before its CAS | `PQueueTest` model and steal properties (printed seed) |
 | Wake > new > preempted; no starvation | `runnext`, ring FIFO, global FIFO, 1/61 global check | `PQueueTest` pick order against a model; `SchedulerCoreTest` quantum and Gosched tests |
 | Deadlock reported iff all user goroutines wait with no timer, I/O or netpoller wake possible | `checkdead` on the last idle P and on timer retirement, epoch-bracketed timer probe | `LifecycleTest`, m1a/m1r deadlock programs; `IoSlotsTest` (exit inside `ioEnter`…`ioExit` is a crash) |
-| Process exit stops scheduling; terminate unwinds every goroutine | no dispatch while exiting unless terminated; bound waits throw on `terminated` | `LifecycleTest`, `TeardownContextTest`, `CarriersTest` teardown tests |
+| Process exit stops scheduling; terminate unwinds every goroutine | no dispatch while exiting unless terminated; bound waits throw on `terminated` | `LifecycleTest`, `TeardownContextTest`, `CarriersTest` teardown tests (a bound waiter at GOMAXPROCS=1 keeps the P) |
 | Cancellation reaches every blocked thread (playbook §10) | idle carriers and bound waits are Truffle-blocked | `TeardownContextTest`, pin-smoke |
 
 ## Requirements

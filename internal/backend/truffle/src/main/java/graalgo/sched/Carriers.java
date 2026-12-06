@@ -384,9 +384,10 @@ final class Carriers implements Procs.MStarter {
                 if (g.bound) {
                     // A goroutine waiting on its own thread (a pinned park, a system call's
                     // return): it gets this carrier's P, and this carrier looks for another.
-                    P p = c.p;
-                    c.p = null;
-                    procs.grant(g, p);
+                    // One that unwound meanwhile (teardown) refuses it: the carrier keeps it.
+                    if (procs.grant(g, c.p)) {
+                        c.p = null;
+                    }
                     continue;
                 }
                 try {

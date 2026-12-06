@@ -32,12 +32,17 @@ public final class GoroutineHandle {
 
     private static final VarHandle STATUS;
     private static final VarHandle PERMIT;
+    private static final VarHandle GRANTED;
+
+    /** {@link #granted} of a bound goroutine that unwound (teardown): no P is handed to it. */
+    static final P ABANDONED = new P(-1);
 
     static {
         try {
             MethodHandles.Lookup l = MethodHandles.lookup();
             STATUS = l.findVarHandle(GoroutineHandle.class, "status", int.class);
             PERMIT = l.findVarHandle(GoroutineHandle.class, "permit", boolean.class);
+            GRANTED = l.findVarHandle(GoroutineHandle.class, "granted", P.class);
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
@@ -66,8 +71,11 @@ public final class GoroutineHandle {
     boolean bound;
     /** The thread a {@link #bound} goroutine waits on; written with {@link #bound}. */
     Thread boundThread;
-    /** The P handed to a {@link #bound} goroutine (published before its thread is unparked). */
-    volatile P granted;
+    /**
+     * The P handed to a {@link #bound} goroutine (published by CAS before its thread is
+     * unparked), or {@link #ABANDONED} once it unwound without one.
+     */
+    @SuppressWarnings("unused") private volatile P granted;
 
     // ---- carrier mode (Carriers, ADR-0018) ----
     /** The goroutine's continuation; null once its body has returned. */
@@ -147,5 +155,39 @@ public final class GoroutineHandle {
 
     void clearPermit() {
         PERMIT.setVolatile(this, false);
+    }
+
+    /** Hands {@code p} to this bound goroutine; false when it abandoned its wait. */
+    boolean offerGrant(P p) {
+        return GRANTED.compareAndSet(this, (P) null, p);
+    }
+
+    /** The granted P, taken (null when none was granted yet). */
+    P takeGrant() {
+        P p = (P) GRANTED.getVolatile(this);
+        if (p == null || p == ABANDONED) {
+            return null;
+        }
+        GRANTED.setVolatile(this, (P) null);
+        return p;
+    }
+
+    /** Whether a P waits to be taken (the bound wait's condition). */
+    boolean hasGrant() {
+        P p = (P) GRANTED.getVolatile(this);
+        return p != null && p != ABANDONED;
+    }
+
+    /**
+     * The wait ends without a P (teardown): no grant is accepted from now on. Returns the P
+     * granted meanwhile, which the caller must hand on, or null.
+     */
+    P abandonGrant() {
+        P p = (P) GRANTED.compareAndExchange(this, (P) null, ABANDONED);
+        if (p == null || p == ABANDONED) {
+            return null;
+        }
+        GRANTED.setVolatile(this, ABANDONED);
+        return p;
     }
 }
