@@ -50,11 +50,25 @@ done
 # `--batch MANIFEST RESULTS`: the test gates' batch runner instead
 # (graalgo.launcher.BundleBatchMain, test/lib/batchrun.sh): many linked
 # programs in fresh contexts of this one JVM, same flags.
+# `--classpath`: print the class path (to compile an embedder against).
+# `--host EXTRA_CLASSPATH MAIN [args...]`: an embedder's own main class (an
+# application that creates the polyglot context itself,
+# examples/embed-go-in-java) on this JVM with these flags: the flags above are
+# part of the runtime's correctness, and an embedder must not copy them.
 MAIN=graalgo.launcher.BundleMain
-if [ "${1:-}" = --batch ]; then
-  MAIN=graalgo.launcher.BundleBatchMain
-  shift
-fi
+case "${1:-}" in
+  --batch)
+    MAIN=graalgo.launcher.BundleBatchMain
+    shift ;;
+  --classpath)
+    echo "$CP"
+    exit 0 ;;
+  --host)
+    [ $# -ge 3 ] || { echo "usage: graalgo-bundle-run --host EXTRA_CLASSPATH MAIN [args...]" >&2; exit 2; }
+    CP="$2:$CP"
+    MAIN="$3"
+    shift 3 ;;
+esac
 # shellcheck disable=SC2086
 exec "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData -XX:G1HeapRegionSize=32m \
   -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 ${GRAALGO_JAVA_OPTS:-} \

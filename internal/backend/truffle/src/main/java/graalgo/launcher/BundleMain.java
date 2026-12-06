@@ -27,7 +27,13 @@ public final class BundleMain {
         if (args.length < 2) {
             fail("usage: graalgo-bundle-run <linked executable> <argv[0]> [program arguments]");
         }
-        byte[] bundle = readBundle(args[0]);
+        byte[] bundle;
+        try {
+            bundle = readBundle(args[0]);
+        } catch (IOException e) {
+            fail(e.getMessage());
+            return;
+        }
         SchedulerCore.ownProcess();
         int status;
         try (Context context = GoPolyglot.newContext(gomaxprocs(),
@@ -57,23 +63,31 @@ public final class BundleMain {
         }
     }
 
-    static byte[] readBundle(String exe) throws IOException {
+    /**
+     * The bundle of a program linked by graalgo-tool: the byte source an embedder evaluates as
+     * {@link GoLanguage#BUNDLE_MIME}. It sits in the executable between the launcher stub and a
+     * 20-byte little-endian trailer ({@code offset | length | "GGB1"}).
+     *
+     * @throws IOException the file cannot be read, or its trailer does not describe it (not
+     *     linked by graalgo-tool, truncated); never ends the process, which is the caller's
+     */
+    public static byte[] readBundle(String exe) throws IOException {
         try (RandomAccessFile f = new RandomAccessFile(exe, "r")) {
             long size = f.length();
             byte[] trailer = new byte[20];
             if (size < trailer.length) {
-                fail(exe + ": too short for a bundle trailer");
+                throw new IOException(exe + ": too short for a bundle trailer");
             }
             f.seek(size - trailer.length);
             f.readFully(trailer);
             if (!new String(trailer, 16, 4, StandardCharsets.US_ASCII).equals("GGB1")) {
-                fail(exe + ": no program bundle trailer (not linked by graalgo-tool?)");
+                throw new IOException(exe + ": no program bundle trailer (not linked by graalgo-tool?)");
             }
             ByteBuffer b = ByteBuffer.wrap(trailer).order(ByteOrder.LITTLE_ENDIAN);
             long offset = b.getLong(0);
             long length = b.getLong(8);
             if (offset < 0 || length < 0 || length > Integer.MAX_VALUE || offset + length != size - trailer.length) {
-                fail(exe + ": trailer does not describe this file");
+                throw new IOException(exe + ": trailer does not describe this file");
             }
             byte[] bundle = new byte[(int) length];
             f.seek(offset);

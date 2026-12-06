@@ -21,6 +21,7 @@ public final class Runner {
         TESTS.add(graalgo.go.runtime.GodebugTest.class);
         TESTS.add(graalgo.go.runtime.GodebugBundleTest.class);
         TESTS.add(graalgo.launcher.BundleOsArgsTest.class);
+        TESTS.add(graalgo.launcher.BundleReadTest.class);
         TESTS.add(graalgo.go.types.LeafTableTest.class);
         TESTS.add(graalgo.go.values.ValueEqualityTest.class);
         TESTS.add(graalgo.go.runtime.HandlesTest.class);
