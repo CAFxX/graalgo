@@ -203,6 +203,7 @@ final class SyncIntrinsics {
         sched.unpark(w.g);
         if (w.granted) {
             // Direct handoff (starving mutex): the waiter inherits the rest of the time slice.
+            // A pinned caller keeps its P (gc: only when m.locks == 0; BUG-0270).
             sched.yieldCurrent();
         }
     }

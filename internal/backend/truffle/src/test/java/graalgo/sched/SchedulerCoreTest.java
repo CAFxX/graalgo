@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
+import graalgo.runtime.sync.PinLock;
+
 /**
  * P2-M1 scheduler-core unit tests (WS A).
  *
@@ -429,6 +431,56 @@ public final class SchedulerCoreTest {
             sched.awaitQuiescence();
         } finally {
             SchedulerCore.install(null);
+        }
+    }
+
+    /**
+     * BUG-0270: a goroutine inside a pin section never yields its P (gc: {@code semrelease1}
+     * yields only when {@code m.locks == 0}, and procPin raises it). {@code sync.Pool.pinSlow}
+     * unlocks {@code allPoolsMu} while pinned; a starving mutex hands off and yields there. In
+     * thread mode the yield gave the only P to a goroutine that then blocked on the pin lock,
+     * while the lock's holder waited for a P forever (carrier_migration hung under
+     * test-goroutine-modes); carrier mode hangs the same way (or, the peer on the holder's
+     * carrier, re-enters the carrier-owned reentrant lock). Mutation: no pinned check in
+     * {@code quantumPark}: red in both modes (each hangs).
+     */
+    public void testYieldInsidePinSectionKeepsTheP() throws Exception {
+        for (boolean carrierMode : new boolean[] {false, true}) {
+            String mode = carrierMode ? "carrier mode" : "thread mode";
+            SchedulerCore s = new SchedulerCore(1, TimeUnit.HOURS.toNanos(1),
+                    r -> Thread.ofPlatform().unstarted(r), null, carrierMode);
+            s.start();
+            SchedulerCore prev = SchedulerCore.install(s);
+            AtomicBoolean peerInSection = new AtomicBoolean();
+            AtomicBoolean overlapped = new AtomicBoolean();
+            CountDownLatch done = new CountDownLatch(2);
+            try {
+                s.spawn(() -> {
+                    PinLock.LOCK.lock();
+                    try {
+                        // Queued behind the holder: the yield below would hand it the only P.
+                        s.spawn(() -> {
+                            PinLock.LOCK.lock();
+                            try {
+                                peerInSection.set(true);
+                            } finally {
+                                PinLock.LOCK.unlock();
+                                done.countDown();
+                            }
+                        });
+                        s.yieldCurrent();
+                        overlapped.set(peerInSection.get());
+                    } finally {
+                        PinLock.LOCK.unlock();
+                        done.countDown();
+                    }
+                });
+                assertTrue(done.await(10, TimeUnit.SECONDS), mode + ": both pin sections ended");
+                assertTrue(!overlapped.get(), mode + ": the peer entered while the holder was pinned");
+            } finally {
+                SchedulerCore.install(prev);
+                assertTrue(s.terminate(10_000).isEmpty(), mode + ": scheduler stopped");
+            }
         }
     }
 

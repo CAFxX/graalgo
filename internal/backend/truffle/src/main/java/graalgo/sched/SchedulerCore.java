@@ -543,12 +543,30 @@ public final class SchedulerCore {
     // ================= goroutine side =================
 
     /**
+     * Whether {@code h}, the calling goroutine, is pinned: in a pin section (it holds {@link
+     * PinLock}) or with preemption off — gc's {@code m.locks != 0}, under which no yield or
+     * preemption deschedules a goroutine (semrelease1's handoff yield checks it). A yield there
+     * would hold the lock across the wait: in thread mode the goroutines that block on it keep
+     * every P and the holder never gets one back (BUG-0270); in carrier mode the lock belongs to
+     * the carrier thread, so the next goroutine there would re-enter it. Pin sections are short
+     * and never park, so a deferred yield happens at the first poll after the section.
+     */
+    private static boolean pinned(GoroutineHandle h) {
+        return h.preemptOff > 0 || PinLock.isHeldByCurrentThread();
+    }
+
+    /**
      * Quantum expiry or a voluntary yield (GG-SCHED-0001; gc goschedImpl): the goroutine goes to
      * the back of the global queue and its P runs something else. When nothing else could run
      * on this P — its runnext, ring and the global queue are empty and the P is still usable —
      * the goroutine keeps the P with a fresh slice: gc would schedule it again at once.
+     * A pinned goroutine never yields (BUG-0270): its slice stays spent, so the first poll
+     * after the section yields.
      */
     void quantumPark(GoroutineHandle h) {
+        if (pinned(h)) {
+            return;
+        }
         P p = h.p;
         if (p != null && p.runnext == null && p.localSize() == 0 && procs.globalEmpty()
                 && p.id < procs.cap()) {
@@ -758,14 +776,7 @@ public final class SchedulerCore {
         if (h == null) {
             return null;
         }
-        // fix-redmaster-r43: never yield inside a pin section. In gc,
-        // pinning disables preemption, so a pinned goroutine is not
-        // migrated mid-section; here a quantum park inside a section
-        // would park while holding PinLock, stalling every other Pool
-        // operation. Pin sections are short and non-blocking, so the
-        // yield simply moves to the first poll after unpin — the
-        // deadline stays expired, so no quantum is lost.
-        if (h.preemptOff > 0 || PinLock.isHeldByCurrentThread()) {
+        if (pinned(h)) {
             return h;
         }
         if (exiting) {
