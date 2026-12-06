@@ -1236,6 +1236,7 @@ public final class SchedulerCore {
                     + " (too many open files)");
         } else {
             System.err.println("graalgo: fatal " + what + " in goroutine: " + t);
+            t.printStackTrace(System.err);
         }
         System.err.flush();
         requestExit(1);
