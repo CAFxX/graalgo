@@ -300,7 +300,7 @@ public final class SchedulerCore {
 
     /**
      * @param gomaxprocs requested GOMAXPROCS (clamped to &ge;1)
-     * @param quantumNanos quantum per admission, nanoseconds
+     * @param quantumNanos length of a slice, nanoseconds
      */
     public SchedulerCore(int gomaxprocs, long quantumNanos) {
         this(gomaxprocs, quantumNanos, carrierModeDefault());
@@ -1413,11 +1413,6 @@ public final class SchedulerCore {
     /** A main goroutine was spawned: deadlock detection is armed. */
     private volatile boolean mainSpawned;
 
-    /** True when deadlock detection applies (a Go program is running). */
-    boolean deadlockArmed() {
-        return mainSpawned;
-    }
-
     /** Main goroutine called runtime.Goexit. */
     private volatile boolean mainGoexited;
 
@@ -1906,8 +1901,7 @@ public final class SchedulerCore {
      * <p>Definition (graalgo): a goroutine exists from the moment
      * {@link #spawn} returns (the count increments immediately after the
      * vthread starts) until its body completes (the count decrements in
-     * the vthread's {@code finally} block, before the EXIT token is
-     * offered). Blocked/parked goroutines — channel waits, mutexes,
+     * the goroutine's {@code finally} block). Blocked/parked goroutines — channel waits, mutexes,
      * timers, scheduler parks — count, exactly like gc, which counts
      * waiting goroutines. The main goroutine counts: launchers run main
      * via {@code spawn}, so a fresh program observes 1, like gc.

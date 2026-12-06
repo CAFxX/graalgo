@@ -12,8 +12,8 @@ import graalgo.sched.GoroutineHandle;
  * Scheduler-owned timer heap (P2-M3, WS C; GG-SCHED-0006, GG-0063).
  *
  * <p>A priority queue of deadlines served by a single daemon platform
- * thread (not a carrier — it never runs goroutines and never counts
- * against the in-flight cap). Fire actions:
+ * thread (not a carrier — it never runs goroutines and never holds
+ * a P). Fire actions:
  * <ul>
  *   <li>SLEEP entries: {@code sched.unpark(handle)} — the waiter parked
  *       via {@code SchedulerCore.parkCurrent} (sleep only — P2-4:

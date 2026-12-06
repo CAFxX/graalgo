@@ -461,8 +461,8 @@ public final class TortureBattery {
     /**
      * F5b: two goroutines blocked indefinitely in simulated NIO
      * (ioEnter + blocking queue take + ioExit) + one spinner + one short
-     * I/O. The spinner must stay live (slots released while I/O blocked);
-     * the short I/O must complete via wakeFifo re-admission.
+     * I/O. The spinner must stay live (the P handed on while I/O blocks);
+     * the short I/O must complete by taking a P back at ioExit.
      *
      * <p>No args (gmp/quantum via -D flags; meaningful at low gmp, e.g. 2).
      */

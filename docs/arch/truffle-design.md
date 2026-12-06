@@ -290,7 +290,7 @@ objects are reached through `GoContext.get(node)`.**
 |---|---|
 | decoded bundles, `PackageUnit`s, `FunctionUnit`s and their `RootCallTarget`s | package-level variable storage (`long[]` + `Object[]` per package, same carrier split as structs) |
 | `TypeTable`: one descriptor per canonical type key (toolexec design §3.4) | package-init state and the init-once guards |
-| itab cache `(dynamic type, interface type) → GoItab`, computed lazily, entries immutable | scheduler (`SchedulerCore`), run-token accounting, timers, the monitor thread |
+| itab cache `(dynamic type, interface type) → GoItab`, computed lazily, entries immutable | scheduler (`SchedulerCore`), P accounting, timers, the monitor thread |
 | intrinsic table (symbol name → node factory) | goroutine registry, goroutine ids, panic/exit state |
 | generic-instantiation cache (function unit × type arguments → call target) | OS surface: argv, environment, cwd, fd table, signal handlers |
 | `Source` objects, PC table for `runtime.Callers` (§6.5) | `unsafe.Pointer` handle table, finalizer queue, `sync.Pool` per-thread caches |
@@ -385,7 +385,7 @@ Decisions:
    stopped in `finalizeContext`.
 4. **Foreign threads.** A host thread that calls into Go (an exported
    function, a `func` value) gets an `M` from the thread-local factory and a
-   *foreign* `G`. A foreign `G` holds no run token and is never
+   *foreign* `G`. A foreign `G` holds no P and is never
    quantum-parked: GOMAXPROCS bounds goroutines, not the embedder's threads.
    When it blocks (channel receive, mutex) it parks the host thread itself.
    This mirrors a cgo callback on a non-Go thread, minus the P acquisition,
@@ -471,7 +471,7 @@ parks through `setBlocked…`, the missing-poll gate — are built (the
 - The scheduler keeps, per running goroutine, the deadline it already keeps
   (`quantumDeadlineNanos`, quantum 10 ms `[CODE]`). A per-context **monitor
   thread** (gc's `sysmon`) wakes every quantum, and for each goroutine that
-  holds a run token past its deadline submits
+  holds a P past its deadline submits
   `new ThreadLocalAction(false /*side effects*/, false /*synchronous*/)` whose
   `perform` calls the existing `quantumPark(handle)`. At most GOMAXPROCS
   submissions per quantum.
@@ -1191,9 +1191,9 @@ intrinsic node, any exception for which `InteropLibrary.isException` holds
 §2.4). Host `Error`s that are not exceptions in the interop sense
 (`StackOverflowError`, `OutOfMemoryError`, internal errors) are not converted.
 
-**Scheduler interplay.** A goroutine in a host call keeps its run token, like
+**Scheduler interplay.** A goroutine in a host call keeps its P, like
 a short cgo call. The call node sets `G.inHostCall` around the call (two
-field writes); the monitor thread of §2.7 hands the token to another
+field writes); the monitor thread of §2.7 hands the P to another
 goroutine if a host call outlasts the quantum — gc's `sysmon` retaking a P
 from a long syscall. Host code that calls back into Go on the same thread
 continues on the same `G`.

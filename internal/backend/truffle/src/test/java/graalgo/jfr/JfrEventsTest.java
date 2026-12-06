@@ -108,7 +108,7 @@ public final class JfrEventsTest {
                 // the block long enough to clear the park threshold, sends.
                 // The probe is sleep-paced (1ms): a yield-spin hammers the
                 // channel monitor and pins carriers via LockSupport.park
-                // in awaitAck, starving on a 2-core VM (reviewer2 P1-1).
+                // in its park, starving on a 2-core VM (reviewer2 P1-1).
                 sched.spawn(() -> {
                     long deadline = System.currentTimeMillis() + 10000;
                     while (((graalgo.runtime.GoChan) ch).recvWaitersCount() == 0) {

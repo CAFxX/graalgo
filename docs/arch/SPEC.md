@@ -449,16 +449,12 @@ program decision" — they apply to the killed design, not to option C):
 demonstrated (the platform-thread unblocker was tried and failed).
 
 The mechanism difference that matters: scheduling discipline moved to user
-space. On quantum expiry a vthread parks **indefinitely** via
-`LockSupport.park()` and offers its scheduler token to the token queue. The
-parked vthread unmounts and its carrier returns to the pool; it is held by the
-*scheduler's* queue. Each resume submits at most one continuation to the
-executor — in carrier mode the scheduler's own carrier pool (one FIFO run
-queue of continuations on platform polyglot threads, `graalgo.sched.Carriers`),
-in thread mode Loom's default `ForkJoinPool` carrier scheduler — with at most
-`cap` outstanding, so the executor is never asked to choose fairly among
-queued continuations, only to eventually run each submitted one
-`[DECIDED]`. The safety comes from the bound, which production must preserve:
+space. On quantum expiry a goroutine gives up its processor (P) and goes
+to the *scheduler's* global run queue (ADR-0024): in carrier mode its
+continuation unmounts and the carrier runs the P's next goroutine; in thread
+mode its thread waits until a P is granted to it. Only a thread holding one
+of `cap` Ps runs Go code, so no executor is ever asked to choose fairly among
+queued goroutines `[DECIDED]`. The safety comes from the bound, which production must preserve:
 effective cap = `min(GOMAXPROCS, carrier parallelism)` `[DECIDED]` (see the
 pinning assumption below). Carrier mode does not use Loom's scheduler: its
 pool keeps carrier-parallelism carriers able to run goroutines, starting a
@@ -469,7 +465,7 @@ restriction) `[DECIDED]`.
 
 **Quantum-based preemption.** `Safepoint.poll()` at loop back-edges and function
 entries in the Truffle AST (mirroring gc's own preemption checks); on quantum
-expiry the vthread parks and offers its token — back-edge *yields* are gone,
+expiry the goroutine yields its P (to the global queue) — back-edge *yields* of the vthread are gone,
 parking is the preemption primitive `[DECIDED]`. Default quantum **10ms**
 `[DECIDED]`: the spike-2b F4 scoped fix, now measured. The rework battery measured
 33.0µs mean / 10.0µs p50 per park/resume hop at 1ms quanta on the contended
@@ -1430,7 +1426,7 @@ configuration, with a re-test trigger. Phase-0 entries:
 | Spike-2b fairness (11,824 samples/5s at 1ms; 13,337 at 10ms; CV 0.0016–0.0348 across legs) | 2-vCPU VM, drainer thread, 100µs/1ms/10ms quanta | Different CPU count or JDK → re-test |
 | Spike-2b overhead (33.0µs mean/hop at 1ms; 29.9µs at 10ms = 0.30%) | 2-vCPU VM with high thread-wakeup latency | Server hardware → re-test |
 | Spike-2b lost-wakeup freedom (48,140/48,140 parks/admissions; 40,588/40,588 wakeups won) | Tested interleavings in the stress battery | Formal verification / model checker before production |
-| GOMAXPROCS in-flight cap | Prototype hard assert | Production must preserve the assert |
+| GOMAXPROCS in-flight cap | Prototype hard assert | Structural since ADR-0024 (only Ps below the cap are handed out) |
 
 ---
 

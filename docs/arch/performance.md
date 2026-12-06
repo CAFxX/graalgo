@@ -177,6 +177,10 @@ each.
 
 ### 3.1 Direct handoff (WP-SCHED, [ADR-0016](../dev/adr/ADR-0016-direct-handoff.md))
 
+*Historical (2026-11-20): the drainer and its tokens described here were
+replaced on 2026-12-06 by processors with local run queues (§8.5,
+[ADR-0024](../dev/adr/ADR-0024-processor-run-queues.md)).*
+
 Every park/unpark used to be two tokens through the drainer thread plus a
 virtual-thread unpark issued from that platform thread (an external
 submission to the carrier pool and, usually, a carrier wake-up). Now a
@@ -317,8 +321,9 @@ of hot calls from one recorded profile.
 **Not plausible**: start-up and short runs (JVM start plus warmup: every
 graalgo leg needs 0.1–1 s of rounds before its first compiled round, gc
 none); tight scalar loops where gc's code is already near the hardware
-(`floatloop` is at parity, nothing to win); the scheduler hop while
-goroutines are virtual threads behind one drainer (item 1 halves it at best).
+(`floatloop` is at parity, nothing to win); the park/unpark hop, a
+continuation freeze and thaw where gc switches stacks (`chanpingpong` 2.3×
+after §8.5).
 
 ## 7. Waits for later milestones
 

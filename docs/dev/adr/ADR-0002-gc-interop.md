@@ -71,6 +71,11 @@ before clearing waiter queues — so there is no window, on any park kind
 (channel, timer, select, quantum, IO), in which a parked vthread is
 unreferenced. The chain is structurally
 drainer-queue → token → `GoroutineHandle` → `Thread` → stack chunks.
+*(Amended 2026-12-06, [ADR-0024](ADR-0024-processor-run-queues.md): the
+drainer and its tokens are gone; every live goroutine is linked from the
+scheduler's live list from spawn to exit, and a runnable one also from a run
+queue, so the chain is now live list → `GoroutineHandle` → continuation or
+`Thread` → stack chunks.)*
 No JNI/native methods exist in the tree; `GoroutineState.HOLDER` is a
 `ThreadLocal` (a proper GC root) `remove()`d on exit.
 

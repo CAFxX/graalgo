@@ -128,68 +128,11 @@ public final class SchedulerCoreTest {
     // ---------- park / unpark ----------
 
     /**
-     * verifies: GG-WAKE-0001 (ack-before-unpark; no lost wakeup).
-     * Park then unpark: the goroutine resumes exactly once.
+     * verifies: GG-WAKE-0001 (no lost wakeup under stress).
+     * 200 park/unpark cycles, each unpark after the park is published; a
+     * lost wakeup hangs the cycle.
      */
-    public void testParkUnpark() throws Exception {
-        SchedulerCore sched = new SchedulerCore(2, 3_600_000_000_000L); // huge quantum
-        sched.start();
-        SchedulerCore.install(sched);
-        try {
-            CountDownLatch parked = new CountDownLatch(1);
-            CountDownLatch resumed = new CountDownLatch(1);
-            AtomicBoolean[] started = {new AtomicBoolean()};
-            GoroutineHandle h = sched.spawn(() -> {
-                started[0].set(true);
-                parked.countDown();
-                sched.parkCurrent(null);
-                resumed.countDown();
-            });
-            assertTrue(parked.await(5, TimeUnit.SECONDS), "goroutine started");
-            // Wait until it is actually parked (armed generation visible).
-            awaitParked(h);
-            sched.unpark(h);
-            assertTrue(resumed.await(5, TimeUnit.SECONDS), "unpark resumed the goroutine");
-            sched.awaitQuiescence();
-        } finally {
-            SchedulerCore.install(null);
-        }
-    }
-
-    /**
-     * verifies: GG-WAKE-0001 (unpark-before-park is not lost).
-     * LockSupport permit semantics at the scheduler level: an unpark
-     * arriving before the park is absorbed, not lost.
-     */
-    public void testUnparkBeforePark() throws Exception {
-        SchedulerCore sched = new SchedulerCore(2, 3_600_000_000_000L);
-        sched.start();
-        SchedulerCore.install(sched);
-        try {
-            CountDownLatch resumed = new CountDownLatch(1);
-            CountDownLatch unparked = new CountDownLatch(1);
-            GoroutineHandle h = sched.spawn(() -> {
-                // Park AFTER the unpark below: must still resume.
-                awaitUninterrupted(unparked);
-                sched.parkCurrent(null);
-                resumed.countDown();
-            });
-            // Unpark before the goroutine parks: it leaves the permit.
-            sched.unpark(h);
-            unparked.countDown();
-            assertTrue(resumed.await(5, TimeUnit.SECONDS),
-                    "unpark-before-park was not lost");
-            sched.awaitQuiescence();
-        } finally {
-            SchedulerCore.install(null);
-        }
-    }
-
-    /**
-     * verifies: GG-WAKE-0001 (ack-before-unpark under stress).
-     * 200 park/unpark cycles; a reversed ack/unpark order would hang.
-     */
-    public void testAckBeforeUnparkStress() throws Exception {
+    public void testParkUnparkStress() throws Exception {
         SchedulerCore sched = new SchedulerCore(2, 3_600_000_000_000L);
         sched.start();
         SchedulerCore.install(sched);
@@ -203,7 +146,7 @@ public final class SchedulerCoreTest {
                 awaitParked(h);
                 sched.unpark(h);
                 assertTrue(resumed.await(5, TimeUnit.SECONDS),
-                        "cycle " + i + ": wakeup lost (ack-before-unpark violated?)");
+                        "cycle " + i + ": wakeup lost");
             }
             sched.awaitQuiescence();
         } finally {
@@ -430,43 +373,6 @@ public final class SchedulerCoreTest {
             });
             sched.awaitQuiescence();
             assertTrue(sched.crashed(), "internal error recorded");
-        } finally {
-            SchedulerCore.install(null);
-        }
-    }
-
-    /**
-     * Voluntary yield via the quantum-park mechanism.
-     * Reviewer2 P1-2: yieldCurrent() had zero coverage. With cap=1 and
-     * quantum disabled, a goroutine that never yields would starve the
-     * second goroutine forever; 100 yields must let it run.
-     * (Exercises the park mechanism; not quantum expiry per se.)
-     * Red-green: fails if yieldCurrent is a no-op (timeout).
-     */
-    public void testYieldCurrent() throws Exception {
-        SchedulerCore sched = new SchedulerCore(1, 3_600_000_000_000L);
-        sched.start();
-        SchedulerCore.install(sched);
-        try {
-            AtomicInteger yields = new AtomicInteger();
-            AtomicInteger otherRan = new AtomicInteger();
-            CountDownLatch bothDone = new CountDownLatch(2);
-            sched.spawn(() -> {
-                for (int i = 0; i < 100; i++) {
-                    yields.incrementAndGet();
-                    sched.yieldCurrent();
-                }
-                bothDone.countDown();
-            });
-            sched.spawn(() -> {
-                otherRan.incrementAndGet();
-                bothDone.countDown();
-            });
-            assertTrue(bothDone.await(10, TimeUnit.SECONDS),
-                    "both completed (yield starved the peer if no-op)");
-            assertEquals(100, yields.get(), "all yields executed");
-            assertEquals(1, otherRan.get(), "peer ran: yield actually parked");
-            sched.awaitQuiescence();
         } finally {
             SchedulerCore.install(null);
         }

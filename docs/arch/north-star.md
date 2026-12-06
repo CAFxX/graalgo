@@ -452,7 +452,7 @@ the AOT/hybrid modes (Native Image's SubstrateVM heap) can approach gc.
   keep-alive HTTP/1.1 request is ~3–5 system calls (read, write, the
   occasional epoll_wait), so the overhead is ≤ 1 µs per request against a
   gc budget of ~20–50 µs per request: ≤ 5 % `[ESTIMATE]`. The poller's
-  wake path (epoll thread → scheduler token → virtual-thread unpark) is the
+  wake path (epoll thread → global run queue → a P's carrier, ADR-0024) is the
   bigger unknown; it costs at least one scheduler hop per readiness event.
 - **Viability check (planned, lane L2):** a loopback echo benchmark
   (1k connections, 64-byte messages) gc vs graalgo with the socket roles in

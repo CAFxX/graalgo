@@ -58,7 +58,7 @@ public final class JfrEvents {
 
     /**
      * Runs an emission, swallowing failures. JFR commit is designed not
-     * to throw, but these call sites are scheduler-critical (awaitAck,
+     * to throw, but these call sites are scheduler-critical (park resume,
      * spawn finally, channel ops): a throwing observability hook must
      * never break scheduling or mask the goroutine's real exception.
      */
@@ -149,7 +149,7 @@ public final class JfrEvents {
     }
 
     /**
-     * Called when a park's {@code awaitAck} returns. Commits
+     * Called when a park resumes. Commits
      * {@code graalgo.GoroutinePark} for non-quantum parks lasting at
      * least {@link #PARK_THRESHOLD_NANOS}, and for 1-in-1024 quantum
      * parks (sampled). Consumes the parked reason (idempotent per park).

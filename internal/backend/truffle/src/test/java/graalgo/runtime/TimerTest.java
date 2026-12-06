@@ -49,7 +49,7 @@ public final class TimerTest {
 
     // Sleep parks the goroutine and releases its slot: at GOMAXPROCS=1 a
     // sleeping peer must not starve a busy one. Mutation (sleep via
-    // Thread.sleep, i.e. without parkCurrent) leaves inflight=1 and the
+    // Thread.sleep, i.e. without parkCurrent) keeps the only P and the
     // busy goroutine never runs → counter stays 0 → red.
     // verifies: GG-SCHED-0006 (P2-D4 falsifier)
     public void testSleepReleasesSlot() throws Exception {

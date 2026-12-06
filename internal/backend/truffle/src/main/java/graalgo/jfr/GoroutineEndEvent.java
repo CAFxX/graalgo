@@ -10,8 +10,7 @@ import jdk.jfr.Name;
 /**
  * A scheduler goroutine finished (P2-M6, WS F; GG-0008 JFR slice).
  *
- * <p>Emitted once per goroutine in the vthread's finally block, before
- * the EXIT token — so every {@code graalgo.GoroutineStart} has a
+ * <p>Emitted once per goroutine in its body's finally block — so every {@code graalgo.GoroutineStart} has a
  * matching end unless the VM dies first.
  */
 @Name("graalgo.GoroutineEnd")
