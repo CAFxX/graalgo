@@ -97,8 +97,9 @@ only rise.
   differential gates; minutes, never landing evidence); CI off master runs
   only the docs tier for a Markdown-only change; master, `make all` and
   `make pre-land` always run everything.
-- `make coverage` (~6 min) — coverage (CI: its own
-  `coverage` job, beside the four shards): `internal/toolexec`'s tests (their
+- `make coverage` (~6 min) — coverage (CI: the six `coverage-collect` parts
+  beside the four shards, merged and checked by the `coverage` job;
+  `test/lib/coverage_run.sh collect UNIT...` / `report`): `internal/toolexec`'s tests (their
   end-to-end tests building `-cover` binaries), and the Java unit classes
   plus the differential gates (all but `snapshot-check`) under
   the pinned JaCoCo agent

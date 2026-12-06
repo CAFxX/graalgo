@@ -184,12 +184,27 @@ jobs:
             echo "DRIFT: make all left modified or untracked files:"; git status --porcelain --untracked-files=all; exit 1
           fi
 
-  coverage:
+  coverage-collect:
     # Coverage of the new path, ratcheted per package against
-    # test/coverage-floors.json (`make coverage`; docs/dev/test-standards.md).
-    # Its own job: no job waits for it, and the shards' gates stay
-    # uninstrumented. (go-unit floors are test-toolexec's, in a shard; that
-    # floors only rise is check-repo's.)
+    # test/coverage-floors.json (`make coverage`; docs/dev/test-standards.md),
+    # collected in parallel parts (test/lib/coverage_run.sh collect UNIT...:
+    # one runner per part, balanced by the gate times of coverage run
+    # 47521427226) and merged and checked by the `coverage` job below. Its own
+    # jobs: no shard waits for them, and the shards' gates stay uninstrumented.
+    # (go-unit floors are test-toolexec's, in a shard; that floors only rise
+    # is check-repo's.) The union of the parts' units is coverage_run.sh's
+    # whole list: `coverage.py complete` fails the merge on a unit no part ran.
+    name: coverage-collect (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: unit, units: "java-unit test-m1c test-imgcheck test-m1w13", jobs: 2, classes: true}
+          - {part: go, units: "go test-m1d", jobs: 1}
+          - {part: m1a, units: "test-m1a", jobs: 1}
+          - {part: gotest, units: "test-gotest", jobs: 1}
+          - {part: modes, units: "test-goroutine-modes", jobs: 1}
+          - {part: m1r, units: "test-m1r", jobs: 1}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -228,8 +243,58 @@ jobs:
           restore-keys: |
             gates-${{ runner.os }}-go1.27.1-
 
-      - name: make coverage
-        run: make coverage COVERAGE_JOBS=2
+      - name: Build (every part builds the same classes, the merge checks their digest)
+        run: make generate build java-test-classes
+
+      - name: Collect ${{ matrix.units }}
+        run: test/lib/coverage_run.sh collect ${{ matrix.units }}
+        env:
+          COVERAGE_JOBS: ${{ matrix.jobs }}
+
+      - name: Upload the raw coverage data
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-part-${{ matrix.part }}
+          path: .tmp/coverage/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Upload the classes the data is about
+        if: matrix.classes
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-classes
+          path: internal/backend/truffle/out/classes/
+          if-no-files-found: error
+
+  coverage:
+    # The merge: every part's raw data over the classes they ran, reported
+    # once and checked against the floors (coverage_run.sh report). No
+    # toolchain: the JaCoCo CLI runs on the runner's own java, the sources
+    # are the checkout's.
+    needs: coverage-collect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the parts and the classes
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-part-*
+          path: .tmp/coverage
+          merge-multiple: true
+
+      - name: Download the classes
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-classes
+          path: internal/backend/truffle/out/classes
+
+      - name: Merge, report and check the floors
+        run: |
+          GRAALVM_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" test/lib/coverage_run.sh report
 
       - name: Upload the coverage reports
         if: success() || failure()

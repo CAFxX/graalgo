@@ -284,8 +284,9 @@ numbers, less the deleted gates' rows, until a green run re-records it.
 
 - **test-toolexec** gains `-coverpkg=./... -coverprofile` and the `go-unit`
   floor check: no measurable cost (19.2 -> 19.0 s wall, `-count=1`).
-- **coverage** is a new CI job and a `make pre-land` step, outside `make
-  all`, about 6 min at one gate at a time: it runs eight differential gates a
+- **coverage** is new CI jobs (six parallel `coverage-collect` parts and a
+  merge job, 2026-12-06; one 350 s job before) and a `make pre-land` step,
+  outside `make all`, about 6 min at one gate at a time: it runs eight differential gates a
   second time under JaCoCo (not `snapshot-check`: 0.2 points for 35 s).
   Costs, per-gate yields and the plan to fold it into the shards:
   [test-standards.md](test-standards.md). Conformance is not part of it (0.5

@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -77,6 +78,48 @@ class Measure(Files):
     def test_nothing_measured_is_an_error(self):
         self.assertEqual(self.main("go", self.write("a", "mode: set\n"))[0], 2)
 
+class Merge(Files):
+    """The parts of a sharded run: planted incomplete or mismatched parts fail."""
+    def classes(self, dirname="classes", **files):
+        for name, text in files.items():
+            self.write(os.path.join(dirname, name + ".class"), text)
+        return os.path.join(self.dir.name, dirname)
+    def test_digest_follows_names_and_bytes(self):
+        base = cov.classes_digest(self.classes("one", A="a", B="b"))
+        self.assertEqual(base, cov.classes_digest(self.classes("same", A="a", B="b")))
+        self.assertNotEqual(base, cov.classes_digest(self.classes("bytes", A="a", B="c")))
+        self.assertNotEqual(base, cov.classes_digest(self.classes("name", A="a", C="b")))
+        self.assertNotEqual(base, cov.classes_digest(self.classes("more", A="a", B="b", C="d")))
+    def test_digest_of_no_classes_is_an_error(self):
+        os.makedirs(os.path.join(self.dir.name, "none"))
+        self.write("none/x.txt", "x")
+        code, out = self.main("classes-digest", os.path.join(self.dir.name, "none"))
+        self.assertEqual(code, 2, out)
+    def test_complete_parts_pass(self):
+        cls = self.classes(A="a")
+        d = cov.classes_digest(cls)
+        raw = os.path.join(self.dir.name, "raw")
+        self.write("raw/go.ok", "-\n")
+        self.write("raw/test-m1a.ok", d + "\n")
+        code, out = self.main("complete", raw, "go", "test-m1a", "--classes", cls)
+        self.assertEqual((code, out), (0, ""))
+    def test_planted_missing_part_fails(self):
+        cls = self.classes(A="a")
+        raw = os.path.join(self.dir.name, "raw")
+        self.write("raw/go.ok", "-\n")
+        code, out = self.main("complete", raw, "go", "test-m1a", "--classes", cls)
+        self.assertEqual(code, 1)
+        self.assertIn("unit test-m1a: no test-m1a.ok", out)
+        self.assertNotIn("unit go", out)
+    def test_planted_other_classes_fail(self):
+        cls = self.classes(A="a")
+        raw = os.path.join(self.dir.name, "raw")
+        self.write("raw/test-m1a.ok", cov.classes_digest(self.classes("other", A="other")) + "\n")
+        self.write("raw/test-m1r.ok", cov.classes_digest(cls) + "\n")
+        code, out = self.main("complete", raw, "test-m1a", "test-m1r", "--classes", cls)
+        self.assertEqual(code, 1)
+        self.assertIn("unit test-m1a: ran other classes", out)
+        self.assertNotIn("unit test-m1r", out)
 class Gate(Files):
     def check(self, m):
         floors = self.write("floors.json", json.dumps(FLOORS))
@@ -159,6 +202,36 @@ class ForwardOnly(unittest.TestCase):
         self.assertEqual(cov.unreasoned_drops(FLOORS, new), [])
 
 
+def ci_unit_errors(workflow, script):
+    """Errors where the units the ci.yml coverage-collect parts run are not
+    exactly the units coverage_run.sh's `report` expects: a unit no part runs
+    fails the merge only after landing, a part naming no unit never reports."""
+    want = set(["go", "java-unit"] + re.search(r'^GATES="\$\{COVERAGE_GATES:-([^}]*)\}"', script, re.M)
+               .group(1).split())
+    parts = re.findall(r'^\s*- \{part: \S+ units: "([^"]*)"', workflow, re.M)
+    parts = [u for p in parts for u in p.split()]
+    errors = [f"unit {u} runs in no coverage-collect part" for u in sorted(want - set(parts))]
+    errors += [f"unit {u} is not a coverage_run.sh unit" for u in sorted(set(parts) - want)]
+    errors += [f"unit {u} runs in two parts" for u in sorted({u for u in parts if parts.count(u) > 1})]
+    return errors
+class CiParts(unittest.TestCase):
+    WORKFLOW = """  coverage-collect:
+        include:
+          - {part: a, units: "java-unit test-m1c", jobs: 2}
+          - {part: b, units: "go", jobs: 1}
+"""
+    SCRIPT = 'GATES="${COVERAGE_GATES:-test-m1c test-m1r}"\n'
+    def test_committed_parts_are_the_scripts_units(self):
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        with open(os.path.join(root, ".github/workflows/ci.yml")) as f, \
+                open(os.path.join(root, "test/lib/coverage_run.sh")) as g:
+            self.assertEqual(ci_unit_errors(f.read(), g.read()), [])
+    def test_planted_unit_in_no_part(self):
+        self.assertEqual(ci_unit_errors(self.WORKFLOW, self.SCRIPT), ["unit test-m1r runs in no coverage-collect part"])
+    def test_planted_unknown_and_repeated_units(self):
+        wf = self.WORKFLOW.replace('"go"', '"go test-m1r test-m1c test-bogus"')
+        self.assertEqual(ci_unit_errors(wf, self.SCRIPT),
+                         ["unit test-bogus is not a coverage_run.sh unit", "unit test-m1c runs in two parts"])
 class Committed(unittest.TestCase):
     def test_floors_file(self):
         floors = cov.load(cov.FLOORS)

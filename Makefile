@@ -119,7 +119,7 @@
 #   full-suite job, not per-push.
 #   `make check-links-external`, `make test-diffharness`, `make coverage` —
 #   per-push CI (markdown-links.yml, ci.yml's harness self-test and its
-#   coverage job) outside `make all`;
+#   coverage-collect parts and coverage merge job) outside `make all`;
 #   `make test-conformance` (GOROOT/test vs gc) — per-push CI from the
 #   path-filtered conformance.yml;
 #   `make pre-land` runs `all`, the first three, CI's drift check, and
@@ -292,7 +292,7 @@ check-repo:
 #   pre-land              what a lane runs before reporting done: `make
 #                         all`, both of the above,
 #                         test-conformance-affected, `make coverage`
-#                         (ci.yml's coverage job), then ci.yml's drift check
+#                         (ci.yml's coverage jobs), then ci.yml's drift check
 #                         (no modified or untracked file left behind). Only a
 #                         complete run on a clean, unmoved HEAD writes the
 #                         stamp .tmp/preland-ok that tools/land.sh lands by
@@ -729,7 +729,8 @@ test-java-slow: java-test-classes java-test-lists-check
 # against test/coverage-floors.json: internal/toolexec's tests with the binaries
 # their end-to-end tests build instrumented (suite go-full), and the Java unit
 # classes plus every differential gate under the pinned
-# JaCoCo agent (suite java-full; test/lib/coverage_run.sh). Its own CI job.
+# JaCoCo agent (suite java-full; test/lib/coverage_run.sh). In CI the same
+# script collects in parallel parts and merges them (ci.yml).
 COVERAGE_JOBS ?= 1
 coverage: generate build java-test-classes
 	GO="$(GO)" COVERAGE_JOBS="$(COVERAGE_JOBS)" test/lib/coverage_run.sh

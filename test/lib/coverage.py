@@ -7,6 +7,12 @@ test/coverage-floors.json (docs/dev/test-standards.md).
         (`go test -coverprofile`, `go tool covdata textfmt`)
     coverage.py java XML [--json FILE]
         line and branch coverage per Java package of a JaCoCo XML report
+    coverage.py classes-digest DIR
+        the digest of the .class files under DIR (names and contents)
+    coverage.py complete RAW UNIT... --classes DIR
+        fails unless every UNIT left RAW/<unit>.ok (coverage_run.sh collect)
+        and every Java unit's marker is the digest of DIR: the parts of one
+        run, over the classes the report will describe
     coverage.py check SUITE MEASURED.json [--floors FILE]
         fails on a package below a floor, a measured package without a floor,
         and a floor whose package is gone
@@ -33,6 +39,7 @@ sources).
 Exit: 0 ok, 1 a floor violated, 2 usage or unreadable input.
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -101,6 +108,39 @@ def java_coverage(xml_path):
     return out
 
 
+def classes_digest(directory):
+    """sha256 over the sorted (relative path, content digest) of every .class
+    file under directory; ValueError if there is none. JaCoCo matches
+    execution data to classes by a checksum of their bytes: data of another
+    build is dropped without a word, so a merged report must be over the
+    classes that were run."""
+    entries = []
+    for dirpath, _, names in os.walk(directory):
+        for n in names:
+            if n.endswith(".class"):
+                path = os.path.join(dirpath, n)
+                with open(path, "rb") as f:
+                    entries.append((os.path.relpath(path, directory), hashlib.sha256(f.read()).hexdigest()))
+    if not entries:
+        raise ValueError(f"no .class files under {directory}")
+    h = hashlib.sha256()
+    for rel, d in sorted(entries):
+        h.update(f"{rel}\0{d}\n".encode())
+    return h.hexdigest()
+def complete(raw, units, digest):
+    """Errors: a unit without a marker, a Java unit (marker other than "-")
+    whose classes are not digest."""
+    errors = []
+    for u in units:
+        try:
+            with open(os.path.join(raw, u + ".ok")) as f:
+                mark = f.read().strip()
+        except OSError:
+            errors.append(f"unit {u}: no {u}.ok in {raw} (its part did not run or did not finish)")
+            continue
+        if mark != "-" and mark != digest:
+            errors.append(f"unit {u}: ran other classes ({mark[:12]}) than the report's ({digest[:12]})")
+    return errors
 def check(floors, suite, measured):
     """Violations of `measured` against the floors of `suite`."""
     want = floors.get("suites", {}).get(suite, {})
@@ -222,6 +262,12 @@ def main(argv):
     p = sub.add_parser("java")
     p.add_argument("xml")
     p.add_argument("--json")
+    p = sub.add_parser("classes-digest")
+    p.add_argument("dir")
+    p = sub.add_parser("complete")
+    p.add_argument("raw")
+    p.add_argument("units", nargs="+")
+    p.add_argument("--classes", required=True)
     for name in ("check", "record"):
         p = sub.add_parser(name)
         p.add_argument("suite", choices=sorted(METRICS))
@@ -231,6 +277,14 @@ def main(argv):
             p.add_argument("--reason")
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "classes-digest":
+            print(classes_digest(a.dir))
+            return 0
+        if a.cmd == "complete":
+            errors = complete(a.raw, a.units, classes_digest(a.classes))
+            for e in errors:
+                print(f"COVERAGE INCOMPLETE: {e}")
+            return 1 if errors else 0
         if a.cmd in ("go", "java"):
             measured = go_coverage(a.profile) if a.cmd == "go" else java_coverage(a.xml)
             if not measured:
