@@ -1,0 +1,9 @@
+item: tea 7
+item: cake 5
+total: 9 EUR
+words: {be=2, not=1, or=1, to=2}
+squares: 1 4 9
+counter: 2
+error: negative price for refund
+exception: panic: negative number
+items after the failures: 2

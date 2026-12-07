@@ -17,8 +17,8 @@ the host captures them.
 | run a Go program in a context built by the host, with arguments, the process environment, goroutines and system calls | works (this example) |
 | learn how it ended: status, exit versus return | works (this example) |
 | capture or redirect the program's stdin/stdout/stderr through the context (`Context.Builder.out`) | works (this example); the descriptors look like pipes to the program |
-| call a Go function from Java, read a Go value | **no**, [BUG-0241](../../docs/dev/bugs.md): no Go value exports `InteropLibrary`; see [embed-go-calls](../embed-go-calls/README.md) (planned) |
-| a JavaScript (or any other GraalVM language) host | needs the same exports plus a guest-language distribution, [BUG-0243](../../docs/dev/bugs.md) |
+| call a Go function from Java, read a Go value | works: [embed-go-calls](../embed-go-calls/README.md) |
+| a JavaScript (or any other GraalVM language) host | needs a guest-language distribution, [BUG-0243](../../docs/dev/bugs.md) |
 
 ## Run
 

@@ -244,7 +244,7 @@ from the test tree; the host (Java) side is real in the examples.
 |---|---|---|---|
 | unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | — (the views are typed by a loaded bundle) | — |
 | bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
-| example gate (`test-regression`) | `embed-go-in-java` captures the program's output | `embed-go-calls` | `embed-guest-language` |
+| example gate (`test-examples`) | `embed-go-in-java` captures the program's output | `embed-go-calls` | `embed-guest-language` |
 | modes | carrier (default) — the bundle tests run in the default mode only; thread mode is the `test-goroutine-modes` gate's | same | same |
 
 The Polyglot TCK (`truffle-tck-tests`) is not pinned; adding it is BUG-0313.

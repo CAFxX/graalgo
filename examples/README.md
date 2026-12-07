@@ -16,8 +16,8 @@ the bug rows that block it.
 | [concurrency](concurrency/README.md) | goroutines, channels, sync, select, context | runs |
 | [generics](generics/README.md) | type parameters, iterators, `slices`/`maps` | runs |
 | [stdlib](stdlib/README.md) | `encoding/json`, `text/template`, `regexp`, `time`, `errors` | runs |
-| [embed-go-in-java](embed-go-in-java/README.md) | a Java host runs a Go program in a polyglot context, sees its status and captures its output | runs (one way; calls blocked: BUG-0241) |
-| [embed-go-calls](embed-go-calls/README.md) | Java/JS host and Go calling each other | (planned): BUG-0241, BUG-0243 |
+| [embed-go-in-java](embed-go-in-java/README.md) | a Java host runs a Go program in a polyglot context, sees its status and captures its output | runs |
+| [embed-go-calls](embed-go-calls/README.md) | a Java host loads a Go program as a library and calls into it | runs (Go calling out: BUG-0242, BUG-0243) |
 | [embed-guest-language](embed-guest-language/README.md) | a Go program embedding JS/Python and calling both ways | (planned): BUG-0242, BUG-0243 |
 
 ## Layout of an example

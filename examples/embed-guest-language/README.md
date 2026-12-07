@@ -13,8 +13,6 @@ and the snippet calls back a Go function it was handed.
   build the context for the `go` language alone (`GoPolyglot.newContextBuilder`
   names only it) and with no polyglot access, and no intrinsic reaches the
   context's `Env`.
-- [BUG-0241](../../docs/dev/bugs.md): Go values cross the boundary only
-  through interop exports; none exist.
 - [BUG-0243](../../docs/dev/bugs.md): no guest language other than Go is
   pinned or installed (the GraalVM JDK here has no `languages/` directory; the
   pinned jars are the Truffle API, the SDK, tools and the TCK).

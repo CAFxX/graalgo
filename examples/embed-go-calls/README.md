@@ -1,38 +1,54 @@
-# embed-go-calls (planned)
+# embed-go-calls
 
-**Not runnable yet; there is no code here on purpose.** Embedding Go in another
-language and calling both ways: a Java host (and a JavaScript host through the
-same polyglot API) obtains a Go function from a program, calls it with Java
-values, and the Go code calls back a host function it was handed. The
-contract is [SPEC section 4.3](../../docs/arch/SPEC.md) (strings copy, slices
-and maps are proxies, `func` is executable, a host exception is a Go `error`).
+A Java application that loads a compiled Go program as a library and calls
+into it: [Host.java](Host.java) calls the functions of [main.go](main.go),
+reads and writes its variables, walks the slices, structs and maps they return,
+holds a Go closure, and catches a returned `error` and a panic.
 
-## Blocked on
+With the option `go.RunMain=false`, `Context.eval` of the program's bundle runs
+the package initializers (not `main`) and returns the module object: its members
+are the packages by import path, theirs the exported functions, variables and
+constants ([ADR-0025](../../docs/dev/adr/ADR-0025-polyglot-interop.md)). Each
+call runs on a new goroutine, so Go code may start goroutines and block.
 
-- [BUG-0241](../../docs/dev/bugs.md): a Go program evaluates to its exit status
-  and exposes nothing. No Go value exports `InteropLibrary`, the language has
-  no `getScope`, Go `nil` is Java `null`. The work package is
-  WP-TR-AUDIT-13 ([truffle-audit](../../docs/arch/truffle-audit.md), F-11:
-  `nil` singleton, strings, slices and structs as array elements and members,
-  maps as hash entries, `Closure` as executable, the module object, then the
-  TCK).
-- [BUG-0243](../../docs/dev/bugs.md): the JavaScript host variant needs a
-  guest-language distribution; the Java host does not.
+## What works, and what does not (yet)
 
-What runs today is [embed-go-in-java](../embed-go-in-java/README.md).
+| | |
+|---|---|
+| call exported functions; read variables and constants, write variables | works (this example) |
+| structs, slices, arrays, maps, funcs and `nil` as interop values; host arrays and hashes as Go slices and maps | works (this example) |
+| a returned `error` or a panic as a host exception | works (this example) |
+| exported types and their methods | **no**, [BUG-0311](../../docs/dev/bugs.md) |
+| inspect channels, complex numbers, pointers to non-structs | **no**, [BUG-0312](../../docs/dev/bugs.md): opaque handles |
+| Go calling a host function, a host function as a Go `func` | **no**, [BUG-0242](../../docs/dev/bugs.md): see [embed-guest-language](../embed-guest-language/README.md) (planned) |
+| a JavaScript (or any other GraalVM language) host | needs a guest-language distribution, [BUG-0243](../../docs/dev/bugs.md) |
 
-## Shape of the example once unblocked
+## Run
 
-The Java side below is illustrative, not working code.
+With `graalgo` on the PATH (`make graalgo` builds it into `out/graalgo/`):
 
-```java
-try (Context ctx = ...build...) {
-    Value mod = ctx.eval(goSource);              // the program's exports
-    Value add = mod.getMember("Add");            // a Go func is executable
-    int sum = add.execute(2, 3).asInt();         // Java -> Go
-    mod.getMember("OnEvent").execute((ProxyExecutable) a -> ...); // Go -> Java
-}
+```sh
+cd examples/embed-go-calls
+R=../../out/graalgo/libexec/graalgo-bundle-run
+graalgo build -o shop .
+mkdir -p classes && javac -cp "$($R --classpath)" -d classes Host.java
+$R --host classes Host ./shop
 ```
 
-The gate would be the same as the other examples: expected output committed,
-planted break fails it.
+## Expected output
+
+```
+item: tea 7
+item: cake 5
+total: 9 EUR
+words: {be=2, not=1, or=1, to=2}
+squares: 1 4 9
+counter: 2
+error: negative price for refund
+exception: panic: negative number
+items after the failures: 2
+```
+
+Gate: `make test-examples` compiles and runs the host
+([test/examples/run.sh](../../test/examples/run.sh)). There is no gc leg: gc
+cannot run a Java host.
