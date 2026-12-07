@@ -378,20 +378,24 @@ public final class PQueueTest {
      * BUG-0304, BUG-0305: a carrier that cannot be started loses neither the P taken for it nor the
      * goroutine it was to run. (a) wakep with work queued: its error path released the P through
      * {@code release}, which hands the P back while the global queue holds work — the caller
-     * dropped it, HELD forever (the deadlock check never runs again). (b) a hand-off that
-     * dispatches a goroutine to a new carrier: both were dropped. Mutation: either error path
-     * removed — red (held stays 1; the goroutine is gone).
+     * dropped it, HELD forever (the deadlock check never runs again). wakep reports the failure
+     * instead of throwing it. (b) a hand-off that dispatches a goroutine to a new carrier: both
+     * were dropped. Mutation: either error path removed — red (held stays 1; the goroutine is
+     * gone).
      */
     public void testRefusedCarrierStartLosesNothing() throws Exception {
         withHost(host -> {
             GoroutineHandle[] g = handles(2);
             Procs wake = new Procs(host, 2, 2, 1_000_000L, REFUSING);
             wake.putGlobal(g[0]);
-            expectRefused(wake::wakep, "wakep");
+            wake.wakep();
+            assertTrue(host.crashed(), "wakep: the refused start was not reported");
             assertTrue(wake.held() == 0, "wakep: P left held: " + wake.held());
             assertTrue(wake.nspinning.get() == 0, "wakep: spinner count " + wake.nspinning.get());
             assertTrue(wake.acquireIdle() != null && wake.acquireIdle() != null, "wakep: both Ps idle");
-
+        });
+        withHost(host -> {
+            GoroutineHandle[] g = handles(2);
             Procs handoff = new Procs(host, 2, 2, 1_000_000L, REFUSING);
             P p = handoff.acquireIdle();
             handoff.putLocal(p, g[1]);
@@ -399,6 +403,28 @@ public final class PQueueTest {
             assertTrue(handoff.held() == 0, "schedule: P left held: " + handoff.held());
             P q = handoff.acquireIdle();
             assertTrue(handoff.takeWork(q, false) == g[1], "schedule: the goroutine was lost");
+        });
+    }
+
+    /**
+     * The last spinner that finds work wakes another (findRunnable). A carrier that cannot be
+     * started then must not take the dequeued goroutine with it: the carrier loop's call of
+     * findRunnable has no handler, so a throw lost the goroutine and the P and hung the program.
+     * Mutation: wakep rethrows — red.
+     */
+    public void testRefusedStartKeepsTheDequeuedGoroutine() throws Exception {
+        withHost(host -> {
+            GoroutineHandle[] g = handles(1);
+            Procs procs = new Procs(host, 2, 2, 1_000_000L, REFUSING);
+            Carriers.Carrier spinner = new Carriers.Carrier(null, Thread.currentThread(), null);
+            spinner.p = procs.acquireIdle();
+            spinner.spinning = true;
+            procs.nspinning.incrementAndGet();
+            procs.putGlobal(g[0]);
+            assertTrue(procs.findRunnable(spinner) == g[0], "the dequeued goroutine was lost");
+            assertTrue(spinner.p != null && procs.held() == 1 && procs.nspinning.get() == 0,
+                    "held " + procs.held() + ", spinners " + procs.nspinning.get());
+            assertTrue(host.crashed(), "the refused start was not reported");
         });
     }
 
@@ -416,6 +442,7 @@ public final class PQueueTest {
             Procs wake = new Procs(host, 2, 2, 1_000_000L, REFUSING);
             wake.putGlobal(g[0]);
             wake.wakep();
+            assertTrue(!host.crashed(), "wakep: a refusal while ending is no failure");
             assertTrue(wake.held() == 0 && wake.nspinning.get() == 0, "wakep: P or spinner left");
 
             Procs handoff = new Procs(host, 2, 2, 1_000_000L, REFUSING);

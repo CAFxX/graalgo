@@ -524,7 +524,9 @@ final class Procs {
     /**
      * Work was placed where another P could run it: wakes an idle P (gc wakep). Carrier mode:
      * starts one spinning carrier unless one already spins; thread mode: the idle P runs its
-     * next goroutine right away (granted to it).
+     * next goroutine right away (granted to it). A carrier that cannot be started is not thrown
+     * to the caller, which may hold the goroutine it just dequeued ({@link #findRunnable}): the
+     * failure is reported and ends the program.
      */
     void wakep() {
         if (npidle == 0 || !sched.dispatchAllowed()) {
@@ -555,9 +557,7 @@ final class Procs {
             // spinner count go back, or no later wake would ever start one again.
             nspinning.decrementAndGet();
             idleAfterFailedStart(p);
-            if (!sched.ending()) {
-                throw e; // while the program ends, a refusal is expected (dispatchElsewhere)
-            }
+            sched.reportServiceFailure("carrier start", e); // dropped while the program ends
         }
     }
 
