@@ -7,6 +7,10 @@ import graalgo.go.types.GoType.Field;
 import graalgo.go.types.GoType.IMethod;
 import graalgo.go.types.Method;
 import graalgo.go.types.TypeTable;
+import graalgo.go.values.Complex;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.MathContext;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -76,6 +80,58 @@ public final class PackageUnit {
     /** The source of Go file {@code name} ({@link Program#source}). */
     public com.oracle.truffle.api.source.Source source(String name) {
         return program.source(name);
+    }
+
+    /**
+     * The value of a constant of this package as type {@code t}, boxed in carrier form.
+     */
+    public Object constant(GoType t, Gir.ConstValue v) {
+        String text = str(v.text());
+        GoType u = t.u();
+        if (u.kind == GoType.INTERFACE) {
+            throw new IllegalStateException("constant of interface type");
+        }
+        switch (v.kind()) {
+            case Gir.ConstKind.BOOL:
+                return text.equals("true");
+            case Gir.ConstKind.STRING:
+                return new graalgo.go.values.Str(gir.stringBytes(v.text()));
+            case Gir.ConstKind.COMPLEX: {
+                BigDecimal re = rational(text);
+                BigDecimal im = rational(str(v.imag()));
+                return u.kind == GoType.COMPLEX64 ? new Complex(re.floatValue(), im.floatValue())
+                        : new Complex(re.doubleValue(), im.doubleValue());
+            }
+            default:
+                break;
+        }
+        if (u.isInteger()) {
+            return integer(text).longValue();
+        } else if (u.isFloat()) {
+            BigDecimal d = rational(text);
+            return u.kind == GoType.FLOAT32 ? (double) d.floatValue() : d.doubleValue();
+        } else if (u.isComplex()) {
+            BigDecimal d = rational(text);
+            return new Complex(u.kind == GoType.COMPLEX64 ? d.floatValue() : d.doubleValue(), 0);
+        }
+        throw new IllegalStateException("constant " + text + " of type " + t.key);
+    }
+
+    /** An integer constant's value (an integral fraction or float text included). */
+    private static BigInteger integer(String text) {
+        return text.indexOf('/') >= 0 || text.indexOf('.') >= 0 || text.indexOf('e') >= 0
+                ? rational(text).toBigInteger() : new BigInteger(text);
+    }
+
+    /** Parses constant.Value.ExactString: a decimal or a fraction a/b. */
+    private static BigDecimal rational(String text) {
+        int slash = text.indexOf('/');
+        if (slash < 0) {
+            return new BigDecimal(text);
+        }
+        BigDecimal num = new BigDecimal(text.substring(0, slash));
+        BigDecimal den = new BigDecimal(text.substring(slash + 1));
+        return num.divide(den, new MathContext(60));
     }
 
     String typeKey(int id) {

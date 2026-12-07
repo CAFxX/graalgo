@@ -34,9 +34,6 @@ import graalgo.go.values.Complex;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
 import graalgo.language.GoLanguage;
-import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.math.MathContext;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1476,51 +1473,12 @@ public final class NodeFactory {
     }
 
     private Expr constant(GoType t, Gir.ConstValue v) {
-        String text = pkg.str(v.text());
-        GoType u = t.u();
-        if (u.kind == GoType.INTERFACE) {
-            throw new IllegalStateException("constant of interface type");
-        }
-        switch (v.kind()) {
-            case Gir.ConstKind.BOOL:
-                return new N.ConstBool(text.equals("true"));
-            case Gir.ConstKind.STRING:
-                return new N.ConstRef(new Str(pkg.gir.stringBytes(v.text())));
-            case Gir.ConstKind.COMPLEX: {
-                double re = rational(text).doubleValue();
-                double im = rational(pkg.str(v.imag())).doubleValue();
-                if (u.kind == GoType.COMPLEX64) {
-                    return new N.ConstRef(new Complex(rational(text).floatValue(),
-                            rational(pkg.str(v.imag())).floatValue()));
-                }
-                return new N.ConstRef(new Complex(re, im));
-            }
-            default:
-                break;
-        }
-        if (u.isInteger()) {
-            BigInteger i = text.indexOf('/') >= 0 || text.indexOf('.') >= 0 || text.indexOf('e') >= 0
-                    ? rational(text).toBigInteger() : new BigInteger(text);
-            return new N.ConstI64(i.longValue());
-        } else if (u.isFloat()) {
-            BigDecimal d = rational(text);
-            return new N.ConstF64(u.kind == GoType.FLOAT32 ? d.floatValue() : d.doubleValue());
-        } else if (u.isComplex()) {
-            BigDecimal d = rational(text);
-            return new N.ConstRef(new Complex(u.kind == GoType.COMPLEX64 ? d.floatValue() : d.doubleValue(), 0));
-        }
-        throw new IllegalStateException("constant " + text + " of type " + t.key);
-    }
-
-    /** Parses constant.Value.ExactString: a decimal or a fraction a/b. */
-    private static BigDecimal rational(String text) {
-        int slash = text.indexOf('/');
-        if (slash < 0) {
-            return new BigDecimal(text);
-        }
-        BigDecimal num = new BigDecimal(text.substring(0, slash));
-        BigDecimal den = new BigDecimal(text.substring(slash + 1));
-        return num.divide(den, new MathContext(60));
+        return switch (pkg.constant(t, v)) {
+            case Boolean b -> new N.ConstBool(b);
+            case Long i -> new N.ConstI64(i);
+            case Double d -> new N.ConstF64(d);
+            case Object ref -> new N.ConstRef(ref);
+        };
     }
 
     private Expr unary(Gir.Expr.Unary u) {
