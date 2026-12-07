@@ -95,7 +95,8 @@ implemented.
 ## Consequences
 
 - `test/m1r/cancel.sh` (`make test-goroutine-modes`) checks, in both modes:
-  close(true) within 1 s with goroutines blocked on channels, select, Mutex,
+  close(true) within 5 s (a teardown waiting out its 10 s deadline fails;
+  BUG-0320) with goroutines blocked on channels, select, Mutex,
   WaitGroup, timers, sleep, read(2) on a pipe and on stdin, panicking and
   spinning (plain and `goto` loops, 10k parked in carrier mode); a
   thread-local action reaching every carrier / parked goroutine thread; a

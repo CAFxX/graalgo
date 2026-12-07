@@ -36,14 +36,14 @@ import graalgo.language.GoLanguage;
  * <ul>
  *   <li>{@code park}: a {@code ThreadLocalAction} ({@link CPUSampler#takeSample}) must reach
  *       every thread of the run — carriers idle, running or blocked under a system call; in
- *       thread mode every parked goroutine thread — and a collecting sampler must record
- *       samples, most of them on time; then {@code Context.close(true)} from the embedder thread must return within
+ *       thread mode every parked goroutine thread — and a collecting sampler must come to record
+ *       more samples than it misses; then {@code Context.close(true)} from the embedder thread must return within
  *       {@link #CLOSE_BUDGET_MILLIS}, the eval must end cancelled, nothing may be printed by
  *       the cancelled program (no panic report), and no thread the run owns may stay alive —
  *       including a system-call thread still inside read(2).
  *   <li>{@code exit}: the program calls {@code os.Exit(3)}: the eval must end in a
- *       {@code PolyglotException} with {@code isExit()} and status 3, promptly, with the same
- *       no-leak check.
+ *       {@code PolyglotException} with {@code isExit()} and status 3, within
+ *       {@link #EXIT_BUDGET_MILLIS}, with the same no-leak check.
  *   <li>{@code panic} (carrier mode only): an uncaught panic is a hard exit with status 2 and
  *       gc's report on the context's error stream.
  * </ul>
@@ -52,11 +52,18 @@ import graalgo.language.GoLanguage;
  * {@code thread} ({@code graalgo.sched.goroutines}). Exit 0 when every case passes.
  */
 public final class CancelProbe {
-    static final long CLOSE_BUDGET_MILLIS = 1_000;
+    /*
+     * The close and exit budgets are not latency bounds (a healthy one takes about a second on a
+     * loaded host, BUG-0320). They catch a teardown that waits out its whole 10 s deadline
+     * (GoContext's sched.terminate) for a goroutine that cannot run: BUG-0050, BUG-0056.
+     */
+    static final long CLOSE_BUDGET_MILLIS = 5_000;
     /** A {@code close(true)} still running after this long prints every thread's stack. */
-    static final long CLOSE_DUMP_MILLIS = 2_000;
+    static final long CLOSE_DUMP_MILLIS = 6_000;
     /** From the program's exit point (its READY.exit file) to the end of the eval. */
-    static final long EXIT_BUDGET_MILLIS = 2_000;
+    static final long EXIT_BUDGET_MILLIS = 5_000;
+    /** How long a collecting sampler has to record more samples than it misses. */
+    static final long SAMPLER_DEADLINE_MILLIS = 30_000;
     /** Goroutines parked on one channel: 10k with carriers; thread mode creates a thread each. */
     static final int PARKED_CARRIER = 10_000;
     static final int PARKED_THREAD = 1_000;
@@ -210,7 +217,7 @@ public final class CancelProbe {
             }
             long exitAt = System.nanoTime();
             Files.deleteIfExists(exiting);
-            runner.join(10 * EXIT_BUDGET_MILLIS);
+            runner.join(4 * EXIT_BUDGET_MILLIS);
             long exitMillis = (System.nanoTime() - exitAt) / 1_000_000;
             evidence = "eval ended " + exitMillis + " ms after the exit point";
             if (runner.isAlive()) {
@@ -259,7 +266,8 @@ public final class CancelProbe {
      * Thread-local actions reach every polyglot thread of the run: one synchronous sample
      * ({@link CPUSampler#takeSample}) must hear back from each carrier (carrier mode) or each
      * goroutine thread, parked ones included (thread mode), and from the eval thread blocked in
-     * its exit wait; a collecting sampler then runs for a while and must record samples.
+     * its exit wait; a collecting sampler then runs until it has recorded more samples than it
+     * missed, and must get there within {@link #SAMPLER_DEADLINE_MILLIS}.
      */
     private static String threadLocalActions(Context context, Thread runner, int minThreads, List<String> problems)
             throws Exception {
@@ -282,17 +290,23 @@ public final class CancelProbe {
         }
         sampler.setPeriod(10);
         sampler.setCollecting(true);
-        Thread.sleep(300);
-        sampler.setCollecting(false);
-        long samples = 0;
-        long missed = 0;
-        for (CPUSamplerData d : sampler.getDataList()) {
-            samples += d.getSamples();
-            missed += d.missedSamples();
-        }
         // A sample is missed when some thread answers later than the period: a timing metric on
-        // a shared host. Before WP-TR-AUDIT-3 every sample was missed (no thread answered).
-        if (samples == 0 || missed >= samples) {
+        // a shared host, so wait for the on-time ones to be the majority instead of guessing how
+        // long that takes. Before WP-TR-AUDIT-3 every sample was missed (no thread answered).
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SAMPLER_DEADLINE_MILLIS);
+        long samples;
+        long missed;
+        do {
+            Thread.sleep(10);
+            samples = 0;
+            missed = 0;
+            for (CPUSamplerData d : sampler.getDataList()) {
+                samples += d.getSamples();
+                missed += d.missedSamples();
+            }
+        } while (samples <= missed && System.nanoTime() < deadline);
+        sampler.setCollecting(false);
+        if (samples <= missed) {
             problems.add("the CPU sampler recorded " + samples + " samples and missed " + missed);
         }
         return "action reached " + sample.size() + " threads, sampler " + samples + " samples / " + missed

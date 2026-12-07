@@ -134,7 +134,7 @@ Remaining, ranked:
 | # | Where | Mechanism | Fix |
 |---|---|---|---|
 | 1 | dev host ([bugs.md](bugs.md) BUG-0012) | memory corruption under load, any gate | host fix; cap load |
-| 2 | `graalgo/launcher/CancelProbe.java` (`test-goroutine-modes`), `test/m1r/cancel/probe.go` | close/exit wall budgets of 1–2 s; sleeps "to let readers enter read" can pass vacuously | assert that teardown never waited out its deadline; wait on thread state |
+| 2 | `graalgo/launcher/CancelProbe.java` (`test-goroutine-modes`), `test/m1r/cancel/probe.go` | sleeps "to let readers enter read" can pass vacuously; the close/exit budgets are still wall-clock (5 s against a 10 s teardown deadline, BUG-0320) | wait on thread state; assert that teardown never waited out its deadline |
 | 3 | BUG-0105 | carrier close race, seen once | join carriers that left before `stop()` |
 | 4 | `JfrParkCostTest` | CPU-time ratio | min of rounds on both sides, re-run its planted fault |
 | 5 | [test/fuzz/run.py](../../test/fuzz/run.py) (nightly) | a 60 s timeout is a finding | rerun alone at 2x; label slow or hang |
