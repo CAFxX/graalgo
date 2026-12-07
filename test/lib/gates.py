@@ -298,10 +298,16 @@ def cmd_run(a):
         name = baseline_name(t, a.cover)
         log = os.path.join(logdir, name + ".log")
         covered = name != t
-        env = coverage.unit_env(a.cover, t, os.environ) if covered else None
-        rc, wall, cpu = run_target(t, a.make, a.dir, done, log, env)
-        if covered and rc == 0:
-            coverage.mark(a.cover, t, a.dir)
+        rc, wall, cpu = 2, 0.0, 0.0
+        try:
+            env = coverage.unit_env(a.cover, t, os.environ) if covered else None
+            rc, wall, cpu = run_target(t, a.make, a.dir, done, log, env)
+            if covered and rc == 0:
+                coverage.mark(a.cover, t, a.dir)
+        except (OSError, ValueError) as e:  # a thread's exception would pass the run
+            rc = 2
+            with open(log, "a") as f:
+                f.write("gates: %s: %s\n" % (t, e))
         results[name] = {"rc": rc, "wall": round(wall, 1), "cpu": round(cpu, 1)}
         with open(log, "rb") as f:
             body = f.read().decode("utf-8", "replace")

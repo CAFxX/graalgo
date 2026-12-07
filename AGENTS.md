@@ -115,7 +115,7 @@ only rise.
   uninstrumented. Per-package floors in
   [test/coverage-floors.json](test/coverage-floors.json) (suites `go-full`:
   statement and line; `java-full`: line and branch). Results in
-  `.tmp/coverage/` (`java.xml`, `report.txt`, `*-full.json`). `test-toolexec`
+  `.tmp/coverage/` (`java.xml`, `*-full.json`). `test-toolexec`
   checks the free `go-unit` floors on every `make all`.
   A package below its floor, a new package without one, or a floor without a
   package fails; `python3 test/lib/coverage.py record <suite> <measured.json>`

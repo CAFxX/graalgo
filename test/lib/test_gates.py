@@ -351,6 +351,15 @@ class GatesTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("did not run or did not pass", gates.coverage.complete(raw, ["test-m1c"], digest)[0])
 
+    def test_planted_instrumentation_error_fails_the_run(self):
+        """Without the build's classes the unit cannot be marked: the run
+        fails, not just the thread that ran it."""
+        rc, out = self.run_gates("--cover", os.path.join(self.d, "raw"), "--ratchet", "off", "--no-setup",
+                                 "test-m1a")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL test-m1a+cover", out)
+        self.assertIn("no .class files", out)
+
     def test_cover_shards_by_instrumented_times(self):
         base = os.path.join(self.d, "base.json")
         jdump(base, {"wall": {"test-m1a": 1, "test-m1a+cover": 100, "test-m1r": 50, "ok1": 40}})
