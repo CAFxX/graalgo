@@ -306,13 +306,13 @@ cache: they are about 1.5 CPU s with a warm Go build cache.
 
 - **test-toolexec** gains `-coverpkg=./... -coverprofile` and the `go-unit`
   floor check: no measurable cost (19.2 -> 19.0 s wall, `-count=1`).
-- **coverage** is new CI jobs (six parallel `coverage-collect` parts and a
-  merge job, 2026-12-06; one 350 s job before) and a `make pre-land` step,
-  outside `make all`, about 6 min at one gate at a time: it runs eight differential gates a
-  second time under JaCoCo (not `snapshot-check`: 0.2 points for 35 s).
-  Costs, per-gate yields and the plan to fold it into the shards:
-  [test-standards.md](test-standards.md). Conformance is not part of it (0.5
-  points of lines for 282 s under the agent).
+- **coverage** was a second run of eight differential gates, `test-toolexec`
+  and the Java unit classes under instrumentation (a `make pre-land` step of
+  about 6 min and six CI jobs). Since 2026-12-07 the gate run collects it
+  ([test-standards.md](test-standards.md)): the units run once, instrumented,
+  and `coverage-report` merges them. Not part of it: `snapshot-check` (0.2
+  points for 35 s) and conformance (0.5 points of lines for 282 s under the
+  agent).
 - **Sleeps removed**: `SchedulerCoreTest` (2 x 200 ms) and `LifecycleTest`
   (200 ms) wait on conditions; `test-gotest`'s panic case is two `go test`
   invocations (one more go command per leg).

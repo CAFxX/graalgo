@@ -147,8 +147,9 @@ Remaining, ranked:
 | 5 | [test/fuzz/run.py](../../test/fuzz/run.py) (nightly) | a 60 s timeout is a finding | rerun alone at 2x; label slow or hang |
 | 6 | `GcTortureTest`, `TimerTest` | 18 s of sleep literals (also the biggest sleep cost, in `test-pin-smoke`) | wait for parked/exited state; fake clock (property 7) |
 
-`make coverage` runs the gates slower than they run plain: a program that
-fails only there is still a failure, and a wall-clock assumption to remove.
+The instrumented run of a coverage unit is its only run in `pre-land` and CI,
+and slower than a plain one: a program that fails only there is still a
+failure, and a wall-clock assumption to remove.
 
 ## What coverage costs
 
@@ -197,17 +198,17 @@ the shards were split by were stale estimates from before v1's deletion
 re-recorded from these runs (max of the two per gate), which splits the same
 gates into four shards of equal predicted wall.
 
-Since 2026-12-06 the coverage job is `coverage-collect` (six parallel parts
-of [coverage_run.sh](../../test/lib/coverage_run.sh) `collect UNIT...`: Java
-unit tests with the three small gates, the Go tests with `test-m1d`, and
-`test-m1a`, `test-gotest`, `test-goroutine-modes`, `test-m1r` alone) and a
-merge job (`report`: the parts' raw data over the one set of classes they all
-ran, a digest-checked pair; no toolchain). Estimated critical path: part
-~50 s of setup plus its longest gate (60-90 s) plus the merge ~35 s, about
-150-170 s, from 350 s; to be measured on the first run after landing. The
-union of the parts' units is checked against the script's list by
-[test_coverage.py](../../test/lib/test_coverage.py) (`CiParts`), the parts'
-completeness and class digest by `coverage.py complete` in the merge. The
+Since 2026-12-07 coverage is no second run: six `build-and-check` shards run
+the coverage units instrumented among the other gates
+([gates.py](../../test/lib/gates.py) `--cover`, times kept apart as
+`<gate>+cover` in the baselines) and one `coverage` job merges their parts
+(`coverage.py report`: the raw data over the one set of classes they all ran,
+a digest-checked pair; no toolchain). The shards and the matrix are checked
+by [test_coverage.py](../../test/lib/test_coverage.py) (`Ci`). Before: four
+plain shards plus six `coverage-collect` jobs re-running the units, about
+175-182 s from push to verdict (runs 47701773146, 47690937296). Predicted
+now: shards of 115-127 s of summed instrumented wall, two gates at a time,
+plus setup and the merge; to be measured on the first run after landing. The
 path-filtered
 [conformance.yml](../../.github/workflows/conformance.yml) job takes 224 s
 (`generate build` 25 s, the differential 167 s) beside them, and
@@ -222,7 +223,7 @@ Expected longest job (estimates, in order of work):
 | 2 | overhead: a prebuilt image with JDK and Go, a shallow checkout plus the base commit, build outputs restored from a source-keyed cache, caches saved by one job | ~130 s (overhead ~25 s) |
 | 3 | split by recorded duration into 16–20 jobs: `test-pin-smoke` by class over 4 processes, `check` into its sub-gates, `test-m1a`, `test-goroutine-modes` and conformance (4 shards of about 45 s) by program shard (`gates.py --shard` learns sub-gate units) | ~75 s |
 | 4 | initialize once: one runner JVM for all differential programs of a job running contexts in parallel, a shared polyglot engine, a cached JDK AOT cache | ~55 s |
-| 5 | sleeps out of `test-pin-smoke` (property 7); coverage collected by the same program shards, merged and checked by one short job (parts and merge job exist since 2026-12-06; the parts still re-run their gates, a gate per part) | ~50 s |
+| 5 | sleeps out of `test-pin-smoke` (property 7); coverage collected by the same program shards (collected by the gate shards and merged by one short job since 2026-12-07) | ~50 s |
 | 6 | queue time: only paid or larger runners remove it — **owner decides** | — |
 
 Rules for every step: no assertion is weakened, no gate leaves the merge
