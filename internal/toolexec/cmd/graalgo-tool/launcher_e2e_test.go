@@ -84,8 +84,7 @@ func (h *home) graalgo(extraEnv []string, args ...string) (string, error) {
 	// Unset (not empty) GOTOOLCHAIN/CGO_ENABLED, so the launcher's defaults apply.
 	cmd.Env = withoutKeys(cmd.Env, "GOTOOLCHAIN", "CGO_ENABLED")
 	cmd.Env = append(cmd.Env, extraEnv...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return output(cmd)
 }
 
 func withoutKeys(env []string, keys ...string) []string {

@@ -34,8 +34,59 @@ func goCmd(t *testing.T, dir string, extraEnv []string, args ...string) (string,
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), extraEnv...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return output(cmd)
+}
+
+// output runs cmd and returns its standard output followed by its standard
+// error, the latter without coverNoise.
+func output(cmd *exec.Cmd) (string, error) {
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	return stdout.String() + dropCoverNoise(stderr.String()), err
+}
+
+// coverNoise is what an instrumented binary prints when another one renamed
+// their shared temporary meta-data file first. Every process rewrites that file
+// under a name told apart only by the clock (internal/coverage/cfile), so two
+// can collide; the winner wrote the same bytes and the loser still records its
+// counters (BUG-0321).
+var coverNoise = regexp.MustCompile(`(?m)^error: coverage meta-data emit failed: writing [^\n]*: rename from [^\n]*tmp\.covmeta\.[^\n]*: no such file or directory\n\n?`)
+
+// dropCoverNoise removes coverNoise, and with it the go command's "# package"
+// headers that are left with nothing under them.
+func dropCoverNoise(stderr string) string {
+	if !coverNoise.MatchString(stderr) {
+		return stderr
+	}
+	lines := strings.SplitAfter(coverNoise.ReplaceAllString(stderr, ""), "\n")
+	var kept strings.Builder
+	for i, line := range lines {
+		if strings.HasPrefix(line, "# ") && (i+1 == len(lines) || lines[i+1] == "" || strings.HasPrefix(lines[i+1], "# ")) {
+			continue
+		}
+		kept.WriteString(line)
+	}
+	return kept.String()
+}
+
+func TestDropCoverNoise(t *testing.T) {
+	t.Parallel()
+	const noise = "error: coverage meta-data emit failed: writing /c/covmeta.ab: rename from /c/tmp.covmeta.ab17 failed: rename /c/tmp.covmeta.ab17 /c/covmeta.ab: no such file or directory\n\n"
+	const denied = "error: coverage meta-data emit failed: creating meta-data file /c/tmp.covmeta.ab17: permission denied\n"
+	for _, tc := range []struct{ in, want string }{
+		{"", ""},
+		{"# a\nx.go:1: bad\n", "# a\nx.go:1: bad\n"},
+		{noise, ""},
+		{"# math/bits\n" + noise, ""},
+		{"# a\n" + noise + "# b\n" + noise + "# c\nc.go:1: bad\n", "# c\nc.go:1: bad\n"},
+		{"# a\n" + noise + "a.go:1: bad\n", "# a\na.go:1: bad\n"},
+		{denied, denied},
+	} {
+		if got := dropCoverNoise(tc.in); got != tc.want {
+			t.Errorf("dropCoverNoise(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 }
 
 // coverDir, set by test-toolexec under `gates.py run --cover`, is where the
