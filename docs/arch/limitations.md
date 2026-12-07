@@ -259,7 +259,8 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `Setgid` and the like) answers `ENOTSUP`, as gc does in a cgo binary: the
   JVM's threads are out of reach. One call copies at most 2 GiB - 17 bytes of
   a buffer (a longer one is a fatal error), and a write to a non-blocking
-  descriptor at most 4 MiB, returning short. A call the table marks `enosys` (`pidfd_open`)
+  stream socket or pipe at most 4 MiB, returning short (a message is never
+  split). A call the table marks `enosys` (`pidfd_open`)
   answers `ENOSYS` instead, as an older kernel would.
 - **Sockets** (TCP, UDP, unix stream and datagram, `net/http` and TLS over
   them) run on the runtime poller: deadlines, `Close` of a waiting call and

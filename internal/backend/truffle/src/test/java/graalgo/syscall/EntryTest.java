@@ -1,5 +1,10 @@
 package graalgo.syscall;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.util.Arrays;
+
 /**
  * The shapes of the generated role table ({@link SyscallTable}) that the executor depends on:
  * the variants of a number select by their sel word, the pointer-holding roles make a transfer
@@ -18,6 +23,51 @@ public final class EntryTest {
 
     private static final int IOCTL = 16;
     private static final int FCNTL = 72;
+
+    private static final int WRITE = 1;
+    private static final int CLOSE = 3;
+    private static final int SOCKETPAIR = 53;
+    private static final int SENDTO = 44;
+    private static final int PIPE2 = 293;
+    private static final int AF_UNIX = 1;
+    private static final int SOCK_STREAM = 1;
+    private static final int SOCK_DGRAM = 2;
+    private static final int SOCK_SEQPACKET = 5;
+    private static final int NONBLOCK = 04000; // O_NONBLOCK, SOCK_NONBLOCK
+
+    /** The two descriptors {@code nr} (socketpair or pipe2) makes with the words before them. */
+    private static int[] pair(int nr, long... words) {
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment fds = a.allocate(8, 4);
+            long[] w = Arrays.copyOf(words, 6);
+            w[nr == PIPE2 ? 0 : 3] = fds.address();
+            assertTrue(Executor.invoke(nr, w).errno() == 0, "syscall " + nr);
+            return new int[] {fds.get(ValueLayout.JAVA_INT, 0), fds.get(ValueLayout.JAVA_INT, 4)};
+        }
+    }
+
+    /** A write may be cut only where it splits no message: a non-blocking pipe or stream socket. */
+    public void testOnlyAStreamWriteMayBeCut() {
+        Entry write = SyscallTable.get(WRITE);
+        for (int nonblock : new int[] {NONBLOCK, 0}) {
+            int[] pipe = pair(PIPE2, 0, nonblock);
+            int[] stream = pair(SOCKETPAIR, AF_UNIX, SOCK_STREAM | nonblock, 0);
+            int[] dgram = pair(SOCKETPAIR, AF_UNIX, SOCK_DGRAM | nonblock, 0);
+            int[] seqpacket = pair(SOCKETPAIR, AF_UNIX, SOCK_SEQPACKET | nonblock, 0);
+            boolean cut = nonblock != 0;
+            assertTrue(Executor.mayBeCut(WRITE, write, pipe[1]) == cut, "pipe, nonblock " + nonblock);
+            assertTrue(Executor.mayBeCut(WRITE, write, stream[0]) == cut, "stream socket, nonblock " + nonblock);
+            assertTrue(!Executor.mayBeCut(SENDTO, SyscallTable.get(SENDTO), stream[0]), "sendto is never cut");
+            assertTrue(!Executor.mayBeCut(WRITE, write, dgram[0]), "a datagram is one message");
+            assertTrue(!Executor.mayBeCut(WRITE, write, seqpacket[0]), "so is a seqpacket record");
+            for (int[] fds : new int[][] {pipe, stream, dgram, seqpacket}) {
+                for (int fd : fds) {
+                    assertTrue(Executor.invoke(CLOSE, new long[] {fd, 0, 0, 0, 0, 0}).errno() == 0, "close " + fd);
+                }
+            }
+        }
+        assertTrue(!Executor.mayBeCut(WRITE, write, -1), "no descriptor, nothing to cut");
+    }
 
     public void testVariantsSelectByTheirWord() {
         Entry ioctl = SyscallTable.get(IOCTL);

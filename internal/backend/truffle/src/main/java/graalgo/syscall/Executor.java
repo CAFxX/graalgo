@@ -84,9 +84,9 @@ public final class Executor {
     private static final long EINTR = 4;
 
     /**
-     * The most a write on a non-blocking descriptor copies in one call. Such a write may return
-     * short, and its caller (internal/poll) then issues the remainder again: unbounded, every
-     * round would copy all of it. Above any datagram, pipe or default socket buffer.
+     * The most a write that {@link #mayBeCut may be cut} copies in one call. Its caller
+     * (internal/poll) issues the remainder of a short write again: unbounded, every round would
+     * copy all of it.
      */
     static final long WRITE_CAP = 4L << 20;
 
@@ -98,6 +98,41 @@ public final class Executor {
     private static boolean nonBlocking(long fd) {
         Raw raw = invoke(SYS_FCNTL, new long[] {fd, F_GETFL, 0, 0, 0, 0});
         return raw.errno == 0 && (raw.r1 & O_NONBLOCK) != 0;
+    }
+
+    private static final long SYS_FSTAT = 5;
+    private static final long SYS_SENDTO = 44;
+    private static final long SYS_GETSOCKOPT = 55;
+    private static final long SOL_SOCKET = 1;
+    private static final long SO_TYPE = 3;
+    private static final int SOCK_STREAM = 1;
+    private static final long ENOTSOCK = 88;
+    private static final int S_IFMT = 0170000;
+    private static final int S_IFIFO = 0010000;
+
+    /** Whether {@code fd} carries a byte stream: a stream socket, or a pipe or FIFO. */
+    private static boolean byteStream(long fd) {
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment type = a.allocate(ValueLayout.JAVA_INT);
+            MemorySegment size = a.allocateFrom(ValueLayout.JAVA_INT, 4);
+            Raw socket = invoke(SYS_GETSOCKOPT, new long[] {fd, SOL_SOCKET, SO_TYPE, type.address(), size.address(), 0});
+            if (socket.errno != ENOTSOCK) {
+                return socket.errno == 0 && type.get(ValueLayout.JAVA_INT, 0) == SOCK_STREAM;
+            }
+            MemorySegment stat = a.allocate(144, 8); // linux/amd64 struct stat: st_mode at 24
+            Raw file = invoke(SYS_FSTAT, new long[] {fd, stat.address(), 0, 0, 0, 0});
+            return file.errno == 0 && (stat.get(ValueLayout.JAVA_INT, 24) & S_IFMT) == S_IFIFO;
+        }
+    }
+
+    /**
+     * Whether the write call {@code nr} of entry {@code e} may hand the kernel less than the
+     * program gave: only on a non-blocking byte stream, where a short write loses nothing. Any
+     * other descriptor may carry messages, which a cut would split in two; {@code sendto} is
+     * never cut ({@code sendmsg} is not either: {@link Part#msghdr}).
+     */
+    static boolean mayBeCut(long nr, Entry e, long fd) {
+        return e.ready == 'w' && nr != SYS_SENDTO && nonBlocking(fd) && byteStream(fd);
     }
 
     /** The raw result: {@code r1} and {@code errno} (0 on success). */
@@ -170,7 +205,7 @@ public final class Executor {
             Part part = switch (r.kind) {
                 case Role.K_CSTR -> Part.cString(node, obj, off, room, e, i);
                 case Role.K_IOV -> Part.iov(node, e, i, obj, off, a[r.lenArg], r.out,
-                        () -> entry.ready == 'w' && nonBlocking(a[0]));
+                        () -> mayBeCut(nr, entry, a[0]));
                 case Role.K_MSGHDR -> Part.msghdr(node, e, i, obj, off, r.out);
                 default -> {
                     long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(parts[r.lenArg]) : bytesLength(a[r.lenArg], r.scale, room);
@@ -178,7 +213,7 @@ public final class Executor {
                         throw new Fault(e, i, "is a buffer of " + n + " bytes in a Go object with " + room
                                 + " bytes left");
                     }
-                    if (!r.out && e.ready == 'w' && n > WRITE_CAP && nonBlocking(a[0])) {
+                    if (!r.out && n > WRITE_CAP && mayBeCut(nr, e, a[0])) {
                         n = WRITE_CAP;
                         w[r.lenArg] = n;
                     }
