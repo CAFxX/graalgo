@@ -363,8 +363,10 @@ class GatesTest(unittest.TestCase):
     def test_cover_shards_by_instrumented_times(self):
         base = os.path.join(self.d, "base.json")
         jdump(base, {"wall": {"test-m1a": 1, "test-m1a+cover": 100, "test-m1r": 50, "ok1": 40}})
-        cmd = [sys.executable, GATES, "shards", "2", "--baseline", base, "--dir", self.d,
-               "test-m1a", "test-m1r", "ok1"]
+        # The targets directly follow N: before Python 3.13 (CI's is 3.12) argparse
+        # rejects positionals separated from it by options.
+        cmd = [sys.executable, GATES, "shards", "2", "test-m1a", "test-m1r", "ok1",
+               "--baseline", base, "--dir", self.d]
         for cover, first in (([], "test-m1r"), (["--cover", "x"], "test-m1a")):
             p = subprocess.run(cmd + cover, capture_output=True, text=True, env=hermetic_env())
             self.assertRegex(p.stdout, r"shard 1/2 \(~\d+ s\): %s\n" % first)
