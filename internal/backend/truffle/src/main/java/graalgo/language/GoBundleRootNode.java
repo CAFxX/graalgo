@@ -6,7 +6,8 @@ import graalgo.go.loader.Program;
 
 /**
  * The call target {@link GoLanguage#parse} returns for a linked bundle: executing it runs the
- * program in the current {@link GoContext} and yields the exit status ({@code int}).
+ * program in the current {@link GoContext} and yields the exit status ({@code int}), or, under
+ * {@code go.RunMain=false}, initializes it and yields the module object.
  */
 final class GoBundleRootNode extends RootNode {
     private final Program program;

@@ -46,6 +46,11 @@ the embedder's variables and with the inherited environment allowed
 [stdio.sh](stdio.sh) runs [stdio/probe.go](stdio/probe.go) in contexts that
 supply their own streams: its descriptors 0-2 are the context's, no write to
 them reaches the JVM's own (`graalgo.launcher.StdioProbe`; ADR-0025 S1, BUG-0240).
+[interop.sh](interop.sh) loads [interop/lib.go](interop/lib.go) as a library
+(`go.RunMain=false`) and calls into it from Java (`graalgo.launcher.InteropProbe`:
+the interop protocol per kind, round trips over generated values (the seed is
+printed; `-Dgraalgo.test.seed` replays it), concurrent calls, cancellation and
+exits; ADR-0025 S2, BUG-0241).
 [leak.sh](leak.sh) builds [leak/cycle.go](leak/cycle.go) and runs it in 12
 successive contexts of one JVM per mode (`graalgo.launcher.ContextLeakProbe`):
 every run right, no thread left, live heap flat (≤ 2 MB per cycle; BUG-0052).

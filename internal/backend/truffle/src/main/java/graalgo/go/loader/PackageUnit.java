@@ -83,7 +83,8 @@ public final class PackageUnit {
     }
 
     /**
-     * The value of a constant of this package as type {@code t}, boxed in carrier form.
+     * The value of a constant of this package as type {@code t}, boxed in carrier form: the
+     * compiler's constant expressions and a package's exported constants (ADR-0025 S2).
      */
     public Object constant(GoType t, Gir.ConstValue v) {
         String text = str(v.text());
@@ -115,6 +116,26 @@ public final class PackageUnit {
             return new Complex(u.kind == GoType.COMPLEX64 ? d.floatValue() : d.doubleValue(), 0);
         }
         throw new IllegalStateException("constant " + text + " of type " + t.key);
+    }
+
+    /**
+     * Whether a constant's value is a value of {@code t}: an untyped constant gets its default
+     * type ({@code int}, {@code float64}, …), which need not hold it ({@code 1 << 100},
+     * {@code math.MaxUint64}); the compiler only uses it where it fits.
+     */
+    public boolean representable(GoType t, Gir.ConstValue v) {
+        GoType u = t.u();
+        if (v.kind() == Gir.ConstKind.BOOL || v.kind() == Gir.ConstKind.STRING || v.kind() == Gir.ConstKind.COMPLEX) {
+            return true;
+        }
+        if (u.isInteger()) {
+            BigInteger i = integer(str(v.text()));
+            int bits = u.bits();
+            BigInteger min = u.isUnsigned() ? BigInteger.ZERO : BigInteger.ONE.shiftLeft(bits - 1).negate();
+            BigInteger max = u.isUnsigned() ? BigInteger.ONE.shiftLeft(bits) : BigInteger.ONE.shiftLeft(bits - 1);
+            return i.compareTo(min) >= 0 && i.compareTo(max) < 0;
+        }
+        return !(constant(t, v) instanceof Double d) || Double.isFinite(d);
     }
 
     /** An integer constant's value (an integral fraction or float text included). */

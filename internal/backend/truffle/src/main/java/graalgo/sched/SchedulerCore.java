@@ -1764,6 +1764,15 @@ public final class SchedulerCore {
     }
 
     /**
+     * Completes with the exit code once process exit is requested: a waiter that must also
+     * notice the program's exit (a host-initiated call, ADR-0025 S2) waits for either. A copy:
+     * completing it does not complete the exit.
+     */
+    public java.util.concurrent.CompletableFuture<Integer> exitRequested() {
+        return exitCode.copy();
+    }
+
+    /**
      * Tears the scheduler down after the program has exited (an embedder
      * closing its context, truffle-design §2.3): every goroutine still
      * parked — frozen by exit, blocked on a channel, waiting for

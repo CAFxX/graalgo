@@ -111,7 +111,9 @@ Alternatives rejected:
    initialization on a goroutine (not `spawnMain`: no deadlock detection,
    there is no `main` to strand) and returns the **module object**; the
    scheduler stays installed until the context closes (the one-program slot
-   of `GoContext` is held until then). This is truffle-design §5.4.
+   of `GoContext` is held until then). An initializer's panic, `os.Exit` or
+   `runtime.Goexit` is the context's hard exit; a second eval in the same
+   context is an error. This is truffle-design §5.4.
 2. **Module object.** `GoModule`: members are the bundle's package import
    paths; each `GoPackage`'s members are its exported (`flags & 1`)
    package-level functions (executable; generic ones are omitted: they have
@@ -131,12 +133,12 @@ Alternatives rejected:
    | `uint`/`uint64`/`uintptr` ≥ 2⁶³ | `GoUnsigned`: `isNumber`, `fitsInBigInteger`, `fitsInDouble` when exact | value |
    | `float32`, `float64` | `Double` | value |
    | `string` | `String` (UTF-8 decoded, invalid bytes as U+FFFD) | copy |
-   | `[]byte` | `GoBytes`: array elements over a copy | copy (SPEC) |
-   | other slices | `GoSlice`: array elements, readable/modifiable in `len` | view |
-   | `[N]T` | `GoArray` over a private copy | copy |
+   | `[]byte` | `GoSequence` (one class for slices and arrays): array elements over a copy | copy (SPEC) |
+   | other slices | `GoSequence`: array elements, readable/modifiable in `len` | view |
+   | `[N]T` | `GoSequence` over a private copy | copy |
    | struct | `GoStruct` over a private copy: exported fields as members | copy |
    | `*T` (struct T) | `GoStruct` over the shared object: modifiable members, `isIdentical` | reference |
-   | `map[K]V` | `GoMap` view: hash entries (read, write, remove, iterate) | view |
+   | `map[K]V` | `GoMapView`: hash entries (read, write, remove, iterate) | view |
    | `func` | `GoFunction`: executable | adapter |
    | interface | its dynamic value, converted by its dynamic type | per value |
    | `nil` pointer/slice/map/func/interface | `GoNil.INSTANCE`: `isNull` | |
@@ -149,8 +151,11 @@ Alternatives rejected:
    **Into Go** (`ToGo`): `Boolean`/numbers/strings to the target kind with a
    range check (`UnsupportedTypeException` otherwise), `isNull` to a nilable
    kind's nil, a view of the same Go type unwrapped, host arrays to slices
-   and arrays (element-wise copy), host hashes to maps (copy); to `any`, the
-   natural Go type (`bool`, `int`, `float64`, `string`, a view's own value).
+   and arrays (element-wise copy; an empty one is an empty slice, not nil),
+   host hashes to maps (copy); a `*T` view to `T` copies the pointee, a `T`
+   view to `*T` points at the view's copy; to an interface, the natural Go
+   type (`bool`, `int`, `float64` — also for a host float with an integral
+   value —, `string`, a view's own value) when it implements it.
 4. **Calls.** `GoFunction.execute` converts the arguments by the static
    parameter types (`ArityException`, `UnsupportedTypeException`), then
    runs the call **on a new goroutine** of the context's scheduler — a host
@@ -158,20 +163,25 @@ Alternatives rejected:
    `time.Sleep`) needs one — while the host thread waits Truffle-blocked
    (cancellable, playbook §10). Results: none → `GoNil`; one → converted;
    several → a `GoTuple` (array elements); a trailing `error` result is
-   dropped when nil and thrown as `GoError` otherwise (truffle-design §5.3).
+   dropped when nil and thrown as `GoError` otherwise (truffle-design §5.3),
+   as is a `runtime.Goexit` in the call. When a call returns, what a child it
+   waited for had written is in the context's streams.
 5. **Exceptions.** An unrecovered panic of a host-initiated call is caught
    on its goroutine (it never reaches `fatalPanic`: there is no Go caller to
    crash) and thrown to the host as `GoPanicException`
    (`AbstractTruffleException`: `isException`, `getExceptionType` =
    `RUNTIME_ERROR`, message = gc's `panic: …` line rendered on that
-   goroutine; the panic value is its guest object). A non-nil `error`
-   result is `GoError` (message = `Error()`). `os.Exit` in a call is the
-   context's hard exit (`isExit()`), as from `main`.
+   goroutine). A non-nil `error` result is `GoError` (message = `Error()`).
+   The Go value — the panic value, or the error — is the exception's member
+   `value`, not the exception object itself. `os.Exit` in a call, and a
+   panic of another goroutine, are the context's hard exit (`isExit()`), as
+   from `main`: every call in flight ends with it.
 6. **Context independence.** Views hold only Go values and `GoType`s;
    the scheduler and globals are reached through `GoContext.get(node)` at
    message time, never cached in a view, node or the language
-   (playbook §1.7). Exports use `@GenerateUncached`-compatible static
-   specializations.
+   (playbook §1.7). The exports are plain messages behind
+   `@TruffleBoundary`: no specializations or caches until a measured host
+   call needs them.
 
 Alternatives rejected: `@ExportLibrary` on `Slice`/`Flat`/`Str` (they carry
 no Go type, so a `[]int8` and a `[]int64` could not convert elements; it
@@ -224,15 +234,16 @@ from the test tree; the host (Java) side is real in the examples.
 | A blocked stdin read never holds a P and is cancellable | off-pool read (`BlockingCall.runTask`), Truffle-blocked wait as every may-block call (ADR-0019) | `test/m1r/stdio.sh` (the read at EOF takes the off-pool path) |
 | Views are typed by the boundary, never by the value | `ToInterop(GoType, v)` | interop protocol tests, per kind |
 | Claimed capabilities are coherent | members never both modifiable and insertable; `isNull` values export nothing else; exact checked exceptions | interop protocol tests (one per message row) |
-| A host call never crashes the program with a panic | caught on its goroutine, thrown as `GoPanicException` | `InteropBundleTest` panic case; the context stays usable |
-| No context state in views, nodes or the language | context via `GoContext.get` at message time | two sequential contexts in `InteropBundleTest` |
+| A host call never crashes the program with a panic | caught on its goroutine, thrown as `GoPanicException` | `test/m1r/interop.sh` (Go and runtime panics; the context stays usable) |
+| A host call always ends | the wait is for the call's result or the program's exit, and is cancellable; a `Goexit` is reported | `test/m1r/interop.sh` (`Goexit` in a call and in init, `os.Exit` and a crash with calls in flight, `close(true)`) |
+| No context state in views, nodes or the language | context via `GoContext.get` at message time | successive contexts in `test/m1r/interop.sh` |
 
 ## Test matrix
 
 | Layer | S1 | S2 | S3 |
 |---|---|---|---|
-| unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | conversion round trips per kind against `GoType` (property: `ToGo(ToInterop(v)) == v`, printed seed) | — |
-| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report | `InteropBundleTest`: module members, calls per signature shape, variables, panics, errors, maps/slices views, callbacks | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
+| unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | — (the views are typed by a loaded bundle) | — |
+| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
 | example gate (`test-regression`) | `embed-go-in-java` captures the program's output | `embed-go-calls` | `embed-guest-language` |
 | modes | carrier (default) — the bundle tests run in the default mode only; thread mode is the `test-goroutine-modes` gate's | same | same |
 

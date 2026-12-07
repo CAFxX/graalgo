@@ -15,7 +15,7 @@ import java.util.function.Predicate;
 
 /**
  * The Truffle coding conventions (truffle-design.md §16) over the compiled new node package
- * ({@code graalgo.go.*}), the shared runtime ({@code graalgo.sched.*}, {@code graalgo.syscall.*},
+ * ({@code graalgo.go.*}), the exported values ({@code graalgo.interop.*}), the shared runtime ({@code graalgo.sched.*}, {@code graalgo.syscall.*},
  * {@code graalgo.safepoint.*}) and the classes of {@code graalgo.runtime} and
  * {@code graalgo.language} they reference directly.
  *
@@ -30,7 +30,7 @@ public final class NodeConventionsTest {
 
     private static final Predicate<String> SCOPE = n -> n.startsWith("graalgo.go.")
         || n.startsWith("graalgo.sched.")
-        || n.startsWith("graalgo.syscall.") || n.startsWith("graalgo.safepoint.");
+        || n.startsWith("graalgo.syscall.") || n.startsWith("graalgo.safepoint.") || n.startsWith("graalgo.interop.");
     private static final Predicate<String> SHARED = n -> n.startsWith("graalgo.runtime.")
         || n.startsWith("graalgo.language.");
 

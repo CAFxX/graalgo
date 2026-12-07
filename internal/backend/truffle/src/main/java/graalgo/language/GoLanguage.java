@@ -29,6 +29,8 @@ import org.graalvm.options.OptionStability;
  * exit ({@code TruffleContext.closeExited}): the eval throws a {@code PolyglotException} with
  * {@code isExit()} and the status as {@code getExitStatus()}, and the context is closed
  * (playbook §10, WP-TR-AUDIT-3). {@code Context.parse} builds the AST without running it.
+ * With {@code go.RunMain=false} the eval initializes the packages and returns the module object
+ * instead ({@code graalgo.interop}, ADR-0025 S2).
  *
  * <p>Context policy is {@code EXCLUSIVE} until the context-ification work
  * package TR-5 moves the runtime's process-global statics (scheduler,
@@ -72,6 +74,12 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
             category = OptionCategory.USER, stability = OptionStability.STABLE)
     static final OptionKey<String> Stdio = new OptionKey<>("context");
 
+    @Option(help = "Whether evaluating a bundle runs main (default true: the eval returns the exit status). "
+            + "false: the eval initializes the packages and returns the module object, whose packages "
+            + "export their functions, variables and constants to the host (ADR-0025 S2).",
+            category = OptionCategory.USER, stability = OptionStability.STABLE)
+    static final OptionKey<Boolean> RunMain = new OptionKey<>(true);
+
     private static final LanguageReference<GoLanguage> REFERENCE =
             LanguageReference.create(GoLanguage.class);
 
@@ -99,6 +107,11 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
     @Override
     protected void finalizeContext(GoContext context) {
         context.finalizeContext();
+    }
+
+    @Override
+    protected void disposeContext(GoContext context) {
+        context.disposeContext();
     }
 
     @Override

@@ -126,7 +126,11 @@ Related: [Makefile](../Makefile) (root build entry point),
       [graalgo/syscall/](../internal/backend/truffle/src/main/java/graalgo/syscall/)
       is the syscall executor (Panama downcalls to libc `syscall(2)` through
       the generated role table; the only package the off-heap gate allows to
-      use `java.lang.foreign`). `GoLanguage`
+      use `java.lang.foreign`);
+      [graalgo/interop/](../internal/backend/truffle/src/main/java/graalgo/interop/)
+      is what a polyglot host sees of a Go library (`go.RunMain=false`,
+      ADR-0025 S2: the module and package objects, the typed value views,
+      the conversions both ways, the guest exceptions). `GoLanguage`
       parses a linked bundle (`application/x-graalgo-bundle`) with the node
       package; the runner of linked executables is
       [graalgo-bundle-run](../internal/backend/graalgo-bundle-run)
@@ -287,6 +291,9 @@ Related: [Makefile](../Makefile) (root build entry point),
     [stdio.sh](../test/m1r/stdio.sh) runs
     [stdio/probe.go](../test/m1r/stdio/probe.go) with the context's streams as
     its standard descriptors (ADR-0025 S1, BUG-0240; `make test-m1r`);
+    [interop.sh](../test/m1r/interop.sh) loads
+    [interop/lib.go](../test/m1r/interop/lib.go) as a library and calls into
+    it from Java (ADR-0025 S2, BUG-0241; `make test-m1r`);
     [leak.sh](../test/m1r/leak.sh) runs
     [leak/cycle.go](../test/m1r/leak/cycle.go) in successive contexts of one
     JVM and fails on a leaked thread or live-heap growth (BUG-0052; same

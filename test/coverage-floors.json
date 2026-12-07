@@ -191,6 +191,10 @@
     "branch": 91.7,
     "line": 97.7
    },
+   "graalgo.interop": {
+    "branch": 83.0,
+    "line": 91.8
+   },
    "graalgo.jfr": {
     "branch": 64.2,
     "line": 92.1

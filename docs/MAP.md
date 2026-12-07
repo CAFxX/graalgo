@@ -65,6 +65,7 @@ compiled from upstream's source on graalgo's runtime fork.
    -> GIR decode (internal/backend/gir sources) -> graalgo.go.loader -> graalgo.go.build.NodeFactory
    -> graalgo.go.{nodes,values,types,intrinsics,runtime}
    -> runtime: graalgo.sched, graalgo.runtime, graalgo.safepoint, graalgo.jfr, graalgo.syscall (Panama)
+   <- polyglot host (go.RunMain=false): graalgo.interop (module object, value views)
 ```
 
 ## Names

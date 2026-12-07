@@ -295,7 +295,6 @@ public final class Program {
         return globals;
     }
 
-    /** Package initialization in order, then {@code main.main}; runs on the main goroutine. */
     /**
      * The source of Go file {@code name} (gc's file name: absolute, or trimpath-rewritten), made on
      * first use; null for "". A source has no characters ({@link Source#CONTENT_NONE}): nothing
@@ -335,7 +334,23 @@ public final class Program {
         return goroot.substring(0, end) + file.substring(prefix.length() - 1);
     }
 
+    /** The bundle's packages in initialization order (the module object's members, ADR-0025 S2). */
+    public List<PackageUnit> packages() {
+        return java.util.Collections.unmodifiableList(initOrder);
+    }
+
+    /** Package initialization in order, then {@code main.main}; runs on the main goroutine. */
     public void run(GoProcess process) {
+        initialize(process);
+        main.funcNamed("main").instance(null).get().call(graalgo.go.runtime.GoProcess.NO_CALLER, (Object) null);
+    }
+
+    /**
+     * Package initialization in order (variable initializers, then {@code init} functions): all
+     * of {@link #run} but {@code main.main}, which a library context never runs (ADR-0025 S2).
+     * On a goroutine.
+     */
+    public void initialize(GoProcess process) {
         for (PackageUnit u : initOrder) {
             Gir.Init init = u.sections().init;
             if (init.varInit() >= 0) {
@@ -345,6 +360,5 @@ public final class Program {
                 u.func(fn).instance(null).get().call(graalgo.go.runtime.GoProcess.NO_CALLER, (Object) null);
             }
         }
-        main.funcNamed("main").instance(null).get().call(graalgo.go.runtime.GoProcess.NO_CALLER, (Object) null);
     }
 }

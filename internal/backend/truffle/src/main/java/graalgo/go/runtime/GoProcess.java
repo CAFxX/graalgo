@@ -410,11 +410,9 @@ public final class GoProcess {
             return indent(e.errorString());
         }
         for (GoType iface : new GoType[] {types.error, types.stringer}) {
-            graalgo.go.types.Itab itab = v.type.itab(iface);
-            if (itab != null) {
-                Method m = itab.methods()[0];
-                Object s = m.target().call(NO_CALLER, null, Receivers.adapt(m, v.data, null));
-                return indent(s.toString());
+            String s = callStringMethod(v, iface);
+            if (s != null) {
+                return indent(s);
             }
         }
         GoType t = v.type;
@@ -428,6 +426,48 @@ public final class GoProcess {
             return t.isNamed() ? t.str() + "(" + s + ")" : s;
         }
         return "(" + t.str() + ") " + address(v.data);
+    }
+
+    /**
+     * The result of the one method of {@code iface} ({@code error}'s {@code Error}, {@code Stringer}'s
+     * {@code String}) on {@code v}, or null when {@code v}'s dynamic type does not implement it.
+     * Runs Go code: on a goroutine only, and a panic of the method propagates.
+     */
+    private static String callStringMethod(Iface v, GoType iface) {
+        graalgo.go.types.Itab itab = v.type.itab(iface);
+        if (itab == null) {
+            return null;
+        }
+        Method m = itab.methods()[0];
+        return m.target().call(NO_CALLER, null, Receivers.adapt(m, v.data, null)).toString();
+    }
+
+    /**
+     * {@code err.Error()} of a non-nil {@code error} value: a host-initiated call's failed result
+     * (ADR-0025 S2). On a goroutine; a panic of {@code Error} propagates.
+     */
+    @TruffleBoundary
+    public String errorText(Iface err) {
+        if (err.data instanceof GoErrorValue e) {
+            return e.errorString();
+        }
+        return callStringMethod(err, types.error);
+    }
+
+    /**
+     * The panic lines of gc's report of {@code top} ({@code printpanics}: {@code panic: …}, the
+     * chain indented), without the goroutine trace: the message a host sees for a panic out of a
+     * host-initiated call (ADR-0025 S2). On a goroutine, as gc renders it before it prints.
+     */
+    @TruffleBoundary
+    public String panicText(GoPanic top) {
+        try {
+            return renderChain(top).stripTrailing();
+        } catch (GoPanic inner) {
+            return "panic while printing panic value: " + throwValueText(inner.value);
+        } catch (graalgo.runtime.Goexit g) {
+            return "panic while printing panic value: runtime.Goexit called";
+        }
     }
 
     /**

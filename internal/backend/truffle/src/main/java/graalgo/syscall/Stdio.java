@@ -72,7 +72,7 @@ public final class Stdio {
      * {@code err} as descriptor 2's writes do: under the same lock, after the children's output.
      */
     public void writeRuntime(byte[] b) throws IOException {
-        drainAll();
+        drain();
         synchronized (outLocks[2]) {
             drainLocked(2);
             outs[2].write(b);
@@ -80,7 +80,11 @@ public final class Stdio {
         }
     }
 
-    private void drainAll() {
+    /**
+     * Writes what the children's pumps have already read to the streams (non-blocking): the
+     * boundaries after which the embedder may read what a waited-for child wrote.
+     */
+    public void drain() {
         for (int s = 1; s <= 2; s++) {
             synchronized (outLocks[s]) {
                 drainLocked(s);
@@ -290,7 +294,7 @@ public final class Stdio {
         // a line a child wrote to stderr before exiting precedes the parent's next stdout line
         // when the embedder passes one stream for both. (Across the two pipes the order of a
         // child's own writes is unknowable; stdout's are taken first.)
-        drainAll();
+        drain();
         synchronized (outLocks[fd]) {
             drainLocked(fd);
             try {

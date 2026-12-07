@@ -109,7 +109,37 @@ public final class GoContext {
      * that cannot be stopped (in a blocking system call) is reported.
      */
     void finalizeContext() {
-        terminatePrevious();
+        try {
+            terminatePrevious();
+        } finally {
+            releaseLibrary();
+        }
+    }
+
+    /**
+     * A library context's hold on the process-global runtime (ADR-0025 S2): its scheduler stays
+     * installed and the program slot claimed from the eval until the context closes. The
+     * scheduler that was installed before, restored on release; meaningful only while
+     * {@link #library} holds. Guarded by {@code this}.
+     */
+    private SchedulerCore installedBefore;
+    /** Whether this context holds a library (an eval under {@code go.RunMain=false}). */
+    private volatile boolean library;
+
+    /** Ends a library context's hold ({@link #installedBefore}); idempotent. */
+    private synchronized void releaseLibrary() {
+        if (!library) {
+            return;
+        }
+        library = false;
+        SchedulerCore.install(installedBefore);
+        installedBefore = null;
+        releaseRun(this);
+    }
+
+    /** {@link GoLanguage#disposeContext}: a context that never finalized (a failed init) lets go too. */
+    void disposeContext() {
+        releaseLibrary();
     }
 
     /** Tears down the last run's scheduler, if any (see {@link #finalizeContext}). */
@@ -178,11 +208,18 @@ public final class GoContext {
      * gc's exit abandons them. A bundle reaches the OS only through its own packages.
      */
     @TruffleBoundary
-    int runBundle(graalgo.go.loader.Program program, String executable) {
+    Object runBundle(graalgo.go.loader.Program program, String executable) {
         if (!env.isNativeAccessAllowed()) {
             // Every system call of a bundle is a Panama downcall (graalgo.syscall.Executor).
             throw new IllegalStateException("the go language makes system calls through native "
                     + "downcalls: build the context with allowNativeAccess(true)");
+        }
+        if (library) {
+            throw new IllegalStateException("this context already holds a Go library (go.RunMain=false): "
+                    + "a library context evaluates one bundle; build another context for the next one");
+        }
+        if (!env.getOptions().get(GoLanguage.RunMain)) {
+            return loadLibrary(program, executable);
         }
         claimRun(this);
         try {
@@ -190,20 +227,8 @@ public final class GoContext {
             // gone): tear its leftover goroutines down before the next run,
             // or they stay parked forever and the context cannot close.
             terminatePrevious();
-            int gmp = env.getOptions().get(GoLanguage.Gomaxprocs);
-            if (gmp <= 0) {
-                // gc's default: one P per CPU.
-                gmp = Runtime.getRuntime().availableProcessors();
-            }
-            // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
-            SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
-            graalgo.syscall.Stdio stdio = processStdio ? null : graalgo.syscall.Stdio.of(env.in(), env.out(), env.err());
-            graalgo.go.runtime.GoProcess p =
-                    new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
-                            program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
-                            absoluteExecutable(executable), stdio);
-            process = p;
-            scheduler = sched;
+            graalgo.go.runtime.GoProcess p = newProcess(program, executable);
+            SchedulerCore sched = p.scheduler();
             SchedulerCore prev = SchedulerCore.install(sched);
             sched.start();
             try {
@@ -225,6 +250,98 @@ public final class GoContext {
         } finally {
             releaseRun(this);
         }
+    }
+
+    /** A new run of {@code program}: its scheduler (not started) and package storage, the context's current run. */
+    private graalgo.go.runtime.GoProcess newProcess(graalgo.go.loader.Program program, String executable) {
+        int gmp = env.getOptions().get(GoLanguage.Gomaxprocs);
+        if (gmp <= 0) {
+            // gc's default: one P per CPU.
+            gmp = Runtime.getRuntime().availableProcessors();
+        }
+        // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
+        SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
+        graalgo.syscall.Stdio stdio = processStdio ? null : graalgo.syscall.Stdio.of(env.in(), env.out(), env.err());
+        graalgo.go.runtime.GoProcess p =
+                new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
+                        program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
+                        absoluteExecutable(executable), stdio);
+        process = p;
+        scheduler = sched;
+        return p;
+    }
+
+    /**
+     * {@code go.RunMain=false} (ADR-0025 S2, truffle-design §5.4): initializes the program's
+     * packages on a goroutine — an ordinary one, not {@code spawnMain}: there is no {@code main} to
+     * strand, so no deadlock detection — and returns the module object. The scheduler stays
+     * installed and the program slot claimed until the context closes ({@link #releaseLibrary}).
+     * An initializer's panic, {@code runtime.Goexit} or {@code os.Exit} is the hard exit
+     * {@link #runBundle} describes.
+     */
+    private Object loadLibrary(graalgo.go.loader.Program program, String executable) {
+        claimRun(this);
+        synchronized (this) {
+            // The first and only run of this context: a library context refuses a second eval.
+            library = true;
+            graalgo.go.runtime.GoProcess p = newProcess(program, executable);
+            installedBefore = SchedulerCore.install(p.scheduler());
+            p.scheduler().start();
+        }
+        callFromHost(null, p -> {
+            try {
+                program.initialize(p);
+            } catch (graalgo.runtime.Goexit g) {
+                // Half-initialized: gc dies of it too ("no goroutines (main called runtime.Goexit)").
+                throw p.fatal("runtime.Goexit called during package initialization");
+            }
+            return null;
+        });
+        return new graalgo.interop.GoModule(program);
+    }
+
+    /**
+     * A host-initiated call into a library context (ADR-0025 S2): runs {@code body} on a new
+     * goroutine — a host thread is not a goroutine, and Go code may park — and waits for its
+     * result Truffle-blocked (cancellable, playbook §10). {@code body} catches the panics it
+     * reports; one it lets through is fatal to the program, as at a goroutine's top. When the
+     * program exits meanwhile ({@code os.Exit}, a fatal panic of any goroutine) or exited
+     * before, the context's hard exit follows ({@link #hardExit}).
+     */
+    @TruffleBoundary
+    public <T> T callFromHost(Node location, Function<graalgo.go.runtime.GoProcess, T> body) {
+        if (!library) {
+            throw new IllegalStateException("no Go library in this context: Go values are called "
+                    + "through the module object of an eval under go.RunMain=false");
+        }
+        graalgo.go.runtime.GoProcess p = process;
+        SchedulerCore sched = p.scheduler();
+        java.util.concurrent.CompletableFuture<T> done = new java.util.concurrent.CompletableFuture<>();
+        java.util.concurrent.CompletableFuture<Integer> exit = sched.exitRequested();
+        if (!sched.isExiting()) {
+            sched.spawn(() -> p.run(() -> done.complete(body.apply(p))));
+        }
+        try {
+            TruffleSafepoint.setBlockedThreadInterruptible(location, f -> {
+                try {
+                    f.get();
+                } catch (java.util.concurrent.ExecutionException e) {
+                    throw new IllegalStateException(e.getCause()); // neither future fails
+                }
+            }, java.util.concurrent.CompletableFuture.anyOf(done, exit));
+        } catch (RuntimeException | Error e) {
+            if (closing()) {
+                terminatePrevious();
+            }
+            throw e;
+        }
+        if (exit.isDone()) {
+            hardExit(exit.join());
+        }
+        if (p.stdio != null) {
+            p.stdio.drain(); // what a child the call waited for wrote is the host's to read now
+        }
+        return done.join();
     }
 
     /**
@@ -273,6 +390,7 @@ public final class GoContext {
      */
     private void hardExit(int status) {
         terminatePrevious();
+        releaseLibrary();
         truffleContext.closeExited(null, status);
         throw new IllegalStateException("TruffleContext.closeExited returned");
     }
