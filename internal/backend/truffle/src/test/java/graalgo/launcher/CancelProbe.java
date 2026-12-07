@@ -36,8 +36,8 @@ import graalgo.language.GoLanguage;
  * <ul>
  *   <li>{@code park}: a {@code ThreadLocalAction} ({@link CPUSampler#takeSample}) must reach
  *       every thread of the run — carriers idle, running or blocked under a system call; in
- *       thread mode every parked goroutine thread — and a collecting sampler must come to record
- *       more samples than it misses; then {@code Context.close(true)} from the embedder thread must return within
+ *       thread mode every parked goroutine thread — and a collecting sampler must keep recording
+ *       samples, more of them than the periods it misses; then {@code Context.close(true)} from the embedder thread must return within
  *       {@link #CLOSE_BUDGET_MILLIS}, the eval must end cancelled, nothing may be printed by
  *       the cancelled program (no panic report), and no thread the run owns may stay alive —
  *       including a system-call thread still inside read(2).
@@ -62,7 +62,9 @@ public final class CancelProbe {
     static final long CLOSE_DUMP_MILLIS = 6_000;
     /** From the program's exit point (its READY.exit file) to the end of the eval. */
     static final long EXIT_BUDGET_MILLIS = 5_000;
-    /** How long a collecting sampler has to record more samples than it misses. */
+    /** Polls of a collecting sampler that must each see new samples: delivery repeats. */
+    static final int SAMPLER_GROWING_POLLS = 10;
+    /** How long a collecting sampler has to get there. */
     static final long SAMPLER_DEADLINE_MILLIS = 30_000;
     /** Goroutines parked on one channel: 10k with carriers; thread mode creates a thread each. */
     static final int PARKED_CARRIER = 10_000;
@@ -266,8 +268,9 @@ public final class CancelProbe {
      * Thread-local actions reach every polyglot thread of the run: one synchronous sample
      * ({@link CPUSampler#takeSample}) must hear back from each carrier (carrier mode) or each
      * goroutine thread, parked ones included (thread mode), and from the eval thread blocked in
-     * its exit wait; a collecting sampler then runs until it has recorded more samples than it
-     * missed, and must get there within {@link #SAMPLER_DEADLINE_MILLIS}.
+     * its exit wait; a collecting sampler (period 10 ms) then runs until
+     * {@link #SAMPLER_GROWING_POLLS} polls have each seen new samples and the samples outnumber
+     * the missed periods, and must get there within {@link #SAMPLER_DEADLINE_MILLIS}.
      */
     private static String threadLocalActions(Context context, Thread runner, int minThreads, List<String> problems)
             throws Exception {
@@ -290,24 +293,33 @@ public final class CancelProbe {
         }
         sampler.setPeriod(10);
         sampler.setCollecting(true);
-        // A sample is missed when some thread answers later than the period: a timing metric on
-        // a shared host, so wait for the on-time ones to be the majority instead of guessing how
-        // long that takes. Before WP-TR-AUDIT-3 every sample was missed (no thread answered).
+        // A period is missed when the action has not completed on every thread within it; samples
+        // counts the thread stacks recorded, late periods' included. Both follow host speed, so
+        // wait for them instead of guessing how long they take. Before WP-TR-AUDIT-3 every
+        // period was missed (no thread answered).
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SAMPLER_DEADLINE_MILLIS);
-        long samples;
+        long samples = 0;
         long missed;
+        int growingPolls = 0;
+        boolean healthy;
         do {
-            Thread.sleep(10);
+            Thread.sleep(50);
+            long before = samples;
             samples = 0;
             missed = 0;
             for (CPUSamplerData d : sampler.getDataList()) {
                 samples += d.getSamples();
                 missed += d.missedSamples();
             }
-        } while (samples <= missed && System.nanoTime() < deadline);
+            if (samples > before) {
+                growingPolls++;
+            }
+            healthy = growingPolls >= SAMPLER_GROWING_POLLS && samples > missed;
+        } while (!healthy && System.nanoTime() < deadline);
         sampler.setCollecting(false);
-        if (samples <= missed) {
-            problems.add("the CPU sampler recorded " + samples + " samples and missed " + missed);
+        if (!healthy) {
+            problems.add("the CPU sampler recorded " + samples + " samples (new ones in " + growingPolls
+                    + " polls) and missed " + missed);
         }
         return "action reached " + sample.size() + " threads, sampler " + samples + " samples / " + missed
                 + " missed";
