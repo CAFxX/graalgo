@@ -36,8 +36,10 @@ CP="$BK/truffle/out/test-classes:$BK/truffle/out/classes"
 for jar in "$BK"/truffle/lib/*.jar; do CP="$CP:$jar"; done
 status=0
 mkfifo "$TMP/stdin" || infra_die "mkfifo failed"
+# The timeout only ends a hung JVM (the probe judges its own bounds): generous,
+# so that a loaded host is not a failure (BUG-0320).
 # shellcheck disable=SC2086
-timeout 120 "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED \
+timeout 300 "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED \
     --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData \
     -XX:G1HeapRegionSize=32m -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 \
     --sun-misc-unsafe-memory-access=allow ${GRAALGO_JAVA_OPTS:-} \
