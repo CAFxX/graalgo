@@ -732,12 +732,12 @@ checkptr fatals.
   on `jsonrt` only; wall time gains less because the JIT threads and the
   drainer share the loaded host.
 - Review follow-up (2026-12-07: plans for interior pointers into backing
-  stores, one boundary call per miss; 3 interleaved reps of 20 s, host load
-  13-18): per round, `jsonrt` boundary calls out of the cache 52.7k -> 49.7k
-  and `reqpipe` 20.8k -> 20.5k. Wall (steady p25) and CPU per round are within
-  noise on both and on `tmplrender`'s wall (17.5 -> 16.9 ms). Most calls left
-  are identity conversions that miss the one-type memo (conversions proper:
-  `jsonrt` 1.9k per round, `reqpipe` none after warm-up).
+  stores, one boundary call per miss): per round, boundary calls out of the
+  cache are `jsonrt` 52.7k -> 49.7k, `tmplrender` 98.4k -> 78.8k, `reqpipe`
+  20.8k -> 20.5k. Wall and CPU effect unmeasured (host too loaded for
+  timings). Most calls left are identity conversions that miss the one-type
+  memo (checked conversions per round: `jsonrt` 1.9k, `tmplrender` 19.5k,
+  `reqpipe` none after warm-up).
 - BUG-0260: the old identity cache keyed a backing store by layout type
   only, so a conversion's straddle check depended on call history; plans
   read the extent from the object (gate program
