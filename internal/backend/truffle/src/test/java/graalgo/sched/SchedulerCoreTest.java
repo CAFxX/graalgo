@@ -1,5 +1,7 @@
 package graalgo.sched;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -10,6 +12,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import graalgo.runtime.sync.PinLock;
+import graalgo.syscall.ProcessStdio;
 
 /**
  * P2-M1 scheduler-core unit tests (WS A).
@@ -30,6 +33,40 @@ public final class SchedulerCoreTest {
     private static void assertEquals(long expected, long actual, String msg) {
         if (expected != actual) {
             throw new AssertionError(msg + " expected=" + expected + " actual=" + actual);
+        }
+    }
+
+    // ---------- fatal report ----------
+
+    /**
+     * The descriptor of {@code runtime/debug.SetCrashOutput}: setting it returns the previous
+     * one, a report in progress keeps its own, and teardown closes it (an embedder's reader of a
+     * pipe must see it end).
+     */
+    public void testCrashDescriptor() throws Exception {
+        Path first = Files.createTempFile("crash", "first");
+        Path second = Files.createTempFile("crash", "second");
+        try {
+            int a = ProcessStdio.open(first.toString(), ProcessStdio.O_WRITE_TRUNC);
+            int b = ProcessStdio.open(second.toString(), ProcessStdio.O_WRITE_TRUNC);
+            SchedulerCore sched = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+            assertEquals(SchedulerCore.NO_CRASH_FD, sched.setCrashFd(1 << 30), "none at first");
+            sched.copyToCrashOutput("a descriptor that is not open loses the copy, silently");
+            assertEquals(1 << 30, sched.setCrashFd(b), "previous");
+            assertEquals(b, sched.setCrashFd(a), "previous");
+            assertTrue(sched.claimFatalReport(), "claim");
+            assertEquals(SchedulerCore.NO_CRASH_FD, sched.setCrashFd(b), "nothing to close during a report");
+            sched.copyToCrashOutput("report");
+            assertTrue(Files.readString(first).equals("report") && Files.size(second) == 0,
+                    "the report keeps its descriptor");
+            sched.terminate(1_000);
+            // The number may be reused at once: closed means it no longer names the file.
+            Path link = Path.of("/proc/self/fd/" + a);
+            assertTrue(!Files.exists(link) || !Files.isSameFile(link, first), "closed at teardown");
+            ProcessStdio.close(b);
+        } finally {
+            Files.delete(first);
+            Files.delete(second);
         }
     }
 

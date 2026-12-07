@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # test/m1r/env.sh — the environment of a Go program is the embedder's
 # (BUG-0202): builds env/probe.go through graalgo-tool and runs
-# graalgo.launcher.EnvProbe on it (its Javadoc lists the policies). Run by
-# `make test-m1r`.
+# graalgo.launcher.EnvProbe on it (its Javadoc lists the policies, and
+# CrashProbe's check of runtime/debug.SetCrashOutput). Run by `make test-m1r`.
 #
 # Usage: test/m1r/env.sh
 # Env:   as test/m1r/run.sh. Exit: the infra.sh contract.

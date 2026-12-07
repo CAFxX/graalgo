@@ -228,9 +228,8 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `go test -cpuprofile`, `-memprofile`, ...) writes well-formed profiles
   without samples: profile a graalgo program with the JVM's tools. The
   `runtime/debug` knobs (`SetGCPercent`, `SetMemoryLimit`, `SetMaxStack`,
-  `SetMaxThreads`, `SetCrashOutput`) record and report their settings but
-  steer nothing (the JVM's heap flags size the heap); `WriteHeapDump`
-  writes nothing.
+  `SetMaxThreads`) record and report their settings but steer nothing (the
+  JVM's heap flags size the heap); `WriteHeapDump` writes nothing.
 - **Signals:** `os/signal` works over the JVM's own signal handlers
   ([Signals.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java)):
   `Notify`, `Stop`, `Ignore`, `Reset` and `NotifyContext` behave as under gc

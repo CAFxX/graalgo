@@ -40,7 +40,6 @@ runtime/debug
 runtime/debug TestFreeOSMemory 57bb513c979e0d98 the heap is the JVM's
 runtime/debug TestWriteHeapDumpNonempty 69ce9b6ef6aa4863 no heap dump is written
 runtime/debug TestPanicOnFault 73f29c34648b36d0 mmap is not in the syscall role table
-runtime/debug TestSetCrashOutput 1fff6ba85f3e961c SetCrashOutput writes nothing: the fatal traceback goes to stderr only (BUG-0284)
 slices
 slices TestGrow 74df517f0b93c263 allocation count: the JVM counts no objects
 slices TestConcat_too_large 4d2feaf7f8cc8a00 huge zero-size slices (BUG-0112)

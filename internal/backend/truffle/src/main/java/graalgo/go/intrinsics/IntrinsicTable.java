@@ -17,7 +17,7 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "eed52ee8e56ff461";
+    public static final String HASH = "b0b6c6210fdc6266";
 
     /** The root node implementing {@code symbol}, or null if it is not registered. */
     public static RootNode root(GoLanguage language, String symbol) {
@@ -400,6 +400,8 @@ public final class IntrinsicTable {
                 return new R_runtime_spawn(language);
             case "runtime.stopCleanup":
                 return new R_runtime_stopCleanup(language);
+            case "runtime.swapCrashFD":
+                return new R_runtime_swapCrashFD(language);
             case "runtime.typePkgPath":
                 return new R_runtime_typePkgPath(language);
             case "runtime.typeString":
@@ -3068,6 +3070,19 @@ public final class IntrinsicTable {
             Object[] a = frame.getArguments();
             RuntimeIntrinsics.runtime_stopCleanup(this, (long) a[1]);
             return null;
+        }
+    }
+
+    /** {@code runtime.swapCrashFD}: {@code func(uintptr) uintptr}. */
+    static final class R_runtime_swapCrashFD extends Root {
+        R_runtime_swapCrashFD(GoLanguage language) {
+            super(language, "runtime.swapCrashFD");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return RuntimeIntrinsics.runtime_swapCrashFD(this, (long) a[1]);
         }
     }
 

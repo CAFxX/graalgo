@@ -242,6 +242,11 @@ final class RuntimeIntrinsics {
         GoProcess.get(node).setTraceback(level);
     }
 
+    /** The descriptor of {@code runtime/debug.SetCrashOutput} (stdlib/fork/runtime/debug.go). */
+    static long runtime_swapCrashFD(Node node, long fd) {
+        return GoProcess.get(node).setCrashFd(fd);
+    }
+
     /** {@code runtime/debug.setPanicOnFault(bool) bool}: the goroutine's flag, the previous value returned. */
     static boolean runtime_debug_setPanicOnFault(Node node, boolean enabled) {
         graalgo.go.runtime.G g = graalgo.go.runtime.G.current(node);

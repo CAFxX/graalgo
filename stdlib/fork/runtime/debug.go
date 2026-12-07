@@ -6,8 +6,9 @@
 // (mgcpacer.go, rdebug.go, proc.go, mheap.go, mstats.go, runtime1.go,
 // heapdump.go, debug.go). The collector is the JVM's: the knobs record and
 // report their settings, as gc's do, but steer nothing; each body says what
-// it does (docs/arch/limitations.md). setPanicOnFault is per goroutine and
-// an intrinsic (registry.txt).
+// it does (docs/arch/limitations.md). The fatal report is the backend's, so
+// what steers it is an intrinsic (registry.txt), as is setPanicOnFault, which
+// is per goroutine.
 
 package runtime
 
@@ -16,11 +17,10 @@ import _ "unsafe" // for go:linkname
 // The settings, with gc's defaults on 64-bit linux (GOGC and GOMEMLIMIT
 // are not read: the JVM's heap flags size the heap).
 var (
-	debugGCPercent   int32   = 100
-	debugMemoryLimit int64   = 1<<63 - 1
-	debugMaxStack            = 1000000000
-	debugMaxThreads          = 10000
-	debugCrashFD     uintptr = ^uintptr(0)
+	debugGCPercent   int32 = 100
+	debugMemoryLimit int64 = 1<<63 - 1
+	debugMaxStack          = 1000000000
+	debugMaxThreads        = 10000
 )
 
 //go:linkname debug_setGCPercent runtime/debug.setGCPercent
@@ -108,15 +108,16 @@ func setTracebackLevel(level string)
 //go:linkname runtime_debug_WriteHeapDump runtime/debug.WriteHeapDump
 func runtime_debug_WriteHeapDump(fd uintptr) {}
 
-// setCrashFD records the descriptor and returns the previous one; crash
-// reports still go to standard error.
+// setCrashFD sets the descriptor fatal reports are copied to and returns the
+// previous one, ^uintptr(0) being none.
 //
 //go:linkname setCrashFD
 func setCrashFD(fd uintptr) uintptr {
-	old := debugCrashFD
-	debugCrashFD = fd
-	return old
+	return swapCrashFD(fd)
 }
+
+// swapCrashFD is an intrinsic: the report is the backend's.
+func swapCrashFD(fd uintptr) uintptr
 
 // modinfo is the main module's build information, set by the link as
 // cmd/link sets it (graalgo-tool link, from importcfg's modinfo).

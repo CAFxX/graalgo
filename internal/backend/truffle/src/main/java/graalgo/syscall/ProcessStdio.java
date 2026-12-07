@@ -17,8 +17,8 @@ import java.lang.invoke.VarHandle;
  * runner): a program's system calls reach the kernel's file descriptors 0, 1 and 2 and its
  * working directory directly ({@link Executor}), so running it "with its stdin, stdout, stderr
  * and directory" means pointing those at its files before its context starts, as a shell does
- * for a child process. Never called by a running program: the caller owns the process between
- * two programs.
+ * for a child process. The caller owns the process between two programs; a running program
+ * only {@link #write}s, on behalf of the runtime.
  */
 public final class ProcessStdio {
     private ProcessStdio() {}
@@ -37,6 +37,7 @@ public final class ProcessStdio {
     private static final MethodHandle DUP2;
     private static final MethodHandle CLOSE;
     private static final MethodHandle CHDIR;
+    private static final MethodHandle WRITE;
 
     static {
         ValueLayout.OfInt i = ValueLayout.JAVA_INT;
@@ -47,6 +48,8 @@ public final class ProcessStdio {
         DUP2 = handle("dup2", FunctionDescriptor.of(i, i, i), errno);
         CLOSE = handle("close", FunctionDescriptor.of(i, i), errno);
         CHDIR = handle("chdir", FunctionDescriptor.of(i, ValueLayout.ADDRESS), errno);
+        ValueLayout.OfLong l = ValueLayout.JAVA_LONG;
+        WRITE = handle("write", FunctionDescriptor.of(l, i, ValueLayout.ADDRESS, l));
     }
 
     private static MethodHandle handle(String name, FunctionDescriptor d, Linker.Option... options) {
@@ -91,6 +94,26 @@ public final class ProcessStdio {
             throw e;
         } catch (Throwable t) {
             throw new IllegalStateException(t);
+        }
+    }
+
+    /**
+     * Writes {@code bytes} to {@code fd}, best effort: for a crash report (gc {@code write1}),
+     * which has nobody to tell about a failure. Stops at the first write that makes no progress
+     * and throws nothing, since the reporter holds the one fatal report and still has to exit.
+     */
+    public static void write(int fd, byte[] bytes) {
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment buffer = a.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
+            for (long done = 0; done < bytes.length;) {
+                long n = (long) WRITE.invokeExact(fd, buffer.asSlice(done), bytes.length - done);
+                if (n <= 0) {
+                    return;
+                }
+                done += n;
+            }
+        } catch (Throwable lost) {
+            // Out of native memory or stack in a dying program: the copy is dropped.
         }
     }
 

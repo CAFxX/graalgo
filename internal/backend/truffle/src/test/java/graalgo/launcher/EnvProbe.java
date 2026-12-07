@@ -3,6 +3,7 @@ package graalgo.launcher;
 import graalgo.language.GoLanguage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,7 +21,9 @@ import org.graalvm.polyglot.io.ByteSequence;
  * Embeds test/m1r/env/probe.go under three environment policies (BUG-0202): nothing allowed (the
  * program sees no variable, of the host's or of {@code GODEBUG}'s kind), only the embedder's own
  * variables (the program sees exactly those, and the runtime obeys them), and the launchers'
- * inheritance (the host's block, in the kernel's order, as under gc).
+ * inheritance (the host's block, in the kernel's order, as under gc). Under one of them its
+ * standard error is a stream that fails: as under gc, which ignores a failed write, the program
+ * runs to its panic and exits 2. {@link CrashProbe} then has the program die with a crash file.
  *
  * <p>Usage: {@code EnvProbe <linked executable>}.
  */
@@ -51,6 +54,15 @@ public final class EnvProbe {
                 && report.err.lines().filter(l -> l.startsWith("goroutine ")).count() == 2,
                 "GOTRACEBACK=all of the policy lists the other goroutine: " + report);
 
+        OutputStream broken = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("broken");
+            }
+        };
+        int lost = status(source, args[0], EnvironmentAccess.NONE, OWN, broken, "report");
+        check(lost == 2, "a failing standard error changes nothing but the output: status " + lost);
+
         List<String> inherited = new ArrayList<>();
         for (String kv : Files.readString(Path.of("/proc/self/environ")).split("\0")) {
             inherited.add("env " + kv);
@@ -58,6 +70,7 @@ public final class EnvProbe {
         Run host = run(source, args[0], EnvironmentAccess.INHERIT, Map.of());
         check(host.status == 0 && host.err.startsWith(String.join("\n", inherited) + "\nhome "),
                 "the inherited environment is the host's block, in order: " + host);
+        CrashProbe.check(source, args[0]);
         System.exit(0);
     }
 
@@ -77,23 +90,27 @@ public final class EnvProbe {
 
     private static Run run(Source source, String exe, EnvironmentAccess access, Map<String, String> own,
             String... args) {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int status = status(source, exe, access, own, err, args);
+        return new Run(status, err.toString(StandardCharsets.UTF_8));
+    }
+
+    static int status(Source source, String exe, EnvironmentAccess access, Map<String, String> own,
+            OutputStream err, String... args) {
         List<String> argv = new ArrayList<>(List.of(exe));
         argv.addAll(List.of(args));
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int status;
         try (Context context = GoPolyglot.newContextBuilder(2, argv.toArray(String[]::new))
                 .allowEnvironmentAccess(access).environment(own).err(err).build()) {
-            status = context.eval(source).asInt();
+            return context.eval(source).asInt();
         } catch (PolyglotException e) {
             if (!e.isExit()) {
                 throw e;
             }
-            status = e.getExitStatus();
+            return e.getExitStatus();
         }
-        return new Run(status, err.toString(StandardCharsets.UTF_8));
     }
 
-    private static void check(boolean ok, String what) {
+    static void check(boolean ok, String what) {
         if (!ok) {
             System.err.println("env-probe: " + what);
             System.exit(1);

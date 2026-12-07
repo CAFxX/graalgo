@@ -144,8 +144,9 @@ public final class GoProcess {
         try {
             err.write(bytes);
             err.flush();
-        } catch (IOException e) {
-            throw new IllegalStateException("stderr write failed", e);
+        } catch (IOException lost) {
+            // As gc, which ignores a failed write to descriptor 2: the program goes on, and a
+            // fatal report still reaches the crash descriptor and the exit status.
         }
     }
 
@@ -181,11 +182,9 @@ public final class GoProcess {
      */
     @TruffleBoundary
     public Fatal fatal(String text) {
-        StringBuilder sb = new StringBuilder("fatal error: ").append(text).append("\n\ngoroutine ")
-                .append(sched.currentGoroutine().id).append(" [running]:\n");
+        StringBuilder sb = new StringBuilder("\ngoroutine ").append(sched.currentGoroutine().id).append(" [running]:\n");
         traceback(sb, stacks.current(0, MAX_FRAMES + 1));
-        writeErr(sb.toString().getBytes(StandardCharsets.UTF_8));
-        sched.requestExit(2);
+        printAndExit("fatal error: " + text + "\n", sb.toString());
         return new Fatal();
     }
 
@@ -198,8 +197,7 @@ public final class GoProcess {
         StringBuilder sb = new StringBuilder(signal).append('\n').append(registers).append("\n\ngoroutine ")
                 .append(sched.currentGoroutine().id).append(" [running]:\n");
         traceback(sb, stacks.current(0, MAX_FRAMES + 1));
-        writeErr(sb.toString().getBytes(StandardCharsets.UTF_8));
-        sched.requestExit(2);
+        printAndExit("", sb.toString());
         return new Fatal();
     }
 
@@ -243,21 +241,31 @@ public final class GoProcess {
         if (allTraces) {
             otherGoroutines(sb);
         }
-        printAndExit(sb.toString());
+        printAndExit("", sb.toString());
     }
 
     private void panicWhilePrinting(String cause) {
-        printAndExit("fatal error: panic while printing panic value: " + cause
-                + "\n\ngoroutine " + sched.currentGoroutine().id + " [running]:\n");
+        printAndExit("fatal error: panic while printing panic value: " + cause + "\n",
+                "\ngoroutine " + sched.currentGoroutine().id + " [running]:\n");
     }
 
-    /** Prints a rendered panic report and exits 2, unless another report or an exit won. */
-    private void printAndExit(String report) {
+    /**
+     * Prints a rendered fatal report and exits 2, unless another report or an exit won. See
+     * {@link SchedulerCore#copyToCrashOutput} for its two parts.
+     */
+    private void printAndExit(String head, String body) {
         if (!sched.claimFatalReport()) {
             return;
         }
-        writeErr(report.getBytes(StandardCharsets.UTF_8));
+        writeErr((head + body).getBytes(StandardCharsets.UTF_8));
+        sched.copyToCrashOutput(body);
         sched.requestExit(2);
+    }
+
+    /** {@code runtime/debug.SetCrashOutput}'s descriptor; returns the previous one. */
+    @TruffleBoundary
+    public long setCrashFd(long fd) {
+        return sched.setCrashFd(Math.toIntExact(fd));
     }
 
     /**

@@ -1,5 +1,9 @@
 package graalgo.sched;
 
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -9,6 +13,7 @@ import graalgo.runtime.GoroutineState;
 import graalgo.runtime.sync.PinLock;
 import graalgo.jfr.JfrEvents;
 import graalgo.jfr.ParkReason;
+import graalgo.syscall.ProcessStdio;
 
 /**
  * The user-space scheduler core: goroutine lifecycle, parks, process exit (ADR-0024 for the
@@ -1254,10 +1259,72 @@ public final class SchedulerCore {
         }
         GoroutineHandle h = currentHandle.get();
         sb.append("\ngoroutine ").append(h != null ? h.id : 1).append(" [running]:\n");
-        System.out.flush();
-        System.err.print(sb);
-        System.err.flush();
+        report("", sb.toString());
         requestExit(2);
+    }
+
+    /** No {@link #setCrashFd crash descriptor}: {@code ^uintptr(0)} to {@code runtime/debug}. */
+    public static final int NO_CRASH_FD = -1;
+
+    /** Written under {@link #lifecycleLock}; read by whoever reports. */
+    private volatile int crashFd = NO_CRASH_FD;
+
+    /**
+     * {@code runtime/debug.SetCrashOutput}: fatal reports are copied to {@code fd} too. Returns
+     * the previous descriptor, which the caller closes. As in gc, a report in progress keeps its
+     * descriptor: nothing changes and there is nothing to close.
+     */
+    public int setCrashFd(int fd) {
+        synchronized (lifecycleLock) {
+            if (fatal.get()) {
+                return NO_CRASH_FD;
+            }
+            int old = crashFd;
+            crashFd = fd;
+            if (fd != NO_CRASH_FD) {
+                // Loads the writer now: a crash may leave no descriptor or stack to load it with.
+                ProcessStdio.write(fd, new byte[0]);
+            }
+            return old;
+        }
+    }
+
+    /** Teardown: the descriptor is the runtime's own, which gc's process exit would close. */
+    private void closeCrashFd() {
+        int fd;
+        synchronized (lifecycleLock) {
+            fd = crashFd;
+            crashFd = NO_CRASH_FD;
+        }
+        if (fd == NO_CRASH_FD) {
+            return;
+        }
+        try {
+            ProcessStdio.close(fd);
+        } catch (IOException alreadyClosed) {
+            // The program closed the number itself: there is nothing left to release.
+        }
+    }
+
+    /**
+     * Copies {@code body}, already on standard error, to the crash descriptor. As gc, the copy
+     * starts where the runtime starts dying: a whole panic or signal report, but not the
+     * {@code fatal error:} lines of a throw, which callers therefore leave out.
+     */
+    public void copyToCrashOutput(String body) {
+        int fd = crashFd;
+        if (fd != NO_CRASH_FD && !body.isEmpty()) {
+            ProcessStdio.write(fd, body.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** One of the scheduler's own fatal reports; see {@link #copyToCrashOutput} for the parts. */
+    private void report(String head, String body) {
+        System.out.flush();
+        System.err.print(head);
+        System.err.print(body);
+        System.err.flush();
+        copyToCrashOutput(body);
     }
 
     /**
@@ -1304,14 +1371,13 @@ public final class SchedulerCore {
         // error" would send operators hunting a phantom graalgo bug —
         // name the resource instead.
         if (isClassLoadingFailure(t) && fdExhausted()) {
-            System.err.println("graalgo: fatal fd exhaustion in goroutine: " + t
-                    + " (too many open files)");
+            report("", "graalgo: fatal fd exhaustion in goroutine: " + t + " (too many open files)\n");
         } else {
             // An internal error is a graalgo bug: its stack is the only evidence a report has.
-            System.err.println("graalgo: fatal " + what + " in goroutine: " + t);
-            t.printStackTrace(System.err);
+            StringWriter trace = new StringWriter();
+            t.printStackTrace(new PrintWriter(trace));
+            report("", "graalgo: fatal " + what + " in goroutine: " + t + "\n" + trace);
         }
-        System.err.flush();
         requestExit(1);
     }
 
@@ -1351,13 +1417,10 @@ public final class SchedulerCore {
         if (!claimFatalReport()) {
             return;
         }
-        System.out.flush();
-        if (!(end instanceof StackExhausted)) {
-            System.err.println("graalgo: the thread's stack ran out below the goroutine's bound: " + end);
-        }
-        System.err.print("runtime: goroutine stack exceeds " + GOROUTINE_STACK_BYTES + "-byte limit\n"
-                + "fatal error: stack overflow\n\ngoroutine " + (h != null ? h.id : 1) + " [running]:\n");
-        System.err.flush();
+        String cause = end instanceof StackExhausted ? ""
+                : "graalgo: the thread's stack ran out below the goroutine's bound: " + end + "\n";
+        report(cause + "runtime: goroutine stack exceeds " + GOROUTINE_STACK_BYTES + "-byte limit\n"
+                + "fatal error: stack overflow\n", "\ngoroutine " + (h != null ? h.id : 1) + " [running]:\n");
         if (PROCESS_OWNED.get()) {
             ProcessHalt.halt(2);
         }
@@ -1725,15 +1788,19 @@ public final class SchedulerCore {
             aborter.run();
         }
         long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
-        if (carriers != null) {
-            return terminateCarriers(deadline);
+        try {
+            if (carriers != null) {
+                return terminateCarriers(deadline);
+            }
+            java.util.List<Thread> threads;
+            synchronized (quiescenceLock) {
+                threads = java.util.List.copyOf(startedThreads);
+            }
+            threads.forEach(LockSupport::unpark);
+            return join(threads, deadline);
+        } finally {
+            closeCrashFd();
         }
-        java.util.List<Thread> threads;
-        synchronized (quiescenceLock) {
-            threads = java.util.List.copyOf(startedThreads);
-        }
-        threads.forEach(LockSupport::unpark);
-        return join(threads, deadline);
     }
 
     /** Joins {@code threads}; returns those still alive at {@code deadline}. */
@@ -1870,9 +1937,7 @@ public final class SchedulerCore {
             if (!claimFatalReport()) {
                 return false;
             }
-            System.out.flush();
-            System.err.print("fatal error: no goroutines (main called runtime.Goexit) - deadlock!\n");
-            System.err.flush();
+            report("fatal error: no goroutines (main called runtime.Goexit) - deadlock!\n", "");
             requestExit(2);
             return true;
         }
@@ -1887,14 +1952,11 @@ public final class SchedulerCore {
         }
         user.sort(java.util.Comparator.comparingLong(h -> h.id));
         StringBuilder sb = new StringBuilder();
-        sb.append("fatal error: all goroutines are asleep - deadlock!\n");
         for (GoroutineHandle h : user) {
             String reason = h.waitReason != null ? h.waitReason : "semacquire";
             sb.append("\ngoroutine ").append(h.id).append(" [").append(reason).append("]:\n");
         }
-        System.out.flush();
-        System.err.print(sb);
-        System.err.flush();
+        report("fatal error: all goroutines are asleep - deadlock!\n", sb.toString());
         requestExit(2);
         return true;
     }

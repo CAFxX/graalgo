@@ -204,9 +204,9 @@
    "id": "M-EXIT-02",
    "class": "exit status (unrecovered panic)",
    "file": "internal/backend/truffle/src/main/java/graalgo/go/runtime/GoProcess.java",
-   "description": "An unrecovered panic (gc fatalpanic) exits with status 1 instead of 2; the report text is unchanged.",
-   "old": "        writeErr(report.getBytes(StandardCharsets.UTF_8));\n        sched.requestExit(2);",
-   "new": "        writeErr(report.getBytes(StandardCharsets.UTF_8));\n        sched.requestExit(1);",
+   "description": "An unrecovered panic or throw (gc fatalpanic, fatalthrow) exits with status 1 instead of 2; the report text is unchanged.",
+   "old": "        sched.copyToCrashOutput(body);\n        sched.requestExit(2);",
+   "new": "        sched.copyToCrashOutput(body);\n        sched.requestExit(1);",
    "kill": [
     "m1a:test/m1a/programs/goroutine_panic.go",
     "m1a:test/m1a/programs/panic_print.go",
@@ -218,8 +218,8 @@
    "class": "exit status (deadlock)",
    "file": "internal/backend/truffle/src/main/java/graalgo/sched/SchedulerCore.java",
    "description": "'fatal error: all goroutines are asleep - deadlock!' exits with status 1 instead of 2.",
-   "old": "        System.err.print(sb);\n        System.err.flush();\n        requestExit(2);\n        return true;",
-   "new": "        System.err.print(sb);\n        System.err.flush();\n        requestExit(1);\n        return true;",
+   "old": "        report(\"fatal error: all goroutines are asleep - deadlock!\\n\", sb.toString());\n        requestExit(2);",
+   "new": "        report(\"fatal error: all goroutines are asleep - deadlock!\\n\", sb.toString());\n        requestExit(1);",
    "kill": [
     "m1a:test/m1a/programs/deadlock.go",
     "m1c:test/m1c/programs/sync_deadlock_mutex.go",
