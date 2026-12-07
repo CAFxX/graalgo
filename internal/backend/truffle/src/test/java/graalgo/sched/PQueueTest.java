@@ -403,6 +403,31 @@ public final class PQueueTest {
     }
 
     /**
+     * While the program ends (here: the owning context is being torn down) a refused carrier
+     * start is expected and does not propagate — it would reach a carrier's own loop, which
+     * halts the JVM on any exception it cannot attribute to the teardown — yet the P and the
+     * goroutine are restored as in {@link #testRefusedCarrierStartLosesNothing}. Mutation: the
+     * failure propagates regardless — red.
+     */
+    public void testRefusedCarrierStartWhileEndingIsAbsorbed() throws Exception {
+        withHost(host -> {
+            host.tornDownForTest(() -> true);
+            GoroutineHandle[] g = handles(2);
+            Procs wake = new Procs(host, 2, 2, 1_000_000L, REFUSING);
+            wake.putGlobal(g[0]);
+            wake.wakep();
+            assertTrue(wake.held() == 0 && wake.nspinning.get() == 0, "wakep: P or spinner left");
+
+            Procs handoff = new Procs(host, 2, 2, 1_000_000L, REFUSING);
+            P p = handoff.acquireIdle();
+            handoff.putLocal(p, g[1]);
+            handoff.schedule(p);
+            assertTrue(handoff.held() == 0, "schedule: P left held: " + handoff.held());
+            assertTrue(handoff.takeWork(handoff.acquireIdle(), false) == g[1], "schedule: goroutine lost");
+        });
+    }
+
+    /**
      * BUG-0307: only a carrier that was spinning re-checks the queues after idling its P, and
      * only it spins again (gc findRunnable), so the spinner count stays within findRunnable's
      * bound. A carrier that found nothing without being allowed to steal used to take an idle P

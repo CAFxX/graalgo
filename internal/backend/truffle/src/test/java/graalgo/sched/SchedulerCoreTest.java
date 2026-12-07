@@ -566,7 +566,9 @@ public final class SchedulerCoreTest {
      * BUG-0302 (GG-WAKE-0005): a yield queues the goroutine globally and wakes an idle P for it
      * (gc goschedImpl), in both modes. A wakes B (B goes to A's runnext), then yields: A's P runs
      * B, which spins until A has resumed — on the other P, which only a wake can start. Mutation:
-     * no wakep after the yield's global put — red (A waits behind B's hour-long quantum).
+     * no wakep after the yield's global put — red in thread mode (A waits behind B's hour-long
+     * quantum). In carrier mode the carrier that runs B spins first and its spinner hand-off
+     * wakes a P anyway, so that half guards the behavior, not the mutation.
      */
     public void testYieldWakesAnIdleP() throws Exception {
         for (boolean carrierMode : new boolean[] {false, true}) {

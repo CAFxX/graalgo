@@ -82,7 +82,20 @@ public final class Safepoint {
                 com.oracle.truffle.api.CompilerDirectives.FASTPATH_PROBABILITY, slot.pollEpoch == epoch)) {
             return;
         }
-        slot.pollEpoch = full(epoch);
+        fullInto(slot, epoch);
+    }
+
+    /**
+     * The full poll from a slot-holding root. Its result is stored in the slot of the thread
+     * that runs the goroutine when the check returns: a quantum park inside it may move the
+     * goroutine to another carrier, and the slot read before the call is then another
+     * goroutine's (a store there would undo that carrier's forced full poll).
+     */
+    @TruffleBoundary(allowInlining = false)
+    private static void fullInto(graalgo.language.GoThreadSlot slot, int epoch) {
+        int seen = full(epoch);
+        graalgo.language.GoThreadSlot now = graalgo.sched.SchedulerCore.currentPollSlot();
+        (now != null ? now : slot).pollEpoch = seen;
     }
 
     /**
@@ -120,6 +133,7 @@ public final class Safepoint {
         if (s.epoch == epoch) {
             return;
         }
-        s.epoch = full(epoch);
+        int seen = full(epoch);
+        SEEN.get().epoch = seen; // the thread now running the goroutine (it may have moved)
     }
 }

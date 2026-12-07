@@ -344,8 +344,9 @@ final class Procs {
      * Runs {@code g} on {@code p}, held by the caller, on another thread; false when {@code g}
      * is a bound goroutine that unwound meanwhile (the caller keeps {@code p}). When no carrier
      * can be started (a closing context refuses threads), {@code g} goes back to the global
-     * queue and {@code p} goes idle before the failure propagates: neither is lost, and the
-     * deadlock check still sees every P that is really held.
+     * queue and {@code p} goes idle before the failure propagates (unless the program is
+     * ending: {@link SchedulerCore#ending}): neither is lost, and the deadlock check still sees
+     * every P that is really held.
      */
     private boolean dispatchElsewhere(P p, GoroutineHandle g) {
         if (g.bound) {
@@ -356,7 +357,11 @@ final class Procs {
         } catch (RuntimeException | Error e) {
             putGlobal(g);
             idleAfterFailedStart(p);
-            throw e;
+            // A closing context refusing threads is expected while the program ends: the caller
+            // (a carrier's own loop, among others) must not take it for a broken scheduler.
+            if (!sched.ending()) {
+                throw e;
+            }
         }
         return true;
     }
@@ -550,7 +555,9 @@ final class Procs {
             // spinner count go back, or no later wake would ever start one again.
             nspinning.decrementAndGet();
             idleAfterFailedStart(p);
-            throw e;
+            if (!sched.ending()) {
+                throw e; // while the program ends, a refusal is expected (dispatchElsewhere)
+            }
         }
     }
 

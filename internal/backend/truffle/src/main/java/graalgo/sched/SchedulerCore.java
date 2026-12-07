@@ -113,14 +113,31 @@ public final class SchedulerCore {
         this.inContext = true;
     }
 
-    /** Whether the owning context is being cancelled or hard-exited ({@link #bindContext}). */
+    /**
+     * Tests: the context teardown signal of {@link #bindContext} without a context (the
+     * scheduler's threads stay plain threads).
+     */
+    void tornDownForTest(java.util.function.BooleanSupplier tornDown) {
+        this.tornDown = tornDown;
+    }
+
     /** {@link #terminate} has begun (tests). */
     boolean terminatedForTest() {
         return terminated;
     }
 
+    /** Whether the owning context is being cancelled or hard-exited ({@link #bindContext}). */
     boolean isTornDown() {
         return tornDown.getAsBoolean();
+    }
+
+    /**
+     * Whether the program is ending: process exit, scheduler teardown, or the owning context
+     * being cancelled or hard-exited. Then a carrier that cannot be started (a closing context
+     * refuses threads) is expected, not a runtime bug.
+     */
+    boolean ending() {
+        return terminated || exiting || tornDown.getAsBoolean();
     }
 
     /** True when goroutines run as continuations on carrier threads. */
@@ -273,6 +290,22 @@ public final class SchedulerCore {
             return own.exiting || holdsRunnext(h);
         }
         return false;
+    }
+
+    /**
+     * The poll slot ({@link GoroutineHandle#pollSlot}) of the goroutine running on the calling
+     * thread, or null (no goroutine, or outside a context). Read after a full poll: a quantum
+     * park inside it may have moved the goroutine to another carrier, whose slot is the one the
+     * poll's result belongs to.
+     */
+    public static graalgo.language.GoThreadSlot currentPollSlot() {
+        SchedulerCore sc = installed;
+        GoroutineHandle h = sc == null ? null : sc.currentHandle.get();
+        if (h == null) {
+            SchedulerCore own = GOROUTINE_SCHEDULER.get();
+            h = own == null ? null : own.currentHandle.get();
+        }
+        return h == null ? null : h.pollSlot;
     }
 
     /** Whether {@code h} runs on a P whose runnext holds a deferred wake (its polls stay full). */
@@ -1253,7 +1286,7 @@ public final class SchedulerCore {
      * context refuses new carriers) and dropped. The service thread itself carries on.
      */
     public void reportServiceFailure(String service, Throwable t) {
-        if (terminated || exiting || tornDown.getAsBoolean()) {
+        if (ending()) {
             return;
         }
         recordCrash("internal error (" + service + ")", t);
