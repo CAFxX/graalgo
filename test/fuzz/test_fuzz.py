@@ -2,14 +2,18 @@
 """Unit tests of the fuzz runner's pure parts (run by `make fuzz-newpath`
 before the run): the generator is seeded, the minimizer keeps the failure
 and drops the rest, the known-divergence register refuses an id that
-docs/dev/bugs.md does not have, and signatures collapse run-specific numbers.
+docs/dev/bugs.md does not have, signatures collapse run-specific numbers, and
+a divergence is excused only when gc's unoptimized build behaves as graalgo.
 """
+import argparse
 import contextlib
 import importlib.util
 import io
 import os
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -45,7 +49,53 @@ class FakeToolchain:
         return 'match', '', {}
 
 
+class ScriptedToolchain(run.Toolchain):
+    """The real evaluate over scripted legs: `legs` maps a built executable's
+    name to (exit, stdout, stderr), or to None for a failed build."""
+
+    def __init__(self, **legs):  # no setup.sh: nothing is built
+        self.legs = {name.replace('_', '-') + '.bin': leg for name, leg in legs.items()}
+
+    def build_gc(self, moddir, exe, *flags):
+        ok = self.legs[os.path.basename(exe)] is not None
+        return subprocess.CompletedProcess(flags, 0 if ok else 1, '', '')
+
+    build_gg = build_gc
+
+    def _run(self, exe, gg):
+        return self.legs[os.path.basename(exe)]
+
+    def normalize(self, text, gg):
+        return text
+
+
 class FuzzTest(unittest.TestCase):
+    def test_oracle_split(self):
+        a, b, c = (0, b'', 'a\n'), (0, b'', 'b\n'), (0, b'', 'c\n')
+        crash = (2, b'', 'java.lang.AssertionError: x\n')
+        for gc, gc_noopt, gg, want in (
+                (a, a, a, 'match'),
+                (a, a, b, 'diverge'),
+                (a, b, b, 'gc-split'),
+                (a, b, c, 'diverge'),
+                (a, None, b, 'diverge'),  # no second opinion: graalgo stays blamed
+                (a, (1, b'', 'b\n'), b, 'diverge'),  # the exit status counts
+                (a, (0, b'x', 'b\n'), b, 'diverge'),  # so does stdout
+                (a, crash, crash, 'gg-crash')):  # a crash is never excused
+            tc = ScriptedToolchain(gc=gc, gc_noopt=gc_noopt, gg=gg)
+            self.assertEqual(tc.evaluate('m')[0], want, (gc, gc_noopt, gg))
+
+    def test_split_is_reported_and_passes(self):
+        for cls, status, line in (('gc-split', 0, 'GC-SPLIT '), ('diverge', 1, 'NEW ')):
+            tc = mock.Mock()
+            tc.evaluate.return_value = (cls, 'stdout: x', {})
+            args = argparse.Namespace(programs=[os.path.join(run.HERE, 'gen.py')], corpus=False,
+                                      gen=0, seed=1, minimize=None, report=None, keep=None, v=False)
+            with tempfile.TemporaryDirectory() as w, mock.patch.object(run, 'Toolchain', return_value=tc), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(run.run(args, w), status, cls)
+            self.assertIn(line + 'test/fuzz/gen.py [%s]' % cls, out.getvalue())
+
     def test_generator_seeded(self):
         self.assertEqual(gen.generate(7), gen.generate(7))
         self.assertNotEqual(gen.generate(7), gen.generate(8))

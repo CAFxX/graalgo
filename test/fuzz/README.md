@@ -5,7 +5,9 @@ Not per-push: `make fuzz-newpath N=200 SEED=1`, nightly in
 
 - [run.py](run.py) — builds each program with gc and through graalgo-tool
   ([setup.sh](setup.sh)), classifies it (match, diverge, gg-crash, gg-build,
-  timeout, bad-program), dedups signatures, delta-debugs with `--minimize`
+  timeout, bad-program, gc-split: gc built with `-N -l` agrees with graalgo
+  against default gc, so nobody is blamed — BUG-0330), dedups signatures,
+  delta-debugs with `--minimize`
 - [gen.py](gen.py) — seeded program generator
 - [corpus/](corpus/) — hand-written adversarial programs by area and round
 - [repro/](repro/) + [known.txt](known.txt) — minimal reproducers of open

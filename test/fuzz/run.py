@@ -18,6 +18,12 @@ status. Each program is classified:
   timeout       the graalgo leg timed out where gc finished
   bad-program   gc rejects the program or itself times out (a generator or
                 corpus bug, never a graalgo finding)
+  gc-split      the oracle contradicts itself: gc's build without
+                optimizations and inlining behaves as graalgo does and its
+                default build does not (a gc compiler bug, or behavior gc
+                leaves open). Asked only of a diverge, so a crash, timeout or
+                build failure of graalgo is never excused; reported, not a
+                failure
 
 Programs: hand-crafted ones (a `package main` .go file, or a directory with
 a go.mod), and/or N programs of test/fuzz/gen.py (--gen N --seed S).
@@ -26,7 +32,8 @@ Known divergences: test/fuzz/known.txt lists `<program> <BUG-id> <class>
 <signature>` lines; a listed program that diverges with that class and
 signature is KNOWN (not a failure), one that diverges otherwise is DRIFT,
 one that matches is STALE (move it to a gate). Exit status: 0 when every
-outcome is match/KNOWN, 1 on a NEW/DRIFT/STALE outcome, 3 on infra failure.
+outcome is match/KNOWN/BAD/GC-SPLIT, 1 on a NEW/DRIFT/STALE outcome, 3 on
+infra failure.
 
 --minimize OUT_DIR delta-debugs every new failing program (line ddmin with
 balanced-brace block removal) down to a program that still fails with the
@@ -53,6 +60,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 INFRA_EXIT = 3
+# Outcomes of an unlisted program that are printed but blame nobody.
+UNJUDGED = {'bad-program': 'BAD', 'gc-split': 'GC-SPLIT'}
 
 JAVA_CRASH = re.compile(
     r'(Exception in thread|^\s+at (graalgo|com\.oracle|java|jdk|org\.graalvm)\.|'
@@ -110,18 +119,33 @@ class Toolchain:
         except subprocess.TimeoutExpired as e:
             return 'timeout', e.stdout or b'', (e.stderr or b'').decode('utf-8', 'replace')
 
+    def build_gc(self, moddir, exe, *flags):
+        return subprocess.run([self.go, 'build', *flags, '-o', exe, '.'], cwd=moddir,
+                              env=self.build_env, capture_output=True, text=True)
+
+    def build_gg(self, moddir, exe):
+        return subprocess.run(['nice', '-n', '10', self.go, 'build', '-overlay',
+                               self.env['TOOLEXEC_OVERLAY'], '-toolexec',
+                               self.env['TOOLEXEC_TOOL'], '-o', exe, '.'],
+                              cwd=moddir, env=self.gg_build_env, capture_output=True, text=True)
+
+    def unoptimized_gc(self, moddir):
+        """gc's second opinion, (exit, stdout, normalized stderr) of the program
+        built without optimizations and inlining; None if that build fails."""
+        exe = os.path.join(moddir, 'gc-noopt.bin')
+        if self.build_gc(moddir, exe, '-gcflags=all=-N -l').returncode != 0:
+            return None
+        rc, out, err = self._run(exe, False)
+        return rc, out, self.normalize(err, False)
+
     def evaluate(self, moddir):
         """Build and run moddir under both legs -> (class, signature, detail)."""
         gc_bin = os.path.join(moddir, 'gc.bin')
         gg_bin = os.path.join(moddir, 'gg.bin')
-        b = subprocess.run([self.go, 'build', '-o', gc_bin, '.'], cwd=moddir,
-                           env=self.build_env, capture_output=True, text=True)
+        b = self.build_gc(moddir, gc_bin)
         if b.returncode != 0:
             return 'bad-program', 'gc build', first_line(b.stderr)
-        b = subprocess.run(['nice', '-n', '10', self.go, 'build', '-overlay',
-                            self.env['TOOLEXEC_OVERLAY'], '-toolexec',
-                            self.env['TOOLEXEC_TOOL'], '-o', gg_bin, '.'],
-                           cwd=moddir, env=self.gg_build_env, capture_output=True, text=True)
+        b = self.build_gg(moddir, gg_bin)
         if b.returncode != 0:
             msg = [l for l in b.stderr.splitlines() if not l.startswith('#')]
             return 'gg-build', sig_text(msg[0] if msg else 'no output'), b.stderr[:4000]
@@ -149,11 +173,14 @@ class Toolchain:
             exc = re.search(r'((?:java|com|org|graalgo)\.[\w.$]+(?:Error|Exception))(?::\s*([^\n]*))?', gg_err)
             return 'gg-crash', sig_text(exc.group(0) if exc else m.group(0)), detail
         if gc_rc != gg_rc:
-            return 'diverge', 'exit %s vs gc %s' % (gg_rc, gc_rc), detail
-        if gc_out != gg_out:
-            return 'diverge', 'stdout: ' + first_diff(gc_out.decode('utf-8', 'replace'),
-                                                     gg_out.decode('utf-8', 'replace')), detail
-        return 'diverge', 'stderr: ' + first_diff(gc_nerr, gg_nerr), detail
+            sig = 'exit %s vs gc %s' % (gg_rc, gc_rc)
+        elif gc_out != gg_out:
+            sig = 'stdout: ' + first_diff(gc_out.decode('utf-8', 'replace'),
+                                          gg_out.decode('utf-8', 'replace'))
+        else:
+            sig = 'stderr: ' + first_diff(gc_nerr, gg_nerr)
+        split = self.unoptimized_gc(moddir) == (gg_rc, gg_out, gg_nerr)
+        return 'gc-split' if split else 'diverge', sig, detail
 
 
 def load_sibling(name):
@@ -391,12 +418,12 @@ def run(args, scratch):
                 verdict = 'KNOWN ' + kn[0]
             else:
                 verdict = 'DRIFT ' + kn[0]
-        elif cls == 'bad-program':
-            verdict = 'BAD'
+        elif cls in UNJUDGED:
+            verdict = UNJUDGED[cls]
         elif cls != 'match':
             verdict = 'NEW'
         failing = verdict.split()[0] in ('NEW', 'DRIFT', 'STALE')
-        if failing or verdict == 'BAD':
+        if failing or verdict in UNJUDGED.values():
             bad += failing
             print('%s %s [%s] %s' % (verdict, name, cls, sig))
             if args.v and isinstance(detail, dict):
@@ -451,7 +478,7 @@ def run(args, scratch):
         '%s %d' % (c, counts[c]) for c in sorted(counts))))
     sigs = {}
     for name, cls, sig, verdict, _ in outcomes:
-        if cls not in ('match', 'bad-program'):
+        if cls != 'match' and cls not in UNJUDGED:
             sigs.setdefault((cls, sig), []).append(name)
     if sigs:
         print('fuzz: distinct failure signatures:')
