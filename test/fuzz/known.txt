@@ -4,3 +4,4 @@
 # that class and signature is KNOWN; one that diverges otherwise is DRIFT,
 # one that matches gc is STALE (fixed: delete the line, and move a repro/
 # program to the gate it belongs to). Every id is a row of docs/dev/bugs.md.
+test/fuzz/corpus/numeric/shift_zero_ext.go BUG-0330 gc-split stderr: gc='13' gg='4294967309'

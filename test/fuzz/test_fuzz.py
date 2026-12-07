@@ -3,9 +3,9 @@
 before the run): the generator is seeded, the minimizer keeps the failure
 and drops the rest, the known-divergence register refuses an id that
 docs/dev/bugs.md does not have, signatures collapse run-specific numbers, and
-a divergence is excused only when gc's unoptimized build behaves as graalgo.
+a divergence is gc's (gc-split) only when its unoptimized build behaves as
+graalgo.
 """
-import argparse
 import contextlib
 import importlib.util
 import io
@@ -13,7 +13,6 @@ import os
 import subprocess
 import tempfile
 import unittest
-from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -57,10 +56,14 @@ class ScriptedToolchain(run.Toolchain):
         self.legs = {name.replace('_', '-') + '.bin': leg for name, leg in legs.items()}
 
     def build_gc(self, moddir, exe, *flags):
-        ok = self.legs[os.path.basename(exe)] is not None
-        return subprocess.CompletedProcess(flags, 0 if ok else 1, '', '')
+        name = os.path.basename(exe)
+        want = ('-gcflags=all=-N -l',) if name == 'gc-noopt.bin' else ()
+        assert flags == want, (name, flags)
+        return self.build_gg(moddir, exe)
 
-    build_gg = build_gc
+    def build_gg(self, moddir, exe):
+        ok = self.legs[os.path.basename(exe)] is not None
+        return subprocess.CompletedProcess([], 0 if ok else 1, '', '')
 
     def _run(self, exe, gg):
         return self.legs[os.path.basename(exe)]
@@ -81,20 +84,9 @@ class FuzzTest(unittest.TestCase):
                 (a, None, b, 'diverge'),  # no second opinion: graalgo stays blamed
                 (a, (1, b'', 'b\n'), b, 'diverge'),  # the exit status counts
                 (a, (0, b'x', 'b\n'), b, 'diverge'),  # so does stdout
-                (a, crash, crash, 'gg-crash')):  # a crash is never excused
+                (a, crash, crash, 'gg-crash')):  # a crash is never gc's
             tc = ScriptedToolchain(gc=gc, gc_noopt=gc_noopt, gg=gg)
             self.assertEqual(tc.evaluate('m')[0], want, (gc, gc_noopt, gg))
-
-    def test_split_is_reported_and_passes(self):
-        for cls, status, line in (('gc-split', 0, 'GC-SPLIT '), ('diverge', 1, 'NEW ')):
-            tc = mock.Mock()
-            tc.evaluate.return_value = (cls, 'stdout: x', {})
-            args = argparse.Namespace(programs=[os.path.join(run.HERE, 'gen.py')], corpus=False,
-                                      gen=0, seed=1, minimize=None, report=None, keep=None, v=False)
-            with tempfile.TemporaryDirectory() as w, mock.patch.object(run, 'Toolchain', return_value=tc), \
-                    contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(run.run(args, w), status, cls)
-            self.assertIn(line + 'test/fuzz/gen.py [%s]' % cls, out.getvalue())
 
     def test_generator_seeded(self):
         self.assertEqual(gen.generate(7), gen.generate(7))
@@ -151,7 +143,7 @@ class FuzzTest(unittest.TestCase):
         known = run.load_known(os.path.join(run.HERE, 'known.txt'))
         for prog, (_bug, cls, _sig) in known.items():
             self.assertTrue(os.path.exists(os.path.join(run.ROOT, prog)), prog)
-            self.assertIn(cls, ('diverge', 'gg-crash', 'gg-build', 'timeout'))
+            self.assertIn(cls, ('diverge', 'gc-split', 'gg-crash', 'gg-build', 'timeout'))
 
     def test_sig_text(self):
         self.assertEqual(run.sig_text('main.go:12:3: x 0x1f'), run.sig_text('main.go:9:1: x 0xab'))

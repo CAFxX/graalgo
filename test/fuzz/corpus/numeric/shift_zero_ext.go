@@ -1,6 +1,6 @@
 // A uint32 constant with the high bit set, shifted by a count gc learns is 0
 // only after inlining, then zero-extended: go1.27.1 sign-extends it and
-// prints 13 (BUG-0330; run.py reports gc-split, and match once gc is fixed).
+// prints 13 (BUG-0330, listed in known.txt as gc-split).
 package main
 
 func zero(xs ...uint8) (s uint8) {

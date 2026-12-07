@@ -22,8 +22,8 @@ status. Each program is classified:
                 optimizations and inlining behaves as graalgo does and its
                 default build does not (a gc compiler bug, or behavior gc
                 leaves open). Asked only of a diverge, so a crash, timeout or
-                build failure of graalgo is never excused; reported, not a
-                failure
+                build failure of graalgo never gets this class. It fails like
+                a divergence until listed: the class says where to look
 
 Programs: hand-crafted ones (a `package main` .go file, or a directory with
 a go.mod), and/or N programs of test/fuzz/gen.py (--gen N --seed S).
@@ -32,8 +32,7 @@ Known divergences: test/fuzz/known.txt lists `<program> <BUG-id> <class>
 <signature>` lines; a listed program that diverges with that class and
 signature is KNOWN (not a failure), one that diverges otherwise is DRIFT,
 one that matches is STALE (move it to a gate). Exit status: 0 when every
-outcome is match/KNOWN/BAD/GC-SPLIT, 1 on a NEW/DRIFT/STALE outcome, 3 on
-infra failure.
+outcome is match/KNOWN, 1 on a NEW/DRIFT/STALE outcome, 3 on infra failure.
 
 --minimize OUT_DIR delta-debugs every new failing program (line ddmin with
 balanced-brace block removal) down to a program that still fails with the
@@ -60,8 +59,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 INFRA_EXIT = 3
-# Outcomes of an unlisted program that are printed but blame nobody.
-UNJUDGED = {'bad-program': 'BAD', 'gc-split': 'GC-SPLIT'}
 
 JAVA_CRASH = re.compile(
     r'(Exception in thread|^\s+at (graalgo|com\.oracle|java|jdk|org\.graalvm)\.|'
@@ -418,12 +415,12 @@ def run(args, scratch):
                 verdict = 'KNOWN ' + kn[0]
             else:
                 verdict = 'DRIFT ' + kn[0]
-        elif cls in UNJUDGED:
-            verdict = UNJUDGED[cls]
+        elif cls == 'bad-program':
+            verdict = 'BAD'
         elif cls != 'match':
             verdict = 'NEW'
         failing = verdict.split()[0] in ('NEW', 'DRIFT', 'STALE')
-        if failing or verdict in UNJUDGED.values():
+        if failing or verdict == 'BAD':
             bad += failing
             print('%s %s [%s] %s' % (verdict, name, cls, sig))
             if args.v and isinstance(detail, dict):
@@ -478,7 +475,7 @@ def run(args, scratch):
         '%s %d' % (c, counts[c]) for c in sorted(counts))))
     sigs = {}
     for name, cls, sig, verdict, _ in outcomes:
-        if cls != 'match' and cls not in UNJUDGED:
+        if cls not in ('match', 'bad-program'):
             sigs.setdefault((cls, sig), []).append(name)
     if sigs:
         print('fuzz: distinct failure signatures:')
