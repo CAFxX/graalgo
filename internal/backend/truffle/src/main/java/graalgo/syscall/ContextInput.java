@@ -53,8 +53,8 @@ public final class ContextInput {
             }
             int want = Math.min(n, CHUNK);
             if (!ready()) {
-                reading = true;
                 BlockingCall.offPool().execute(() -> fill(want));
+                reading = true; // after it: a pool that refuses leaves no read under way
                 return null;
             }
             if (errno == 0) {
