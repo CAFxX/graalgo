@@ -52,6 +52,8 @@ public final class PtrConvTest {
         int identity;
         int built;
         int fatal;
+        /** Plan answers for interior pointers into a backing store. */
+        int interiorHits;
 
         Site(GoType u, boolean sliced) {
             this.u = u;
@@ -70,6 +72,7 @@ public final class PtrConvTest {
                     check(want != null, "seed " + seed + ": a plan answers where the generic path raises: " + p);
                     check(PtrConv.identical(r, want), "seed " + seed + ": plan answer differs from the generic one for " + p);
                     hits++;
+                    interiorHits += p instanceof Ptr q && q.obj().type.kind == GoType.BACKING ? 1 : 0;
                     return r;
                 }
             }
@@ -111,7 +114,21 @@ public final class PtrConvTest {
                 ps.add(Ptr.make(obj, l.prim, l.ref, l.byt));
             }
         }
+        if (backing && lt.elem.nLeaves() > 0) {
+            // &s[i] and pointers to its members: any element up to the end, any leaf of it.
+            int count_ = (int) (ext / es);
+            for (int i = 0; i < count; i++) {
+                ps.add(interior(obj, rnd.nextInt(count_ + 1), rnd.nextInt(lt.elem.nLeaves())));
+            }
+        }
         return ps;
+    }
+
+    /** The pointer to leaf {@code j} of element {@code i} of a backing store. */
+    private static Object interior(Flat store, int i, int j) {
+        GoType elem = store.type.elem;
+        GoType.Leaf l = elem.leafAt(elem.gcOffOfLeaf(j));
+        return Ptr.make(store, i * elem.nPrim() + l.prim, i * elem.nRef() + l.ref, i * elem.nByte() + l.byt);
     }
 
     /** The type of a random first member of {@code t}, at any depth (possibly {@code t} itself). */
@@ -136,6 +153,7 @@ public final class PtrConvTest {
         int built = 0;
         int fatal = 0;
         int views = 0;
+        int interior = 0;
         for (int s = 0; s < sites; s++) {
             GoType lt = rt.type(3);
             boolean backing = rt.rnd.nextInt(3) == 0 && lt.gcSize() > 0;
@@ -168,9 +186,10 @@ public final class PtrConvTest {
             identity += site.identity;
             built += site.built;
             fatal += site.fatal;
+            interior += site.interiorHits;
         }
-        check(hits > 1000 && built > 100 && fatal > 100 && views > 1000 && identity > 100,
-                "seed " + seed + ": the property exercises plans (hits " + hits + ", identity " + identity + ", built " + built
+        check(hits > 1000 && built > 100 && fatal > 100 && views > 1000 && identity > 100 && interior > 1000,
+                "seed " + seed + ": the property exercises plans (hits " + hits + ", interior " + interior + ", identity " + identity + ", built " + built
                         + ", fatal " + fatal + ")");
     }
 
@@ -242,7 +261,6 @@ public final class PtrConvTest {
                 check(cache.convert(null, o) == o, "the start of an object whose first leaf is an int64 converts to itself, as a [1]int64");
             }
             check(cache.planCount() == PtrConvCache.PLANS, "plans stop at the limit: " + cache.planCount());
-            check(!cache.isRecording(), "a full site stops recording");
         }
         Object word = "a word that is no pointer";
         check(cache.convert(null, null) == null && cache.convert(null, word) == word, "nil and non-pointer words convert to themselves");
@@ -278,35 +296,42 @@ public final class PtrConvTest {
             final int first = t;
             Thread w = new Thread(() -> {
                 try {
-                    for (int r = 0; r < rounds; r++) {
+                    while (true) {
                         go.await();
                         PtrConvCache cache = site.get();
-                        for (int i = 0; i < keys; i++) {
-                            Flat o = objs.get((first + i) % keys);
-                            check(cache.convert(null, o) == o, "an object whose first leaf is an int64 converts to itself");
+                        if (cache == null) {
+                            return;
+                        }
+                        // A failure must not leave the barrier: the others would wait forever.
+                        try {
+                            for (int i = 0; i < keys; i++) {
+                                Flat o = objs.get((first + i) % keys);
+                                check(cache.convert(null, o) == o, "an object whose first leaf is an int64 converts to itself");
+                            }
+                        } catch (Throwable e) {
+                            failure.compareAndSet(null, e);
                         }
                         go.await();
                     }
-                } catch (Throwable e) {
+                } catch (InterruptedException | java.util.concurrent.BrokenBarrierException e) {
                     failure.compareAndSet(null, e);
-                    go.reset();
                 }
             });
             w.setDaemon(true);
             w.start();
             workers.add(w);
         }
-        try {
-            for (int r = 0; r < rounds && failure.get() == null; r++) {
-                site.set(new PtrConvCache(pointee, false));
-                go.await();
-                go.await();
-                check(failure.get() != null || site.get().planCount() == keys,
-                        "one plan per key: " + site.get().planCount() + " of " + keys + " (round " + r + ")");
+        for (int r = 0; r < rounds && failure.get() == null; r++) {
+            site.set(new PtrConvCache(pointee, false));
+            go.await();
+            go.await();
+            if (site.get().planCount() != keys) {
+                failure.compareAndSet(null, new AssertionError(
+                        "one plan per key: " + site.get().planCount() + " of " + keys + " (round " + r + ")"));
             }
-        } catch (java.util.concurrent.BrokenBarrierException e) {
-            // a worker failed: reported below
         }
+        site.set(null); // releases the workers
+        go.await();
         for (Thread w : workers) {
             w.join();
         }
@@ -315,40 +340,65 @@ public final class PtrConvTest {
         }
     }
 
-    /** A site remembers the type of its last identity conversion; a backing store (no type) is never one. */
+    /** A site remembers the type of its last identity conversion; a backing store is never one. */
     public void testIdentityMemoIsExactAndNeverCoversBackingStores() {
         RandomTypes rt = new RandomTypes(RandomTypes.seed());
         GoType int64 = rt.table.basic(GoType.INT64);
         GoType holder = rt.table.struct(new GoType.Field[] {new GoType.Field("A", "", int64, false, ""),
             new GoType.Field("B", "", int64, false, "")});
         PtrConvCache cache = new PtrConvCache(int64, false);
+        // An object without a layout type has the memo's initial value, null: it is no hit, and
+        // the generic path rejects it.
+        Flat untyped = new Flat(null, new long[1], Flat.NO_REFS, Flat.NO_BYTES);
+        try {
+            Object got = cache.convert(null, untyped);
+            check(false, "an object without a layout converted: " + got);
+        } catch (IllegalStateException e) {
+            check(e.getMessage().contains("without a layout"), e.getMessage());
+        }
         Flat h = holder.zeroFlat();
         Flat other = holder.zeroFlat();
         for (int i = 0; i < 3; i++) {
             check(cache.convert(null, h) == h && cache.convert(null, other) == other, "a struct that starts with an int64 is one");
         }
         check(cache.planCount() == 0, "the identity rule needs no plan: " + cache.planCount());
-        // A byte store has the type null, the memo's initial value, and no int64 at its start.
         Flat bytes = RandomTypes.backing(rt.table.basic(GoType.INT8), 16);
         Object want = Unsafe.convert(null, bytes, int64);
         Object got = cache.convert(null, bytes);
         check(PtrConv.identical(got, want) && want != bytes, "a backing store of bytes is no int64: " + got);
     }
 
-    /** A site whose operands no plan covers gives up after a bounded number of tries. */
-    public void testSiteGivesUpOnOperandsWithoutAPlan() {
+    /**
+     * {@code (*[2]int64)(unsafe.Pointer(&s[i]))}: one plan for every element past the first,
+     * whose last one straddles the store.
+     */
+    public void testInteriorPointersIntoABackingStoreShareAPlan() {
         RandomTypes rt = new RandomTypes(RandomTypes.seed());
         GoType int64 = rt.table.basic(GoType.INT64);
-        GoType pair = rt.table.array(2, int64);
-        PtrConvCache cache = new PtrConvCache(int64, false);
-        Flat store = RandomTypes.backing(pair, 64);
-        int n = 0;
-        // Interior pointers into a backing store have no plan (the positions repeat per element).
-        for (int e = 1; e < 64; e++) {
-            Object p = Ptr.make(store, 2 * e, 0, 0);
-            check(cache.convert(null, p) == p, "an interior pointer to an int64 converts to itself");
-            n++;
+        PtrConvCache cache = new PtrConvCache(rt.table.array(2, int64), false);
+        Flat store = RandomTypes.backing(int64, 64);
+        for (int e = 1; e < 63; e++) {
+            Object p = Ptr.make(store, e, 0, 0);
+            check(cache.convert(null, p) == p, "two int64s from element " + e + " are the same pointer");
         }
-        check(cache.planCount() == 0 && !cache.isRecording(), "gave up after " + PtrConvCache.GIVE_UP + " of " + n + " operands");
+        check(cache.planCount() == 1, "one plan for every element: " + cache.planCount());
+        check(generic(Ptr.make(store, 63, 0, 0), rt.table.array(2, int64), false) == null, "the last element has no second one");
+        PtrConv plan = PtrConv.build(Ptr.make(store, 1, 0, 0), Ptr.make(store, 1, 0, 0), rt.table.array(2, int64), false);
+        check(plan.apply(Ptr.make(store, 63, 0, 0)) == PtrConv.MISS, "the plan declines where the generic path raises");
+    }
+
+    /** Operands no plan covers (a store of zero-size elements) never stop a site from planning others. */
+    public void testOperandsWithoutAPlanDoNotStopRecording() {
+        RandomTypes rt = new RandomTypes(RandomTypes.seed());
+        GoType int8 = rt.table.basic(GoType.INT8);
+        PtrConvCache cache = new PtrConvCache(int8, false);
+        Flat empty = RandomTypes.backing(rt.table.struct(new GoType.Field[0]), 4);
+        for (int i = 0; i < 100; i++) {
+            Object got = cache.convert(null, empty);
+            check(PtrConv.identical(got, new View(empty, 0)), "a byte at the end of a zero-size store is a view: " + got);
+        }
+        check(cache.planCount() == 0, "no plan for a zero-size element");
+        Flat bytes = RandomTypes.backing(int8, 4);
+        check(cache.convert(null, bytes) == bytes && cache.planCount() == 1, "a later key is still planned: " + cache.planCount());
     }
 }

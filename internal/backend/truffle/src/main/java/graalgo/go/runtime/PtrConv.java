@@ -23,7 +23,9 @@ import graalgo.go.values.View;
  * repeats per element. The answer depends on the position inside an element and on the extent,
  * which is read from the object: the plan re-derives {@code Unsafe.typed}'s checks from
  * constants. A pointer to element {@code i} is the pointer to element 0 shifted by {@code i}
- * elements' slot counts.
+ * elements' slot counts, so the position of an interior {@link Ptr} ({@code &s[i]}) is the sum
+ * of its slot offsets modulo the element's leaf count (the sum is all the generic path reads of
+ * them), and that of a view its byte offset modulo the element's size.
  * </ul>
  *
  * Whatever the generic path rejects (the checkptr fatal errors) or no plan covers is {@link
@@ -53,8 +55,7 @@ public abstract sealed class PtrConv {
      * Its size covers {@code u}'s, offset 0 is aligned, and the leaves coincide, so
      * {@code Unsafe.typed} and {@code convertSliced} return {@code p}.
      */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static boolean isIdentity(Object p, GoType u) {
+    static boolean isIdentity(Object p, GoType u) {
         return p instanceof Flat f && f.type != null && f.type.startsWith(u);
     }
 
@@ -66,11 +67,9 @@ public abstract sealed class PtrConv {
      * {@code q} for it; null when no plan covers it. A plan reproduces {@code q} for every operand
      * of its key ({@link #apply}), which {@code PtrConvTest} checks against the generic path.
      */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static PtrConv build(Object p, Object q, GoType u, boolean sliced) {
+    static PtrConv build(Object p, Object q, GoType u, boolean sliced) {
         Flat obj;
         int shape;
-        long off = 0; // of a view: the byte offset; the position of an object's start or of an interior pointer is not needed
         if (p instanceof Flat f) {
             obj = f;
             shape = FLAT;
@@ -80,7 +79,6 @@ public abstract sealed class PtrConv {
         } else if (p instanceof View v) {
             obj = v.obj();
             shape = VIEW;
-            off = v.off();
         } else {
             return null;
         }
@@ -88,7 +86,7 @@ public abstract sealed class PtrConv {
         if (lt == null) {
             return null;
         }
-        PtrConv plan = lt.kind == GoType.BACKING ? Periodic.of(shape, lt, off, u, sliced) : Fixed.of(p, q, shape, obj, lt);
+        PtrConv plan = lt.kind == GoType.BACKING ? Periodic.of(p, shape, lt, u, sliced) : Fixed.of(p, q, shape, obj, lt);
         if (plan != null && !identical(plan.apply(p), q)) {
             throw new IllegalStateException("pointer conversion plan disagrees with the generic path for " + lt.key);
         }
@@ -193,6 +191,9 @@ public abstract sealed class PtrConv {
         private final int np;
         private final int nr;
         private final int nb;
+        /** Of an interior pointer: the leaves of an element and the one of them this plan covers. */
+        private final int leaves;
+        private final int leaf;
         /** The pointee's gc size and alignment, and whether its alignment is checked. */
         private final long size;
         private final long align;
@@ -206,8 +207,11 @@ public abstract sealed class PtrConv {
         private final int rb0;
         private final int bb;
 
-        private Periodic(int shape, GoType lt, long period, long cls, GoType u, boolean sliced, boolean coincides, int pb, int rb0, int bb) {
+        private Periodic(int shape, GoType lt, long period, long cls, int leaf, GoType u, boolean sliced, boolean coincides, int pb, int rb0,
+                int bb) {
             super(shape, lt);
+            this.leaves = lt.elem.nLeaves();
+            this.leaf = leaf;
             this.period = period;
             this.cls = cls;
             this.np = lt.elem.nPrim();
@@ -223,12 +227,19 @@ public abstract sealed class PtrConv {
             this.bb = bb;
         }
 
-        static Periodic of(int shape, GoType lt, long off, GoType u, boolean sliced) {
+        static Periodic of(Object p, int shape, GoType lt, GoType u, boolean sliced) {
             long es = lt.elem.gcSize();
-            if (shape == PTR || es <= 0 || off < 0) {
+            if (es <= 0) {
                 return null;
             }
-            long cls = off % es;
+            int leaf = 0;
+            long cls = 0; // an object's start
+            if (p instanceof Ptr r) {
+                leaf = (r.prim() + r.ref() + r.byt()) % lt.elem.nLeaves();
+                cls = lt.elem.gcOffOfLeaf(leaf);
+            } else if (p instanceof View v) {
+                cls = v.off() % es;
+            }
             boolean coin = Unsafe.coincides(lt, cls, u);
             int pb = 0;
             int rb = 0;
@@ -244,7 +255,7 @@ public abstract sealed class PtrConv {
                 rb = l.ref - lt.elem.nRef();
                 bb = l.byt - lt.elem.nByte();
             }
-            return new Periodic(shape, lt, es, cls, u, sliced, coin, pb, rb, bb);
+            return new Periodic(shape, lt, es, cls, leaf, u, sliced, coin, pb, rb, bb);
         }
 
         @Override
@@ -257,6 +268,16 @@ public abstract sealed class PtrConv {
                 }
                 obj = f;
                 off = 0;
+            } else if (shape == PTR) {
+                if (!(p instanceof Ptr r) || r.obj().type != lt) {
+                    return MISS;
+                }
+                int k = r.prim() + r.ref() + r.byt();
+                if (k % leaves != leaf) {
+                    return MISS;
+                }
+                obj = r.obj();
+                off = k / leaves * period + cls;
             } else {
                 if (!(p instanceof View v) || v.obj().type != lt || v.off() < 0 || v.off() % period != cls) {
                     return MISS;

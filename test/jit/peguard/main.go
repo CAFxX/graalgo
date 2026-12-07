@@ -138,7 +138,7 @@ func pair(p unsafe.Pointer) *[2]int64 { return (*[2]int64)(p) }
 func guardUnsafe(vals []int64, many []unsafe.Pointer) int64 {
 	var t int64
 	for i := 0; i+1 < len(vals); i++ {
-		t += (*pair(unsafe.Pointer(&vals[i])))[1] // an element of a backing store, any position
+		t += (*pair(unsafe.Pointer(&vals[i])))[1] // one plan for element 0, one for all the others
 		t += *firstWord(unsafe.Add(unsafe.Pointer(&vals[0]), 8*i))
 	}
 	var s struct {

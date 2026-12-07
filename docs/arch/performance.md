@@ -272,9 +272,8 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
    4.9×, `reqpipe` 4.3×, `deflate` 4.7× steady): 35–40 % of `jsonrt` and
    `tmplrender` samples (11–16 % of `reqpipe`) are `Unsafes.ToPtr`
    conversions and `Unsafe.load*/store*` accesses that leave compiled code
-   through a `@TruffleBoundary` and walk `GoType` leaf tables. The
-   identity cache of `ToPtr` holds 4 `Flat`/`Ptr` hits and nothing else
-   (addressed by §8.6).
+   through a `@TruffleBoundary` and walk `GoType` leaf tables
+   (conversions addressed by §8.6; the accesses remain).
 2. **Scheduler: one drainer thread, 4–5 boxed tokens per goroutine
    lifecycle** (`goroutines` 25–33×, spawn 6×; `chanpingpong` 4.5×;
    `workerpool` 6–9× under load). **Done 2026-12-06** (§8.5,
@@ -704,14 +703,17 @@ Gap 1 of §8.4. `PtrConvCache` (one per conversion site: `Unsafes.ToPtr`,
 `Mem.LoadRef` of a view) keeps up to 8 `PtrConv` plans, pure functions of
 (shape of the operand, referent layout type, position): a fixed-size
 object's answer is one constant outcome; a slice's backing store is keyed
-by the position inside an element and reads its extent from the object (so
+by the position inside an element, for views and for interior pointers
+(`&s[i]`), and reads its extent from the object (so
 400 absolute offsets of one `jsonrt` backing store are one plan, and the
 extent check of `typed` is re-derived on every call). The start of an
 object whose type starts with the pointee (`*rtype`, `*abi.Type` over every
 descriptor) is an identity with a one-type memo per site, no plan.
-`Unsafe.add` inside the referent and `GoType.leafAt`/`gcOffOfLeaf` (a lazy
-per-type byte table, up to 1024 bytes) take no boundary and no walk. The
-generic path stays the fallback and raises the checkptr fatals.
+`Unsafe.add` inside the referent takes no boundary.
+`GoType.leafAt`/`gcOffOfLeaf` are still boundaries but answer from lazy
+per-type tables (up to 1024 bytes or leaves) without a walk. The generic
+path stays the fallback, one boundary call per miss, and raises the
+checkptr fatals.
 
 - Boundary calls of `Unsafe.convert` over 12 s (instrumented build,
   reverted; the new runs did more rounds): `jsonrt` 6.3 M -> 0.38 M,
@@ -729,6 +731,13 @@ generic path stays the fallback and raises the checkptr fatals.
   `reqpipe` 11.7 -> 10.2 (-13 %). The predicted -15..-30 % holds for CPU
   on `jsonrt` only; wall time gains less because the JIT threads and the
   drainer share the loaded host.
+- Review follow-up (2026-12-07: plans for interior pointers into backing
+  stores, one boundary call per miss; 3 interleaved reps of 20 s, host load
+  13-18): per round, `jsonrt` boundary calls out of the cache 52.7k -> 49.7k
+  and `reqpipe` 20.8k -> 20.5k. Wall (steady p25) and CPU per round are within
+  noise on both and on `tmplrender`'s wall (17.5 -> 16.9 ms). Most calls left
+  are identity conversions that miss the one-type memo (conversions proper:
+  `jsonrt` 1.9k per round, `reqpipe` none after warm-up).
 - BUG-0260: the old identity cache keyed a backing store by layout type
   only, so a conversion's straddle check depended on call history; plans
   read the extent from the object (gate program
