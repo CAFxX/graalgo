@@ -29,8 +29,8 @@ start=.tmp/preland-start
 # Variables that make a gate do less than the whole: program, benchmark, class,
 # shard and coverage selections, imgcheck's mutant switch, and a forward-only
 # base other than the default.
-NARROWING='[A-Z0-9_]+_PROGRAMS|M1A_BENCH|IMGCHECK_ARGS|JAVA_(FAST|SLOW|COV)_[A-Z]+|THREAD_MODE_[A-Z0-9]+'
-NARROWING+='|GATE_SHARD|GATE_BASE|COVERAGE_CHECK|COVERAGE_GATES'
+NARROWING='[A-Z0-9_]+_PROGRAMS|M1A_BENCH|IMGCHECK_ARGS|JAVA_(FAST|SLOW)_[A-Z]+|JAVA_TIMED|THREAD_MODE_[A-Z0-9]+'
+NARROWING+='|GATE_SHARD|GATE_BASE'
 
 require_clean() {
     local dirt

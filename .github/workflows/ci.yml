@@ -48,17 +48,19 @@ on:
 
 jobs:
   build-and-check:
-    # Four parallel jobs (runners are free and parallel; one 4-vCPU runner
+    # Six parallel jobs (runners are free and parallel; one 4-vCPU runner
     # was CPU-bound at ~12 min): each runs the setup targets and one shard
     # of the gate list (test/lib/gates.py --shard: longest-first over the
     # runner baseline's wall times, disjoint shards whose union is the whole
     # list, checked by test/lib/test_gates.py), then the drift check over
-    # what its gates wrote. A red shard is a red run.
-    name: build-and-check (${{ matrix.shard }}/4)
+    # what its gates wrote. A red shard is a red run. The coverage units run
+    # instrumented here, once (GATE_COVER), and the `coverage` job below
+    # merges what the shards leave.
+    name: build-and-check (${{ matrix.shard }}/6)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -69,6 +71,9 @@ jobs:
       # (f) refuses changed/removed LOCKED-TEXT.sum lines and status
       # regressions. Used by the step below and by `make check` (make all).
       GATE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # as the dev host measured the coverage floors
+      GRAALGO_JAVA_OPTS: -Xmx2g -XX:ActiveProcessorCount=4
+      JAVA_TEST_OPTS: -Xmx2g -XX:ActiveProcessorCount=4
     steps:
       - uses: actions/checkout@v4
         with:
@@ -136,7 +141,7 @@ jobs:
 
       - name: make all + harness self-test (this shard), timed and tiered
         # `make test-times` runs exactly `make all`'s list (test/lib/gates.py
-        # reads the `all:` rule) plus test-diffharness (the harness
+        # reads the `all:` rule) plus coverage-java-unit and test-diffharness (the harness
         # self-test: build/vet/unit tests of diffharness and its comparator
         # gc-vs-gc — no false positives, rerun stability, sensitivity to
         # mutated corpus programs; graalgo-vs-gc is snapshot-check, mutating
@@ -155,10 +160,30 @@ jobs:
           DH_TIMEOUT: "90"
           GATE_TIER_BASE: ${{ github.ref != 'refs/heads/master' && (github.event.pull_request.base.sha || github.event.before) || '' }}
           GATE_CACHE: ${{ steps.gates-cache.outputs.cache-matched-key != '' && 'warm' || 'cold' }}
-          GATE_SHARD: ${{ matrix.shard }}/4
-        run: make test-times GATE_JOBS=2 RATCHET=fail GATE_BASELINE=test/duration-baseline-ci.json TARGETS="all test-diffharness" GATE_TIMES="$RUNNER_TEMP/gate-times.json"
+          GATE_SHARD: ${{ matrix.shard }}/6
+          GATE_COVER: .tmp/coverage/raw
+        run: make test-times GATE_JOBS=2 RATCHET=fail GATE_BASELINE=test/duration-baseline-ci.json TARGETS="all coverage-java-unit test-diffharness" GATE_TIMES="$RUNNER_TEMP/gate-times.json"
 
-      - name: Upload the gate times (re-record test/duration-baseline-ci.json from all four)
+      - name: Upload the raw coverage data
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-part-${{ matrix.shard }}
+          path: |
+            .tmp/coverage/raw/
+            !.tmp/coverage/raw/go/covdata/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Upload the classes the coverage data is about
+        if: matrix.shard == 1  # every shard builds the same; the merge checks their digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-classes
+          path: internal/backend/truffle/out/classes/
+          if-no-files-found: ignore  # a docs-tier run builds none
+
+      - name: Upload the gate times (re-record test/duration-baseline-ci.json from all six)
         if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
@@ -184,124 +209,48 @@ jobs:
             echo "DRIFT: make all left modified or untracked files:"; git status --porcelain --untracked-files=all; exit 1
           fi
 
-  coverage-collect:
-    # Coverage of the new path, ratcheted per package against
-    # test/coverage-floors.json (`make coverage`; docs/dev/test-standards.md),
-    # collected in parallel parts (test/lib/coverage_run.sh collect UNIT...:
-    # one runner per part, balanced by the gate times of coverage run
-    # 47521427226) and merged and checked by the `coverage` job below. Its own
-    # jobs: no shard waits for them, and the shards' gates stay uninstrumented.
-    # (go-unit floors are test-toolexec's, in a shard; that floors only rise
-    # is check-repo's.) The union of the parts' units is coverage_run.sh's
-    # whole list: `coverage.py complete` fails the merge on a unit no part ran.
-    name: coverage-collect (${{ matrix.part }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {part: unit, units: "java-unit test-m1c test-imgcheck test-m1w13", jobs: 2, classes: true}
-          - {part: go, units: "go test-m1d", jobs: 1}
-          - {part: m1a, units: "test-m1a", jobs: 1}
-          - {part: gotest, units: "test-gotest", jobs: 1}
-          - {part: modes, units: "test-goroutine-modes", jobs: 1}
-          - {part: m1r, units: "test-m1r", jobs: 1}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      # as the dev host measured the floors
-      GRAALGO_JAVA_OPTS: -Xmx2g -XX:ActiveProcessorCount=4
-      JAVA_TEST_OPTS: -Xmx2g -XX:ActiveProcessorCount=4
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up GraalVM JDK 25
-        uses: graalvm/setup-graalvm@v1
-        with:
-          java-version: '25.0.4'  # pinned: docs/dev/ENV.md + lib/*-25.0.4.1.1.jar
-          distribution: 'graalvm'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Export GRAALVM_HOME
-        run: echo "GRAALVM_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
-
-      - name: Set up Go 1.27
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: false
-
-      - name: Export GO for the Makefiles
-        run: echo "GO=$(which go)" >> "$GITHUB_ENV"
-
-      - name: Restore the Go build cache and the gc-oracle cache (the shards save them)
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cache/go-build
-            .tmp/gc-oracle
-          key: gates-${{ runner.os }}-go1.27.1-coverage-${{ github.sha }}
-          restore-keys: |
-            gates-${{ runner.os }}-go1.27.1-
-
-      - name: Build (every part builds the same classes, the merge checks their digest)
-        run: make generate build java-test-classes
-
-      - name: Collect ${{ matrix.units }}
-        run: test/lib/coverage_run.sh collect ${{ matrix.units }}
-        env:
-          COVERAGE_JOBS: ${{ matrix.jobs }}
-
-      - name: Upload the raw coverage data
-        if: success() || failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-part-${{ matrix.part }}
-          path: .tmp/coverage/
-          include-hidden-files: true
-          if-no-files-found: ignore
-
-      - name: Upload the classes the data is about
-        if: matrix.classes
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-classes
-          path: internal/backend/truffle/out/classes/
-          if-no-files-found: error
-
   coverage:
-    # The merge: every part's raw data over the classes they ran, reported
-    # once and checked against the floors (coverage_run.sh report). No
-    # toolchain: the JaCoCo CLI runs on the runner's own java, the sources
-    # are the checkout's.
-    needs: coverage-collect
+    # The merge: every shard's raw coverage data over the classes they ran,
+    # reported once and checked against test/coverage-floors.json
+    # (test/lib/coverage.py report: a unit no shard ran, or one that passed
+    # without recording, fails). No toolchain: the JaCoCo CLI runs on the
+    # runner's own java, the sources are the checkout's. (go-unit floors are
+    # test-toolexec's, in a shard; that floors only rise is check-repo's.)
+    needs: build-and-check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the docs tier is decided against the base
 
-      - name: Download the parts and the classes
+      - name: Download the parts
         uses: actions/download-artifact@v4
         with:
           pattern: coverage-part-*
-          path: .tmp/coverage
+          path: .tmp/coverage/raw
           merge-multiple: true
 
       - name: Download the classes
         uses: actions/download-artifact@v4
         with:
-          name: coverage-classes
+          pattern: coverage-classes
           path: internal/backend/truffle/out/classes
+          merge-multiple: true
 
       - name: Merge, report and check the floors
-        run: |
-          GRAALVM_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" test/lib/coverage_run.sh report
+        env:
+          GATE_TIER_BASE: ${{ github.ref != 'refs/heads/master' && (github.event.pull_request.base.sha || github.event.before) || '' }}
+        run: python3 test/lib/coverage.py report .tmp/coverage/raw --tier-base "$GATE_TIER_BASE"
 
       - name: Upload the coverage reports
         if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
           name: coverage
-          path: .tmp/coverage/
+          path: |
+            .tmp/coverage/
+            !.tmp/coverage/raw/
           include-hidden-files: true
           if-no-files-found: ignore
 

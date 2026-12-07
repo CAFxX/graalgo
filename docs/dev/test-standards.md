@@ -19,12 +19,19 @@
 | Suite | What runs | Metrics | Checked by |
 |---|---|---|---|
 | `go-unit` | `go test -coverpkg=./...` in [internal/toolexec/](../../internal/toolexec/) | statement, line | `make test-toolexec` (every push) |
-| `go-full` | the same, plus the `-cover` binaries its end-to-end tests build and run | statement, line | `make coverage` |
-| `java-full` | the Java unit classes (`make coverage-java-unit`, with `GirTests`) plus `test-m1a`, `test-m1w13`, `test-imgcheck`, `test-m1r`, `test-m1c`, `test-m1d`, `test-gotest`, `test-goroutine-modes` under JaCoCo 0.8.16 ([tools/coverage/lib/](../../tools/coverage/lib/LIB.md)) | line, branch | `make coverage` |
+| `go-full` | the same, plus the `-cover` binaries its end-to-end tests build and run | statement, line | `coverage-report` |
+| `java-full` | the Java unit classes (`test-java-fast`, and `coverage-java-unit` with the slow runtime classes and `GirTests`) plus `test-m1a`, `test-m1w13`, `test-imgcheck`, `test-m1r`, `test-m1c`, `test-m1d`, `test-gotest`, `test-goroutine-modes` under JaCoCo 0.8.16 ([tools/coverage/lib/](../../tools/coverage/lib/LIB.md)) | line, branch | `coverage-report` |
 
-[coverage.py](../../test/lib/coverage.py) is the tool,
+[coverage.py](../../test/lib/coverage.py) is the tool and
 [coverage-floors.json](../../test/coverage-floors.json) the per-package
-floors, [coverage_run.sh](../../test/lib/coverage_run.sh) the full run.
+floors. Coverage is not a second run: `make pre-land` and CI run each unit
+once, instrumented (`gates.py run --cover`), and that run is the gate's
+verdict too; `coverage-report` merges the units' data and checks the floors.
+A unit that did not pass, ran other classes, or passed without recording
+anything fails the report. The classes that assert on the cost of the code
+they run (`JAVA_TIMED` in the [Makefile](../../Makefile)) and the gates that
+measure speed or compilation (`test-jit`, `pe-check-m1a`, `test-pin-smoke`)
+run uninstrumented. `make coverage` runs the units alone.
 
 - A package below a floor, a measured package without one, and a floor whose
   package is gone fail. Floors only rise: `check_ratchets.py`
@@ -34,7 +41,7 @@ floors, [coverage_run.sh](../../test/lib/coverage_run.sh) the full run.
 - Raise floors: `python3 test/lib/coverage.py record <suite> <measured.json>`
   (`go-unit`: the `go-unit.json` that `test-toolexec` leaves in the module's
   scratch directory; the others: `go-full.json` and `java-full.json` in
-  `make coverage`'s output directory). Java floors keep a margin of max(0.5
+  `.tmp/coverage/`). Java floors keep a margin of max(0.5
   points, 3 lines or branches) for what concurrent code may or may not reach;
   Go floors 0.2 points.
 - Java scope: every class of the truffle module's build, which compiles the

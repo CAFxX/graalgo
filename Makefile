@@ -125,19 +125,21 @@
 #   test/differential/typeparam-exclusions.yaml) + test-gotest-std +
 #   test-m1d-slow (test/m1d/slow: the TLS + HTTP/2 probe). LONG; the weekly CI
 #   full-suite job, not per-push.
-#   `make check-links-external`, `make test-diffharness`, `make coverage` —
-#   per-push CI (markdown-links.yml, ci.yml's harness self-test and its
-#   coverage-collect parts and coverage merge job) outside `make all`;
+#   `make check-links-external`, `make test-diffharness`, coverage
+#   (coverage-java-unit, coverage-report) — per-push CI (markdown-links.yml,
+#   ci.yml's harness self-test and its coverage merge job) outside `make all`;
 #   `make test-conformance` (GOROOT/test vs gc) — per-push CI from the
 #   path-filtered conformance.yml;
-#   `make pre-land` runs `all`, the first three, CI's drift check, and
+#   `make pre-land` runs `all` with the coverage units instrumented (once:
+#   their verdict and their coverage), the first three, CI's drift check, and
 #   `test-conformance-affected`: test-conformance when the change touches
 #   a path conformance.yml is filtered on (test/lib/pathfilter.py).
 #   `make test-times` runs `all`'s list through test/lib/gates.py: each
 #   gate timed (wall + CPU) and ratcheted against
 #   test/duration-baseline.json (CI: test/duration-baseline-ci.json);
 #   GATE_JOBS gates at a time. CI runs `all`
-#   and test-diffharness this way, as four parallel jobs (GATE_SHARD=I/4:
+#   coverage-java-unit and test-diffharness this way, the coverage units
+#   instrumented (GATE_COVER), as parallel jobs (GATE_SHARD=I/N:
 #   disjoint shards covering the list, gates.py --shard; GATE_JOBS=2,
 #   RATCHET=fail; off master, a Markdown-only change runs only the docs
 #   tier). Cost profile:
@@ -202,7 +204,7 @@ GENERATED_EXTERNAL := test/imgcheck/corpus.go
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-m1d-slow test-java-timing java-test-classes java-test-lists-check test-regression test-examples test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
+.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-m1d-slow test-java-timing java-test-classes java-test-lists-check test-regression test-examples test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-report coverage-java-unit
 
 all: generate build snapshot-check check test-pin-smoke test-toolexec test-gir test-ci test-java-fast test-regression test-examples test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
@@ -299,9 +301,10 @@ check-repo:
 #                         comparator gc-vs-gc on the corpus (no false
 #                         positives, rerun stability, mutation sensitivity)
 #   pre-land              what a lane runs before reporting done: `make
-#                         all`, both of the above,
-#                         test-conformance-affected, `make coverage`
-#                         (ci.yml's coverage jobs), then ci.yml's drift check
+#                         all`'s gates, both of the above and
+#                         test-conformance-affected, the coverage units
+#                         instrumented, then coverage-report (the floors) and
+#                         ci.yml's drift check
 #                         (no modified or untracked file left behind). Only a
 #                         complete run on a clean, unmoved HEAD writes the
 #                         stamp .tmp/preland-ok that tools/land.sh lands by
@@ -323,6 +326,7 @@ check-links-external:
 # CI runs 2.
 #   make test-times                    `make all`'s gates, timed
 #   make test-times TARGETS="test-m1a test-m1r"
+# GATE_COVER=DIR runs the coverage units instrumented (gates.py --cover).
 GATE_JOBS ?= 1
 RATCHET ?= warn
 GATE_TIMES ?= $(CURDIR)/.tmp/gate-times.json
@@ -368,8 +372,9 @@ test-conformance-affected: build
 # only after every line between them succeeded (.github/scripts/test_land.py).
 pre-land:
 	tools/land.sh --begin
-	$(GATES) --tier-base= all check-links-external test-diffharness test-conformance-affected
-	$(MAKE) coverage
+	rm -rf .tmp/coverage
+	$(GATES) --tier-base= --cover .tmp/coverage/raw all coverage-java-unit check-links-external test-diffharness test-conformance-affected
+	$(MAKE) coverage-report
 	git diff --exit-code
 	@if [ -n "$$(git status --porcelain --untracked-files=all)" ]; then \
 	  echo "DRIFT: modified or untracked files:"; git status --porcelain --untracked-files=all; exit 1; fi
@@ -426,11 +431,17 @@ TOOLEXEC_TMP := $(CURDIR)/internal/toolexec/.tmp
 # graalgo-tool's end-to-end tests (each its own GOCACHE, module and tool
 # binaries) run 4 at a time (t.Parallel; -parallel caps it at the CI
 # runner's vCPUs): the package was the gate's critical path, 30 -> 15 s.
+# Under gates.py --cover (COVERAGE_GO_DIR) the end-to-end tests also build
+# instrumented binaries, and the profile and their counters are left there
+# (suite go-full).
 test-toolexec:
 	mkdir -p $(TOOLEXEC_TMP) && \
 	cd internal/toolexec && PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) vet ./... && \
-	PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" $(GO) test -count=1 -parallel 4 \
+	PATH="$(dir $(GO)):$$PATH" TMPDIR="$(TOOLEXEC_TMP)" GOTMPDIR="$(TOOLEXEC_TMP)" \
+	  GRAALGO_TOOL_COVERDIR="$(COVERAGE_GO_DIR:%=%/covdata)" $(GO) test -count=1 -parallel 4 \
 	  -coverpkg=./... -coverprofile="$(TOOLEXEC_TMP)/unit.cov" ./...
+	$(if $(COVERAGE_GO_DIR),cp "$(TOOLEXEC_TMP)/unit.cov" "$(COVERAGE_GO_DIR)/unit.cov" && \
+	  $(GO) tool covdata textfmt -i="$(COVERAGE_GO_DIR)/covdata" -o="$(COVERAGE_GO_DIR)/e2e.cov")
 	python3 test/lib/coverage.py go "$(TOOLEXEC_TMP)/unit.cov" --json "$(TOOLEXEC_TMP)/go-unit.json"
 	python3 test/lib/coverage.py check go-unit "$(TOOLEXEC_TMP)/go-unit.json"
 
@@ -700,9 +711,14 @@ java-test-lists-check:
 	  internal/backend/truffle/src/test/java/graalgo/test/Runner.java "$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE)" \
 	  internal/backend/truffle/src/test/java/graalgo/sched/SchedTestRunner.java "$(JAVA_FAST_RUNTIME) $(JAVA_SLOW_RUNTIME)"
 
+# Under gates.py --cover (COVERAGE_AGENT) the classes run instrumented,
+# except the ones that assert on the cost of the code they run: the agent
+# rewrites that code, so their verdict comes from a plain JVM.
+JAVA_TIMED := graalgo.jfr.JfrEventsTest graalgo.sched.JfrParkCostTest
 test-java-fast: java-test-classes java-test-lists-check
-	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS))
-	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_RUNTIME),)
+	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS) $(COVERAGE_AGENT))
+	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(filter-out $(JAVA_TIMED),$(JAVA_FAST_RUNTIME)),$(COVERAGE_AGENT))
+	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_TIMED),)
 
 # The goroutine-mode matrix (GG-0074; per-push in `make all`). Carrier mode is
 # the default, so every other gate runs it; this target keeps the opt-in
@@ -745,23 +761,24 @@ test-java-slow: java-test-classes java-test-lists-check
 	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_SLOW_RUNTIME),) 2>&1 | tee $(word 2,$(JT_SLOW_LOGS))
 	python3 test/java/quarantine_verdict.py $(JAVA_QUARANTINE) "$(JAVA_SLOW_ALL)" $(JT_SLOW_LOGS)
 
-# Coverage of the new path (docs/dev/test-standards.md), ratcheted per package
-# against test/coverage-floors.json: internal/toolexec's tests with the binaries
-# their end-to-end tests build instrumented (suite go-full), and the Java unit
-# classes plus every differential gate under the pinned
-# JaCoCo agent (suite java-full; test/lib/coverage_run.sh). In CI the same
-# script collects in parallel parts and merges them (ci.yml).
-COVERAGE_JOBS ?= 1
-coverage: generate build java-test-classes
-	GO="$(GO)" COVERAGE_JOBS="$(COVERAGE_JOBS)" test/lib/coverage_run.sh
-JAVA_COV_UNIT = $(JAVA_FAST_TRUFFLE) $(JAVA_FAST_RUNTIME) \
-  graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
-# GirTests runs against the truffle module's compile of the GIR sources: the
-# classes the coverage report describes.
+# Coverage (docs/dev/test-standards.md): the coverage units (test/lib/coverage.py
+# UNITS) run instrumented, once, and coverage-report merges what they left and
+# checks test/coverage-floors.json. pre-land and CI do both within their gate
+# run; `make coverage` runs the units alone.
+coverage:
+	rm -rf .tmp/coverage
+	$(GATES) --ratchet off --cover .tmp/coverage/raw covered
+	$(MAKE) coverage-report
+coverage-report:
+	GRAALVM_HOME="$(patsubst %/bin/java,%,$(JT_JAVA))" python3 test/lib/coverage.py report .tmp/coverage/raw
+# The Java coverage no per-push gate collects: the timed classes (whose verdict
+# stays test-java-fast's, uninstrumented), the slow runtime classes, and
+# GirTests against the truffle module's compile of the GIR sources (the classes
+# the report describes).
 coverage-java-unit: java-test-classes
-	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_COV_UNIT),$(JT_TRUFFLE_PROPS))
+	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_TIMED) $(JAVA_SLOW_RUNTIME),$(COVERAGE_AGENT))
 	$(MAKE) -C internal/backend/gir build
-	cd internal/backend/gir && $(JT_JAVA) $(JT_FLAGS) -cp "$(JT_BK)/truffle/out/classes:out/classes" \
+	cd internal/backend/gir && $(JT_JAVA) $(JT_FLAGS) $(COVERAGE_AGENT) -cp "$(JT_BK)/truffle/out/classes:out/classes" \
 	  graalgo.gir.GirTests -fuzz 300 ../../toolexec/ir/testdata
 test-java-timing: java-test-classes
 	-$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE) $(JAVA_SLOW_TRUFFLE),$(JT_TRUFFLE_PROPS))

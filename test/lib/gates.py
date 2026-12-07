@@ -4,13 +4,14 @@ and ratchet their cost against test/duration-baseline.json.
 
     gates.py run [-j N] [-k] [--json FILE] [--baseline FILE]
                  [--ratchet off|warn|fail] [--cache warm|cold]
-                 [--format auto|plain|github] [--shard I/N] [TARGET...]
+                 [--format auto|plain|github] [--shard I/N] [--cover RAW]
+                 [TARGET...]
     gates.py shards N [--baseline FILE] [--cache warm|cold] [TARGET...]
     gates.py record RUN_JSON... [--baseline FILE] [--reason TEXT]
 
 `run` with no TARGET runs the prerequisites of the Makefile's `all:` rule
 (the per-push set, so the two cannot drift apart); a TARGET named `all`
-stands for that list too. The SETUP targets
+stands for that list too, and `covered` for the coverage units. The SETUP targets
 (generate, build, graalgo, java-test-classes) always run first, one at a
 time (unless --no-setup): they write the build outputs every gate reads. Each gate then runs as
 `make -o SETUP... <gate>` (SETUP marked done, never rebuilt), up to N at a
@@ -49,6 +50,13 @@ baseline file with the git base and fails otherwise (`unreasoned_rises`).
 `record --reason TEXT` writes TEXT for exactly the targets that need one
 (and lists them); without it, record lists them and check-repo will fail.
 
+--cover RAW: every target that is a coverage unit (coverage.UNITS) runs
+instrumented, once: it is the gate's verdict and its coverage data, left in
+RAW and marked when it passes (`coverage.py report RAW` merges and checks).
+An instrumented run costs more than a plain one, so it is timed, ratcheted
+and sharded under its own baseline name, "<target>+cover" (shards fall back
+to the plain wall time until one is recorded).
+
 --format: `github` wraps each gate's output in ::group:: (GitHub Actions
 log folding), `plain` in `== target` lines; `auto` (default) picks github
 iff GITHUB_ACTIONS=true.
@@ -76,6 +84,9 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import coverage  # noqa: E402  test/lib/coverage.py: the units and their environment
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SETUP = ["generate", "build", "graalgo", "java-test-classes"]
 WARN_RATIO, WARN_SLACK = 1.2, 5.0
@@ -86,7 +97,8 @@ DEFAULT_BASELINE = os.path.join(ROOT, "test", "duration-baseline.json")
 # Gates that share a scratch directory with fixed file names never run
 # concurrently: the truffle module's JVM tests (test-pin-smoke, `check`'s
 # module gates, the smoke tests, the fast Java classes) use truffle/out/test-tmp.
-SERIAL_GROUPS = [{"check", "test-pin-smoke", "test-ci", "test-java-fast"}]
+SERIAL_GROUPS = [{"check", "test-pin-smoke", "test-ci", "test-java-fast", "coverage-java-unit"},
+                 {"test-gir", "coverage-java-unit"}]  # both build the gir module
 # Gates that are network-bound with ~0 CPU time (check-links-external: 21 s
 # wall, 0.5 CPU s): they run beside the -j N others without taking a job
 # slot, so a local -j 1 pre-land does not wait on the network.
@@ -109,9 +121,14 @@ DOC_READERS = {
 }
 
 
+def docs_only(changed):
+    """Whether `changed` (paths; None or empty: unknown) is all docs."""
+    return bool(changed) and all(f.endswith(".md") and not f.startswith(CODE_TREES) for f in changed)
+
+
 def tier_targets(changed, full):
     """The targets for a change touching `changed` (paths), or `full`."""
-    if not changed or any(not f.endswith(".md") or f.startswith(CODE_TREES) for f in changed):
+    if not docs_only(changed):
         return full
     picked = list(DOCS_TIER)
     for f in changed:
@@ -185,7 +202,7 @@ def parse_shard_arg(v):
         raise argparse.ArgumentTypeError(str(e))
 
 
-def run_target(target, make, cwd, setup_done, log_path):
+def run_target(target, make, cwd, setup_done, log_path, env=None):
     """Run one make target; return (rc, wall, cpu)."""
     cmd = [make, "--no-print-directory"]
     for s in setup_done:
@@ -193,7 +210,7 @@ def run_target(target, make, cwd, setup_done, log_path):
     cmd.append(target)
     t0 = time.monotonic()
     with open(log_path, "wb") as log:
-        p = subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL)
         _, status, ru = os.wait4(p.pid, 0)
         p.returncode = os.waitstatus_to_exitcode(status)
@@ -221,13 +238,30 @@ def emit(lock, text):
 def expand(a):
     targets = []
     for t in a.targets or ["all"]:  # "all" stands for the `all:` rule's list
-        targets += all_targets(os.path.join(a.dir, "Makefile")) if t == "all" else [t]
-    return targets
+        if t == "all":
+            targets += all_targets(os.path.join(a.dir, "Makefile"))
+        else:
+            targets += coverage.UNITS if t == "covered" else [t]
+    return list(dict.fromkeys(targets))
+
+
+def baseline_name(target, cover):
+    """The name a target is timed under: instrumented runs have their own."""
+    return target + "+cover" if cover and target in coverage.UNITS else target
+
+
+def shard_walls(a, gates):
+    walls = load_walls(a.baseline, a.cache)
+    for t in gates:
+        name = baseline_name(t, a.cover)
+        if name in walls:
+            walls[t] = walls[name]
+    return walls
 
 
 def cmd_shards(a):
     gates = [t for t in expand(a) if t not in SETUP]
-    shards, load = shard_targets(gates, a.n, load_walls(a.baseline, a.cache))
+    shards, load = shard_targets(gates, a.n, shard_walls(a, gates))
     for i, (s, w) in enumerate(zip(shards, load), 1):
         print("shard %d/%d (~%.0f s): %s" % (i, a.n, w, " ".join(s)))
     return 0
@@ -248,7 +282,7 @@ def cmd_run(a):
     gates = [t for t in targets if t not in SETUP]
     if a.shard:
         i, n = a.shard
-        shards, load = shard_targets(gates, n, load_walls(a.baseline, a.cache))
+        shards, load = shard_targets(gates, n, shard_walls(a, gates))
         gates = shards[i - 1]
         print("gates: shard %d/%d (~%.0f s by the baseline): %s" % (i, n, load[i - 1], " ".join(gates) or "-"))
         if not gates:
@@ -261,12 +295,17 @@ def cmd_run(a):
     failed = []
 
     def one(t, done):
-        log = os.path.join(logdir, t + ".log")
-        rc, wall, cpu = run_target(t, a.make, a.dir, done, log)
-        results[t] = {"rc": rc, "wall": round(wall, 1), "cpu": round(cpu, 1)}
+        name = baseline_name(t, a.cover)
+        log = os.path.join(logdir, name + ".log")
+        covered = name != t
+        env = coverage.unit_env(a.cover, t, os.environ) if covered else None
+        rc, wall, cpu = run_target(t, a.make, a.dir, done, log, env)
+        if covered and rc == 0:
+            coverage.mark(a.cover, t, a.dir)
+        results[name] = {"rc": rc, "wall": round(wall, 1), "cpu": round(cpu, 1)}
         with open(log, "rb") as f:
             body = f.read().decode("utf-8", "replace")
-        head = "%s %s (wall %.0fs, cpu %.0fs)" % ("PASS" if rc == 0 else "FAIL", t, wall, cpu)
+        head = "%s %s (wall %.0fs, cpu %.0fs)" % ("PASS" if rc == 0 else "FAIL", name, wall, cpu)
         if gha:
             emit(lock, "::group::%s\n%s::endgroup::\n%s\n" % (head, body, head))
         else:
@@ -305,7 +344,7 @@ def cmd_run(a):
                 break
             if running:
                 next(iter(running.values())).join(0.2)
-    skipped = [t for t in setup + gates if t not in results]
+    skipped = [t for t in setup + gates if baseline_name(t, a.cover) not in results]
 
     base = load_baseline(a.baseline, a.cache)
     print("\ngates: %s caches; baseline %s" % (a.cache, a.baseline or "-"))
@@ -451,12 +490,15 @@ def main(argv=None):
                    help="do not run the SETUP targets first (a gate builds its own prerequisites)")
     r.add_argument("--shard", type=parse_shard_arg, default=os.environ.get("GATE_SHARD") or None,
                    help="I/N: run only shard I of N (CI's parallel jobs; see the module doc)")
+    r.add_argument("--cover", default=os.environ.get("GATE_COVER") or None,
+                   help="RAW: run the coverage units instrumented, their data left in RAW")
     r.add_argument("targets", nargs="*")
     sh = sub.add_parser("shards")
     sh.add_argument("n", type=int)
     sh.add_argument("--baseline", default=DEFAULT_BASELINE)
     sh.add_argument("--cache", choices=["warm", "cold"], default=os.environ.get("GATE_CACHE") or "warm")
     sh.add_argument("--dir", default=ROOT)
+    sh.add_argument("--cover", default=os.environ.get("GATE_COVER") or None)
     sh.add_argument("targets", nargs="*")
     rec = sub.add_parser("record")
     rec.add_argument("run_json", nargs="+")

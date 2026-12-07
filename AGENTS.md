@@ -47,12 +47,14 @@ only rise.
   does (ADR-0010 DV3; [test/lib/toolexec.sh](test/lib/toolexec.sh)): gates
   build what the product builds.
 - `make pre-land` — **the pre-land checklist; a lane runs it in full
-  before reporting done**: `make all`, then `check-links-external` (the
+  before reporting done**: `make all`'s gates, the coverage units among them
+  instrumented (below: each runs once, and that run is both its verdict and
+  its coverage), `coverage-java-unit`, `check-links-external` (the
   markdown-links workflow: every external URL, network; local `make
   check` skips them; a 403/429/5xx/timeout that survives the retries is an
   *unverifiable* warning, never a failure — only 404/410/NXDOMAIN fail), `test-diffharness` (ci.yml's harness self-test),
-  `test-conformance-affected` (below) and `make coverage` (ci.yml's coverage
-  job), then CI's drift check. A run that passes all of it on a clean tree
+  `test-conformance-affected` (below), then `coverage-report` (the floors;
+  ci.yml's coverage job) and CI's drift check. A run that passes all of it on a clean tree
   whose HEAD did not move, unnarrowed (none of the variables [tools/land.sh](tools/land.sh) lists as
   narrowing is set, `$GATE_BASE` included) and without `make -i`, writes the stamp
   `.tmp/preland-ok` (the HEAD sha) that landing requires (§4). The gates run
@@ -61,8 +63,8 @@ only rise.
   CPU) and prints the table; `GATE_JOBS=N` runs N gates at once (default
   1 on this shared host; CI uses 2; the network-bound
   `check-links-external` runs beside them without a slot). CI splits the
-  list into four parallel jobs (`GATE_SHARD=I/4`, `gates.py --shard`:
-  disjoint shards covering the whole list; `gates.py shards 4` prints
+  list into six parallel jobs (`GATE_SHARD=I/6`, `gates.py --shard`:
+  disjoint shards covering the whole list; `gates.py shards 6` prints
   them). Never a hand-picked subset of targets: gates
   share inputs (a new `test/m1a/programs` file is also an input of
   `test-toolexec`'s reference-interpreter differential), so "the gate for
@@ -99,13 +101,18 @@ only rise.
   differential gates; minutes, never landing evidence); CI off master runs
   only the docs tier for a Markdown-only change; master, `make all` and
   `make pre-land` always run everything.
-- `make coverage` (~6 min) — coverage (CI: the six `coverage-collect` parts
-  beside the four shards, merged and checked by the `coverage` job;
-  `test/lib/coverage_run.sh collect UNIT...` / `report`): `internal/toolexec`'s tests (their
-  end-to-end tests building `-cover` binaries), and the Java unit classes
-  plus the differential gates (all but `snapshot-check`) under
-  the pinned JaCoCo agent
-  ([tools/coverage/lib/](tools/coverage/lib/LIB.md)); per-package floors in
+- **Coverage** is collected by the gates themselves, once
+  (`gates.py --cover DIR`, `GATE_COVER`; the units are listed in
+  [test/lib/coverage.py](test/lib/coverage.py)): `test-toolexec` (its
+  end-to-end tests building `-cover` binaries), `test-java-fast` (all but the
+  classes that time the code they run), the differential gates (not
+  `snapshot-check`) and `coverage-java-unit`, the Java ones under the pinned
+  JaCoCo agent ([tools/coverage/lib/](tools/coverage/lib/LIB.md)). A failure
+  under instrumentation is a failure. `coverage-report` then needs every
+  unit passed *and* its data (a unit that recorded none fails), merges and
+  checks the floors (CI: the `coverage` job over the six shards' parts);
+  `make coverage` runs the units alone, then the report. `make all` is
+  uninstrumented. Per-package floors in
   [test/coverage-floors.json](test/coverage-floors.json) (suites `go-full`:
   statement and line; `java-full`: line and branch). Results in
   `.tmp/coverage/` (`java.xml`, `report.txt`, `*-full.json`). `test-toolexec`
@@ -242,6 +249,11 @@ only rise.
   stamp of exactly the branch's HEAD (a report of a green run is not
   evidence; planted test `.github/scripts/test_land.py`). A
   non-fast-forward means you rebase in your worktree and re-verify.
+- **Batch landing.** When several lanes are ready, the coordinator stacks
+  them on one integration branch (its own worktree), runs one `make pre-land`
+  on the combined tip and lands that branch with `tools/land.sh`. Only on red
+  does it bisect (pre-land of a prefix of the stack) to find the lane to drop
+  or fix. One pre-land per wave, not one per lane per landing.
 - CI runs only for `master` (and PRs into it): every workflow's `push` /
   `pull_request` trigger is `branches: [master]`
   ([check_workflow_triggers.py](.github/scripts/check_workflow_triggers.py),

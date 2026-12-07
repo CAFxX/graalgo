@@ -3,7 +3,7 @@ package graalgo.sched;
 /**
  * How a JVM that runs Go programs ends on its normal paths. {@link Runtime#halt} skips shutdown
  * hooks, so a tool that writes its results at exit would lose them: the coverage run
- * ({@code test/lib/coverage_run.sh}) sets {@code -Dgraalgo.coverage.dump=true} next to the JaCoCo
+ * ({@code test/lib/coverage.py}) sets {@code -Dgraalgo.coverage.dump=true} next to the JaCoCo
  * agent, and the agent's execution data is dumped here, before the halt. Without the property
  * this is {@code Runtime.halt}. The fatal halts of a corrupt scheduler stay plain: nothing may
  * run in front of them.

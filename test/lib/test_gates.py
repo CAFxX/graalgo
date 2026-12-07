@@ -8,6 +8,7 @@ GITHUB_ACTIONS (output framing), GATE_* (jobs, cache state, tier base) and
 make reads MAKEFLAGS — a self-test that inherits CI's or an enclosing
 make's values tests that environment instead of the code (c35a2888 went
 red exactly so: under GitHub Actions the output was ::group:: framed)."""
+import argparse
 import contextlib
 import importlib.util
 from typing import Any
@@ -51,6 +52,12 @@ waits-for-light:
 \t@for i in $$(seq 40); do [ -f light.started ] && break; sleep 0.05; done; test -f light.started
 check-links-external:
 \t@touch light.started; sleep 0.2; echo light done
+test-m1a:
+\t@f=$$(echo "$$GRAALGO_JAVA_OPTS" | sed 's/.*destfile=//; s/,.*//'); echo graalgo/A >"$$f"
+test-m1r:
+\t@echo passes without starting an instrumented JVM
+test-m1c:
+\t@exit 1
 """
 
 
@@ -315,6 +322,45 @@ class GatesTest(unittest.TestCase):
         self.assertNotIn("PASS", out)
         rc, out = self.run_gates("--shard", "4/3", "ok1")
         self.assertEqual(rc, 2, out)
+
+    def cover(self, *args):
+        """run_gates with --cover; the build's classes are planted."""
+        classes = os.path.join(self.d, os.path.relpath(gates.coverage.CLASSES, gates.coverage.ROOT))
+        os.makedirs(classes, exist_ok=True)
+        with open(os.path.join(classes, "A.class"), "w") as f:
+            f.write("a")
+        raw = os.path.join(self.d, "raw")
+        rc, out = self.run_gates("--cover", raw, "--ratchet", "off", "--no-setup", *args)
+        return rc, out, raw, gates.coverage.classes_digest(classes)
+
+    def test_cover_runs_a_unit_once_and_marks_it(self):
+        out_json = os.path.join(self.d, "r.json")
+        rc, out, raw, digest = self.cover("--json", out_json, "test-m1a", "test-m1r", "ok1")
+        self.assertEqual(rc, 0, out)
+        # units are timed under their instrumented name, other gates are not
+        self.assertEqual(set(jload(out_json)["targets"]), {"test-m1a+cover", "test-m1r+cover", "ok1"})
+        self.assertNotIn("not run", out)
+        self.assertEqual(gates.coverage.complete(raw, ["test-m1a"], digest), [])
+        # planted: the unit that passed without recording anything fails the check
+        errors = gates.coverage.complete(raw, ["test-m1r"], digest)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("passed but recorded no coverage", errors[0])
+
+    def test_cover_leaves_no_marker_for_a_failed_unit(self):
+        rc, out, raw, digest = self.cover("test-m1c")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("did not run or did not pass", gates.coverage.complete(raw, ["test-m1c"], digest)[0])
+
+    def test_cover_shards_by_instrumented_times(self):
+        base = os.path.join(self.d, "base.json")
+        jdump(base, {"wall": {"test-m1a": 1, "test-m1a+cover": 100, "test-m1r": 50, "ok1": 40}})
+        cmd = [sys.executable, GATES, "shards", "2", "--baseline", base, "--dir", self.d,
+               "test-m1a", "test-m1r", "ok1"]
+        for cover, first in (([], "test-m1r"), (["--cover", "x"], "test-m1a")):
+            p = subprocess.run(cmd + cover, capture_output=True, text=True, env=hermetic_env())
+            self.assertRegex(p.stdout, r"shard 1/2 \(~\d+ s\): %s\n" % first)
+        self.assertEqual(gates.expand(argparse.Namespace(targets=["test-m1a", "covered"], dir=self.d)),
+                         list(gates.coverage.UNITS[3:4] + gates.coverage.UNITS[:3] + gates.coverage.UNITS[4:]))
 
     def test_record(self):
         rj, base = os.path.join(self.d, "r.json"), os.path.join(self.d, "b.json")

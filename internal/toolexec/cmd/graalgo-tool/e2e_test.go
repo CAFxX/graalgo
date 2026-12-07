@@ -38,7 +38,7 @@ func goCmd(t *testing.T, dir string, extraEnv []string, args ...string) (string,
 	return string(out), err
 }
 
-// coverDir, set by `make coverage` (test/lib/coverage_run.sh), is where the
+// coverDir, set by test-toolexec under `gates.py run --cover`, is where the
 // instrumented graalgo binaries these tests build and run write their counters.
 var coverDir = os.Getenv("GRAALGO_TOOL_COVERDIR")
 

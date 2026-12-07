@@ -250,9 +250,9 @@ Related: [Makefile](../Makefile) (root build entry point),
     [duration-baseline.json](../test/duration-baseline.json) (CI's:
     [duration-baseline-ci.json](../test/duration-baseline-ci.json))
     ([test-profile.md](dev/test-profile.md));
-    [coverage_run.sh](../test/lib/coverage_run.sh) measures
-    coverage (`make coverage`) and [coverage.py](../test/lib/coverage.py)
-    ratchets it per package against
+    [coverage.py](../test/lib/coverage.py) names the coverage units
+    gates.py instruments, merges what they leave and ratchets it per package
+    against
     [coverage-floors.json](../test/coverage-floors.json)
     ([test-standards.md](dev/test-standards.md));
     [pathfilter.py](../test/lib/pathfilter.py) runs a gate only when the
@@ -506,7 +506,7 @@ Related: [Makefile](../Makefile) (root build entry point),
   check`),
   [torture/](../tools/torture/) (scheduler torture),
   [coverage/](../tools/coverage/lib/LIB.md) (the pinned JaCoCo jars of
-  `make coverage`),
+  the instrumented gate runs),
   [godebug-diff/](../tools/godebug-diff/) (GODEBUG knob parity, gc vs the
   bundle runner),
   [land.sh](../tools/land.sh) (landing, gated on the `make pre-land`

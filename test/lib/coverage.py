@@ -2,17 +2,19 @@
 """test/lib/coverage.py -- per-package coverage of the new path, ratcheted against
 test/coverage-floors.json (docs/dev/test-standards.md).
 
+Coverage is collected by the gates themselves, once: `gates.py run --cover RAW`
+runs every unit of UNITS instrumented (unit_env) and marks it when it passes;
+`report` then merges RAW and checks the floors.
+
+    coverage.py report RAW [--out DIR] [--tier-base SHA]
+        needs every unit's marker and data (`complete`), merges them, reports
+        and checks the floors of go-full and java-full. In CI's docs tier
+        (every change since SHA is a doc: the shards ran no unit) it only says so.
     coverage.py go PROFILE... [--json FILE]
         statement and line coverage per Go package, the union of the profiles
         (`go test -coverprofile`, `go tool covdata textfmt`)
     coverage.py java XML [--json FILE]
         line and branch coverage per Java package of a JaCoCo XML report
-    coverage.py classes-digest DIR
-        the digest of the .class files under DIR (names and contents)
-    coverage.py complete RAW UNIT... --classes DIR
-        fails unless every UNIT left RAW/<unit>.ok (coverage_run.sh collect)
-        and every Java unit's marker is the digest of DIR: the parts of one
-        run, over the classes the report will describe
     coverage.py check SUITE MEASURED.json [--floors FILE]
         fails on a package below a floor, a measured package without a floor,
         and a floor whose package is gone
@@ -23,9 +25,13 @@ test/coverage-floors.json (docs/dev/test-standards.md).
         branches of the package: what concurrent code may or may not reach
 
 Suites: `go-unit` (`go test` of internal/toolexec, every push, test-toolexec),
-`go-full` (`make coverage`: the same plus the instrumented binaries its
-end-to-end tests build and run) and `java-full` (`make coverage`: unit tests
-plus the differential gates under a JaCoCo agent).
+`go-full` (the same plus the instrumented binaries its end-to-end tests build
+and run: test-toolexec under --cover) and `java-full` (the Java unit classes
+and the differential gates under the pinned JaCoCo agent). The gates' own
+graalgo-tool is not instrumented (0.1 points for 5 minutes of cold standard
+library compiles), nor is snapshot-check (0.2 points: its corpus programs are
+what the others run), nor are the gates that measure speed or compilation
+(test-jit, pe-check-m1a, test-pin-smoke).
 
 Forward-only: check_ratchets.py (`make check-repo`) compares the floors file
 with the git base through `unreasoned_drops`: a floor lowered or removed needs
@@ -39,17 +45,30 @@ sources).
 Exit: 0 ok, 1 a floor violated, 2 usage or unreadable input.
 """
 import argparse
+import glob
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FLOORS = os.path.join(ROOT, "test", "coverage-floors.json")
+CLASSES = os.path.join(ROOT, "internal", "backend", "truffle", "out", "classes")
+SOURCES = os.path.join(ROOT, "internal", "backend", "truffle", "src", "main", "java")
+LIB = os.path.join(ROOT, "tools", "coverage", "lib")
+# The units: make targets that leave coverage data when gates.py runs them with
+# --cover. coverage-java-unit is the only one that exists for coverage alone
+# (the classes no per-push gate runs instrumented).
+GO_UNIT = "test-toolexec"
+UNIT_TARGETS = ("test-java-fast", "coverage-java-unit")  # Java: $(COVERAGE_AGENT)
+GATE_UNITS = ("test-m1a", "test-m1w13", "test-imgcheck", "test-m1r", "test-m1c", "test-m1d",
+              "test-gotest", "test-goroutine-modes")  # Java: $GRAALGO_JAVA_OPTS
+UNITS = (GO_UNIT,) + UNIT_TARGETS + GATE_UNITS
 METRICS = {"go-unit": ("stmt", "line"), "go-full": ("stmt", "line"), "java-full": ("line", "branch")}
 # Packages that are never measured: code generators (run by `make generate`,
 # whose drift check is their test).
@@ -127,20 +146,112 @@ def classes_digest(directory):
     for rel, d in sorted(entries):
         h.update(f"{rel}\0{d}\n".encode())
     return h.hexdigest()
+def jar(name):
+    """The pinned JaCoCo jar `name`, checked against SHA256SUMS.txt."""
+    found = glob.glob(os.path.join(LIB, name + "-*.jar"))
+    with open(os.path.join(LIB, "SHA256SUMS.txt")) as f:
+        sums = {n.lstrip("*"): d for d, n in (line.split() for line in f if line.strip())}
+    if len(found) != 1:
+        raise ValueError(f"not exactly one {name} jar in {LIB}")
+    with open(found[0], "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != sums.get(os.path.basename(found[0])):
+            raise ValueError(f"checksum mismatch: {found[0]}")
+    return found[0]
+
+
+def data_files(raw, unit):
+    if unit == GO_UNIT:
+        return [os.path.join(raw, "go", n) for n in ("unit.cov", "e2e.cov")]
+    return [os.path.join(raw, "exec", unit + ".exec")]
+
+
+def unit_env(raw, unit, environ):
+    """The environment under which the make target `unit` leaves its coverage
+    data in raw; drops what an earlier run left there."""
+    raw = os.path.abspath(raw)
+    for path in data_files(raw, unit) + [os.path.join(raw, unit + ".ok")]:  # stale
+        if os.path.exists(path):
+            os.unlink(path)
+    if unit == GO_UNIT:
+        go = os.path.join(raw, "go")
+        shutil.rmtree(go, ignore_errors=True)  # counters of an earlier run would be merged
+        os.makedirs(os.path.join(go, "covdata"))
+        return dict(environ, COVERAGE_GO_DIR=go)
+    os.makedirs(os.path.join(raw, "exec"), exist_ok=True)
+    agent = (f"-javaagent:{jar('jacocoagent')}=destfile={data_files(raw, unit)[0]},append=true,"
+             "includes=graalgo.* -Dgraalgo.coverage.dump=true")
+    if unit in UNIT_TARGETS:
+        # Not JAVA_TEST_OPTS: the classes that time code run without the agent.
+        return dict(environ, COVERAGE_AGENT=agent)
+    # Class-data sharing is off: the agent rewrites the classes the archive maps.
+    return dict(environ, GRAALGO_CDS="off",
+                GRAALGO_JAVA_OPTS=f"{environ.get('GRAALGO_JAVA_OPTS', '')} {agent}".strip())
+
+
+def mark(raw, unit, root=ROOT):
+    """Record that `unit` passed, and over which classes (of `root`'s build)."""
+    with open(os.path.join(raw, unit + ".ok"), "w") as f:
+        digest = "-" if unit == GO_UNIT else classes_digest(os.path.join(root, os.path.relpath(CLASSES, ROOT)))
+        f.write(digest + "\n")
+
+
+def holds_data(path):
+    """Whether a data file records any execution: a Go profile has a block, a
+    JaCoCo file names a graalgo class (an agent that saw none writes only its
+    header)."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return False
+    if path.endswith(".exec"):
+        return b"graalgo/" in data
+    return any(line.strip() and not line.startswith(b"mode:") for line in data.splitlines())
+
+
 def complete(raw, units, digest):
-    """Errors: a unit without a marker, a Java unit (marker other than "-")
-    whose classes are not digest."""
+    """Errors: a unit without a marker (it did not run or did not pass), a Java
+    unit that ran other classes than `digest`, or a unit that passed without
+    recording coverage. Any of them would silently lower the coverage."""
     errors = []
     for u in units:
         try:
             with open(os.path.join(raw, u + ".ok")) as f:
-                mark = f.read().strip()
+                got = f.read().strip()
         except OSError:
-            errors.append(f"unit {u}: no {u}.ok in {raw} (its part did not run or did not finish)")
+            errors.append(f"unit {u}: no {u}.ok in {raw} (it did not run or did not pass)")
             continue
-        if mark != "-" and mark != digest:
-            errors.append(f"unit {u}: ran other classes ({mark[:12]}) than the report's ({digest[:12]})")
+        if got != "-" and got != digest:
+            errors.append(f"unit {u}: ran other classes ({got[:12]}) than the report's ({digest[:12]})")
+        errors += [f"unit {u}: passed but recorded no coverage in {p}"
+                   for p in data_files(raw, u) if not holds_data(p)]
     return errors
+
+
+def merge_report(raw, out, java):
+    """Merge raw into out/{go-full,java-full}.json and java.xml; True if every
+    floor holds."""
+    errors = complete(raw, UNITS, classes_digest(CLASSES))
+    for e in errors:
+        print(f"COVERAGE INCOMPLETE: {e}")
+    if errors:
+        return False
+    os.makedirs(out, exist_ok=True)
+    xml = os.path.join(out, "java.xml")
+    sys.stdout.flush()
+    subprocess.run([java, "-Xmx1g", "-jar", jar("jacococli"), "report",
+                    *[data_files(raw, u)[0] for u in UNITS if u != GO_UNIT], "--quiet",
+                    "--classfiles", CLASSES, "--sourcefiles", SOURCES, "--xml", xml], check=True)
+    ok = True
+    floors = load(FLOORS)
+    for suite, measured in (("go-full", go_coverage(data_files(raw, GO_UNIT))),
+                            ("java-full", java_coverage(xml))):
+        report(measured, METRICS[suite])
+        dump(os.path.join(out, suite + ".json"), measured)
+        ok &= verdict(floors, suite, measured)
+    return ok
+
+
 def check(floors, suite, measured):
     """Violations of `measured` against the floors of `suite`."""
     want = floors.get("suites", {}).get(suite, {})
@@ -156,6 +267,23 @@ def check(floors, suite, measured):
                 if measured[pkg][m] < want[pkg][m]:
                     errors.append(f"{pkg}: {m} coverage {measured[pkg][m]:.2f}% < floor {want[pkg][m]}%")
     return errors
+
+
+def verdict(floors, suite, measured):
+    """Print the check of one suite; True if it passes."""
+    errors = check(floors, suite, measured)
+    for e in errors:
+        print(f"COVERAGE FLOOR: {e}")
+    if errors:
+        return False
+    want = floors["suites"][suite]
+    above = sum(1 for p in measured for m in METRICS[suite] if measured[p][m] - want[p][m]
+                > max(floors.get("slack", {}).get(suite, 0.0),
+                      100.0 * floors.get("slack_items", {}).get(suite, 0)
+                      / (measured[p].get(m + "_total") or float("inf"))) + 2)
+    print(f"coverage floors clean ({suite}: {len(measured)} packages"
+          + (f"; {above} values > 2 points above their floor: record" if above else "") + ")")
+    return True
 
 
 def drops(old, new):
@@ -262,12 +390,10 @@ def main(argv):
     p = sub.add_parser("java")
     p.add_argument("xml")
     p.add_argument("--json")
-    p = sub.add_parser("classes-digest")
-    p.add_argument("dir")
-    p = sub.add_parser("complete")
+    p = sub.add_parser("report")
     p.add_argument("raw")
-    p.add_argument("units", nargs="+")
-    p.add_argument("--classes", required=True)
+    p.add_argument("--out", help="where the reports go (default: RAW's parent)")
+    p.add_argument("--tier-base")
     for name in ("check", "record"):
         p = sub.add_parser(name)
         p.add_argument("suite", choices=sorted(METRICS))
@@ -277,14 +403,16 @@ def main(argv):
             p.add_argument("--reason")
     a = ap.parse_args(argv)
     try:
-        if a.cmd == "classes-digest":
-            print(classes_digest(a.dir))
-            return 0
-        if a.cmd == "complete":
-            errors = complete(a.raw, a.units, classes_digest(a.classes))
-            for e in errors:
-                print(f"COVERAGE INCOMPLETE: {e}")
-            return 1 if errors else 0
+        if a.cmd == "report":
+            if a.tier_base:
+                import gates  # lazy: gates imports this module
+                if gates.docs_only(gates.changed_files(a.tier_base, ROOT)):
+                    print("coverage: docs tier: no unit ran, nothing to check")
+                    return 0
+            home = os.environ.get("GRAALVM_HOME")
+            java = os.path.join(home, "bin", "java") if home else "java"
+            out = a.out or os.path.dirname(os.path.abspath(a.raw))
+            return 0 if merge_report(a.raw, out, java) else 1
         if a.cmd in ("go", "java"):
             measured = go_coverage(a.profile) if a.cmd == "go" else java_coverage(a.xml)
             if not measured:
@@ -296,20 +424,7 @@ def main(argv):
             return 0
         floors = load(a.floors)
         if a.cmd == "check":
-            measured = load(a.measured[0])
-            errors = check(floors, a.suite, measured)
-            for e in errors:
-                print(f"COVERAGE FLOOR: {e}")
-            if errors:
-                return 1
-            want = floors["suites"][a.suite]
-            above = sum(1 for p in measured for m in METRICS[a.suite] if measured[p][m] - want[p][m]
-                        > max(floors.get("slack", {}).get(a.suite, 0.0),
-                              100.0 * floors.get("slack_items", {}).get(a.suite, 0)
-                              / (measured[p].get(m + "_total") or float("inf"))) + 2)
-            print(f"coverage floors clean ({a.suite}: {len(measured)} packages"
-                  + (f"; {above} values > 2 points above their floor: record" if above else "") + ")")
-            return 0
+            return 0 if verdict(floors, a.suite, load(a.measured[0])) else 1
         floors, errors = record(floors, a.suite, [load(m) for m in a.measured], a.reason)
         for e in errors:
             print(f"COVERAGE FLOOR: {e}")
