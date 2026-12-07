@@ -40,6 +40,8 @@ public final class SchedulerCore {
      * (carrier mode: {@link #carriers} is non-null).
      */
     private final Function<Runnable, Thread> goroutineThreads;
+    /** The calling thread's context thread-local slot (null outside a context). */
+    private final java.util.function.Supplier<graalgo.language.GoThreadSlot> threadSlots;
     /** This scheduler's goroutine ids (GoroutineHandle#id): the first spawned, main, is 1. */
     private final java.util.concurrent.atomic.AtomicLong goroutineIds =
             new java.util.concurrent.atomic.AtomicLong(1);
@@ -330,13 +332,14 @@ public final class SchedulerCore {
     /**
      * @param threads builds unstarted threads: one per goroutine in thread mode, the carriers
      *     in carrier mode
-     * @param carrierSlots in carrier mode inside a context: the calling carrier's context
-     *     thread-local slot (null outside a context)
+     * @param threadSlots inside a context: the calling thread's context thread-local slot (a
+     *     carrier's or, in thread mode, a goroutine's); null outside a context
      * @param carrierMode run goroutines as continuations on carriers ({@link #carriers})
      */
     public SchedulerCore(int gomaxprocs, long quantumNanos, Function<Runnable, Thread> threads,
-            java.util.function.Supplier<graalgo.language.GoThreadSlot> carrierSlots, boolean carrierMode) {
+            java.util.function.Supplier<graalgo.language.GoThreadSlot> threadSlots, boolean carrierMode) {
         this.goroutineThreads = threads;
+        this.threadSlots = threadSlots;
         this.requestedCap = Math.max(1, gomaxprocs);
         this.carrierParallelism = Math.max(1, Runtime.getRuntime().availableProcessors());
         if (carrierMode && !CARRIER_MODE_AVAILABLE) {
@@ -344,7 +347,7 @@ public final class SchedulerCore {
                     + "option --add-exports java.base/jdk.internal.vm=ALL-UNNAMED; "
                     + "-Dgraalgo.sched.goroutines=thread selects one thread per goroutine instead");
         }
-        this.carriers = carrierMode ? new Carriers(this, threads, carrierSlots) : null;
+        this.carriers = carrierMode ? new Carriers(this, threads, threadSlots) : null;
         this.quantumNanos = quantumNanos;
         // Effective cap = min(GOMAXPROCS, carrier parallelism): one P per processor.
         this.procs = new Procs(this, carrierParallelism, Math.min(requestedCap, carrierParallelism),
@@ -614,10 +617,16 @@ public final class SchedulerCore {
 
     /**
      * Park the current goroutine until {@link #unpark(GoroutineHandle)}. {@code onWake} runs on
-     * the goroutine itself right after it resumes (before {@code parkCurrent} returns). An
-     * unpark that comes first leaves a permit, and the park returns at once: no wakeup (and no
-     * wake action) is lost. As with {@code LockSupport}, a permit left by an earlier, unrelated
-     * unpark ends a park early: callers re-check their condition.
+     * the goroutine itself right after it resumes (before {@code parkCurrent} returns).
+     *
+     * <p>The contract (gc gopark/goready; GG-WAKE-0004): the caller first registers its wait
+     * where exactly one waker will find it (a channel's waiter queue, a semaphore root, the
+     * timer heap, the netpoller), then parks; the waker removes the registration and unparks
+     * exactly once. An unpark that comes between the registration and the park leaves a permit,
+     * and the park returns at once: no wakeup (and no wake action) is lost. A park never returns
+     * spuriously: it returns because of its own wait's one unpark, or it throws when the
+     * scheduler is torn down. {@link #unpark} enforces the "exactly once" side: a second unpark
+     * while the first one's permit is still pending is a runtime bug and fails fast.
      */
     public void parkCurrent(Runnable onWake) {
         parkCurrent(onWake, ParkReason.UNKNOWN);
@@ -688,19 +697,33 @@ public final class SchedulerCore {
      * enqueues it — on the waking goroutine's P as {@code runnext} (it runs next there when the
      * waker parks, inheriting the slice: ADR-0016's direct handoff), or, from a thread that is
      * not one of this scheduler's goroutines (timer heap, netpoller, cleaner, a test's thread),
-     * on the global queue with an idle P woken. Safe to call before the target parks.
+     * on the global queue with an idle P woken. Safe to call before the target parks; called
+     * exactly once per registered wait ({@link #parkCurrent(Runnable)}'s contract).
      */
     public void unpark(GoroutineHandle g) {
-        if (g.offerPermit() || g.status() != GoroutineHandle.WAITING
+        if (g.offerPermit()) {
+            if (terminated) {
+                return; // terminate() wakes every goroutine, whatever it waits for
+            }
+            throw new AssertionError("graalgo.sched: goroutine " + g.id
+                    + " unparked twice for one wait (the first wake's permit is still pending)");
+        }
+        if (g.status() != GoroutineHandle.WAITING
                 || !g.casStatus(GoroutineHandle.WAITING, GoroutineHandle.RUNNABLE)) {
-            // A permit was pending already, or the goroutine is not parked: it sees the permit
-            // at its park (or its carrier does, after the yield).
+            // The goroutine is not parked yet: it sees the permit at its park (or its carrier
+            // does, after the yield).
             return;
         }
         GoroutineHandle w = currentHandle.get();
         P p = w == null ? null : w.p;
         if (p != null) {
             procs.ready(p, g, HANDOFF);
+            if (HANDOFF) {
+                // The deferred wake is flushed by the waker's own poll once the handoff window
+                // has passed; that thread may have done its full poll of this tick already, so
+                // its next poll is made full (the window is ~20 µs, the tick up to 1 ms).
+                graalgo.safepoint.Safepoint.forceFullPoll(w.pollSlot);
+            }
         } else {
             procs.putGlobal(g);
             procs.wakep();
@@ -833,13 +856,15 @@ public final class SchedulerCore {
 
     /**
      * A yield of a goroutine that waits on its own thread: queued on the global queue, its P
-     * handed on (possibly back to itself), and it waits for a P.
+     * handed on (possibly back to itself), an idle P woken for the queue (gc goschedImpl:
+     * globrunqput, then wakep), and it waits for a P.
      */
     void boundYield(GoroutineHandle h) {
         markBound(h);
         h.setStatus(GoroutineHandle.RUNNABLE);
         procs.putGlobal(h);
         procs.schedule(detachP(h));
+        procs.wakep();
         attachP(h, awaitGrant(h));
     }
 
@@ -1009,6 +1034,7 @@ public final class SchedulerCore {
                 currentHandle.set(h);
                 GOROUTINE_SCHEDULER.set(this);
                 h.thread = Thread.currentThread();
+                h.pollSlot = threadSlots == null ? null : threadSlots.get();
             }
             GoroutineState prev = GoroutineState.install(new GoroutineState());
             try {
@@ -1218,6 +1244,19 @@ public final class SchedulerCore {
         synchronized (lifecycleLock) {
             panicsRendering--;
         }
+    }
+
+    /**
+     * A runtime service thread (the timer thread) failed at {@code t} while acting for the
+     * program: a graalgo bug, reported like a goroutine's internal error (loud exit 1). While the
+     * scheduler is being torn down or the program exits, a failure is expected (a closing
+     * context refuses new carriers) and dropped. The service thread itself carries on.
+     */
+    public void reportServiceFailure(String service, Throwable t) {
+        if (terminated || exiting || tornDown.getAsBoolean()) {
+            return;
+        }
+        recordCrash("internal error (" + service + ")", t);
     }
 
     private void recordCrash(String what, Throwable t) {

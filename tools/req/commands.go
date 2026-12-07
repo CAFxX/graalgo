@@ -588,9 +588,14 @@ func planFileEdits(c *workCtx, ds []disposition, oldID, newID string) ([]pending
 		lines := strings.Split(string(data), "\n")
 		for i, d := range list {
 			if i > 0 && list[i-1].ref.Line == d.ref.Line {
-				// A second hit on one line (the ID twice in it): the first
-				// disposition already handled every occurrence (ReplaceAll, or the
-				// whole line deleted), so it governs the line.
+				// A second hit on one line (the ID twice in it): one disposition
+				// handles every occurrence (ReplaceAll, or the whole line deleted).
+				// Two different answers for one line have no single meaning, and
+				// which one came first is the unstable sort's choice: refuse.
+				if list[i-1].action != d.action {
+					return nil, fmt.Errorf("%s:%d: conflicting dispositions %q and %q for one line; nothing written",
+						d.ref.File, d.ref.Line, list[i-1].action, d.action)
+				}
 				continue
 			}
 			idx := d.ref.Line - 1

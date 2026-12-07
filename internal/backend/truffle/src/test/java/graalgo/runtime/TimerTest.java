@@ -155,4 +155,38 @@ public final class TimerTest {
         assertTrue(secondRan.get(),
                 "timer thread died after throwing callback");
     }
+
+    /**
+     * A sleep timer whose wake fails (BUG-0306) neither kills the timer thread nor goes
+     * unreported. The failure is injected through the park contract (BUG-0303): the sleeper's
+     * handle already holds a pending wake, so the timer's unpark is a second one for one wait —
+     * an internal error. Then a later timer must still fire, and the scheduler records the
+     * crash. Mutation: no catch in timerLoop — the second timer never fires (red); no
+     * double-unpark check — nothing is reported (red).
+     */
+    public void testFailingSleepWakeIsReportedAndTimersGoOn() throws Exception {
+        java.util.concurrent.CountDownLatch armed = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch secondFired = new java.util.concurrent.CountDownLatch(1);
+        withScheduler(1, () -> {
+            sched.spawn(() -> {
+                SchedulerCore s = SchedulerCore.current();
+                graalgo.sched.GoroutineHandle self = s.currentGoroutine();
+                s.unpark(self); // a wake that this goroutine never parks for: its permit stays
+                s.timerHeap().addSleep(System.nanoTime(), self);
+                armed.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(armed.await(10, java.util.concurrent.TimeUnit.SECONDS), "sleep timer armed");
+            sched.timerHeap().addCallback(System.nanoTime(), secondFired::countDown);
+            boolean fired = secondFired.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            release.countDown();
+            assertTrue(fired, "the timer thread died with the failed wake");
+            assertTrue(sched.crashed(), "the failed wake was not reported");
+        });
+    }
 }

@@ -220,6 +220,24 @@ func TestPlanFileEdits_TwoHitsOnOneLine(t *testing.T) {
 	}
 }
 
+// Two hits on one line answered differently (update one, delete the other) have no single
+// meaning; the outcome used to follow the unstable sort (BUG-0309). The plan fails, in either
+// answer order, and stages nothing.
+func TestPlanFileEdits_ConflictingDispositionsOnOneLineRefused(t *testing.T) {
+	for _, order := range [][2]byte{{'u', 'd'}, {'d', 'u'}} {
+		c := planCtx(t, map[string]string{"code.go": "// GG-0001 and GG-0001\n"})
+		ds := []disposition{
+			{ref: Ref{ID: "GG-0001", File: "code.go", Line: 1}, action: order[0]},
+			{ref: Ref{ID: "GG-0001", File: "code.go", Line: 1}, action: order[1]},
+		}
+		ws, err := planFileEdits(c, ds, "GG-0001", "GG-0003")
+		requireErrContains(t, err, "conflicting dispositions")
+		if ws != nil {
+			t.Fatalf("%c%c: failed plan must stage nothing, got %v", order[0], order[1], ws)
+		}
+	}
+}
+
 func TestPlanFileEdits_LineOutOfRange(t *testing.T) {
 	c := planCtx(t, map[string]string{"code.go": "a\nb\n"})
 	ds := []disposition{{ref: Ref{ID: "GG-0001", File: "code.go", Line: 99}, action: 'u'}}

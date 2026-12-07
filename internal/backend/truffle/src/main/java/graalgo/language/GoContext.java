@@ -144,7 +144,7 @@ public final class GoContext {
     private SchedulerCore newScheduler(int gomaxprocs, long carrierStack) {
         SchedulerCore s = new SchedulerCore(gomaxprocs, SchedulerCore.DEFAULT_QUANTUM_NANOS,
                 goroutineThreads(carrierStack),
-                carrierMode ? language.threadSlot::get : null, carrierMode);
+                language.threadSlot::get, carrierMode);
         s.bindContext(this::closing);
         return s;
     }

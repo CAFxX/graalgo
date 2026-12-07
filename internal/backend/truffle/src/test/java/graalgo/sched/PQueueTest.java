@@ -6,7 +6,9 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -342,6 +344,201 @@ public final class PQueueTest {
         for (int i = 0; i < n; i++) {
             assertTrue(taken.get(i) == 1, "goroutine " + i + " taken " + taken.get(i) + " times");
         }
+    }
+
+    /** A starter that refuses every carrier, as a closing context refuses threads. */
+    private static final Procs.MStarter REFUSING = (p, g, spinning) -> {
+        throw new IllegalStateException("no carrier: the context is closing");
+    };
+
+    /** Runs {@code body} with a scheduler that only hosts Procs built by the test. */
+    private interface ProcsBody {
+        void run(SchedulerCore host) throws Exception;
+    }
+
+    private static void withHost(ProcsBody body) throws Exception {
+        SchedulerCore host = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+        try {
+            body.run(host);
+        } finally {
+            assertTrue(host.terminate(10_000).isEmpty(), "host scheduler stopped");
+        }
+    }
+
+    private static void expectRefused(Runnable r, String what) {
+        try {
+            r.run();
+        } catch (IllegalStateException expected) {
+            return;
+        }
+        throw new AssertionError(what + ": the refused start did not propagate");
+    }
+
+    /**
+     * BUG-0304, BUG-0305: a carrier that cannot be started loses neither the P taken for it nor the
+     * goroutine it was to run. (a) wakep with work queued: its error path released the P through
+     * {@code release}, which hands the P back while the global queue holds work — the caller
+     * dropped it, HELD forever (the deadlock check never runs again). (b) a hand-off that
+     * dispatches a goroutine to a new carrier: both were dropped. Mutation: either error path
+     * removed — red (held stays 1; the goroutine is gone).
+     */
+    public void testRefusedCarrierStartLosesNothing() throws Exception {
+        withHost(host -> {
+            GoroutineHandle[] g = handles(2);
+            Procs wake = new Procs(host, 2, 2, 1_000_000L, REFUSING);
+            wake.putGlobal(g[0]);
+            expectRefused(wake::wakep, "wakep");
+            assertTrue(wake.held() == 0, "wakep: P left held: " + wake.held());
+            assertTrue(wake.nspinning.get() == 0, "wakep: spinner count " + wake.nspinning.get());
+            assertTrue(wake.acquireIdle() != null && wake.acquireIdle() != null, "wakep: both Ps idle");
+
+            Procs handoff = new Procs(host, 2, 2, 1_000_000L, REFUSING);
+            P p = handoff.acquireIdle();
+            handoff.putLocal(p, g[1]);
+            expectRefused(() -> handoff.schedule(p), "schedule");
+            assertTrue(handoff.held() == 0, "schedule: P left held: " + handoff.held());
+            P q = handoff.acquireIdle();
+            assertTrue(handoff.takeWork(q, false) == g[1], "schedule: the goroutine was lost");
+        });
+    }
+
+    /**
+     * BUG-0307: only a carrier that was spinning re-checks the queues after idling its P, and
+     * only it spins again (gc findRunnable), so the spinner count stays within findRunnable's
+     * bound. A carrier that found nothing without being allowed to steal used to take an idle P
+     * back and count itself as a spinner. Mutation: re-check for every carrier — red.
+     */
+    public void testOnlyASpinnerReturnsToSpinning() throws Exception {
+        withHost(host -> {
+            Procs procs = new Procs(host, 3, 3, 1_000_000L, (p, g, spinning) -> { });
+            P busy = procs.acquireIdle();
+            assertTrue(busy.push(handles(1)[0]), "work queued on a busy P");
+            Carriers.Carrier plain = new Carriers.Carrier(null, Thread.currentThread(), null);
+            plain.p = procs.acquireIdle();
+            assertTrue(procs.release(plain.p, plain) == null, "a non-spinning carrier took a P back");
+            assertTrue(!plain.spinning && procs.nspinning.get() == 0,
+                    "a non-spinning carrier became a spinner: " + procs.nspinning.get());
+
+            Carriers.Carrier spinner = new Carriers.Carrier(null, Thread.currentThread(), null);
+            spinner.p = procs.acquireIdle();
+            spinner.spinning = true;
+            procs.nspinning.incrementAndGet();
+            P again = procs.release(spinner.p, spinner);
+            assertTrue(again != null, "a spinner that saw work did not take a P back");
+            assertTrue(spinner.spinning && procs.nspinning.get() == 1,
+                    "the spinner's count moved: " + procs.nspinning.get());
+        });
+    }
+
+    /**
+     * The wake-up handshake of ADR-0024 under every interleaving the threads produce: a spinner
+     * that finds nothing idles its P, drops its count and re-checks the queues; a pusher queues
+     * on its own P's ring and wakes a P unless a spinner is counted. After both, the work is
+     * never stranded: the spinner took a P back for it, or the pusher started a carrier.
+     * Mutation: no re-check after dropping the count — red (the pusher saw the spinner, the
+     * spinner did not see the work).
+     */
+    public void testSpinnerPusherHandshakeNeverStrandsWork() throws Exception {
+        int rounds = 2000;
+        withHost(host -> {
+            AtomicInteger[] starts = new AtomicInteger[rounds];
+            Procs[] procs = new Procs[rounds];
+            Carriers.Carrier[] spinners = new Carriers.Carrier[rounds];
+            P[] spinP = new P[rounds];
+            P[] pushP = new P[rounds];
+            P[] retaken = new P[rounds];
+            for (int i = 0; i < rounds; i++) {
+                AtomicInteger n = new AtomicInteger();
+                starts[i] = n;
+                procs[i] = new Procs(host, 2, 2, 1_000_000L, (p, g, spinning) -> n.incrementAndGet());
+                spinP[i] = procs[i].acquireIdle();
+                pushP[i] = procs[i].acquireIdle();
+                spinners[i] = new Carriers.Carrier(null, null, null);
+                spinners[i].p = spinP[i];
+                spinners[i].spinning = true;
+                procs[i].nspinning.incrementAndGet();
+            }
+            CyclicBarrier gate = new CyclicBarrier(2);
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            GoroutineHandle[] work = handles(rounds);
+            Thread spinner = Thread.ofPlatform().start(() -> {
+                try {
+                    for (int i = 0; i < rounds; i++) {
+                        gate.await();
+                        retaken[i] = procs[i].release(spinP[i], spinners[i]);
+                    }
+                } catch (Throwable t) {
+                    failure.compareAndSet(null, t);
+                }
+            });
+            try {
+                for (int i = 0; i < rounds; i++) {
+                    gate.await();
+                    procs[i].putLocal(pushP[i], work[i]);
+                    procs[i].wakep();
+                }
+            } finally {
+                spinner.join();
+            }
+            assertTrue(failure.get() == null, "spinner failed: " + failure.get());
+            for (int i = 0; i < rounds; i++) {
+                assertTrue(retaken[i] != null || starts[i].get() == 1,
+                        "round " + i + ": the work was stranded (no P retaken, no carrier started)");
+            }
+        });
+    }
+
+    /**
+     * The deadlock check's race-freedom rests on the acquisition epoch (SchedulerCore#checkdead):
+     * two readings bracket its timer probe, and the second must see any P acquisition, and any
+     * queued goroutine, that happened in between. Mutation: acquireIdle does not advance the
+     * epoch, or stillQuiescentLocked ignores the global queue — red.
+     */
+    public void testQuiescenceEpochSeesAcquisitionsAndWork() throws Exception {
+        withHost(host -> {
+            Procs procs = new Procs(host, 2, 2, 1_000_000L, (p, g, spinning) -> { });
+            long e = procs.quiescentEpoch();
+            assertTrue(e >= 0 && stillQuiescent(procs, e), "no P held, nothing queued: quiescent");
+            P p = procs.acquireIdle();
+            assertTrue(procs.quiescentEpoch() == -1, "a held P is not quiescent");
+            assertTrue(!stillQuiescent(procs, e), "a P held between the readings voids the check");
+            assertTrue(procs.release(p, null) == null, "nothing to run");
+            assertTrue(!stillQuiescent(procs, e), "a P acquired and released in between voids it");
+            long e2 = procs.quiescentEpoch();
+            assertTrue(stillQuiescent(procs, e2), "unchanged since the new reading");
+            procs.putGlobal(handles(1)[0]);
+            assertTrue(!stillQuiescent(procs, e2), "a queued goroutine voids the check");
+        });
+    }
+
+    private static boolean stillQuiescent(Procs procs, long epoch) {
+        synchronized (procs.lock) {
+            return procs.stillQuiescentLocked(epoch);
+        }
+    }
+
+    /**
+     * BUG-0301: a wake that replaces an older one in runnext starts the handoff window afresh:
+     * the older wake moves to the ring (stealable, an idle P woken) and the new one's age counts
+     * from now. Mutation: the window kept from the first occupant — red (the new wake would be
+     * flushed by the first poll, as if it had waited all along).
+     */
+    public void testRunnextReplacementRestartsTheWindow() throws Exception {
+        withHost(host -> {
+            AtomicInteger starts = new AtomicInteger();
+            Procs procs = new Procs(host, 2, 2, 1_000_000L, (p, g, spinning) -> starts.incrementAndGet());
+            GoroutineHandle[] g = handles(2);
+            P p = procs.acquireIdle();
+            procs.ready(p, g[0], true);
+            assertTrue(p.runnext == g[0] && starts.get() == 0, "first wake deferred, no P woken");
+            long old = System.nanoTime() - 1_000_000_000L;
+            p.runnextSinceNanos = old;
+            procs.ready(p, g[1], true);
+            assertTrue(p.runnext == g[1], "the newer wake runs next");
+            assertTrue(p.runnextSinceNanos - old > 0, "the newer wake inherited the older one's age");
+            assertTrue(p.pop() == g[0], "the older wake moved to the ring");
+            assertTrue(starts.get() == 1, "an idle P was woken for the older wake");
+        });
     }
 
     /** A scheduler whose Ps are all held by the test (no carrier is ever woken), or null. */

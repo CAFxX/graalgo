@@ -208,6 +208,11 @@ public final class TimerHeap {
             }
             try {
                 fire(e);
+            } catch (RuntimeException | Error failure) {
+                // The wake itself failed (no carrier could be started, a broken invariant): the
+                // timer thread must outlive it, or every later timer stalls. The woken goroutine
+                // is queued already (unpark queues before it wakes a P); the failure is loud.
+                sched.reportServiceFailure("timer", failure);
             } finally {
                 synchronized (lock) {
                     firing--;

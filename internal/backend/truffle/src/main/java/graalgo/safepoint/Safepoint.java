@@ -20,7 +20,8 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
  * pin-section check, {@code System.nanoTime()}) runs behind a
  * {@link TruffleBoundary} at the first poll after the epoch moved: every
  * poll tick (a quarter of the smallest quantum, at most 1 ms, on the
- * scheduler's ticker thread) and whenever a scheduler begins process exit.
+ * scheduler's ticker thread), whenever a scheduler begins process exit, and on the
+ * waking thread after a handoff wake ({@link #forceFullPoll}).
  * Semantics: a goroutine whose quantum expired parks at its first poll
  * after the next tick — at most one tick late, inside the GG-SCHED-0007
  * quantum (exact preemption timing is not an observable, SPEC §7.2).
@@ -82,6 +83,22 @@ public final class Safepoint {
             return;
         }
         slot.pollEpoch = full(epoch);
+    }
+
+    /**
+     * Makes the calling thread's next poll full, whatever the epoch: the scheduler calls it when
+     * it gives this thread something to check before the next tick (a deferred wake whose
+     * handoff window ends long before it, GG-WAKE-0005). {@code slot} is the thread's context
+     * slot (compiled polls), or null outside a context (language-less polls). The stored value
+     * is one below the current epoch, so it matches no epoch until the counter wraps.
+     */
+    public static void forceFullPoll(graalgo.language.GoThreadSlot slot) {
+        int stale = graalgo.sched.SchedulerCore.pollEpoch() - 1;
+        if (slot != null) {
+            slot.pollEpoch = stale;
+        } else {
+            SEEN.get().epoch = stale;
+        }
     }
 
     /**

@@ -484,6 +484,159 @@ public final class SchedulerCoreTest {
         }
     }
 
+    /** A two-P scheduler in the given mode with an hour's quantum, or null when the host has one CPU. */
+    private static SchedulerCore twoPs(boolean carrierMode) throws InterruptedException {
+        SchedulerCore s = new SchedulerCore(2, TimeUnit.HOURS.toNanos(1),
+                r -> Thread.ofPlatform().unstarted(r), null, carrierMode);
+        if (s.cap() < 2) {
+            assertTrue(s.terminate(10_000).isEmpty(), "scheduler stopped");
+            return null;
+        }
+        s.start();
+        return s;
+    }
+
+    /**
+     * BUG-0301 (GG-WAKE-0005): a wake deferred in the waker's runnext is flushed by the waker's
+     * first poll after the handoff window, so another P runs it while the waker keeps running.
+     * The waker may have done this tick's full poll before the wake, so the wake makes its next
+     * poll full; without that the deferred wake waited for the next tick (up to 1 ms, not
+     * 20 µs). The waker spins for twice the window without polling, then polls once: runnext
+     * must be empty after that one poll. Mutation: no forced full poll after a deferred wake —
+     * red (unless a tick happens to land inside the 40 µs). Both goroutine modes.
+     */
+    public void testDeferredWakeFlushedByTheFirstPollAfterTheWindow() throws Exception {
+        for (boolean carrierMode : new boolean[] {false, true}) {
+            String mode = carrierMode ? "carrier mode" : "thread mode";
+            SchedulerCore s = twoPs(carrierMode);
+            if (s == null) {
+                return;
+            }
+            SchedulerCore prev = SchedulerCore.install(s);
+            AtomicBoolean wokenRan = new AtomicBoolean();
+            AtomicReference<String> failure = new AtomicReference<>();
+            CountDownLatch done = new CountDownLatch(2);
+            try {
+                GoroutineHandle woken = s.spawn(() -> {
+                    s.parkCurrent(null);
+                    wokenRan.set(true);
+                    done.countDown();
+                });
+                awaitParked(woken);
+                s.spawn(() -> {
+                    try {
+                        P p = s.currentGoroutine().p;
+                        // This tick's full poll happens before the wake: from here on, polls
+                        // are fast until the next tick unless the wake makes the next one full.
+                        graalgo.safepoint.Safepoint.poll();
+                        s.unpark(woken);
+                        if (p.runnext != woken) {
+                            failure.compareAndSet(null, "the wake was not deferred to runnext");
+                            return;
+                        }
+                        long start = System.nanoTime();
+                        while (System.nanoTime() - start < 2 * SchedulerCore.HANDOFF_WINDOW_NANOS) {
+                            Thread.onSpinWait(); // no poll inside the window
+                        }
+                        graalgo.safepoint.Safepoint.poll();
+                        if (p.runnext != null) {
+                            failure.compareAndSet(null, "the first poll after the window kept the wake");
+                        }
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                        while (!wokenRan.get() && System.nanoTime() < deadline) {
+                            graalgo.safepoint.Safepoint.poll();
+                        }
+                        if (!wokenRan.get()) {
+                            failure.compareAndSet(null, "the woken one did not run beside the waker");
+                        }
+                    } finally {
+                        done.countDown();
+                    }
+                });
+                assertTrue(done.await(20, TimeUnit.SECONDS), mode + ": both goroutines ended");
+                assertTrue(failure.get() == null, mode + ": " + failure.get());
+            } finally {
+                SchedulerCore.install(prev);
+                assertTrue(s.terminate(10_000).isEmpty(), mode + ": scheduler stopped");
+            }
+        }
+    }
+
+    /**
+     * BUG-0302 (GG-WAKE-0005): a yield queues the goroutine globally and wakes an idle P for it
+     * (gc goschedImpl), in both modes. A wakes B (B goes to A's runnext), then yields: A's P runs
+     * B, which spins until A has resumed — on the other P, which only a wake can start. Mutation:
+     * no wakep after the yield's global put — red (A waits behind B's hour-long quantum).
+     */
+    public void testYieldWakesAnIdleP() throws Exception {
+        for (boolean carrierMode : new boolean[] {false, true}) {
+            String mode = carrierMode ? "carrier mode" : "thread mode";
+            SchedulerCore s = twoPs(carrierMode);
+            if (s == null) {
+                return;
+            }
+            SchedulerCore prev = SchedulerCore.install(s);
+            AtomicBoolean yielderResumed = new AtomicBoolean();
+            AtomicBoolean sawResume = new AtomicBoolean();
+            CountDownLatch done = new CountDownLatch(2);
+            try {
+                GoroutineHandle spinner = s.spawn(() -> {
+                    s.parkCurrent(null);
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    while (!yielderResumed.get() && System.nanoTime() < deadline) {
+                        graalgo.safepoint.Safepoint.poll();
+                    }
+                    sawResume.set(yielderResumed.get());
+                    done.countDown();
+                });
+                awaitParked(spinner);
+                s.spawn(() -> {
+                    s.unpark(spinner);
+                    s.yieldCurrent();
+                    yielderResumed.set(true);
+                    done.countDown();
+                });
+                assertTrue(done.await(20, TimeUnit.SECONDS), mode + ": both goroutines ended");
+                assertTrue(sawResume.get(), mode + ": the yielder stayed queued while a P was idle");
+            } finally {
+                SchedulerCore.install(prev);
+                assertTrue(s.terminate(10_000).isEmpty(), mode + ": scheduler stopped");
+            }
+        }
+    }
+
+    /**
+     * BUG-0303: the park contract — one unpark per registered wait — is enforced: a second unpark
+     * while the first one's permit is pending fails fast instead of leaving a permit that would
+     * end the goroutine's next, unrelated park spuriously. A teardown's wake-everyone is exempt.
+     */
+    public void testSecondUnparkForOneWaitFailsFast() throws Exception {
+        SchedulerCore s = new SchedulerCore(1, TimeUnit.HOURS.toNanos(1));
+        s.start();
+        SchedulerCore prev = SchedulerCore.install(s);
+        AtomicReference<Throwable> second = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        try {
+            s.spawn(() -> {
+                GoroutineHandle self = s.currentGoroutine();
+                s.unpark(self); // registered-then-woken before the park: the permit is kept
+                try {
+                    s.unpark(self);
+                } catch (AssertionError e) {
+                    second.set(e);
+                }
+                s.parkCurrent(null); // the first wake's permit: returns at once
+                done.countDown();
+            });
+            assertTrue(done.await(10, TimeUnit.SECONDS), "the kept wake ended the park");
+            assertTrue(second.get() != null && second.get().getMessage().contains("unparked twice"),
+                    "a second unpark for one wait was accepted: " + second.get());
+        } finally {
+            SchedulerCore.install(prev);
+            assertTrue(s.terminate(10_000).isEmpty(), "scheduler stopped");
+        }
+    }
+
     /** Blocks a goroutine on a latch the test thread releases. */
     private static void awaitUninterrupted(CountDownLatch latch) {
         try {

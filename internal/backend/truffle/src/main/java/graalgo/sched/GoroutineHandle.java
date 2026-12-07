@@ -77,6 +77,13 @@ public final class GoroutineHandle {
      */
     @SuppressWarnings("unused") private volatile P granted;
 
+    /**
+     * The context thread-local slot of the thread running this goroutine (its carrier's, or its
+     * own thread's), where that thread's compiled polls keep their last-seen epoch; null outside
+     * a context (language-less polls keep it in {@code Safepoint}'s thread-local). Owner thread.
+     */
+    graalgo.language.GoThreadSlot pollSlot;
+
     // ---- carrier mode (Carriers, ADR-0018) ----
     /** The goroutine's continuation; null once its body has returned. */
     Object cont;

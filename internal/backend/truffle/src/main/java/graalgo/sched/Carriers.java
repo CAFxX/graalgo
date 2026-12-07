@@ -533,6 +533,7 @@ final class Carriers implements Procs.MStarter {
 
     private void run(Carrier c, GoroutineHandle h) {
         h.carrier = c;
+        h.pollSlot = c.slot;
         h.p = c.p;
         mount(c, h);
         h.setStatus(GoroutineHandle.RUNNING);
@@ -549,10 +550,12 @@ final class Carriers implements Procs.MStarter {
             h.carrier = null;
             return;
         }
-        // The goroutine yielded: finish what it began, now that it is unmounted.
+        // The goroutine yielded: finish what it began, now that it is unmounted. An idle P may
+        // run it (gc goschedImpl: globrunqput, then wakep).
         if (h.status() == GoroutineHandle.YIELDING) {
             h.setStatus(GoroutineHandle.RUNNABLE);
             procs.putGlobal(h);
+            procs.wakep();
             return;
         }
         // A park: parked unless a permit arrived meanwhile (the waker saw PARKING and left it).

@@ -162,14 +162,16 @@ final class Procs {
     /**
      * Holder of {@code p}: {@code g} became runnable because the goroutine running on {@code p}
      * woke it. {@code next}: it runs next on this P (gc runnext; the previous one moves to the
-     * ring); else it goes to the ring. Work another P could run wakes one.
+     * ring); else it goes to the ring. Work another P could run wakes one. The handoff window of
+     * runnext ({@link SchedulerCore#HANDOFF_WINDOW_NANOS}) starts with every new occupant: a wake
+     * that replaces an older one gets the whole window, as the first one did.
      */
     void ready(P p, GoroutineHandle g, boolean next) {
         if (next) {
             GoroutineHandle old = p.runnext;
             p.runnext = g;
+            p.runnextSinceNanos = System.nanoTime();
             if (old == null) {
-                p.runnextSinceNanos = System.nanoTime();
                 return;
             }
             g = old;
@@ -340,14 +342,33 @@ final class Procs {
 
     /**
      * Runs {@code g} on {@code p}, held by the caller, on another thread; false when {@code g}
-     * is a bound goroutine that unwound meanwhile (the caller keeps {@code p}).
+     * is a bound goroutine that unwound meanwhile (the caller keeps {@code p}). When no carrier
+     * can be started (a closing context refuses threads), {@code g} goes back to the global
+     * queue and {@code p} goes idle before the failure propagates: neither is lost, and the
+     * deadlock check still sees every P that is really held.
      */
     private boolean dispatchElsewhere(P p, GoroutineHandle g) {
         if (g.bound) {
             return grant(g, p);
         }
-        starter.startM(p, g, false);
+        try {
+            starter.startM(p, g, false);
+        } catch (RuntimeException | Error e) {
+            putGlobal(g);
+            idleAfterFailedStart(p);
+            throw e;
+        }
         return true;
+    }
+
+    /**
+     * {@code p}, just taken for a carrier that could not be started, goes idle unconditionally
+     * (unlike {@link #release}, which may hand a P back to retry: no caller is left to run it).
+     */
+    private void idleAfterFailedStart(P p) {
+        if (giveBack(p) == 0) {
+            sched.requestCheckdead();
+        }
     }
 
     /**
@@ -399,10 +420,15 @@ final class Procs {
             c.spinning = false;
             nspinning.decrementAndGet();
         }
-        if (allowed && anyQueuedWork()) {
+        // The wake-up protocol's re-check (gc findRunnable after dropping spinning): only a
+        // carrier that was spinning re-checks, and it spins again, so the spinner count never
+        // grows past what findRunnable's bound admitted (gc: at most half the busy Ps). A
+        // carrier that was not spinning was never counted on by a pusher: it just stops. The
+        // hand-off path ({@code c == null}: schedule, wakep in thread mode) keeps the re-check.
+        if (allowed && (c == null || wasSpinning) && anyQueuedWork()) {
             P q = acquireIdle();
             if (q != null) {
-                if (c != null) {
+                if (wasSpinning) {
                     c.spinning = true;
                     nspinning.incrementAndGet();
                 }
@@ -420,8 +446,23 @@ final class Procs {
      * its queued goroutines move to the global queue.
      */
     void retire(P p) {
-        int nowHeld;
+        int nowHeld = giveBack(p);
+        wakep();
+        if (nowHeld == 0) {
+            sched.requestCheckdead();
+        }
+    }
+
+    /**
+     * The holder gives {@code p} back without looking for work: its queued goroutines move to the
+     * global queue, and it goes idle — or retired, when its id is not below the cap. Returns the
+     * Ps still held.
+     */
+    private int giveBack(P p) {
         synchronized (lock) {
+            if (p.state != P.HELD) {
+                throw new AssertionError("graalgo.sched: P" + p.id + " given back in state " + p.state);
+            }
             moveLocalToGlobalLocked(p);
             // GOMAXPROCS may have been raised again since the holder saw the lower cap: a P
             // below it stays usable.
@@ -432,11 +473,7 @@ final class Procs {
                 p.state = P.RETIRED;
             }
             held--;
-            nowHeld = held;
-        }
-        wakep();
-        if (nowHeld == 0) {
-            sched.requestCheckdead();
+            return held;
         }
     }
 
@@ -512,7 +549,7 @@ final class Procs {
             // No carrier could be started (a closing context refuses threads): the P and the
             // spinner count go back, or no later wake would ever start one again.
             nspinning.decrementAndGet();
-            release(p, null);
+            idleAfterFailedStart(p);
             throw e;
         }
     }
