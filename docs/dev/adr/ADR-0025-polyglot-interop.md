@@ -135,7 +135,9 @@ Alternatives rejected:
    package-level functions (executable; generic ones are omitted: they have
    no instance without type arguments), variables (readable and modifiable
    through the context's global storage) and constants (readable). Types
-   are not members yet (BUG-0311).
+   are not members yet (BUG-0311). The layers under a program are no host
+   surface and not members: `runtime`, `syscall`, vendored and `internal`
+   packages.
 3. **Values are views typed at the boundary.** Go values carry no type
    (`Slice`, `Flat`, `Long` carriers), so nothing is exported on the hot
    value classes: `ToInterop(GoType, carrier)` wraps a value in a view that
@@ -173,7 +175,9 @@ Alternatives rejected:
    type (`bool`, `int`, `float64` — also for a host float with an integral
    value —, `string`, a view's own value) when it implements it.
 4. **Calls.** `GoFunction.execute` converts the arguments by the static
-   parameter types (`ArityException`, `UnsupportedTypeException`), then
+   parameter types (`ArityException`, `UnsupportedTypeException`; a host
+   array or hash is followed 200 deep, as it may contain itself, and gets
+   room for the elements read, not for the size it claims), then
    runs the call **on a new goroutine** of the context's scheduler — a host
    thread is not a goroutine, and anything that parks (channels, mutexes,
    `time.Sleep`) needs one — while the host thread waits Truffle-blocked
@@ -181,7 +185,9 @@ Alternatives rejected:
    several → a `GoTuple` (array elements); a trailing `error` result is
    dropped when nil and thrown as `GoError` otherwise (truffle-design §5.3),
    as is a `runtime.Goexit` in the call. When a call returns, what a child it
-   waited for had written is in the context's streams.
+   waited for had written is in the context's streams. A call from a thread
+   that is running Go (a stream or callback the program called) is refused:
+   waiting there would hold the thread the new goroutine may need.
 5. **Exceptions.** An unrecovered panic of a host-initiated call is caught
    on its goroutine (it never reaches `fatalPanic`: there is no Go caller to
    crash) and thrown to the host as `GoPanicException`

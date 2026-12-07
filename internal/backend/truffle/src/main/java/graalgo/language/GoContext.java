@@ -316,7 +316,8 @@ public final class GoContext {
      * result Truffle-blocked (cancellable, playbook §10). {@code body} catches the panics it
      * reports; one it lets through is fatal to the program, as at a goroutine's top. When the
      * program exits meanwhile ({@code os.Exit}, a fatal panic of any goroutine) or exited
-     * before, the context's hard exit follows ({@link #hardExit}).
+     * before, the context's hard exit follows ({@link #hardExit}). A thread that is running Go
+     * is refused.
      */
     @TruffleBoundary
     public <T> T callFromHost(Node location, Function<graalgo.go.runtime.GoProcess, T> body) {
@@ -326,6 +327,12 @@ public final class GoContext {
         }
         graalgo.go.runtime.GoProcess p = process;
         SchedulerCore sched = p.scheduler();
+        if (sched.onSchedulerThread()) {
+            // A host stream or callback the program called: waiting here would hold the thread
+            // the new goroutine may need.
+            throw new IllegalStateException("a Go function cannot be called from a thread that runs Go; "
+                    + "call it from a host thread");
+        }
         java.util.concurrent.CompletableFuture<T> done = new java.util.concurrent.CompletableFuture<>();
         java.util.concurrent.CompletableFuture<Integer> exit = sched.exitRequested();
         if (!sched.isExiting()) {

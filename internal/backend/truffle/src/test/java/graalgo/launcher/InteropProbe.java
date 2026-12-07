@@ -2,6 +2,7 @@ package graalgo.launcher;
 
 import graalgo.language.GoLanguage;
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.PolyglotException;
@@ -127,6 +129,8 @@ public final class InteropProbe {
         exited(quit::close, 2, "closing the context whose init called Goexit");
 
         concurrency(rnd);
+        reentry();
+        hostArrays();
 
         // Every exit released the process's program slot: the next library loads.
         try (Context c = library(new ByteArrayOutputStream(), Map.of())) {
@@ -136,10 +140,98 @@ public final class InteropProbe {
         System.out.println("interop probe: ok");
     }
 
+    /**
+     * Go cannot be called from a thread that is running Go (here the context's output stream,
+     * called back by the program's write): the call would wait for a goroutine while holding
+     * the one thread that may be needed to run it.
+     */
+    private static void reentry() {
+        AtomicReference<Value> add = new AtomicReference<>();
+        AtomicReference<String> answer = new AtomicReference<>();
+        OutputStream calling = new OutputStream() {
+            @Override
+            public void write(int b) {
+                write(new byte[] {(byte) b}, 0, 1);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+                try {
+                    answer.set("returned " + add.get().execute(2, 3));
+                } catch (PolyglotException e) {
+                    answer.set(e.getMessage());
+                }
+            }
+        };
+        try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}).option("go.RunMain", "false").out(calling)
+                .err(new ByteArrayOutputStream()).build()) {
+            Value m = c.eval(source).getMember("main");
+            add.set(m.getMember("Add"));
+            m.getMember("Say").execute("x");
+            check(answer.get() != null && answer.get().contains("from a thread that runs Go"),
+                    () -> "a call from the program's own thread: " + answer.get());
+            check(add.get().execute(2, 3).asInt() == 5, "the library after the refused call");
+        }
+    }
+
+    /** A host array's claimed size allocates nothing, and nesting a value in itself is refused. */
+    private static void hostArrays() {
+        try (Context c = library(new ByteArrayOutputStream(), Map.of())) {
+            Value m = c.eval(source).getMember("main");
+            ProxyArray lying = new ProxyArray() {
+                @Override
+                public Object get(long index) {
+                    return index < 3 ? 1 : "not a number";
+                }
+
+                @Override
+                public void set(long index, Value value) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public long getSize() {
+                    return Integer.MAX_VALUE;
+                }
+            };
+            IllegalArgumentException e = expect(IllegalArgumentException.class, () -> m.getMember("Len").execute(lying),
+                    "a huge host array with a bad fourth element");
+            check(e.getMessage().contains("not a number"), () -> "lying array: " + e.getMessage());
+            ProxyArray[] self = new ProxyArray[1];
+            self[0] = new ProxyArray() {
+                @Override
+                public Object get(long index) {
+                    return self[0];
+                }
+
+                @Override
+                public void set(long index, Value value) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public long getSize() {
+                    return 1;
+                }
+            };
+            IllegalArgumentException deep = expect(IllegalArgumentException.class,
+                    () -> m.getMember("DeepLen").execute(self[0]), "a host array that contains itself");
+            check(deep.getMessage().contains("nested"), () -> "self-containing array: " + deep.getMessage());
+            check(m.getMember("DeepLen").execute(ProxyArray.fromArray(ProxyArray.fromArray())).asInt() == 1, "a nest");
+        }
+    }
+
     /** The module and package objects: members, variables, constants, the one-library rules. */
     private static void module(Value module, Value m, Context c) {
-        check(module.getMemberKeys().containsAll(Set.of("main", "errors", "os", "runtime")),
-                () -> "module members: " + module.getMemberKeys());
+        // The packages a program imports, not the implementation's layers under them.
+        Set<String> packages = module.getMemberKeys();
+        check(packages.containsAll(Set.of("main", "errors", "os")) && packages.stream().noneMatch(p -> {
+            List<String> path = List.of(p.split("/"));
+            return path.contains("internal") || Set.of("runtime", "syscall", "vendor").contains(path.get(0));
+        }), () -> "module members: " + packages);
+        for (String hidden : new String[] {"runtime", "syscall", "internal/abi"}) {
+            check(!module.hasMember(hidden) && module.getMember(hidden) == null, () -> "module exports " + hidden);
+        }
         check(m.toString().equals("package main") && module.getMember("nope") == null, "package object");
         Set<String> keys = m.getMemberKeys();
         check(keys.containsAll(Set.of("Add", "Counter", "Names", "Greeting", "Big", "MaxU", "Ratio", "EchoAny"))
@@ -495,8 +587,7 @@ public final class InteropProbe {
                 "a struct view to a pointer parameter");
 
         // Functions the compiler does not build from Go: an intrinsic, a linkname.
-        check(module.getMember("runtime").invokeMember("NumGoroutine").asInt() >= 1
-                && module.getMember("time").invokeMember("Sleep", 1000).isNull(), "std functions without a Go body");
+        check(module.getMember("time").invokeMember("Sleep", 1000).isNull(), "a std function without a Go body");
         expect(UnsupportedOperationException.class, () -> m.invokeMember("Counter"), "invoke a variable");
         expect(UnsupportedOperationException.class, () -> m.putMember("nope", 1), "write no such member");
         expect(UnsupportedOperationException.class, () -> m.invokeMember("nope"), "invoke no such member");

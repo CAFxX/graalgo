@@ -10,15 +10,21 @@ import com.oracle.truffle.api.library.ExportMessage;
 import graalgo.go.loader.PackageUnit;
 import graalgo.go.loader.Program;
 import graalgo.language.GoLanguage;
+import java.util.List;
+import java.util.Set;
 
 /**
  * The module object (ADR-0025 S2, truffle-design §5.4): what evaluating a bundle under
  * {@code go.RunMain=false} returns, once its packages are initialized. Its members are the
  * bundle's packages by import path ({@code "main"}, {@code "strings"}, …), read-only; each is a
- * {@link GoPackage}.
+ * {@link GoPackage}. The layers under them are no host surface and are not members: the runtime,
+ * the system-call packages, Go's internal and vendored packages.
  */
 @ExportLibrary(InteropLibrary.class)
 public final class GoModule implements TruffleObject {
+    /** The first path elements of the layers a host is not given. */
+    private static final Set<String> LAYERS = Set.of("runtime", "syscall", "vendor");
+
     private final Program program;
 
     public GoModule(Program program) {
@@ -33,7 +39,7 @@ public final class GoModule implements TruffleObject {
     @ExportMessage
     @TruffleBoundary
     Object getMembers(@SuppressWarnings("unused") boolean includeInternal) {
-        return new GoTuple(program.packages().stream().map(u -> u.path).toArray());
+        return new GoTuple(program.packages().stream().map(u -> u.path).filter(GoModule::exported).toArray());
     }
 
     @ExportMessage
@@ -52,7 +58,16 @@ public final class GoModule implements TruffleObject {
         return new GoPackage(u);
     }
 
+    private static boolean exported(String path) {
+        List<String> elements = List.of(path.split("/"));
+        return !LAYERS.contains(elements.get(0)) && !elements.contains("internal");
+    }
+
+    /** The exported package of that import path, or null. */
     private PackageUnit unit(String path) {
+        if (!exported(path)) {
+            return null;
+        }
         for (PackageUnit u : program.packages()) {
             if (u.path.equals(path)) {
                 return u;

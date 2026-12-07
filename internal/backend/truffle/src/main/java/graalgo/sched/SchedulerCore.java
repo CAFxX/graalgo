@@ -1733,6 +1733,11 @@ public final class SchedulerCore {
         return currentHandle.get() != null;
     }
 
+    /** True when the calling thread runs goroutines: it is one's now, or is a carrier. */
+    public boolean onSchedulerThread() {
+        return onGoroutine() || Carriers.current() != null;
+    }
+
     /** Set when the first exit request is main returning (not os.Exit, a panic or a fatal). */
     private volatile boolean naturalExit;
 

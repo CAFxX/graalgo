@@ -140,20 +140,26 @@ func EchoGrid(x [][]string) [][]string          { return x }
 func EchoFlags(x map[int][]bool) map[int][]bool { return x }
 func SameBacking(a, b []int) bool               { return len(a) == len(b) && &a[0] == &b[0] }
 func SameChan(a, b chan int) bool               { return a == b }
-func InnerOf(o *Outer) *Inner                   { return &o.Inner }
-func Unit() *struct{}                           { return &struct{}{} }
-func IntPtr(v int) *int                         { return &v }
-func Deref(p *int) int                          { return *p }
-func Rect(re, im float64) complex128            { return complex(re, im) }
-func Parts(c complex128) (float64, float64)     { return real(c), imag(c) }
-func EchoError(e error) error                   { return e }
-func NilDeref() int                             { var p *Point; return p.X }
-func Quotient(b int) int                        { return 1 / b }
-func NilMapWrite()                              { var m map[string]int; m["x"] = 1 }
-func CloseTwice()                               { c := make(chan int); close(c); close(c) }
-func Assert(x any) string                       { return x.(string) }
-func PanicNil()                                 { panic(nil) }
-func PanicPoint()                               { panic(Point{X: 3}) }
+func Say(s string)                              { os.Stdout.WriteString(s) }
+
+// Deep is a type a host value can nest without end.
+type Deep []Deep
+
+func DeepLen(d Deep) int                    { return len(d) }
+func InnerOf(o *Outer) *Inner               { return &o.Inner }
+func Unit() *struct{}                       { return &struct{}{} }
+func IntPtr(v int) *int                     { return &v }
+func Deref(p *int) int                      { return *p }
+func Rect(re, im float64) complex128        { return complex(re, im) }
+func Parts(c complex128) (float64, float64) { return real(c), imag(c) }
+func EchoError(e error) error               { return e }
+func NilDeref() int                         { var p *Point; return p.X }
+func Quotient(b int) int                    { return 1 / b }
+func NilMapWrite()                          { var m map[string]int; m["x"] = 1 }
+func CloseTwice()                           { c := make(chan int); close(c); close(c) }
+func Assert(x any) string                   { return x.(string) }
+func PanicNil()                             { panic(nil) }
+func PanicPoint()                           { panic(Point{X: 3}) }
 
 func PanicBad()        { panic(BadErr{}) }
 func PanicQuit()       { panic(QuitErr{}) }
