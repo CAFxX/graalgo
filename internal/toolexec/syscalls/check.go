@@ -45,6 +45,9 @@ import (
 //     no site at all);
 //   - a "site NAME NR" line makes the calls through a variable NAME (fcntl's
 //     FcntlFlock) the sites of NR;
+//   - a word the standard library's source calls a descriptor
+//     ([descriptorName]) is fd in every entry and variant of its number: the
+//     executor routes a context's standard descriptors by that role alone;
 //   - sites inside the table's afterfork functions are skipped, which is sound
 //     only while the table has no fork entry (checked), and every afterfork
 //     exemption still has sites (checked: no stale exemption).
@@ -131,6 +134,7 @@ func Check(t *Table, sites []Site) []string {
 				}
 			}
 		}
+		problems = append(problems, valDescriptors(group, ss)...)
 		if len(group) > 1 {
 			for k, v := range group {
 				if accepted[k] == 0 && !v.ABI {
@@ -140,6 +144,35 @@ func Check(t *Table, sites []Site) []string {
 		}
 	}
 	return problems
+}
+
+// valDescriptors reports the entries of one number that declare val a word
+// some call site passes a descriptor in, once each.
+func valDescriptors(group []Entry, sites []Site) []string {
+	var problems []string
+	for _, v := range group {
+		for i, r := range v.Roles {
+			if r.Kind != Val || r.FD {
+				continue
+			}
+			for _, s := range sites {
+				if i < len(s.Arg) && descriptorName(s.Arg[i], i) {
+					problems = append(problems, fmt.Sprintf("%d %s: %s passes the descriptor %s at a%d, declared %s", v.Nr, v.Name, s.Pos, s.Arg[i], i+1, r))
+					break
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// descriptorName reports whether the standard library names the integer it
+// passes as argument word i (0-based) as a descriptor: fd, dirfd, oldfd, rfd,
+// fd1 and every other ...fd (nfd is select's count), and the s the socket
+// wrappers take first.
+func descriptorName(name string, i int) bool {
+	n := strings.ToLower(strings.TrimRight(name, "0123456789"))
+	return strings.HasSuffix(n, "fd") && n != "nfd" || n == "s" && i == 0
 }
 
 func allABI(group []Entry) bool {

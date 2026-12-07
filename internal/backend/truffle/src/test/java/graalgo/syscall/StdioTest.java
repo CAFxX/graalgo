@@ -36,7 +36,7 @@ public final class StdioTest {
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
     private Stdio stdio(byte[] input) {
-        return Stdio.of(new ByteArrayInputStream(input), out, err);
+        return Stdio.of(new ContextInput(new ByteArrayInputStream(input)), out, err);
     }
 
     private static Executor.Raw write(Stdio s, int fd, String text) {
@@ -246,6 +246,91 @@ public final class StdioTest {
                 "a closed slot cannot be given to a child");
     }
 
+    /** An input a test feeds: a read blocks until {@link #supply}, and {@link #reads} counts the reads. */
+    private static final class Fed extends java.io.InputStream {
+        private final java.util.concurrent.LinkedBlockingQueue<byte[]> chunks = new java.util.concurrent.LinkedBlockingQueue<>();
+        final java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+
+        void supply(String s) {
+            chunks.add(s.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public int read() {
+            throw new AssertionError("the input is read in blocks");
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws java.io.IOException {
+            reads.incrementAndGet();
+            byte[] c;
+            try {
+                c = chunks.take();
+            } catch (InterruptedException e) {
+                throw new java.io.InterruptedIOException();
+            }
+            assertTrue(c.length <= len, "a test chunk larger than the read");
+            System.arraycopy(c, 0, b, off, c.length);
+            return c.length;
+        }
+    }
+
+    /** A child's stdin pipe from {@code s}: its read end, and the started pump in {@code pending}. */
+    private static long childStdin(Stdio s, List<Stdio.Pump> pending) {
+        long[] errno = new long[1];
+        long end = s.childFile(0, new ArrayList<>(), pending, errno);
+        assertTrue(errno[0] == 0 && end > 2, "a pipe for the child's stdin: " + errno[0]);
+        s.startPumps(pending);
+        return end;
+    }
+
+    private static void awaitOver(Stdio.Pump p, String what) throws InterruptedException {
+        assertTrue(p.done.await(20, java.util.concurrent.TimeUnit.SECONDS), what);
+    }
+
+    /**
+     * A child that exits without reading ends its pump although the context's input has nothing
+     * to give, and what the input returns afterwards is still the program's.
+     */
+    public void testAPumpEndsWithItsChild() throws Exception {
+        Fed in = new Fed();
+        Stdio s = Stdio.of(new ContextInput(in), out, err);
+        for (int child = 0; child < 3; child++) {
+            List<Stdio.Pump> pending = new ArrayList<>();
+            ProcessStdio.close((int) childStdin(s, pending));
+            awaitOver(pending.get(0), "the pump of a child that is gone still waits for the context's input");
+        }
+        in.supply("kept");
+        byte[] b = new byte[16];
+        assertRaw(call(s, Stdio.READ, new long[] {0, 0, 16, 0, 0, 0}, 1, b), 4, 0, "the program's read");
+        assertTrue(new String(b, 0, 4, StandardCharsets.UTF_8).equals("kept"), "read " + new String(b));
+        assertTrue(in.reads.get() == 1, "one read of the stream at a time, on demand: " + in.reads.get());
+        s.end();
+    }
+
+    /** The run's end retires a pump whose child lives on, and nothing reads the input afterwards. */
+    public void testTheEndOfTheRunEndsItsPumps() throws Exception {
+        Fed in = new Fed();
+        Stdio s = Stdio.of(new ContextInput(in), out, err);
+        List<Stdio.Pump> idle = new ArrayList<>();
+        long idleEnd = childStdin(s, idle);
+        List<Stdio.Pump> full = new ArrayList<>();
+        Fed more = new Fed();
+        Stdio t = Stdio.of(new ContextInput(more), out, err);
+        for (int i = 0; i < 64; i++) {
+            more.supply("x".repeat(4096)); // more than a pipe holds: the pump waits for room
+        }
+        long fullEnd = childStdin(t, full);
+        s.end();
+        t.end();
+        awaitOver(idle.get(0), "a pump waiting for input outlives its run");
+        awaitOver(full.get(0), "a pump waiting for its child to read outlives its run");
+        int after = in.reads.get();
+        assertTrue(after <= 1, "reads of the input: " + after);
+        ProcessStdio.close((int) idleEnd);
+        ProcessStdio.close((int) fullEnd);
+    }
+
     /** The kernel reads a descriptor as an int: high bits never reach the process's own 0–2. */
     public void testDescriptorWordsAreThirtyTwoBits() {
         Stdio s = stdio(new byte[0]);
@@ -301,7 +386,7 @@ public final class StdioTest {
                 inside.decrementAndGet();
             }
         };
-        Stdio s = Stdio.of(new ByteArrayInputStream(new byte[0]), exclusive, exclusive);
+        Stdio s = Stdio.of(new ContextInput(new ByteArrayInputStream(new byte[0])), exclusive, exclusive);
         int n = 2000;
         List<Throwable> failures = java.util.Collections.synchronizedList(new ArrayList<>());
         List<Thread> threads = new ArrayList<>();
@@ -329,12 +414,111 @@ public final class StdioTest {
         assertTrue(bytes.get() == 3 * n, "bytes: " + bytes.get());
     }
 
-    public void testNullStreamsAreRejected() {
-        try {
-            Stdio.of(null, out, err);
-        } catch (IllegalArgumentException e) {
-            return;
+    /**
+     * Property: however the stream splits its bytes, whether or not it says they are there, and
+     * whatever the program asks for, the reads return the input once, in order, then its end.
+     */
+    public void testReadsReturnEveryByteOnceInOrder() {
+        long seed = Long.getLong("graalgo.test.seed", System.nanoTime());
+        Random r = new Random(seed);
+        for (int round = 0; round < 20; round++) {
+            byte[] input = new byte[r.nextInt(3 * ContextInput.CHUNK)];
+            r.nextBytes(input);
+            Random split = new Random(r.nextLong());
+            java.io.InputStream in = new ByteArrayInputStream(input) {
+                @Override
+                public synchronized int read(byte[] b, int off, int len) {
+                    return super.read(b, off, len == 0 ? 0 : 1 + split.nextInt(len));
+                }
+
+                @Override
+                public synchronized int available() {
+                    return split.nextBoolean() ? 0 : super.available();
+                }
+            };
+            Stdio s = Stdio.of(new ContextInput(in), out, err);
+            ByteArrayOutputStream got = new ByteArrayOutputStream();
+            for (;;) {
+                byte[] b = new byte[1 + r.nextInt(r.nextBoolean() ? 8 : 2 * ContextInput.CHUNK)];
+                Executor.Raw raw = call(s, Stdio.READ, new long[] {0, 0, b.length, 0, 0, 0}, 1, b);
+                assertTrue(raw.errno() == 0, "read failed: " + raw.errno() + " (seed " + seed + ")");
+                if (raw.r1() == 0) {
+                    break;
+                }
+                got.write(b, 0, (int) raw.r1());
+            }
+            assertTrue(Arrays.equals(got.toByteArray(), input),
+                    "round " + round + " (seed " + seed + "): " + got.size() + " bytes of " + input.length);
         }
-        throw new AssertionError("a null stream was accepted");
+    }
+
+    /** A stream that fails, in {@code available} or in {@code read}, is {@code EIO} to the reader. */
+    public void testAFailingStreamIsEio() {
+        for (boolean asks : new boolean[] {true, false}) {
+            java.io.InputStream in = new java.io.InputStream() {
+                @Override
+                public int available() throws java.io.IOException {
+                    if (asks) {
+                        throw new java.io.IOException("gone");
+                    }
+                    return 0;
+                }
+
+                @Override
+                public int read() {
+                    throw new IllegalStateException("broken");
+                }
+            };
+            Stdio s = Stdio.of(new ContextInput(in), out, err);
+            for (int i = 0; i < 2; i++) {
+                assertRaw(call(s, Stdio.READ, new long[] {0, 0, 4, 0, 0, 0}, 1, new byte[4]), -1, Stdio.EIO,
+                        "read of a failing stream (available fails: " + asks + ")");
+            }
+        }
+    }
+
+    /**
+     * Property: control data is refused exactly when one of its {@code SCM_RIGHTS} messages
+     * names 0, 1 or 2, whatever other messages surround it; a message the kernel would refuse
+     * ends the walk.
+     */
+    public void testOnlyPassedStandardDescriptorsAreRefused() {
+        long seed = Long.getLong("graalgo.test.seed", System.nanoTime());
+        Random r = new Random(seed);
+        for (int round = 0; round < 2000; round++) {
+            ByteBuffer c = ByteBuffer.allocate(512).order(ByteOrder.nativeOrder());
+            boolean standard = false;
+            int end = 0;
+            for (int m = r.nextInt(4); m > 0; m--) {
+                int[] fds = r.ints(r.nextInt(4), 0, r.nextBoolean() ? 6 : 1000).toArray();
+                int level = r.nextInt(4) == 0 ? 0 : 1;
+                int type = r.nextInt(4) == 0 ? 2 : 1;
+                int len = 16 + 4 * fds.length;
+                c.putLong(end, len).putInt(end + 8, level).putInt(end + 12, type);
+                for (int i = 0; i < fds.length; i++) {
+                    c.putInt(end + 16 + 4 * i, fds[i]);
+                    standard |= level == 1 && type == 1 && fds[i] < 3;
+                }
+                end += (len + 7) & ~7;
+            }
+            if (r.nextBoolean()) {
+                c.putLong(end, r.nextBoolean() ? r.nextInt(16) : 1000).putInt(end + 8, 1).putInt(end + 12, 1);
+                end += 16; // a message of an impossible length, which the kernel refuses
+            }
+            byte[] control = Arrays.copyOf(c.array(), end);
+            assertTrue(Stdio.rightsNameStandard(control) == standard,
+                    "round " + round + " (seed " + seed + "): " + Arrays.toString(control));
+        }
+    }
+
+    public void testNullStreamsAreRejected() {
+        for (Runnable make : new Runnable[] {() -> Stdio.of(null, out, err), () -> new ContextInput(null)}) {
+            try {
+                make.run();
+                throw new AssertionError("a null stream was accepted");
+            } catch (IllegalArgumentException e) {
+                // expected
+            }
+        }
     }
 }

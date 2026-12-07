@@ -49,6 +49,11 @@ type Site struct {
 	// (HasConst), e.g. the request of an ioctl.
 	Const    []int64
 	HasConst []bool
+	// Arg: per argument word, the variable or field whose value it passes,
+	// through conversions (fd of uintptr(fd), Sysfd of uintptr(f.pfd.Sysfd));
+	// "" for any other expression. The signature's own words for what an
+	// integer is.
+	Arg []string
 }
 
 // amd64 is gc's layout of the tracked platform.
@@ -259,6 +264,7 @@ func (w *world) callSite(info *types.Info, fd *ast.FuncDecl, fn *types.Func, c *
 		s.HasConst = append(s.HasConst, ok)
 		s.Buf = append(s.Buf, buf)
 		s.Len = append(s.Len, lenOf(info, a))
+		s.Arg = append(s.Arg, argName(info, a))
 		size = int64(-1)
 		if t := pointee(info, a); t != nil && strings.HasPrefix(role, "ptr:") && !hasPointers(t) {
 			size = amd64.Sizeof(t)
@@ -319,6 +325,31 @@ func lenOf(info *types.Info, e ast.Expr) string {
 		return ""
 	}
 	return types.ExprString(ast.Unparen(l.Args[0]))
+}
+
+// argName is the name of the variable or field e converts, or "".
+func argName(info *types.Info, e ast.Expr) string {
+	for {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.CallExpr:
+			if len(x.Args) != 1 || !info.Types[x.Fun].IsType() {
+				return ""
+			}
+			e = x.Args[0]
+		case *ast.Ident:
+			if _, ok := info.Uses[x].(*types.Var); ok {
+				return x.Name
+			}
+			return ""
+		case *ast.SelectorExpr:
+			if _, ok := info.Uses[x.Sel].(*types.Var); ok {
+				return x.Sel.Name
+			}
+			return ""
+		default:
+			return ""
+		}
+	}
 }
 
 // role classifies one argument expression of a raw system call; for a

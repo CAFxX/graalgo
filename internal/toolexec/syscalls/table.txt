@@ -111,12 +111,12 @@
 # ioctl selects by request (variants, see the grammar): the terminal requests of
 # golang.org/x/term and isatty (the kernel's struct termios is 36 bytes, winsize
 # 8), the process-group requests and FIONREAD. Any other request is refused.
-16  ioctl      -      val sel(0x5401) struct(termios,36,out) abi
-16  ioctl      -      val sel(0x5402,0x5403,0x5404) struct(termios,36,in) abi
-16  ioctl      -      val sel(0x5413) struct(winsize,8,out) abi
-16  ioctl      -      val sel(0x5414) struct(winsize,8,in) abi
-16  ioctl      -      val sel(0x540f,0x5429,0x541b) struct(int32,4,out) abi
-16  ioctl      -      val sel(0x5410) struct(int32,4,in)
+16  ioctl      -      fd  sel(0x5401) struct(termios,36,out) abi
+16  ioctl      -      fd  sel(0x5402,0x5403,0x5404) struct(termios,36,in) abi
+16  ioctl      -      fd  sel(0x5413) struct(winsize,8,out) abi
+16  ioctl      -      fd  sel(0x5414) struct(winsize,8,in) abi
+16  ioctl      -      fd  sel(0x540f,0x5429,0x541b) struct(int32,4,out) abi
+16  ioctl      -      fd  sel(0x5410) struct(int32,4,in)
 17  pread64    rd     fd  bytes(3,out,result) val val
 18  pwrite64   wr     fd  bytes(3,in) val val
 # writev (net.Buffers) and sendmsg/recvmsg (ReadMsgUDP, descriptor passing): the
@@ -148,7 +148,7 @@
 62  kill       -      val val
 63  uname      -      struct(syscall.Utsname,390,out)
 # flock waits for the lock (LOCK_NB aside), so it leaves the carrier pool.
-73  flock      block  val val
+73  flock      block  fd  val
 # fcntl: F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_DUPFD_CLOEXEC,
 # F_SETPIPE_SZ, F_GETPIPE_SZ — the commands whose argument is an integer — and the
 # lock commands, whose argument is a *Flock_t (syscall.FcntlFlock, which issues
@@ -185,7 +185,7 @@ site fcntl64syscall 72
 115 getgroups  -      val array(1,syscall._Gid_t,4,out)
 121 getpgid    -      val
 137 statfs     -      cstr struct(syscall.Statfs_t,120,out)
-138 fstatfs    -      val struct(syscall.Statfs_t,120,out)
+138 fstatfs    -      fd  struct(syscall.Statfs_t,120,out)
 # prctl selects by option. No call of the standard library outside the fork child
 # issues it, so every variant is the kernel's ABI: the options whose arguments are
 # values, the two that fill an int (PR_GET_PDEATHSIG, PR_GET_CHILD_SUBREAPER), the

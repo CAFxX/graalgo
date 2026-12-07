@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"unsafe"
 )
 
 func main() {
@@ -59,8 +60,39 @@ func main() {
 		fmt.Println("before child")
 		err := cmd.Run()
 		fmt.Println("after child", err)
+	case "big":
+		// More than the executor copies of a write it may cut: a stream takes it whole.
+		n, err := syscall.Write(1, make([]byte, 5<<20))
+		fmt.Fprintln(os.Stderr, "big write:", n, err)
+	case "unmodelled":
+		unmodelled()
 	case "panic":
 		fmt.Println("before")
 		panic("boom")
+	}
+}
+
+// unmodelled makes the calls the emulation does not model, which must not
+// reach the process's own descriptors (a pipe there would answer them), and
+// tries to pass a standard descriptor over a socket.
+func unmodelled() {
+	b := []byte("x")
+	iov := syscall.Iovec{Base: &b[0]}
+	iov.SetLen(1)
+	_, _, errno := syscall.Syscall(syscall.SYS_WRITEV, 1, uintptr(unsafe.Pointer(&iov)), 1)
+	fmt.Println("writev:", errno)
+	fmt.Println("flock:", syscall.Flock(1, syscall.LOCK_EX))
+	var fs syscall.Statfs_t
+	fmt.Println("fstatfs:", syscall.Fstatfs(1, &fs))
+	var t syscall.Termios
+	_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, 1, syscall.TCGETS, uintptr(unsafe.Pointer(&t)))
+	fmt.Println("ioctl:", errno)
+	sp, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		panic(err)
+	}
+	for _, rights := range [][]int{{0}, {1}, {2}, {sp[1], 2}, {sp[1]}} {
+		err := syscall.Sendmsg(sp[0], b, syscall.UnixRights(rights...), nil, 0)
+		fmt.Println("rights:", len(rights), rights[len(rights)-1] < 3, err)
 	}
 }

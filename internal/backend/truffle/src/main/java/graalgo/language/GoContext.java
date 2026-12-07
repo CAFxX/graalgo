@@ -42,6 +42,8 @@ public final class GoContext {
     private final boolean carrierMode;
     /** {@code go.Stdio=process}: descriptors 0–2 are the process's (the launchers), not the context's streams. */
     private final boolean processStdio;
+    /** The context's input as its runs share it; null under {@code go.Stdio=process}. */
+    private final graalgo.syscall.ContextInput input;
 
     GoContext(GoLanguage language, Env env) {
         this.language = language;
@@ -52,6 +54,7 @@ public final class GoContext {
             throw new IllegalArgumentException("go.Stdio must be 'context' or 'process', got '" + stdio + "'");
         }
         this.processStdio = stdio.equals("process");
+        this.input = processStdio ? null : new graalgo.syscall.ContextInput(env.in());
         // Unset: carrier mode (GG-0074), or -Dgraalgo.sched.goroutines=thread (the opt-in thread mode).
         String threads = env.getOptions().hasBeenSet(GoLanguage.GoroutineThreads)
                 ? env.getOptions().get(GoLanguage.GoroutineThreads)
@@ -113,6 +116,15 @@ public final class GoContext {
             terminatePrevious();
         } finally {
             releaseLibrary();
+            endStdio(); // a cancelled run's pumps and abandoned reads take no more input
+        }
+    }
+
+    /** Ends the last run's hold on the context's streams; idempotent. */
+    private void endStdio() {
+        graalgo.go.runtime.GoProcess p = process;
+        if (p != null && p.stdio != null) {
+            p.stdio.end();
         }
     }
 
@@ -187,7 +199,7 @@ public final class GoContext {
     }
 
     /** The bundle run of this context (package variables, scheduler adapter), or null. */
-    private graalgo.go.runtime.GoProcess process;
+    private volatile graalgo.go.runtime.GoProcess process;
 
     /** The program's argv ({@code os.Args}): {@code argv[0]} as invoked, then its arguments. */
     public String[] applicationArguments() {
@@ -234,9 +246,7 @@ public final class GoContext {
             try {
                 sched.spawnMain(() -> p.run(() -> program.run(p)));
                 int status = awaitExit(sched);
-                if (p.stdio != null) {
-                    p.stdio.end();
-                }
+                endStdio();
                 if (!sched.exitedNaturally()) {
                     hardExit(status);
                 }
@@ -261,7 +271,7 @@ public final class GoContext {
         }
         // A goroutine runs on its carrier's stack, which holds the deepest one gc allows.
         SchedulerCore sched = newScheduler(gmp, SchedulerCore.CARRIER_STACK_BYTES);
-        graalgo.syscall.Stdio stdio = processStdio ? null : graalgo.syscall.Stdio.of(env.in(), env.out(), env.err());
+        graalgo.syscall.Stdio stdio = processStdio ? null : graalgo.syscall.Stdio.of(input, env.out(), env.err());
         graalgo.go.runtime.GoProcess p =
                 new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
                         program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
@@ -407,10 +417,7 @@ public final class GoContext {
         if (hard && sched != null && !sched.isExiting()) {
             sched.requestExit(status);
         }
-        graalgo.go.runtime.GoProcess p = process;
-        if (p != null && p.stdio != null) {
-            p.stdio.end(); // children's output already read reaches the streams before the flush
-        }
+        endStdio(); // children's output already read reaches the streams before the flush
         try {
             env.out().flush();
             env.err().flush();

@@ -129,10 +129,12 @@ public final class Executor {
      * Whether the write call {@code nr} of entry {@code e} may hand the kernel less than the
      * program gave: only on a non-blocking byte stream, where a short write loses nothing. Any
      * other descriptor may carry messages, which a cut would split in two; {@code sendto} is
-     * never cut ({@code sendmsg} is not either: {@link Part#msghdr}).
+     * never cut ({@code sendmsg} is not either: {@link Part#msghdr}). The descriptor asked is the
+     * one the call runs on: {@code w[0]} as {@code routed} left it ({@link Stdio#route}), none
+     * when the call is emulated.
      */
-    static boolean mayBeCut(long nr, Entry e, long fd) {
-        return e.ready == 'w' && nr != SYS_SENDTO && nonBlocking(fd) && byteStream(fd);
+    static boolean mayBeCut(long nr, Entry e, long routed, long[] w) {
+        return routed != Stdio.EMULATE && e.ready == 'w' && nr != SYS_SENDTO && nonBlocking(w[0]) && byteStream(w[0]);
     }
 
     /** The raw result: {@code r1} and {@code errno} (0 on success). */
@@ -212,7 +214,7 @@ public final class Executor {
             Part part = switch (r.kind) {
                 case Role.K_CSTR -> Part.cString(node, obj, off, room, e, i);
                 case Role.K_IOV -> Part.iov(node, e, i, obj, off, a[r.lenArg], r.out,
-                        () -> mayBeCut(nr, entry, a[0]));
+                        () -> mayBeCut(nr, entry, routed, w));
                 case Role.K_MSGHDR -> Part.msghdr(node, e, i, obj, off, r.out);
                 default -> {
                     long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(parts[r.lenArg]) : bytesLength(a[r.lenArg], r.scale, room);
@@ -220,7 +222,7 @@ public final class Executor {
                         throw new Fault(e, i, "is a buffer of " + n + " bytes in a Go object with " + room
                                 + " bytes left");
                     }
-                    if (!r.out && n > WRITE_CAP && mayBeCut(nr, e, a[0])) {
+                    if (!r.out && n > WRITE_CAP && mayBeCut(nr, e, routed, w)) {
                         n = WRITE_CAP;
                         w[r.lenArg] = n;
                     }
@@ -235,6 +237,9 @@ public final class Executor {
             Raw raw = stdio.emulate(nr, a, parts, process.scheduler());
             copyOut(node, e, raw, parts);
             return new Object[] {raw.r1, 0L, raw.errno};
+        }
+        if (stdio != null && Stdio.passesStandardDescriptor(nr, parts)) {
+            return new Object[] {-1L, 0L, Stdio.EINVAL};
         }
         // A call the kernel will refuse does not wait for its descriptor.
         SchedulerCore sched = refused ? null : offPool(e, w);

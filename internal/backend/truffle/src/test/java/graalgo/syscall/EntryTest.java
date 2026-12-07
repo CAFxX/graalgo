@@ -47,6 +47,10 @@ public final class EntryTest {
     }
 
     /** A write may be cut only where it splits no message: a non-blocking pipe or stream socket. */
+    private static boolean cut(long nr, Entry e, long fd) {
+        return Executor.mayBeCut(nr, e, Stdio.NATIVE, new long[] {fd});
+    }
+
     public void testOnlyAStreamWriteMayBeCut() {
         Entry write = SyscallTable.get(WRITE);
         for (int nonblock : new int[] {NONBLOCK, 0}) {
@@ -55,18 +59,19 @@ public final class EntryTest {
             int[] dgram = pair(SOCKETPAIR, AF_UNIX, SOCK_DGRAM | nonblock, 0);
             int[] seqpacket = pair(SOCKETPAIR, AF_UNIX, SOCK_SEQPACKET | nonblock, 0);
             boolean cut = nonblock != 0;
-            assertTrue(Executor.mayBeCut(WRITE, write, pipe[1]) == cut, "pipe, nonblock " + nonblock);
-            assertTrue(Executor.mayBeCut(WRITE, write, stream[0]) == cut, "stream socket, nonblock " + nonblock);
-            assertTrue(!Executor.mayBeCut(SENDTO, SyscallTable.get(SENDTO), stream[0]), "sendto is never cut");
-            assertTrue(!Executor.mayBeCut(WRITE, write, dgram[0]), "a datagram is one message");
-            assertTrue(!Executor.mayBeCut(WRITE, write, seqpacket[0]), "so is a seqpacket record");
+            assertTrue(!Executor.mayBeCut(WRITE, write, Stdio.EMULATE, new long[] {pipe[1]}), "an emulated call is whole");
+            assertTrue(cut(WRITE, write, pipe[1]) == cut, "pipe, nonblock " + nonblock);
+            assertTrue(cut(WRITE, write, stream[0]) == cut, "stream socket, nonblock " + nonblock);
+            assertTrue(!cut(SENDTO, SyscallTable.get(SENDTO), stream[0]), "sendto is never cut");
+            assertTrue(!cut(WRITE, write, dgram[0]), "a datagram is one message");
+            assertTrue(!cut(WRITE, write, seqpacket[0]), "so is a seqpacket record");
             for (int[] fds : new int[][] {pipe, stream, dgram, seqpacket}) {
                 for (int fd : fds) {
                     assertTrue(Executor.invoke(CLOSE, new long[] {fd, 0, 0, 0, 0, 0}).errno() == 0, "close " + fd);
                 }
             }
         }
-        assertTrue(!Executor.mayBeCut(WRITE, write, -1), "no descriptor, nothing to cut");
+        assertTrue(!cut(WRITE, write, -1), "no descriptor, nothing to cut");
     }
 
     public void testVariantsSelectByTheirWord() {

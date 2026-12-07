@@ -2,7 +2,6 @@ package graalgo.syscall;
 
 import graalgo.sched.SchedulerCore;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -25,16 +24,18 @@ import java.util.List;
  *
  * <p>Writes are synchronous and flushed under their stream's lock, so the program's output
  * keeps its order, also against the runtime's reports, which write the same {@code err}. A
- * read of the input that would block leaves the carrier pool ({@link BlockingCall#runTask}).
+ * read of the input that would block leaves the carrier pool ({@link BlockingCall#runTask});
+ * the input itself is the context's ({@link ContextInput}), shared by its runs.
  * A child given a stream slot gets a pipe and a {@link Pump}.
  */
 public final class Stdio {
     // linux/amd64 numbers of the calls the emulation models.
     static final long READ = 0, WRITE = 1, CLOSE = 3, FSTAT = 5, LSEEK = 8, PREAD64 = 17, PWRITE64 = 18,
-            DUP2 = 33, FCNTL = 72, DUP3 = 292;
-    static final long EBADF = 9, EIO = 5, EINVAL = 22, ESPIPE = 29, EPERM = 1, EAGAIN = 11, EINTR = 4, EFAULT = 14;
+            IOCTL = 16, DUP2 = 33, SENDMSG = 46, FCNTL = 72, DUP3 = 292;
+    static final long EBADF = 9, EIO = 5, EINVAL = 22, ESPIPE = 29, EPERM = 1, EAGAIN = 11, EINTR = 4, EFAULT = 14, ENOTTY = 25;
     private static final long F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030;
     private static final long O_NONBLOCK = 04000;
+    private static final int CMSGHDR = 16, SOL_SOCKET = 1, SCM_RIGHTS = 1;
     /** {@code struct stat} on linux/amd64: {@code st_mode} at 24 (u32), {@code st_blksize} at 56 (i64). */
     private static final int STAT_MODE = 24, STAT_BLKSIZE = 56;
     private static final int S_IFIFO_0600 = 0010000 | 0600;
@@ -47,7 +48,7 @@ public final class Stdio {
     private static final int STREAM = -1;
     private static final int CLOSED = -2;
 
-    private final InputStream in;
+    private final ContextInput input;
     private final OutputStream[] outs;
     /** Per descriptor: {@link #STREAM}, {@link #CLOSED} or the kernel descriptor; guarded by {@link #slotLock}. */
     private final int[] slots = {STREAM, STREAM, STREAM};
@@ -56,11 +57,11 @@ public final class Stdio {
     private final Object[] outLocks;
     /** Children's output pumps, per output stream; guarded by that stream's lock. */
     private final List<List<Pump>> pumps = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
-    /** Set when the program's run ended: pumps drop what they read afterwards. */
+    /** Set when the program's run ended: no input is taken and no pump output written afterwards. */
     private volatile boolean ended;
 
-    private Stdio(InputStream in, OutputStream out, OutputStream err) {
-        this.in = in;
+    private Stdio(ContextInput input, OutputStream out, OutputStream err) {
+        this.input = input;
         this.outs = new OutputStream[] {null, out, err};
         // One stream for both: one lock, so their writes never interleave inside each other.
         Object outLock = new Object();
@@ -93,11 +94,11 @@ public final class Stdio {
     }
 
     /** The standard descriptors of a program whose context supplies these streams. */
-    public static Stdio of(InputStream in, OutputStream out, OutputStream err) {
-        if (in == null || out == null || err == null) {
+    public static Stdio of(ContextInput input, OutputStream out, OutputStream err) {
+        if (input == null || out == null || err == null) {
             throw new IllegalArgumentException("graalgo: a context's standard streams are never null");
         }
-        return new Stdio(in, out, err);
+        return new Stdio(input, out, err);
     }
 
     private static boolean standard(long fd) {
@@ -141,6 +142,46 @@ public final class Stdio {
             }
         }
         return answer;
+    }
+
+    /**
+     * Whether the call would hand a standard descriptor of the process over as data, which no
+     * descriptor word shows: a {@code sendmsg} whose control data passes 0, 1 or 2
+     * ({@code SCM_RIGHTS}). The program's descriptors with those numbers are slots, not the
+     * process's, so the call is refused ({@code EINVAL}).
+     */
+    static boolean passesStandardDescriptor(long nr, Part[] parts) {
+        if (nr != SENDMSG || parts[1] == null) {
+            return false;
+        }
+        Part msg = parts[1];
+        for (int k = 0; k < msg.kids.length; k++) {
+            if (msg.kidAt[k] == Part.MSG_CONTROL && rightsNameStandard(msg.kids[k].data)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@link #passesStandardDescriptor} of one control buffer, walked as the kernel walks it. */
+    static boolean rightsNameStandard(byte[] control) {
+        // struct cmsghdr { size_t len; int level; int type; } then the data; the next is 8-aligned.
+        java.nio.ByteBuffer c = java.nio.ByteBuffer.wrap(control).order(java.nio.ByteOrder.nativeOrder());
+        for (int at = 0; at + CMSGHDR <= control.length;) {
+            long len = c.getLong(at);
+            if (len < CMSGHDR || len > control.length - at) {
+                return false; // the kernel refuses the whole message
+            }
+            if (c.getInt(at + 8) == SOL_SOCKET && c.getInt(at + 12) == SCM_RIGHTS) {
+                for (int f = at + CMSGHDR; f + 4 <= at + len; f += 4) {
+                    if (standard(c.getInt(f))) {
+                        return true;
+                    }
+                }
+            }
+            at += (int) ((len + 7) & ~7L);
+        }
+        return false;
     }
 
     /**
@@ -198,6 +239,9 @@ public final class Stdio {
         }
         if (nr == FCNTL) {
             return fcntl(fd, a[1], a[2]);
+        }
+        if (nr == IOCTL) {
+            return err(ENOTTY); // what a pipe answers a terminal request
         }
         return err(EINVAL);
     }
@@ -314,24 +358,18 @@ public final class Stdio {
         if (n == 0) {
             return ok(0);
         }
-        boolean inline;
-        try {
-            inline = sched == null || !sched.onGoroutine() || in.available() > 0;
-        } catch (IOException e) {
-            return err(EIO);
+        Executor.Raw now = input.poll(b, n, () -> ended);
+        if (now != null) {
+            return now;
         }
-        if (inline) {
-            return readNow(b, n);
+        if (sched != null && sched.onGoroutine()) {
+            return BlockingCall.runTask(sched, () -> input.take(b, n, () -> ended));
         }
-        return BlockingCall.runTask(sched, () -> readNow(b, n));
-    }
-
-    private Executor.Raw readNow(byte[] b, int n) {
         try {
-            int got = in.read(b, 0, n);
-            return ok(got < 0 ? 0 : got);
-        } catch (IOException e) {
-            return err(EIO);
+            return input.take(b, n, () -> ended);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return err(EINTR);
         }
     }
 
@@ -356,7 +394,7 @@ public final class Stdio {
             errno[0] = EBADF;
             return -1;
         }
-        int[] p = Pump.pipe();
+        int[] p = Pump.pipe(0);
         if (p == null) {
             errno[0] = EINVAL;
             return -1;
@@ -365,10 +403,10 @@ public final class Stdio {
         int child = fd == 0 ? p[0] : p[1];
         int parent = fd == 0 ? p[1] : p[0];
         closeAfter.add((long) child);
-        if (fd != 0) {
-            // Before any writer can drain it: a drain never blocks on an empty pipe.
-            Executor.invoke(FCNTL, new long[] {parent, F_SETFL, O_NONBLOCK, 0, 0, 0});
-        }
+        // The pump's end never blocks it (and is set so before any writer can drain it): it waits
+        // in poll(2), where the child's exit and the run's end reach it. The child's end is a
+        // description of its own and stays blocking.
+        Executor.invoke(FCNTL, new long[] {parent, F_SETFL, O_NONBLOCK, 0, 0, 0});
         pending.add(new Pump(this, (int) fd, parent));
         return child;
     }
@@ -403,8 +441,9 @@ public final class Stdio {
     }
 
     /**
-     * The run ended: every child's output already in its pipe reaches the stream, and nothing
-     * read later does (the embedder's stream is not the program's any more).
+     * The run ended: every child's output already in its pipe reaches the stream, nothing read
+     * later does (the embedder's stream is not the program's any more), and the pumps that feed
+     * children take no more input and end.
      */
     public void end() {
         for (int fd = 1; fd <= 2; fd++) {
@@ -413,6 +452,7 @@ public final class Stdio {
                 ended = true; // under the lock: no pump write lands after this drain
             }
         }
+        input.wake();
     }
 
     private static Executor.Raw ok(long r) {
@@ -426,19 +466,23 @@ public final class Stdio {
     /**
      * Copies between a child's pipe and a context stream on a daemon thread of the syscall pool.
      * Output: waits for data (poll, unlocked), then under the stream's lock reads what is there
-     * (the read end is non-blocking) and writes it; it ends at EOF. Input: copies the context's
-     * input into the pipe until either ends.
+     * (the read end is non-blocking) and writes it; it ends at EOF. Input: moves the context's
+     * input into the pipe as the pipe has room, so up to a pipe's capacity ahead of the child's
+     * reads; it ends when the input does, when the child closes its end and when the run ends.
      */
     static final class Pump implements Runnable {
         private static final long PIPE2 = 293, POLL = 7;
         private static final int O_CLOEXEC = 02000000;
-        private static final int CHUNK = 16 * 1024;
+        private static final short POLLERR = 0x8;
+        private static final int CHUNK = ContextInput.CHUNK;
 
         private final Stdio stdio;
         final int fd;
         private final int pipe;
         /** Output: the pipe reached EOF; guarded by the stream's lock. */
         private boolean eof;
+        /** Counted down when the pump is over and its pipe end closed. */
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
         /** The pipe end is closed (by the pump's own thread only). */
         private boolean closed;
 
@@ -448,11 +492,11 @@ public final class Stdio {
             this.pipe = pipe;
         }
 
-        /** {@code pipe2(O_CLOEXEC)}: {read, write}, or null. */
-        static int[] pipe() {
+        /** {@code pipe2(flags | O_CLOEXEC)}: {read, write}, or null. */
+        static int[] pipe(long flags) {
             try (Arena a = Arena.ofConfined()) {
                 MemorySegment fds = a.allocate(8, 4);
-                Executor.Raw r = Executor.invoke(PIPE2, new long[] {fds.address(), O_CLOEXEC, 0, 0, 0, 0});
+                Executor.Raw r = Executor.invoke(PIPE2, new long[] {fds.address(), flags | O_CLOEXEC, 0, 0, 0, 0});
                 if (r.errno() != 0) {
                     return null;
                 }
@@ -467,7 +511,12 @@ public final class Stdio {
         @Override
         public void run() {
             if (fd == 0) {
-                feed();
+                try {
+                    feed();
+                } finally {
+                    close();
+                    done.countDown();
+                }
                 return;
             }
             for (;;) {
@@ -478,6 +527,7 @@ public final class Stdio {
                         // Only this thread closes the pipe end: a writer's drain that met EOF
                         // leaves it open, so the number cannot be reused under this poll.
                         close();
+                        done.countDown();
                         return;
                     }
                 }
@@ -526,36 +576,79 @@ public final class Stdio {
             }
         }
 
-        /** The context's input into the child's stdin, until the input ends or the child's end closes. */
+        /** The input direction (see the class); its caller closes the pipe end. */
         private void feed() {
-            byte[] b = new byte[CHUNK];
+            // The run's end and a read's result wake the poll below through a pipe of their own.
+            int[] wake = pipe(O_NONBLOCK);
+            if (wake == null) {
+                return;
+            }
+            Runnable waker = () -> signal(wake[1]);
+            stdio.input.watch(waker);
             try (Arena a = Arena.ofConfined()) {
                 MemorySegment buf = a.allocate(CHUNK);
-                for (;;) {
-                    int n;
-                    try {
-                        n = stdio.in.read(b);
-                    } catch (IOException e) {
-                        break;
+                MemorySegment polled = a.allocate(16, 4); // struct pollfd[2]
+                byte[] b = new byte[CHUNK];
+                int off = 0;
+                int len = 0;
+                while (!stdio.ended) {
+                    if (off == len) {
+                        Executor.Raw got = stdio.input.poll(b, CHUNK, () -> stdio.ended);
+                        if (got != null) {
+                            if (got.r1() <= 0) {
+                                return; // the input's end (the child's too), a failed read or the run's end
+                            }
+                            off = 0;
+                            len = (int) got.r1();
+                            MemorySegment.copy(b, 0, buf, ValueLayout.JAVA_BYTE, 0, len);
+                        }
                     }
-                    if (n < 0 || stdio.ended) {
-                        break; // what was read after the run ended is not the child's any more
-                    }
-                    MemorySegment.copy(b, 0, buf, ValueLayout.JAVA_BYTE, 0, n);
-                    for (int off = 0; off < n;) {
-                        Executor.Raw r = Executor.invoke(WRITE, new long[] {pipe, buf.address() + off, n - off, 0, 0, 0});
+                    if (off < len) {
+                        Executor.Raw r = Executor.invoke(WRITE, new long[] {pipe, buf.address() + off, len - off, 0, 0, 0});
+                        if (r.errno() == 0) {
+                            off += (int) r.r1();
+                            continue;
+                        }
                         if (r.errno() == EINTR) {
                             continue;
                         }
-                        if (r.errno() != 0) {
-                            close();
+                        if (r.errno() != EAGAIN) {
                             return; // EPIPE: the child is gone
                         }
-                        off += (int) r.r1();
+                    }
+                    if (!awaitChild(polled, off < len ? Executor.POLLOUT : 0, wake[0])) {
+                        return;
                     }
                 }
+            } finally {
+                stdio.input.unwatch(waker);
+                Executor.invoke(CLOSE, new long[] {wake[0], 0, 0, 0, 0, 0});
+                Executor.invoke(CLOSE, new long[] {wake[1], 0, 0, 0, 0, 0});
             }
-            close();
+        }
+
+        /** Waits for {@code events} on the child's pipe or for a wake-up; false once the child closed its end. */
+        private boolean awaitChild(MemorySegment p, int events, int wake) {
+            p.set(ValueLayout.JAVA_INT, 0, pipe);
+            p.set(ValueLayout.JAVA_SHORT, 4, (short) events);
+            p.set(ValueLayout.JAVA_SHORT, 6, (short) 0);
+            p.set(ValueLayout.JAVA_INT, 8, wake);
+            p.set(ValueLayout.JAVA_SHORT, 12, Executor.POLLIN);
+            p.set(ValueLayout.JAVA_SHORT, 14, (short) 0);
+            Executor.invoke(POLL, new long[] {p.address(), 2, -1, 0, 0, 0});
+            if (p.get(ValueLayout.JAVA_SHORT, 14) != 0) {
+                try (Arena a = Arena.ofConfined()) {
+                    Executor.invoke(READ, new long[] {wake, a.allocate(64).address(), 64, 0, 0, 0});
+                }
+            }
+            return (p.get(ValueLayout.JAVA_SHORT, 6) & POLLERR) == 0;
+        }
+
+        /** Makes the wake-up pipe readable (it is non-blocking: when full it already is). */
+        private static void signal(int wake) {
+            try (Arena a = Arena.ofConfined()) {
+                Executor.invoke(WRITE, new long[] {wake, a.allocate(1).address(), 1, 0, 0, 0});
+            }
         }
 
         private void close() {

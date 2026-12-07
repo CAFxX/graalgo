@@ -71,6 +71,12 @@ func TestCheckCatchesPlantedErrors(t *testing.T) {
 		{"struct of the wrong type", "302 prlimit64 - val val struct(syscall.Timespec,16,in) struct(syscall.Rlimit,16,out)", "passes ptr:syscall.Rlimit at a3, declared struct(syscall.Timespec,16,in)"},
 		{"struct declared val", "302 prlimit64 - val val val struct(syscall.Rlimit,16,out)", "passes ptr:syscall.Rlimit at a3, declared val"},
 		{"struct pointer undeclared", "302 prlimit64 - val val struct(syscall.Rlimit,16,in)", "passes ptr:syscall.Rlimit at a4, which the entry does not declare"},
+		{"descriptor declared val", "73 flock block val val", "passes the descriptor fd at a1, declared val"},
+		{"directory descriptor declared val", "257 openat block val cstr val val", "passes the descriptor dirfd at a1, declared val"},
+		{"socket declared val", "50 listen - val val", "passes the descriptor s at a1, declared val"},
+		{"second descriptor declared val", "33 dup2 - fd val", "passes the descriptor newfd at a2, declared val"},
+		// A variant no call site exercises still names the same words.
+		{"descriptor of an unexercised variant", "16 ioctl - fd sel(0x5410) struct(int32,4,in)\n16 ioctl - val sel(0x5401) struct(termios,36,out) abi", "passes the descriptor fd at a1, declared val"},
 		{"pointer declared fd", "257 openat block fd fd val val", "passes cstr at a2, declared fd"},
 		{"selector passed a pointer", "0 read block val sel(1,2) val", "passes buf:byte at a2, declared sel(1,2)"},
 		{"trap constant of another call", "262 unlinkat - val cstr struct(syscall.Stat_t,144,out) val", "as SYS_fstatattrap, not unlinkat"},
@@ -86,8 +92,8 @@ func TestCheckCatchesPlantedErrors(t *testing.T) {
 		{"array of the wrong element size", "115 getgroups - val array(1,syscall._Gid_t,8,out)", "is 4 bytes, declared 8"},
 		{"array of the wrong element type", "115 getgroups - val array(1,syscall.Timespec,4,out)", "declared array(1,syscall.Timespec,4,out)"},
 		{"variant derived from no site", "72 fcntl - val sel(0,1,2,3,4,1030,1031,1032) val\n72 fcntl - fd sel(5,36) struct(syscall.Flock_t,32,out)", "variant sel(5,36) has no call site"},
-		{"variant contradicting a site", "16 ioctl - val sel(0x5410) val", "passes ptr:int32 at a3, declared val"},
-		{"variant of the wrong layout", "16 ioctl - val sel(0x5410) struct(int32,8,in)", "int32 at a3 is 4 bytes, declared 8"},
+		{"variant contradicting a site", "16 ioctl - fd sel(0x5410) val", "passes ptr:int32 at a3, declared val"},
+		{"variant of the wrong layout", "16 ioctl - fd sel(0x5410) struct(int32,8,in)", "int32 at a3 is 4 bytes, declared 8"},
 	}
 	for _, p := range planted {
 		tab, err := Parse(p.line)
@@ -161,9 +167,9 @@ func TestParseErrors(t *testing.T) {
 func TestABIVariantNeedsNoSite(t *testing.T) {
 	sites := stdSites(t)
 	for _, line := range []string{
-		"16 ioctl - val sel(0x5401) struct(termios,36,out) abi",
+		"16 ioctl - fd sel(0x5401) struct(termios,36,out) abi",
 		"335 nosuchcall - val abi",
-		"16 ioctl - val sel(0x5401) struct(termios,36,out) abi\n16 ioctl - val sel(0x5410) struct(int32,4,in)",
+		"16 ioctl - fd sel(0x5401) struct(termios,36,out) abi\n16 ioctl - fd sel(0x5410) struct(int32,4,in)",
 	} {
 		tab, err := Parse(line)
 		if err != nil {

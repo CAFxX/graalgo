@@ -31,13 +31,14 @@ printf 'module m1r/stdio\n\ngo 1.27\n' > "$TMP/mod/go.mod"
 CP="$BK/truffle/out/test-classes:$BK/truffle/out/classes"
 for jar in "$BK"/truffle/lib/*.jar; do CP="$CP:$jar"; done
 status=0
+# The probe's stdout is a pipe: one check makes it non-blocking.
 # shellcheck disable=SC2086
 timeout 300 "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED \
     --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData \
     -XX:G1HeapRegionSize=32m -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 \
     --sun-misc-unsafe-memory-access=allow ${GRAALGO_JAVA_OPTS:-} \
     -cp "$CP" graalgo.launcher.StdioProbe "$TMP/probe" "$TMP/scratch" </dev/null \
-    >"$TMP/probe.out" 2>"$TMP/probe.err" || status=$?
+    2>"$TMP/probe.err" | cat >"$TMP/probe.out" || status=$?
 infra_check_run m1r-stdio "$status" "$TMP/probe.err"
 cat "$TMP/probe.err" >&2
 if [ "$status" -eq 0 ] && [ "$(cat "$TMP/probe.out")" != "stdio probe: ok" ]; then

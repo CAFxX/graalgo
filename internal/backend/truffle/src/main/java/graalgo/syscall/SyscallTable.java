@@ -19,12 +19,12 @@ final class SyscallTable {
         BY_NR[5] = new Entry(5, "fstat", false, 0, new Role[] {Role.FD, Role.struct(144, true)});
         BY_NR[8] = new Entry(8, "lseek", false, 0, new Role[] {Role.FD, Role.VAL, Role.VAL});
         BY_NR[16] = Entry.variants(16, "ioctl", 1,
-                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21505L), Role.struct(36, true)}),
-                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21506L, 21507L, 21508L), Role.struct(36, false)}),
-                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21523L), Role.struct(8, true)}),
-                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21524L), Role.struct(8, false)}),
-                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21519L, 21545L, 21531L), Role.struct(4, true)}),
-                new Entry(16, "ioctl", false, 0, new Role[] {Role.VAL, Role.sel(21520L), Role.struct(4, false)}));
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.FD, Role.sel(21505L), Role.struct(36, true)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.FD, Role.sel(21506L, 21507L, 21508L), Role.struct(36, false)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.FD, Role.sel(21523L), Role.struct(8, true)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.FD, Role.sel(21524L), Role.struct(8, false)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.FD, Role.sel(21519L, 21545L, 21531L), Role.struct(4, true)}),
+                new Entry(16, "ioctl", false, 0, new Role[] {Role.FD, Role.sel(21520L), Role.struct(4, false)}));
         BY_NR[17] = new Entry(17, "pread64", true, 114, new Role[] {Role.FD, Role.bytes(2, true, true), Role.VAL, Role.VAL});
         BY_NR[18] = new Entry(18, "pwrite64", true, 119, new Role[] {Role.FD, Role.bytes(2, false, false), Role.VAL, Role.VAL});
         BY_NR[20] = new Entry(20, "writev", true, 119, new Role[] {Role.FD, Role.iov(2, false), Role.VAL});
@@ -55,7 +55,7 @@ final class SyscallTable {
                 new Entry(72, "fcntl", false, 0, new Role[] {Role.FD, Role.sel(5L, 36L), Role.struct(32, true)}),
                 new Entry(72, "fcntl", false, 0, new Role[] {Role.FD, Role.sel(6L, 37L), Role.struct(32, false)}),
                 new Entry(72, "fcntl", true, 0, new Role[] {Role.FD, Role.sel(7L, 38L), Role.struct(32, false)}));
-        BY_NR[73] = new Entry(73, "flock", true, 0, new Role[] {Role.VAL, Role.VAL});
+        BY_NR[73] = new Entry(73, "flock", true, 0, new Role[] {Role.FD, Role.VAL});
         BY_NR[74] = new Entry(74, "fsync", true, 0, new Role[] {Role.FD});
         BY_NR[75] = new Entry(75, "fdatasync", true, 0, new Role[] {Role.FD});
         BY_NR[76] = new Entry(76, "truncate", false, 0, new Role[] {Role.CSTR, Role.VAL});
@@ -80,7 +80,7 @@ final class SyscallTable {
         BY_NR[115] = new Entry(115, "getgroups", false, 0, new Role[] {Role.VAL, Role.array(0, 4, true)});
         BY_NR[121] = new Entry(121, "getpgid", false, 0, new Role[] {Role.VAL});
         BY_NR[137] = new Entry(137, "statfs", false, 0, new Role[] {Role.CSTR, Role.struct(120, true)});
-        BY_NR[138] = new Entry(138, "fstatfs", false, 0, new Role[] {Role.VAL, Role.struct(120, true)});
+        BY_NR[138] = new Entry(138, "fstatfs", false, 0, new Role[] {Role.FD, Role.struct(120, true)});
         BY_NR[157] = Entry.variants(157, "prctl", 0,
                 new Entry(157, "prctl", false, 0, new Role[] {Role.sel(1L, 3L, 4L, 7L, 8L, 21L, 23L, 24L, 29L, 30L, 36L, 38L, 39L), Role.VAL, Role.VAL, Role.VAL, Role.VAL, Role.VAL}),
                 new Entry(157, "prctl", false, 0, new Role[] {Role.sel(2L, 37L), Role.struct(4, true)}),

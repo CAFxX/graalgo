@@ -27,6 +27,8 @@ import java.util.function.BooleanSupplier;
 final class Part {
     private static final long IOV_ELEM = 16;
     private static final long MSGHDR = 56;
+    /** The offset of the control-data pointer in a msghdr ({@link #kidAt} of that kid). */
+    static final int MSG_CONTROL = 32;
     /** The kernel's {@code IOV_MAX}: it refuses a longer array (EINVAL; sendmsg EMSGSIZE) unread. */
     private static final long IOV_MAX = 1024;
     /** The longest array every JVM allocates, so the longest range the executor copies. */
@@ -183,7 +185,7 @@ final class Part {
         Part control = whole(node, e, arg, obj, off + 32, ctlLen, out);
         if (control != null) {
             kids[n] = control;
-            at[n++] = 32;
+            at[n++] = MSG_CONTROL;
         }
         Part msg = new Part(obj, off, image, out, false, Arrays.copyOf(kids, n), Arrays.copyOf(at, n),
                 out ? new int[] {8, 4, 40, 8, 48, 4} : null, false);

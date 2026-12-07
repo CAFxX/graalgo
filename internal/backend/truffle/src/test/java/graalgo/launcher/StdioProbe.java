@@ -1,6 +1,7 @@
 package graalgo.launcher;
 
 import graalgo.language.GoLanguage;
+import graalgo.syscall.Executor;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -42,6 +43,8 @@ public final class StdioProbe {
             return "status " + status + ", out " + outText().replace("\n", "\\n") + ", err " + errText().replace("\n", "\\n");
         }
     }
+
+    private static final long FCNTL = 72, F_GETFL = 3, F_SETFL = 4, O_NONBLOCK = 04000;
 
     private static Source source;
     private static String exe;
@@ -119,6 +122,26 @@ public final class StdioProbe {
         check(child.status == 0
                 && child.outText().equals("before child\nchild says hi\nfed to the child\nafter child <nil>\n")
                 && child.errText().equals("child err\n"), "child: " + child);
+
+        Run unmodelled = run(new byte[0], "unmodelled");
+        check(unmodelled.status == 0 && unmodelled.outText().equals("writev: invalid argument\nflock: invalid argument\n"
+                + "fstatfs: invalid argument\nioctl: inappropriate ioctl for device\n"
+                + "rights: 1 true invalid argument\nrights: 1 true invalid argument\n"
+                + "rights: 1 true invalid argument\nrights: 2 true invalid argument\nrights: 1 false <nil>\n"),
+                "unmodelled: " + unmodelled);
+
+        // The process's descriptor 1 as a non-blocking pipe (what stdio.sh gives this JVM): the
+        // decision to cut a long write is about the descriptor the call runs on, not that one.
+        long[] flags = Executor.values(FCNTL, 1, F_GETFL, 0);
+        check(flags[1] == 0 && Executor.values(FCNTL, 1, F_SETFL, flags[0] | O_NONBLOCK)[1] == 0, "F_SETFL on stdout");
+        Run big;
+        try {
+            big = run(new byte[0], "big");
+        } finally {
+            Executor.values(FCNTL, 1, F_SETFL, flags[0]);
+        }
+        check(big.status == 0 && big.out.length == 5 << 20 && big.errText().equals("big write: 5242880 <nil>\n"),
+                "big: status " + big.status + ", " + big.out.length + " bytes out, err " + big.errText());
 
         Run panic = run(new byte[0], "panic");
         check(panic.status == 2 && panic.outText().equals("before\n") && panic.errText().startsWith("panic: boom\n"),

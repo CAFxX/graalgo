@@ -47,8 +47,10 @@ The three stages land separately, each green on `make pre-land`:
    `graalgo.syscall.Stdio` holds one slot per standard descriptor: *stream*
    (the context's stream), *kernel k* (after `dup2(k', 1)` made it another
    file: the slot owns a kernel copy `k`), or *closed*. The syscall role
-   table marks every descriptor word (`fd` role, generated); the executor,
-   before marshalling, routes a call that names a standard descriptor:
+   table marks every descriptor word (`fd` role, generated; the table gate
+   requires it wherever the standard library's source names the word a
+   descriptor: `fd`, `dirfd`, `oldfd`, …, the socket wrappers' `s`); the
+   executor, before marshalling, routes a call that names a standard descriptor:
    *kernel k* words are rewritten to `k` and the call runs natively;
    *closed* answers `EBADF`; *stream* runs the emulation below. The program
    sees its standard descriptors as pipes (`fstat`: `S_IFIFO`), which is
@@ -63,31 +65,44 @@ The three stages land separately, each green on `make pre-land`:
    | `pread64`, `pwrite64`, `lseek` | `ESPIPE` |
    | `fstat` | `S_IFIFO \| 0600`, `st_blksize` 4096, the rest 0 |
    | `fcntl` `F_GETFD`/`F_SETFD` | 0 / accepted; `F_GETFL`: `O_RDONLY` (0) or `O_WRONLY` (1, 2); `F_SETFL` without `O_NONBLOCK` accepted, with it `EINVAL` |
+   | `ioctl` | `ENOTTY`, a pipe's answer to a terminal request |
    | `close` | the slot becomes *closed* (the stream is the embedder's: never closed) |
    | `dup2`/`dup3` of a kernel descriptor onto a slot | the slot becomes *kernel* `dup(k)` |
-   | any other call with a *stream* word (`dup`, `F_DUPFD*`, `dup2` of a slot onto a kernel descriptor, sockets, `*at` dirfds, `fsync`, `splice`, `sendfile`, `copy_file_range`, …) | `EINVAL`: never the process's descriptor. `os`'s copy paths fall back to `read`/`write` on `EINVAL` |
+   | any other call with a *stream* word (`dup`, `F_DUPFD*`, `dup2` of a slot onto a kernel descriptor, sockets, `*at` dirfds, `fsync`, `splice`, `sendfile`, `copy_file_range`, `writev`, `flock`, `fstatfs`, `sendmsg`, …) | `EINVAL`: never the process's descriptor. `os`'s copy paths fall back to `read`/`write` on `EINVAL` |
    | the poller (`internal/poll` registration) | `EPERM` (not pollable, as a regular file), so `os` keeps the descriptor blocking |
+
+   A descriptor can also travel as data: a `sendmsg` on any socket whose
+   control data passes 0, 1 or 2 (`SCM_RIGHTS`) is `EINVAL`.
 
    The runtime's own output (`print`, panic and fatal reports) already goes
    to `Env.err()`; with descriptor 2 emulated on the same stream and both
    synchronous, their order is the program's order.
 4. **Children.** A spawn request that maps a *stream* slot into a child
    gets a pipe in its place and a pump on a daemon thread of the syscall
-   pool: child output is copied to the stream until EOF, the context's input
-   into the child's stdin until either side ends. Every emulated write and
-   the end of the run first drain what the pumps have already read
+   pool. Child output is copied to the stream until EOF. Every emulated write
+   and the end of the run first drain what the pumps have already read
    (non-blocking), so output a child wrote before the parent's `Wait`
    returned precedes the parent's next line, as with a shared descriptor.
+
+   Input is the context's (`graalgo.syscall.ContextInput`, one per context):
+   the stream is read only when the program or a child's pump asks, by one
+   thread at a time, and a result its asker no longer wants is kept for the
+   next. A stdin pump ends when the input does, when the child closes its
+   end (it exited) and when the run ends. It fills the pipe as it has room,
+   so up to a pipe's capacity ahead of the child's reads: what a child does
+   not read of that is gone, as with `producer | child`, where gc's child,
+   sharing the parent's descriptor, would have left it (BUG-0341).
 5. **Thread safety.** One lock per output stream (one lock when the
    embedder passes the same stream for both) orders descriptor writes, the
    runtime's reports and the pumps' drains; slot changes take a leaf lock.
    No lock is held across guest code or a blocking read.
 6. **Words, not paths.** A descriptor word is read as the kernel reads it
    (32 bits), so no word reaches the process's 0–2. Opening a stream by
-   path (`/dev/stdout`, `/proc/self/fd/1`) does (BUG-0314). A stdin pump of
-   a child and the parent's own reads share one `InputStream`: who gets
-   which bytes is a race, as for two processes reading one pipe; a read the
-   teardown abandoned may consume input after the context is gone.
+   path (`/dev/stdout`, `/proc/self/fd/1`) does (BUG-0314). A child's pump
+   and the parent's own reads share one input: who gets which bytes is a
+   race, as for two processes reading one pipe. An `InputStream.read` cannot
+   be interrupted: the one under way when the context closes keeps its
+   thread until the stream returns, and takes what it returns (BUG-0340).
 
 Alternatives rejected:
 
@@ -111,7 +126,8 @@ Alternatives rejected:
    initialization on a goroutine (not `spawnMain`: no deadlock detection,
    there is no `main` to strand) and returns the **module object**; the
    scheduler stays installed until the context closes (the one-program slot
-   of `GoContext` is held until then). An initializer's panic, `os.Exit` or
+   of `GoContext` is held until then: another context of the process cannot
+   eval a bundle before this one closes, BUG-0344). An initializer's panic, `os.Exit` or
    `runtime.Goexit` is the context's hard exit; a second eval in the same
    context is an error. This is truffle-design §5.4.
 2. **Module object.** `GoModule`: members are the bundle's package import
@@ -229,7 +245,8 @@ from the test tree; the host (Java) side is real in the examples.
 | Invariant | Holds because | Test |
 |---|---|---|
 | In `process` mode nothing changes | the executor routes only when a `Stdio` exists | every differential gate (launchers set `process`) |
-| In `context` mode no call reaches the process's 0–2 | every descriptor word is an `fd` role; *stream* slots never become native words; spawn maps them to pipes; the poller refuses them | `StdioTest` (each row of the emulation table), the `fd`-role table test (`go test ./syscalls`), `test/m1r/stdio.sh` |
+| In `context` mode no call reaches the process's 0–2 | every descriptor word is an `fd` role; *stream* slots never become native words; spawn maps them to pipes; the poller refuses them; `SCM_RIGHTS` naming 0–2 is refused | `StdioTest` (each row of the emulation table), the `fd`-role table test (`go test ./syscalls`), `test/m1r/stdio.sh` |
+| The input is read only on demand, by one thread, and no pump outlives its child or its run | `ContextInput`; the pump waits in `poll(2)` for room, the child's exit and the run's end | `StdioTest` (pumps of a gone child and of an ended run; every byte once, in order) |
 | Output order is the program's | writes are synchronous under the slot lock; the runtime's reports use the same stream; pumps drain before each write | `test/m1r/stdio.sh` (interleaved `print`, stdout, stderr into one stream) |
 | A blocked stdin read never holds a P and is cancellable | off-pool read (`BlockingCall.runTask`), Truffle-blocked wait as every may-block call (ADR-0019) | `test/m1r/stdio.sh` (the read at EOF takes the off-pool path) |
 | Views are typed by the boundary, never by the value | `ToInterop(GoType, v)` | interop protocol tests, per kind |
