@@ -60,7 +60,7 @@ The three stages land separately, each green on `make pre-land`:
    | call | answer |
    |---|---|
    | `write` to 1/2 | the bytes to the stream, then `flush`; an `IOException` is `EIO` |
-   | `read` from 0 | `InputStream.read`; end of stream is 0 (EOF). Inline when `available() > 0`, else off the carrier pool as a cancellable blocking call (ADR-0019's wait) |
+   | `read` from 0 | `InputStream.read`; end of stream is 0 (EOF). What an earlier read left over is taken inline; else off the carrier pool as a cancellable blocking call (ADR-0019's wait). A carrier never calls the stream: even `available()` blocks while another context's read of `System.in` holds its lock |
    | `write` to 0, `read` from 1/2 | `EBADF` (the read end / the write end of a pipe) |
    | `pread64`, `pwrite64`, `lseek` | `ESPIPE` |
    | `fstat` | `S_IFIFO \| 0600`, `st_blksize` 4096, the rest 0 |
@@ -80,14 +80,18 @@ The three stages land separately, each green on `make pre-land`:
 4. **Children.** A spawn request that maps a *stream* slot into a child
    gets a pipe in its place and a pump on a daemon thread of the syscall
    pool. Child output is copied to the stream until EOF. Every emulated write
-   and the end of the run first drain what the pumps have already read
-   (non-blocking), so output a child wrote before the parent's `Wait`
-   returned precedes the parent's next line, as with a shared descriptor.
+   and the end of the run first drain what the children's pipes hold
+   (non-blocking, at most 1 MiB a pipe: the largest an unprivileged child can
+   make), so output a child wrote before the parent's `Wait` returned
+   precedes the parent's next line, as with a shared descriptor, and a child
+   that keeps writing does not hold its parent.
 
    Input is the context's (`graalgo.syscall.ContextInput`, one per context):
    the stream is read only when the program or a child's pump asks, by one
-   thread at a time, and a result its asker no longer wants is kept for the
-   next. A stdin pump ends when the input does, when the child closes its
+   thread at a time, so spawning leaves no reader behind. A read asked by a
+   run that has ended before it reaches the stream is not made, and a result
+   its asker no longer wants is kept for the next. A stdin pump ends when the
+   input does, when the child closes its
    end (it exited) and when the run ends. It fills the pipe as it has room,
    so up to a pipe's capacity ahead of the child's reads: what a child does
    not read of that is gone, as with `producer | child`, where gc's child,

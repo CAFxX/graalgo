@@ -358,7 +358,7 @@ public final class Stdio {
         if (n == 0) {
             return ok(0);
         }
-        Executor.Raw now = input.poll(b, n, () -> ended);
+        Executor.Raw now = input.held(b, n, () -> ended);
         if (now != null) {
             return now;
         }
@@ -419,7 +419,7 @@ public final class Stdio {
                     pumps.get(p.fd).add(p);
                 }
             }
-            p.start();
+            input.pool.execute(p);
         }
     }
 
@@ -430,7 +430,7 @@ public final class Stdio {
         }
     }
 
-    /** Writes what the children's pumps of {@code fd} have already read (non-blocking). */
+    /** Writes what the children's pipes of {@code fd} hold now (non-blocking). */
     private void drainLocked(int fd) {
         List<Pump> ps = pumps.get(fd);
         for (int i = ps.size() - 1; i >= 0; i--) {
@@ -446,10 +446,12 @@ public final class Stdio {
      * children take no more input and end.
      */
     public void end() {
-        for (int fd = 1; fd <= 2; fd++) {
-            synchronized (outLocks[fd]) {
-                drainLocked(fd);
-                ended = true; // under the lock: no pump write lands after this drain
+        // Both locks, so no pump write lands after the drains (the only place that nests them).
+        synchronized (outLocks[1]) {
+            synchronized (outLocks[2]) {
+                drainLocked(1);
+                drainLocked(2);
+                ended = true;
             }
         }
         input.wake();
@@ -475,6 +477,12 @@ public final class Stdio {
         private static final int O_CLOEXEC = 02000000;
         private static final short POLLERR = 0x8;
         private static final int CHUNK = ContextInput.CHUNK;
+        /**
+         * The most one drain copies: the largest pipe an unprivileged child can make
+         * ({@code pipe-max-size}), so all that an exited child left, while a child that is still
+         * writing cannot keep the drainer.
+         */
+        private static final int DRAIN_MAX = 1 << 20;
 
         private final Stdio stdio;
         final int fd;
@@ -504,10 +512,6 @@ public final class Stdio {
             }
         }
 
-        void start() {
-            BlockingCall.offPool().execute(this);
-        }
-
         @Override
         public void run() {
             if (fd == 0) {
@@ -534,7 +538,10 @@ public final class Stdio {
             }
         }
 
-        /** Copies the pipe's bytes now to the stream; true at EOF (or a read error). */
+        /**
+         * Copies the pipe's bytes now, up to {@link #DRAIN_MAX}, to the stream; true at EOF (or a
+         * read error).
+         */
         boolean drainLocked() {
             if (eof) {
                 return true;
@@ -542,7 +549,8 @@ public final class Stdio {
             try (Arena a = Arena.ofConfined()) {
                 MemorySegment buf = a.allocate(CHUNK);
                 byte[] b = new byte[CHUNK];
-                for (;;) {
+                long copied = 0;
+                while (copied < DRAIN_MAX) {
                     Executor.Raw r = Executor.invoke(READ, new long[] {pipe, buf.address(), CHUNK, 0, 0, 0});
                     if (r.errno() == EINTR) {
                         continue;
@@ -554,6 +562,7 @@ public final class Stdio {
                         eof = true;
                         return true;
                     }
+                    copied += r.r1();
                     if (!stdio.ended) {
                         MemorySegment.copy(buf, ValueLayout.JAVA_BYTE, 0, b, 0, (int) r.r1());
                         try {
@@ -564,6 +573,7 @@ public final class Stdio {
                         }
                     }
                 }
+                return false;
             }
         }
 

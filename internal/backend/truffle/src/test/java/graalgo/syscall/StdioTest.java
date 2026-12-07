@@ -331,6 +331,109 @@ public final class StdioTest {
         ProcessStdio.close((int) fullEnd);
     }
 
+    /**
+     * A read the pool has not started when its run ends takes nothing from the embedder, and a
+     * reader of a later run that waited on it asks on its own behalf.
+     */
+    public void testAQueuedReadOfAnEndedRunNeverReachesTheStream() throws Exception {
+        Fed in = new Fed();
+        in.supply("embedder's");
+        List<Runnable> queued = new ArrayList<>();
+        ContextInput input = new ContextInput(in, queued::add);
+        java.util.concurrent.atomic.AtomicBoolean over = new java.util.concurrent.atomic.AtomicBoolean();
+        assertTrue(input.poll(new byte[16], 16, over::get) == null && queued.size() == 1, "one read is queued");
+        over.set(true);
+        queued.remove(0).run();
+        assertTrue(in.reads.get() == 0, "the ended run's read reached the stream");
+
+        over.set(false);
+        assertTrue(input.poll(new byte[16], 16, over::get) == null && queued.size() == 1, "the next run's read");
+        byte[] b = new byte[16];
+        Executor.Raw[] got = new Executor.Raw[1];
+        Thread later = new Thread(() -> {
+            try {
+                got[0] = input.take(b, 16, () -> false);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        later.setDaemon(true);
+        later.start();
+        while (later.getState() != Thread.State.WAITING && later.isAlive()) {
+            Thread.onSpinWait();
+        }
+        over.set(true);
+        queued.remove(0).run();
+        later.join(20_000);
+        assertTrue(!later.isAlive(), "the later reader was never woken");
+        assertRaw(got[0], 10, 0, "the later reader's read");
+        assertTrue(in.reads.get() == 1, "only the later reader read the stream: " + in.reads.get());
+    }
+
+    /** Writes {@code n} bytes to the kernel descriptor {@code fd} (a child's end of a pipe). */
+    private static void childWrites(long fd, byte[] bytes) {
+        try (java.lang.foreign.Arena a = java.lang.foreign.Arena.ofConfined()) {
+            java.lang.foreign.MemorySegment m = a.allocateFrom(java.lang.foreign.ValueLayout.JAVA_BYTE, bytes);
+            Executor.Raw r = Executor.invoke(Stdio.WRITE, new long[] {fd, m.address(), bytes.length, 0, 0, 0});
+            assertRaw(r, bytes.length, 0, "the child's write");
+        }
+    }
+
+    /** What a child's pipes still hold when the run ends reaches both streams. */
+    public void testTheEndOfTheRunDrainsBothStreams() throws Exception {
+        List<Runnable> queued = new ArrayList<>();
+        Stdio s = Stdio.of(new ContextInput(new Fed(), queued::add), out, err);
+        List<Long> ends = new ArrayList<>();
+        List<Stdio.Pump> pending = new ArrayList<>();
+        long[] errno = new long[1];
+        s.childFile(1, ends, pending, errno);
+        s.childFile(2, ends, pending, errno);
+        s.startPumps(pending); // queued, not run: only the end of the run can copy
+        childWrites(ends.get(0), "left on out".getBytes(StandardCharsets.UTF_8));
+        childWrites(ends.get(1), "left on err".getBytes(StandardCharsets.UTF_8));
+        s.end();
+        assertTrue(out.toString(StandardCharsets.UTF_8).equals("left on out"), "stdout at the end: " + out);
+        assertTrue(err.toString(StandardCharsets.UTF_8).equals("left on err"), "stderr at the end: " + err);
+        for (long end : ends) {
+            ProcessStdio.close((int) end);
+        }
+        queued.forEach(Runnable::run); // end of file: each pump closes its end
+    }
+
+    /** A child that writes as fast as it is drained does not keep its parent in the drain. */
+    public void testADrainTakesNoMoreThanAPipeHolds() throws Exception {
+        byte[] block = new byte[4096];
+        long[] end = {-1};
+        int[] writes = new int[1];
+        int enough = 4 * (1 << 20) / block.length;
+        java.io.OutputStream refilled = new java.io.OutputStream() {
+            @Override
+            public void write(int b) {
+                throw new AssertionError("pumps write in blocks");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+                if (++writes[0] < enough) {
+                    childWrites(end[0], block);
+                }
+            }
+        };
+        List<Runnable> queued = new ArrayList<>();
+        Stdio s = Stdio.of(new ContextInput(new Fed(), queued::add), refilled, err);
+        List<Long> ends = new ArrayList<>();
+        List<Stdio.Pump> pending = new ArrayList<>();
+        s.childFile(1, ends, pending, new long[1]);
+        s.startPumps(pending);
+        end[0] = ends.get(0);
+        childWrites(end[0], block);
+        s.drain();
+        assertTrue(writes[0] < enough, "the drain followed the child's writes: " + writes[0]);
+        s.end();
+        ProcessStdio.close((int) end[0]);
+        queued.forEach(Runnable::run);
+    }
+
     /** The kernel reads a descriptor as an int: high bits never reach the process's own 0–2. */
     public void testDescriptorWordsAreThirtyTwoBits() {
         Stdio s = stdio(new byte[0]);
@@ -430,11 +533,6 @@ public final class StdioTest {
                 public synchronized int read(byte[] b, int off, int len) {
                     return super.read(b, off, len == 0 ? 0 : 1 + split.nextInt(len));
                 }
-
-                @Override
-                public synchronized int available() {
-                    return split.nextBoolean() ? 0 : super.available();
-                }
             };
             Stdio s = Stdio.of(new ContextInput(in), out, err);
             ByteArrayOutputStream got = new ByteArrayOutputStream();
@@ -452,28 +550,53 @@ public final class StdioTest {
         }
     }
 
-    /** A stream that fails, in {@code available} or in {@code read}, is {@code EIO} to the reader. */
+    /** A stream that fails is {@code EIO} to the reader. */
     public void testAFailingStreamIsEio() {
-        for (boolean asks : new boolean[] {true, false}) {
-            java.io.InputStream in = new java.io.InputStream() {
-                @Override
-                public int available() throws java.io.IOException {
-                    if (asks) {
-                        throw new java.io.IOException("gone");
-                    }
-                    return 0;
-                }
-
-                @Override
-                public int read() {
-                    throw new IllegalStateException("broken");
-                }
-            };
-            Stdio s = Stdio.of(new ContextInput(in), out, err);
-            for (int i = 0; i < 2; i++) {
-                assertRaw(call(s, Stdio.READ, new long[] {0, 0, 4, 0, 0, 0}, 1, new byte[4]), -1, Stdio.EIO,
-                        "read of a failing stream (available fails: " + asks + ")");
+        java.io.InputStream in = new java.io.InputStream() {
+            @Override
+            public int read() {
+                throw new IllegalStateException("broken");
             }
+        };
+        Stdio s = Stdio.of(new ContextInput(in), out, err);
+        for (int i = 0; i < 2; i++) {
+            assertRaw(call(s, Stdio.READ, new long[] {0, 0, 4, 0, 0, 0}, 1, new byte[4]), -1, Stdio.EIO,
+                    "read of a failing stream");
+        }
+    }
+
+    /**
+     * {@code poll} never calls the stream on the asker's thread: another context's read may hold
+     * the stream's lock for as long as its input is silent ({@code System.in}: even
+     * {@code available} blocks then).
+     */
+    public void testAReadElsewhereNeverStopsAnAsker() throws InterruptedException {
+        java.util.concurrent.CountDownLatch reading = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch bytes = new java.util.concurrent.CountDownLatch(1);
+        java.io.InputStream shared = new java.io.BufferedInputStream(new java.io.InputStream() {
+            @Override
+            public int read() {
+                reading.countDown();
+                try {
+                    bytes.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return -1;
+            }
+        });
+        ContextInput first = new ContextInput(shared);
+        ContextInput second = new ContextInput(shared);
+        assertTrue(first.poll(new byte[4], 4, () -> false) == null, "the first read is under way");
+        reading.await();
+        Thread asker = new Thread(() -> second.poll(new byte[4], 4, () -> false));
+        asker.setDaemon(true);
+        asker.start();
+        try {
+            asker.join(10_000);
+            assertTrue(!asker.isAlive(), "the second asker waits for the first one's read");
+        } finally {
+            bytes.countDown();
         }
     }
 
