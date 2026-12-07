@@ -21,9 +21,12 @@
 # and a mismatch deletes the directory and makes it again, so a damaged
 # archive or jar is never mapped.
 #
-#   jvm_cds_setup bundle <runner>
-#                    for graalgo-bundle-run (toolexec_setup calls it last;
-#                    needs toolexec_build): the truffle jar + bundle.jsa
+#   jvm_cds_setup bundle <runner> [build-fn]
+#                    for graalgo-bundle-run: the truffle jar + bundle.jsa.
+#                    <build-fn> <out> <runner> builds the module in the working
+#                    directory, the archive's training program (default
+#                    toolexec_build: toolexec_setup calls this last; the
+#                    examples gate builds with the installed launcher).
 #                    Finds or makes the archive (one extra JVM run, once
 #                    per key), then exports the class variable and adds
 #                    -XX:SharedArchiveFile to GRAALGO_JAVA_OPTS. Any failure:
@@ -33,7 +36,7 @@
 JVMCDS_LOG="-Xlog:cds=off -Xlog:cds+dynamic=off -Xlog:aot=off"
 
 jvm_cds_setup() {
-    local kind="$1" runner="${2:-}" classes="$GRAALGO_ROOT/internal/backend/truffle/out/classes" root key dir
+    local kind="$1" runner="${2:-}" build="${3:-toolexec_build}" classes="$GRAALGO_ROOT/internal/backend/truffle/out/classes" root key dir
     [ "${GRAALGO_CDS:-on}" = off ] && return 0
     GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
     [ -x "$GRAALVM_HOME/bin/jar" ] || return 0
@@ -55,7 +58,7 @@ jvm_cds_setup() {
         rm -rf "$dir"
     fi
     if mkdir "$dir" 2>/dev/null; then
-        _jvm_cds_make "$kind" "$dir" "$runner" || { rm -rf "$dir"; return 0; }
+        _jvm_cds_make "$kind" "$dir" "$runner" "$build" || { rm -rf "$dir"; return 0; }
         # keep the three newest keys of this kind
         ls -1td "$root/$kind"-*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
     fi
@@ -69,10 +72,10 @@ _jvm_cds_verify() { # <dir>: 0 iff MANIFEST exists and every file matches
     [ -f "$1/MANIFEST" ] && (cd "$1" && sha256sum --quiet --strict -c MANIFEST) >/dev/null 2>&1
 }
 
-# _jvm_cds_make <kind> <dir> <runner>: the jar, then the archive from one run
+# _jvm_cds_make <kind> <dir> <runner> <build-fn>: the jar, then the archive from one run
 # of a small program that touches goroutines, channels, maps, defer and panics.
 _jvm_cds_make() {
-    local kind="$1" dir="$2" runner="$3" w="$2/work"
+    local kind="$1" dir="$2" runner="$3" build="$4" w="$2/work"
     "$GRAALVM_HOME/bin/jar" --create --file "$dir/truffle.jar.new" \
         -C "$GRAALGO_ROOT/internal/backend/truffle/out/classes" . || return 1
     mv "$dir/truffle.jar.new" "$dir/truffle.jar" || return 1
@@ -96,7 +99,7 @@ func main() {
 }
 EOF
     printf 'module cds\n\ngo 1.27\n' > "$w/mod/go.mod"
-    ( cd "$w/mod" && toolexec_build "$w/prog" "$runner" ) >/dev/null 2>&1 || return 1
+    ( cd "$w/mod" && "$build" "$w/prog" "$runner" ) >/dev/null 2>&1 || return 1
     ( cd "$w" && GRAALGO_TRUFFLE_CLASSES="$dir/truffle.jar" \
         GRAALGO_JAVA_OPTS="${GRAALGO_JAVA_OPTS:-} -XX:ArchiveClassesAtExit=$dir/$kind.jsa.new $JVMCDS_LOG" \
         "$w/prog" ) >/dev/null 2>&1 </dev/null

@@ -182,7 +182,7 @@ Related: [Makefile](../Makefile) (root build entry point),
   standard library, and a Java host running a Go program; the embedding
   examples that are blocked (calls both ways, another language inside Go)
   are README-only `(planned)` directories naming their bug rows. Gated by
-  `make test-regression` ([test/examples/](../test/examples/run.sh)) and,
+  `make test-examples` ([test/examples/](../test/examples/run.sh)) and,
   structurally, by `make check`
   ([check_examples.py](../.github/scripts/check_examples.py)).
 - [test/](../test/) — organized by what each suite proves, not by which phase
@@ -353,14 +353,15 @@ Related: [Makefile](../Makefile) (root build entry point),
   - [regression/](../test/regression/) — regressions that need `go test`,
     tested by the installed launcher (`graalgo test`,
     [run.sh](../test/regression/run.sh), planted failure included) via
-    `make test-regression` (per push): the gate of the installation `make
+    `make test-regression` (per push): a gate of the installation `make
     graalgo` assembles. Self-contained repros are
     `test/m1r/programs/regress_*.go` (`make test-m1r`) instead.
-  - [examples/](../test/examples/run.sh) — the examples gate, run by `make
-    test-regression` too: every [examples/](../examples/README.md) example
+  - [examples/](../test/examples/run.sh) — the examples gate (`make
+    test-examples`, per push): every [examples/](../examples/README.md) example
     built and run through the installed launcher (built programs in one
     JVM, a Java host compiled against the runtime, `graalgo test`) against
-    its `expected/` files and gc, planted failure included.
+    its `expected/` files and gc, planted failure included; every JVM maps a
+    class-data-sharing archive.
   - [jit/](../test/jit/) — JIT regression guard:
     [run_pe_guard.sh](../test/jit/run_pe_guard.sh) builds
     [peguard/main.go](../test/jit/peguard/main.go) through graalgo-tool and

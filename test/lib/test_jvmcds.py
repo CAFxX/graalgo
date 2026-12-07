@@ -24,8 +24,11 @@ toolexec_build() {  # the fake program dumps the archive ArchiveClassesAtExit na
     printf '#!/bin/bash\\nf=$(printf "%%s" "$GRAALGO_JAVA_OPTS" | sed -n "s/.*ArchiveClassesAtExit=\\\\([^ ]*\\\\).*/\\\\1/p")\\n[ -n "$f" ] && [ -z "$FAIL_DUMP" ] && echo jsa > "$f"\\nexit 0\\n' > "$1"
     chmod +x "$1"
 }
+launcher_build() {  # a gate's own build: records the runner it was given
+    echo "$2" >> "$BUILT"; toolexec_build "$1"
+}
 GRAALGO_JAVA_OPTS="-Xmx1g"
-jvm_cds_setup bundle /runner
+jvm_cds_setup bundle /runner ${BUILD_FN:-}
 echo "classes=${GRAALGO_TRUFFLE_CLASSES:-none}"
 echo "opts=$GRAALGO_JAVA_OPTS"
 """
@@ -74,6 +77,13 @@ class JvmCdsTest(unittest.TestCase):
         self.assertIn("-Xlog:cds=off", opts)  # CDS notices would land on stdout
         self.assertEqual(self.setup_cds(), (classes, opts))
         self.assertEqual(self.jars(), 1)
+
+    def test_callers_build_function_makes_the_training_program(self):
+        built = os.path.join(self.d, "built")
+        classes, opts = self.setup_cds(BUILD_FN="launcher_build", BUILT=built)
+        self.assertIn("-XX:SharedArchiveFile=", opts)
+        with open(built) as f:
+            self.assertEqual(f.read(), "/runner\n")
 
     def test_edited_class_is_a_new_key(self):
         classes, _ = self.setup_cds()

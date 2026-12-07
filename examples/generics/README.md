@@ -21,4 +21,4 @@ by frequency: [fig=3 apple=2 banana=1 pear=1]
 max: fig=3
 ```
 
-Gate: `make test-regression` runs this example under gc and graalgo and compares both with [expected/](expected/) ([test/examples/run.sh](../../test/examples/run.sh)).
+Gate: `make test-examples` runs this example under gc and graalgo and compares both with [expected/](expected/) ([test/examples/run.sh](../../test/examples/run.sh)).

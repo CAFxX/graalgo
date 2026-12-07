@@ -2,7 +2,7 @@
 
 One directory per feature. Each is self-contained (its own `go.mod`, a README
 with what it shows, how to run it and the expected output) and exercised by the
-examples gate, which is part of `make test-regression` (per push; built through
+examples gate, `make test-examples` (per push; built through
 the installed launcher, as a user would): the example runs under gc and under
 graalgo and must print what its `expected/` files say. A directory that holds
 only a README marked `(planned)` is a feature that cannot be shown yet, with

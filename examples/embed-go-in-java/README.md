@@ -52,6 +52,6 @@ The program's own lines come from the Go program writing to the process's
 standard output, between the host's lines (the gate compares standard output
 only; the panic's goroutine dump goes to standard error).
 
-Gate: `make test-regression` compiles and runs the host
+Gate: `make test-examples` compiles and runs the host
 ([test/examples/run.sh](../../test/examples/run.sh)). There is no gc leg: gc
 cannot run a Java host.

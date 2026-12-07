@@ -2,7 +2,7 @@
 """examples/ structure gate (make check-repo; examples/README.md).
 
 The examples tree is documentation that is executed: test/examples/run.sh
-(inside `make test-regression`) runs every example and compares it with its
+(`make test-examples`) runs every example and compares it with its
 expected/ files. This gate keeps the tree itself honest, without a JVM:
 
 1. examples/README.md has a table row linking every example directory, and

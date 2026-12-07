@@ -24,4 +24,4 @@ atomic counter: 100
 worker stopped: context canceled
 ```
 
-Gate: `make test-regression` runs this example under gc and graalgo and compares both with [expected/](expected/) ([test/examples/run.sh](../../test/examples/run.sh)).
+Gate: `make test-examples` runs this example under gc and graalgo and compares both with [expected/](expected/) ([test/examples/run.sh](../../test/examples/run.sh)).

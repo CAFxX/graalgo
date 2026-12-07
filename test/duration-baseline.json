@@ -10,6 +10,7 @@
   "snapshot-check": 33.1,
   "test-ci": 18.3,
   "test-diffharness": 39.0,
+  "test-examples": 24.0,
   "test-gir": 7.1,
   "test-goroutine-modes": 111.5,
   "test-gotest": 38.9,
@@ -25,6 +26,7 @@
   "test-toolexec": 127.4
  },
  "reason": {
+  "test-examples": "2026-12-07 fix-gate-cost: new target, split from test-regression: the examples gate (889c5a5d added it inside test-regression; its JVMs now map a CDS archive, 45 -> 18-24 CPU s on the dev host). Measured at load 18.",
   "test-goroutine-modes": "2026-11-25 test-speed3: + test/m1r/batch.sh (the batch runner planted hazards, ~7 s / ~10 CPU s); its m1* legs batched; measured at load ~12",
   "test-gotest": "2026-12-03 m2-gotest: new gate (M2, go test through toolexec vs gc): 5 go test command legs and one batch JVM of 14 test-binary runs; warm gc oracle and GOCACHE, load ~11",
   "test-m1d": "2026-12-06 m4: six new differential programs (net_sockets, net_deadline, net_http, exec_process, sys_basic, sys_signal: sockets, deadlines, http, os/exec, signals vs gc) take m1d from 8 to 14 programs, ~+40 CPU s; the TLS+HTTP/2 round trip (~28 CPU s) is kept out of the per-push gate in test/m1d/slow (weekly make test); measured warm, load ~26",
@@ -42,6 +44,7 @@
   "snapshot-check": 29.1,
   "test-ci": 9.2,
   "test-diffharness": 35.0,
+  "test-examples": 16.0,
   "test-gir": 2.0,
   "test-goroutine-modes": 55.8,
   "test-gotest": 20.7,

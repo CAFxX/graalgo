@@ -17,9 +17,9 @@
 # by .github/scripts/check_makefile.py (part of `make check`).
 #   `make all` = generate build snapshot-check check test-pin-smoke
 #                test-toolexec test-gir test-ci test-java-fast
-#                test-regression test-m1a pe-check-m1a test-m1w13
-#                test-imgcheck test-m1r test-m1c test-m1d test-gotest
-#                test-goroutine-modes:
+#                test-regression test-examples test-m1a pe-check-m1a
+#                test-m1w13 test-imgcheck test-m1r test-m1c test-m1d
+#                test-gotest test-goroutine-modes:
 #     generate  rebuilds the GIR Go/Java codecs and the intrinsic and
 #               syscall tables
 #     build     compiles the backend (javac, -Werror)
@@ -59,11 +59,13 @@
 #               `go test` regressions ([test/regression/](test/regression/))
 #               through the installed launcher (`make graalgo`, then
 #               `graalgo test`), planted failure included; the self-contained
-#               repros are test/m1r/programs/regress_*.go. Also the examples
-#               gate ([examples/](examples/README.md), test/examples/run.sh):
-#               every example builds and runs through the installed launcher
-#               and prints what gc prints (planted failure included); its
-#               structure is checked by `check` (check_examples.py). Per-push.
+#               repros are test/m1r/programs/regress_*.go. Per-push.
+#     test-examples
+#               the examples gate ([examples/](examples/README.md),
+#               test/examples/run.sh): every example builds and runs through
+#               the installed launcher and prints what gc prints (planted
+#               failure included); its structure is checked by `check`
+#               (check_examples.py). Per-push.
 #     test-m1a  the new path's differential gate (~2.5 min): import-free
 #               corpus programs, test/m1a/programs, multi-package modules
 #               and girinterp's programs built through graalgo-tool and run
@@ -200,9 +202,9 @@ GENERATED_EXTERNAL := test/imgcheck/corpus.go
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-m1d-slow test-java-timing java-test-classes java-test-lists-check test-regression test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
+.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-m1d-slow test-java-timing java-test-classes java-test-lists-check test-regression test-examples test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-java-unit
 
-all: generate build snapshot-check check test-pin-smoke test-toolexec test-gir test-ci test-java-fast test-regression test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
+all: generate build snapshot-check check test-pin-smoke test-toolexec test-gir test-ci test-java-fast test-regression test-examples test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
 # Regenerate the committed generated sources: the GIR codecs (Go + Java) from
 # internal/toolexec/ir/schema.txt, the Java intrinsic table from
@@ -398,12 +400,15 @@ bench: bench-suite
 
 # Regressions that need `go test` ([test/regression/](test/regression/)),
 # tested by the installed launcher — `graalgo test`, as a user runs it — with
-# a planted failure (test/regression/run.sh), then the examples/ tree through
-# the same installation (test/examples/run.sh, planted failure too). It is the
-# gate of the installation `make graalgo` assembles. Self-contained repros are
+# a planted failure (test/regression/run.sh). It and test-examples are the
+# gates of the installation `make graalgo` assembles. Self-contained repros are
 # test/m1r/programs/regress_*.go instead.
 test-regression: build graalgo
 	GO="$(GO)" test/regression/run.sh "$(GRAALGO_OUT)"
+
+# The examples/ tree through that installation (test/examples/run.sh, planted
+# failure included).
+test-examples: build graalgo
 	GO="$(GO)" test/examples/run.sh "$(GRAALGO_OUT)"
 
 # -toolexec wrapper module tests: [internal/toolexec](internal/toolexec)

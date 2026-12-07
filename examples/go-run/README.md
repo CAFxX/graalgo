@@ -24,4 +24,4 @@ hello, Ada and Grace
 
 The program exits with status 3 (`go run` itself exits 1 and prints `exit status 3` on stderr).
 
-Gate: `make test-regression` runs this example under gc and graalgo and compares both with [expected/](expected/) ([test/examples/run.sh](../../test/examples/run.sh)).
+Gate: `make test-examples` runs this example under gc and graalgo and compares both with [expected/](expected/) ([test/examples/run.sh](../../test/examples/run.sh)).

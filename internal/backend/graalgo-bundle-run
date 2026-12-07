@@ -55,6 +55,8 @@ done
 # application that creates the polyglot context itself,
 # examples/embed-go-in-java) on this JVM with these flags: the flags above are
 # part of the runtime's correctness, and an embedder must not copy them.
+# EXTRA_CLASSPATH goes after the runtime's: an embedder cannot shadow a runtime
+# class, and an archive of the runtime's class path still maps.
 MAIN=graalgo.launcher.BundleMain
 case "${1:-}" in
   --batch)
@@ -65,7 +67,7 @@ case "${1:-}" in
     exit 0 ;;
   --host)
     [ $# -ge 3 ] || { echo "usage: graalgo-bundle-run --host EXTRA_CLASSPATH MAIN [args...]" >&2; exit 2; }
-    CP="$2:$CP"
+    CP="$CP:$2"
     MAIN="$3"
     shift 3 ;;
 esac

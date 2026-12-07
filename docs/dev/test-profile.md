@@ -280,6 +280,28 @@ The other gates moved with the host's load. `make pre-land` as a whole took
 [m3-plan.md §4](../archive/m3-plan.md)) are gone. The CI file keeps its
 numbers, less the deleted gates' rows, until a green run re-records it.
 
+## test-examples (2026-12-07, lane fix-gate-cost)
+
+The examples gate landed inside `test-regression` and doubled its CPU (CI
+run 47706518296: 162.9 s vs a 58.5 s baseline, ratchet red). It is its own
+target now, and each of its JVMs maps the class-data-sharing archive the
+differential gates already make. Dev host, 4-CPU JVMs, warm caches, CPU s:
+
+| phase | before | after |
+|---|---|---|
+| gc + graalgo builds (12) | 2.5 | 2.5 |
+| four programs, one JVM | 13-17 | 4.7 |
+| `graalgo run` | 4.3 | 1.7 |
+| `javac` + Java host | 8.4 | 3.2 |
+| `go test`, both legs | 12.8 | 5.8 |
+| planted failure | 1.5 | 0 |
+| **gate** | **45** | **18** (+4 when no gate made the archive yet) |
+
+A new JVM leg here keeps the runner's class path as its prefix, or it
+silently pays the full start again (the Java host did, until `--host`
+appended the embedder's classes). The gc legs are not in the gc-oracle
+cache: they are about 1.5 CPU s with a warm Go build cache.
+
 ## Coverage (2026-12-04, lane test-standards)
 
 - **test-toolexec** gains `-coverpkg=./... -coverprofile` and the `go-unit`

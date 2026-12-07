@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# test/examples/run.sh GRAALGO_HOME — the examples gate (part of `make
-# test-regression`; examples/README.md): every example under examples/ is a
+# test/examples/run.sh GRAALGO_HOME — the examples gate (`make test-examples`;
+# examples/README.md): every example under examples/ is a
 # self-contained Go module that builds and runs through the installed
 # launcher, as a user would, and prints what its expected/ files say. The gc
 # toolchain runs the same example and must print the same, so an expected file
@@ -25,14 +25,15 @@
 # UPDATE_EXAMPLES=1 rewrites the expected files from gc (never from graalgo; a
 # Host.java example's expected file is its own and is never rewritten).
 #
-# Planted failure: a copy of the first plain example with a corrupted expected
-# file must be reported as failing — or the gate fails.
+# Planted failure: the first plain example's gc output against a corrupted copy
+# of its expected file must be reported as failing — or the gate fails.
+#
+# Cost: every JVM maps a class-data-sharing archive (test/lib/jvmcds.sh; the
+# same classes, about a third of the CPU), so a new JVM leg costs little only
+# if it keeps the runner's class path as its prefix.
 #
 # Env:   GO, GRAALVM_HOME, GRAALGO_TMP (see test/lib/infra.sh),
-#        GRAALGO_JAVA_OPTS (JVM flags), EXAMPLES_ROOT (default examples/),
-#        EXAMPLES_NO_PLANT=1 (skip the planted failure: the gate's own re-run),
-#        EXAMPLES_GC_ONLY=1 (the gc leg alone: the planted run, which tests the
-#        comparison, not the graalgo legs a full run has just covered)
+#        GRAALGO_JAVA_OPTS (JVM flags), GRAALGO_CDS=off
 # Exit:  the infra.sh contract (0 pass, 1 failure, 2 usage, 3 infra).
 set -uo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,6 +41,8 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/../lib/infra.sh"
 # shellcheck source=../lib/batchrun.sh
 . "$HERE/../lib/batchrun.sh"
+# shellcheck source=../lib/jvmcds.sh
+. "$HERE/../lib/jvmcds.sh"
 [ $# -eq 1 ] || { echo "usage: test/examples/run.sh GRAALGO_HOME" >&2; exit 2; }
 GRAALGO_HOME_DIR="$(cd -- "$1" 2>/dev/null && pwd)"
 GRAALGO="$GRAALGO_HOME_DIR/bin/graalgo"
@@ -49,8 +52,7 @@ RUNNER="$GRAALGO_HOME_DIR/libexec/graalgo-bundle-run"
 infra_setup_go
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
 export GRAALVM_HOME
-ROOT="${EXAMPLES_ROOT:-$GRAALGO_ROOT/examples}"
-[ -d "$ROOT" ] || infra_die "no examples directory $ROOT"
+ROOT="$GRAALGO_ROOT/examples"
 
 infra_mktemp examples
 mkdir -p "$TMP/gotmp" "$TMP/gg" "$TMP/gc" "$TMP/out"
@@ -58,6 +60,7 @@ export GOTMPDIR="$TMP/gotmp" GOFLAGS= GOENV=off GOTOOLCHAIN=local
 unset CGO_ENABLED GRAALGO_HOME GRAALGO_RUNNER GRAALGO_STUB
 TIMEOUT=300
 JOBS=2
+cds_build() { "$GRAALGO" build -o "$1" .; }
 
 mapfile -t EXAMPLES < <(cd "$ROOT" && for d in */; do [ -f "$d/go.mod" ] && echo "${d%/}"; done)
 [ ${#EXAMPLES[@]} -gt 0 ] || { echo "EXAMPLES: no example with a go.mod under $ROOT (zero cases is not a pass)"; exit 1; }
@@ -101,6 +104,9 @@ compare() {
     fi
 }
 
+# verdict: the gate's exit status, from the failures reported so far.
+verdict() { [ "$FAILURES" -eq 0 ] || { echo "examples: $FAILURES failure(s)"; return 1; }; }
+
 # --- UPDATE_EXAMPLES: record from gc, nothing else --------------------------
 update_expected() {
     local ex="$1" args=() status
@@ -124,6 +130,7 @@ if [ "${UPDATE_EXAMPLES:-}" = 1 ]; then
     echo "examples: expected files of ${#EXAMPLES[@]} example(s) rewritten from gc"
     exit 0
 fi
+jvm_cds_setup bundle "$RUNNER" cds_build
 
 # --- phase 1: build every example, gc and graalgo, in parallel ---------------
 build_one() {
@@ -131,7 +138,6 @@ build_one() {
     if has_main "$ex"; then
         (cd "$ROOT/$ex" && timeout "$TIMEOUT" "$GO" build -o "$TMP/gc/$ex" . ) >"$TMP/out/$ex.gcbuild" 2>&1 \
             || echo "gc build failed" >>"$TMP/out/$ex.buildfail"
-        [ -z "${EXAMPLES_GC_ONLY:-}" ] || return 0
         (cd "$ROOT/$ex" && timeout "$TIMEOUT" "$GRAALGO" build -o "$TMP/gg/$ex" . ) >"$TMP/out/$ex.ggbuild" 2>&1 \
             || echo "graalgo build failed" >>"$TMP/out/$ex.buildfail"
     fi
@@ -162,7 +168,7 @@ for ex in "${EXAMPLES[@]}"; do
         (cd "$ROOT/$ex" && timeout "$TIMEOUT" "$TMP/gc/$ex" "${args[@]}" <"$(stdin_of "$ex")" >"$TMP/gc/$ex.out" 2>"$TMP/gc/$ex.err")
         compare "$ex" gc "$TMP/gc/$ex.out" $?
     fi
-    if is_host "$ex" || [ -n "${EXAMPLES_GC_ONLY:-}" ]; then
+    if is_host "$ex"; then
         :
     elif [ -f "$ROOT/$ex/via-go-run" ]; then
         via_run+=("$ex")
@@ -195,13 +201,12 @@ for ex in "${via_run[@]}"; do
     compare "$ex" "graalgo run" "$TMP/gg/$ex.out" "$st"
 done
 
-[ -z "${EXAMPLES_GC_ONLY:-}" ] || { [ "$FAILURES" -eq 0 ] || { echo "examples: $FAILURES failure(s)"; exit 1; }; exit 0; }
-
 # Java hosts: compile against the runtime, run on its JVM with the program built above.
 for ex in "${EXAMPLES[@]}"; do
     is_host "$ex" && [ ! -f "$TMP/out/$ex.buildfail" ] || continue
     mkdir -p "$TMP/gg/$ex.classes"
-    if ! "$GRAALVM_HOME/bin/javac" -cp "$("$RUNNER" --classpath)" -d "$TMP/gg/$ex.classes" "$ROOT/$ex/Host.java" 2>"$TMP/gg/$ex.err"; then
+    # javac is not under test: no optimizing JIT, one GC thread
+    if ! "$GRAALVM_HOME/bin/javac" -J-XX:TieredStopAtLevel=1 -J-XX:+UseSerialGC -cp "$("$RUNNER" --classpath)" -d "$TMP/gg/$ex.classes" "$ROOT/$ex/Host.java" 2>"$TMP/gg/$ex.err"; then
         fail "$ex: Host.java does not compile"
         head -20 "$TMP/gg/$ex.err" | sed 's/^/    javac | /'
         continue
@@ -244,15 +249,12 @@ for ex in "${tested[@]}"; do
     done
 done
 
-if [ "$FAILURES" -ne 0 ]; then
-    echo "examples: $FAILURES failure(s)"
-    exit 1
-fi
+verdict || exit 1
 echo "examples: ${#EXAMPLES[@]} example(s) match their expected files under gc and graalgo" \
     "(${#batched[@]} in one JVM, ${#via_run[@]} through \`graalgo run\`, ${#tested[@]} tested)"
 
 # --- planted failure ---------------------------------------------------------
-[ -z "${EXAMPLES_NO_PLANT:-}" ] || exit 0
+# The comparison and verdict of this run, on gc output it already produced.
 plain=""
 for ex in "${EXAMPLES[@]}"; do
     if has_main "$ex" && ! is_host "$ex" && [ -f "$ROOT/$ex/expected/run.out" ]; then plain="$ex"; break; fi
@@ -261,7 +263,7 @@ done
 mkdir -p "$TMP/plant"
 cp -r "$ROOT/$plain" "$TMP/plant/$plain"
 echo "planted: this line is in no output" >>"$TMP/plant/$plain/expected/run.out"
-out="$(EXAMPLES_NO_PLANT=1 EXAMPLES_GC_ONLY=1 EXAMPLES_ROOT="$TMP/plant" "$0" "$GRAALGO_HOME_DIR" 2>&1)"
+out="$(ROOT="$TMP/plant"; compare "$plain" gc "$TMP/gc/$plain.out" "$(expected_status "$plain")"; verdict)"
 status=$?
 if [ $status -ne 1 ] || ! grep -q 'stdout differs from expected/run.out' <<<"$out"; then
     echo "EXAMPLES: the planted failure was not reported (exit $status):"
