@@ -66,6 +66,7 @@ mapfile -t EXAMPLES < <(cd "$ROOT" && for d in */; do [ -f "$d/go.mod" ] && echo
 [ ${#EXAMPLES[@]} -gt 0 ] || { echo "EXAMPLES: no example with a go.mod under $ROOT (zero cases is not a pass)"; exit 1; }
 
 FAILURES=0
+LEGS=0 # outputs compared with an expected file
 fail() { echo "EXAMPLES FAIL $*"; FAILURES=$((FAILURES + 1)); }
 
 has_main() { grep -qs '^package main$' "$ROOT/$1"/*.go; }
@@ -93,6 +94,7 @@ normalize() {
 # compare <example> <leg> <stdout file> <status>: against the expected files.
 compare() {
     local ex="$1" leg="$2" out="$3" status="$4" want
+    LEGS=$((LEGS + 1))
     want="$(expected_status "$ex")"
     if [ "$status" != "$want" ]; then
         fail "$ex [$leg]: exit status $status, expected $want"
@@ -238,6 +240,7 @@ done
 wait
 for ex in "${tested[@]}"; do
     for leg in gc gg; do
+        LEGS=$((LEGS + 1))
         st="$(cat "$TMP/out/$ex.${leg}test.status")"
         infra_check_run "$ex test" "$st" "$TMP/out/$ex.${leg}test"
         [ "$st" = 0 ] || fail "$ex [$leg test]: the test run exited $st"
@@ -249,6 +252,14 @@ for ex in "${tested[@]}"; do
     done
 done
 
+# A pass means every leg of every example was compared: a phase that skips an
+# example must not be able to pass.
+want_legs=0
+for ex in "${EXAMPLES[@]}"; do
+    if is_host "$ex"; then want_legs=$((want_legs + 1)); elif has_main "$ex"; then want_legs=$((want_legs + 2)); fi
+    if has_tests "$ex"; then want_legs=$((want_legs + 2)); fi
+done
+[ "$FAILURES" -ne 0 ] || [ "$LEGS" -eq "$want_legs" ] || fail "$LEGS of $want_legs legs were compared"
 verdict || exit 1
 echo "examples: ${#EXAMPLES[@]} example(s) match their expected files under gc and graalgo" \
     "(${#batched[@]} in one JVM, ${#via_run[@]} through \`graalgo run\`, ${#tested[@]} tested)"
