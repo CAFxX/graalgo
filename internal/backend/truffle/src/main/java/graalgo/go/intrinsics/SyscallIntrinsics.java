@@ -26,15 +26,18 @@ final class SyscallIntrinsics {
         return graalgo.syscall.Executor.syscall6(node, nr, a1, a2, a3, a4, a5, a6);
     }
 
+    /** linux's ENOTSUP. */
+    private static final long ENOTSUP = 95;
+
     /**
      * {@code syscall.runtime_doAllThreadsSyscall}: gc runs the call on every thread of the process
-     * (the credential calls are per thread on linux). The executor runs it once, on the calling
-     * thread, which is what the call means for the calls the role table has (reads and per-process
-     * state); the credential calls have no entry and fail loudly there.
+     * (credentials and several prctl options are per thread on linux). The executor cannot reach
+     * the JVM's threads, so it answers as gc does where it cannot either (a cgo binary,
+     * {@code syscall.AllThreadsSyscall}): ENOTSUP, and nothing is run.
      */
     static Object syscall_runtime_doAllThreadsSyscall(Node node, long nr, long a1, long a2, long a3, long a4,
             long a5, long a6) {
-        return graalgo.syscall.Executor.syscall6(node, nr, a1, a2, a3, a4, a5, a6);
+        return new Object[] {-1L, -1L, ENOTSUP};
     }
 
     /**

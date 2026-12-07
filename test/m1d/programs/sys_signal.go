@@ -1,7 +1,9 @@
 // sys_signal.go — os/signal: Notify for a signal sent to self, Ignore,
 // Reset, NotifyContext. A server's graceful shutdown path. And a program that
 // executes itself (os.Executable) under nohup's ignored SIGHUP: the signal
-// counts as ignored until asked for and is ignored again once let go.
+// counts as ignored until asked for and is ignored again once let go. A signal
+// nobody asked for is dropped where gc drops it (SIGUSR1), and a SIGTERM let go
+// again by Stop ends the program.
 package main
 
 import (
@@ -12,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 func child() {
@@ -28,7 +31,28 @@ func child() {
 	fmt.Println("child: survived", signal.Ignored(syscall.SIGHUP))
 }
 
-// selfExec runs this program again, with SIGHUP ignored as nohup leaves it.
+// stopped asks for SIGTERM and lets it go again.
+func stopped() {
+	syscall.Kill(syscall.Getpid(), syscall.SIGUSR1) // nobody asked: dropped
+	fmt.Println("stopped: survived SIGUSR1")
+	c := make(chan os.Signal, 1)
+	signal.Ignore(syscall.SIGINT)
+	signal.Notify(c, syscall.SIGINT) // asking overrides the program's own Ignore
+	fmt.Println("stopped: asked again", signal.Ignored(syscall.SIGINT))
+	syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	fmt.Println("stopped: got", <-c)
+	signal.Stop(c)
+	signal.Notify(c, syscall.SIGTERM)
+	syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
+	fmt.Println("stopped: got", <-c)
+	signal.Stop(c)
+	syscall.Kill(syscall.Getpid(), syscall.SIGTERM) // ends the process
+	time.Sleep(10 * time.Second)                    // only bounds a failure
+	fmt.Println("stopped: outlived SIGTERM")
+}
+
+// selfExec runs this program again, with SIGHUP ignored as nohup leaves it,
+// then as it is.
 func selfExec() {
 	exe, err := os.Executable()
 	st, serr := os.Stat(exe)
@@ -36,11 +60,19 @@ func selfExec() {
 	out, err := exec.Command("/bin/sh", "-c", `trap '' HUP; exec "$0" child`, exe).CombinedOutput()
 	fmt.Print(string(out))
 	fmt.Println("self exec", err)
+	out, err = exec.Command(exe, "stopped").CombinedOutput()
+	fmt.Print(string(out))
+	fmt.Println("self exec", err)
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "child" {
-		child()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "child":
+			child()
+		case "stopped":
+			stopped()
+		}
 		return
 	}
 	selfExec()

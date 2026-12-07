@@ -89,6 +89,7 @@ func more() {
 	ioctls()
 	locks()
 	infos()
+	vectorLimits()
 	fmt.Println("done")
 }
 
@@ -205,4 +206,43 @@ func infos() {
 	var comm [16]byte
 	_, e2 := raw(syscall.SYS_PRCTL, 16, uintptr(unsafe.Pointer(&comm)), 0) // PR_GET_NAME
 	fmt.Println("prctl name", e, e2)
+	// The obsolete timezone argument is a pointer the kernel writes.
+	var tv syscall.Timeval
+	tz := [2]int32{111, 222}
+	_, e = raw(syscall.SYS_GETTIMEOFDAY, uintptr(unsafe.Pointer(&tv)), uintptr(unsafe.Pointer(&tz)), 0)
+	fmt.Println("gettimeofday tz", e, tv.Sec > 0, tz != [2]int32{111, 222})
+}
+
+// vectorLimits: the kernel refuses more than IOV_MAX buffers with an errno, and
+// a short vectored read leaves the rest of its buffers alone.
+func vectorLimits() {
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	fmt.Println("socketpair", err)
+	b := []byte("x")
+	iovs := make([]syscall.Iovec, 1025)
+	for i := range iovs {
+		iovs[i].Base = &b[0]
+		iovs[i].SetLen(1)
+	}
+	for _, n := range []uintptr{1025, ^uintptr(0)} {
+		_, e := raw(syscall.SYS_WRITEV, uintptr(fds[0]), uintptr(unsafe.Pointer(&iovs[0])), n)
+		fmt.Println("writev", int(n), e)
+	}
+	msg := syscall.Msghdr{Iov: &iovs[0]}
+	msg.Iovlen = 1025
+	for _, nr := range []uintptr{syscall.SYS_SENDMSG, syscall.SYS_RECVMSG} {
+		_, e := raw(nr, uintptr(fds[0]), uintptr(unsafe.Pointer(&msg)), 0) // at once, with nothing to receive
+		fmt.Println("msghdr", e)
+	}
+	syscall.Write(fds[0], []byte("abcd"))
+	first, second := []byte("111"), []byte("222")
+	in := []syscall.Iovec{{Base: &first[0]}, {Base: &second[0]}}
+	in[0].SetLen(len(first))
+	in[1].SetLen(len(second))
+	msg = syscall.Msghdr{Iov: &in[0]}
+	msg.Iovlen = 2
+	n, e := raw(syscall.SYS_RECVMSG, uintptr(fds[1]), uintptr(unsafe.Pointer(&msg)), 0)
+	fmt.Println("recvmsg", n, e, string(first), string(second))
+	syscall.Close(fds[0])
+	syscall.Close(fds[1])
 }

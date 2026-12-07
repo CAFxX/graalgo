@@ -165,7 +165,7 @@ final class BlockingCall implements Runnable {
                 throw new IllegalStateException("syscall " + nr + " failed off the carrier pool", f);
             }
             Executor.Raw r = c.raw;
-            Executor.copyOut(node, r, parts);
+            Executor.copyOut(node, e, r, parts);
             return new Object[] {r.r1(), 0L, r.errno()};
         } finally {
             free(block);

@@ -29,7 +29,7 @@ import java.lang.invoke.VarHandle;
  *
  * <p>Loud failures, never a guess: a number missing from the table, a pointer word that is not
  * inside a live Go object, a buffer longer than its object, a C string without its NUL — each
- * is a fatal error.
+ * is a fatal error ({@link Fault}).
  *
  * <p>Scheduling (GG-SCHED-0006): a call whose entry may block releases the goroutine's
  * scheduler slot ({@link SchedulerCore#ioEnter}) and runs on a platform thread outside the
@@ -81,6 +81,15 @@ public final class Executor {
         }
     }
 
+    private static final long EINTR = 4;
+
+    /**
+     * The most a write on a non-blocking descriptor copies in one call. Such a write may return
+     * short, and its caller (internal/poll) then issues the remainder again: unbounded, every
+     * round would copy all of it. Above any datagram, pipe or default socket buffer.
+     */
+    static final long WRITE_CAP = 4L << 20;
+
     private static final long SYS_FCNTL = 72;
     private static final long F_GETFL = 3;
     private static final long O_NONBLOCK = 04000;
@@ -121,50 +130,67 @@ public final class Executor {
         if (e.enosys) {
             return new Object[] {-1L, 0L, ENOSYS};
         }
-        long[] a = {a1, a2, a3, a4, a5, a6};
+        try {
+            return execute(node, e, nr, new long[] {a1, a2, a3, a4, a5, a6});
+        } catch (Fault f) {
+            throw GoProcess.get(node).fatal(f.getMessage());
+        }
+    }
+
+    /** {@link #syscall6} of a listed, implemented call with the argument words {@code a}. */
+    private static Object[] execute(Node node, Entry e, long nr, long[] a) {
         if (e.variants != null) {
             Entry group = e;
             e = group.pick(a);
             if (e == null) {
-                throw fail(node, group, group.selector, "is " + a[group.selector] + ", a selector the role table does not list");
+                throw new Fault(group, group.selector, "is " + a[group.selector] + ", a selector the role table does not list");
             }
         }
         long[] w = a.clone();
         Role[] roles = e.roles;
         Part[] parts = new Part[roles.length];
         long total = 0;
+        boolean refused = false;
         for (int i : e.order) {
             Role r = roles[i];
             if (r.allowed != null && !listed(r.allowed, a[i])) {
-                throw fail(node, e, i, "is " + a[i] + ", a selector the role table does not list");
+                throw new Fault(e, i, "is " + a[i] + ", a selector the role table does not list");
             }
             if (r.kind == Role.K_VAL || a[i] == 0) {
                 continue; // a value, or a nil pointer (the kernel answers EFAULT where it matters)
             }
             Object p = Unsafe.fromInt(node, a[i]);
             if (!Unsafe.isFlatPointer(p)) {
-                throw fail(node, e, i, "is not a pointer into Go memory");
+                throw new Fault(e, i, "is not a pointer into Go memory");
             }
             Flat obj = Unsafe.referent(p);
             long off = Unsafe.offset(p);
             long room = Unsafe.extent(obj) - off;
+            Entry entry = e;
             Part part = switch (r.kind) {
                 case Role.K_CSTR -> Part.cString(node, obj, off, room, e, i);
-                case Role.K_IOV -> Part.iov(node, e, i, obj, off, a[r.lenArg], r.out);
+                case Role.K_IOV -> Part.iov(node, e, i, obj, off, a[r.lenArg], r.out,
+                        () -> entry.ready == 'w' && nonBlocking(a[0]));
                 case Role.K_MSGHDR -> Part.msghdr(node, e, i, obj, off, r.out);
                 default -> {
                     long n = r.kind == Role.K_STRUCT ? r.size : r.lenIndirect ? indirectLength(parts[r.lenArg]) : bytesLength(a[r.lenArg], r.scale, room);
                     if (n < 0 || n > room) {
-                        throw fail(node, e, i, "is a buffer of " + n + " bytes in a Go object with " + room
+                        throw new Fault(e, i, "is a buffer of " + n + " bytes in a Go object with " + room
                                 + " bytes left");
                     }
-                    yield Part.buffer(node, obj, off, n, r.out, r.filledResult);
+                    if (!r.out && e.ready == 'w' && n > WRITE_CAP && nonBlocking(a[0])) {
+                        n = WRITE_CAP;
+                        w[r.lenArg] = n;
+                    }
+                    yield Part.buffer(node, e, i, obj, off, n, r.out, r.filledResult);
                 }
             };
             parts[i] = part;
             total += part.nativeSize();
+            refused |= part.refused;
         }
-        SchedulerCore sched = offPool(e, w);
+        // A call the kernel will refuse does not wait for its descriptor.
+        SchedulerCore sched = refused ? null : offPool(e, w);
         if (sched != null) {
             // May block: the native buffers belong to the call, not to this goroutine, so a
             // cancelled wait can leave while the kernel may still write them (BlockingCall).
@@ -175,7 +201,7 @@ public final class Executor {
             MemorySegment block = arena.allocate(Math.max(total, 16), 16);
             place(parts, w, block);
             raw = invoke(nr, w);
-            copyOut(node, raw, parts);
+            copyOut(node, e, raw, parts);
         }
         return new Object[] {raw.r1, 0L, raw.errno};
     }
@@ -223,18 +249,23 @@ public final class Executor {
         return false;
     }
 
-    static RuntimeException fail(Node node, Entry e, int i, String what) {
-        return GoProcess.get(node).fatal("graalgo: system call " + e.name + ": argument " + (i + 1) + " " + what);
+    /** An argument the executor refuses to marshal; {@link #syscall6} ends the program with it. */
+    static final class Fault extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        Fault(Entry e, int arg, String what) {
+            super("graalgo: system call " + e.name + ": argument " + (arg + 1) + " " + what, null, false, false);
+        }
     }
 
-    /** Copies what the kernel wrote back into the Go objects after a successful call. */
-    static void copyOut(Node node, Raw raw, Part[] parts) {
-        if (raw.errno != 0) {
-            return;
-        }
-        for (Part p : parts) {
-            if (p != null) {
-                p.copyOut(node, raw.r1);
+    /**
+     * Copies what the kernel wrote back into the Go objects: after a successful call, and after
+     * an interrupted one for the roles it writes then too (nanosleep's remaining time).
+     */
+    static void copyOut(Node node, Entry e, Raw raw, Part[] parts) {
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i] != null && (raw.errno == 0 || raw.errno == EINTR && e.roles[i].outOnEintr)) {
+                parts[i].copyOut(node, raw.r1);
             }
         }
     }

@@ -5,7 +5,8 @@
 # still fail, as its signature pins (std_excl.py): a passing one is a stale
 # line, a different failure is drift. A new line takes the signature that
 # std.sh reports as drift from 0000000000000000, once the failure it printed
-# is the reason's.
+# is the reason's; `unpinned` only where two runs of it differ (the reason
+# says in what).
 #
 # Not listed yet: os, testing (their tests start processes, BUG-0015), sync
 # (does not link: no hook to wait for the cleanup queue), reflect (does not
@@ -55,16 +56,14 @@ unicode
 unicode/utf8
 os/signal
 os/signal TestSignal b39adf15014780c8 Notify of every signal names signals the JVM owns or has no name for: a fatal error (BUG-0255)
-os/signal TestStop e9d93c9c0987f142 SIGUSR1 and SIGWINCH sent before any Notify end the program: the JVM leaves them at the kernel default (BUG-0280)
-os/signal TestNohup 1f46317c34151201 runs TestStop in children (BUG-0280)
 os/signal TestSignalTrace 4654337d7a6583d2 runtime/trace is not supported (BUG-0281)
 os/exec
 os/exec TestFindExecutableVsNoexec f9709464c36d7c4d mount(2) is not in the syscall role table (BUG-0282)
-os/exec TestWaitInterrupt 2f9a8638f4d7cfc4 SIGQUIT is the JVM's: the child neither dies of it nor is it catchable (BUG-0255)
+os/exec TestWaitInterrupt unpinned SIGQUIT is the JVM's: the child neither dies of it nor is it catchable (BUG-0255); unpinned: the helpers log their process ids and race
 os/exec TestCredentialNoSetGroups d88c003fc23b4bd9 Credential needs the spawn helper: ENOSYS (BUG-0254)
 net
 net TestAllocs b0ab3a4df85c3d9d allocation count: the JVM counts no objects
-net TestSplice 5bc7f64ec8dfeca1 the re-exec'd peer runs with an empty environment, which the runner script cannot start the JVM from (BUG-0282)
+net TestSplice unpinned the re-exec'd peer runs with an empty environment, which the runner script cannot start the JVM from (BUG-0282); unpinned: net's socket statistics count races
 net/http/cookiejar
 net/http/httptrace
 net/http/httputil

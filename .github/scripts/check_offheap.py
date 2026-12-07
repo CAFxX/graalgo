@@ -11,7 +11,8 @@ goroutine I/O must go through the slot-releasing scheduler path
 The recovery's syscall boundary (abi-spike P2, ADR-0009: Panama syscall
 table, the GG-0063 epoll poller and the GG-0064 spawn helper) needs exactly
 this surface, so it is confined to ONE designated package:
-`graalgo.syscall` (`internal/backend/*/src/main/java/graalgo/syscall/`).
+`graalgo.syscall` (`internal/backend/*/src/{main,test}/java/graalgo/syscall/`:
+the package and its unit tests, which fill the native copies as a kernel would).
 Everywhere else under internal/backend it is forbidden.
 
 Usage: check_offheap.py [repo-root]
@@ -23,7 +24,7 @@ from pathlib import Path
 
 PATTERN = re.compile(r"java\.nio\.channels|java\.lang\.foreign|\bMemorySegment\b|\bArena\b|"
                      r"\ballocateDirect\b|\ballocateMemory\b")
-ALLOWED_PKG = re.compile(r"^internal/backend/[^/]+/src/main/java/graalgo/syscall/")
+ALLOWED_PKG = re.compile(r"^internal/backend/[^/]+/src/(main|test)/java/graalgo/syscall/")
 
 def scan(root):
     root = Path(root)

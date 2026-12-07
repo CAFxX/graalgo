@@ -319,8 +319,9 @@ func options() {
 }
 
 // buffers: net.Buffers.WriteTo reaches writev with up to 1024 iovecs per
-// call: empty and nil members, more members than one call takes, and a total
-// larger than a socket buffer (partial writes and EAGAIN).
+// call: empty and nil members, more members than one call takes, and totals
+// larger than a socket buffer (partial writes and EAGAIN) and than the most
+// graalgo copies for one write (4 MiB), in one buffer and across two.
 func buffers() {
 	for _, network := range []string{"tcp", "unix"} {
 		addr := "127.0.0.1:0"
@@ -359,12 +360,16 @@ func buffers() {
 		for i := 0; i < 2500; i++ {
 			bufs = append(bufs, []byte{byte('a' + i%26), byte(i), byte(i >> 8)})
 		}
-		bufs = append(bufs, []byte(strings.Repeat("big!", 1<<19)))
+		big := []byte(strings.Repeat("big!", 5<<18))
+		bufs = append(bufs, big[:3<<20], big)
 		for _, b := range bufs {
 			want = append(want, b...)
 		}
 		n, err := bufs.WriteTo(c)
 		fmt.Println(network, "writev", n, err, len(bufs), n == int64(len(want)))
+		m, err := c.Write(big)
+		fmt.Println(network, "write", m, err)
+		want = append(want, big...)
 		c.Close()
 		r := <-got
 		fmt.Println(network, "received", len(r), string(r) == string(want))

@@ -164,7 +164,7 @@ fails loudly today, never silently. Done in the M4b lane: WP-M4-IOV (`writev`,
 `sendmsg`/`recvmsg`: the `iov` and `msghdr` roles, `Part` marshalling),
 WP-M4-SYSCALLS (the variant entries and the `array`/`fd` roles, `gettimeofday`),
 and WP-M4-STDTESTS (`os/signal`, `os/exec`, `net`, `net/http/httputil`... pass with the exclusions in std.txt; `net/http` itself is WP-M4-SYNCTEST). Root causes are in
-[bugs.md](../dev/bugs.md) (BUG-0250 .. BUG-0257, BUG-0280 .. BUG-0283).
+[bugs.md](../dev/bugs.md) (BUG-0250 .. BUG-0257, BUG-0280 .. BUG-0287).
 
 | # | WP | Scope | Why this rank | Gate |
 |---|---|---|---|---|
@@ -172,7 +172,7 @@ and WP-M4-STDTESTS (`os/signal`, `os/exec`, `net`, `net/http/httputil`... pass w
 | 2 | WP-M4-MMAP | `syscall.Mmap`/`Munmap`/`Mprotect`/`Madvise`: a Go `[]byte` over native memory (a `Flat` backed by a `MemorySegment`), file and anonymous mappings | boltdb, badger, mmap-go and most embedded databases | a `bbolt`-shaped probe vs gc |
 | 3 | WP-M4-PERF | measure `net`/`net/http` throughput and latency against gc (wrk-style loopback loop, `test/bench`), then remove the hand-offs: `splice` flag-aware non-blocking (BUG-0256), `F_GETFL` before `poll` on `rd`/`wr` (one downcall less per read), `accept4`/`recvfrom` EAGAIN inline already; the epoll thread's unpark path | north star is speed; correctness first, so last of the big ones | a bench row, not a gate |
 | 4 | WP-M4-EXEC | `syscall.Exec`: `execve` takes `argv`/`envp` arrays of pointers (a `cstr` array role, or a patch like the spawn glue) plus the `runtime_AfterExec` no-op (BUG-0252) | re-exec daemons and `go run`-like tools | `exec_process` gains `syscall.Exec` |
-| 5 | WP-M4-SIGNALS | the signals gc catches and drops that the JVM leaves at the kernel default (BUG-0280), the signals the JVM owns (BUG-0255), exit by signal instead of by status for an un-notified SIGINT/SIGTERM, per-context dispositions | rare; JVM reserves them | `sys_signal` |
+| 5 | WP-M4-SIGNALS | SIGPROF and the real-time signals, which still take the kernel default (BUG-0285), the signals the JVM owns (BUG-0255), exit by signal instead of by status for an un-notified SIGINT/SIGTERM, per-context dispositions | rare; JVM reserves them | `sys_signal` |
 | 6 | WP-M4-HELPER | the spawn helper binary of GG-0064 for what `posix_spawn` cannot express: `Credential`, `Chroot`, `Setctty`/`Foreground`, `Pdeathsig`, namespaces (BUG-0254) | privileged tools only; ENOSYS is honest meanwhile | `exec_process` |
 
 ## Roadmap: work packages and requirement coverage

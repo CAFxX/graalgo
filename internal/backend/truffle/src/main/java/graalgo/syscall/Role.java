@@ -7,9 +7,9 @@ package graalgo.syscall;
  * An iov role points to an array of {@code syscall.Iovec} (the count is another argument), a
  * msghdr role to a {@code syscall.Msghdr}: Go objects that hold pointers to other Go objects,
  * translated by their layout ({@link Part}).
- * The only size a role states is a struct role's, which the table gate checks against the Go
- * type at every standard-library site; buffer lengths are argument values, and every range is
- * bounded by the Go object the pointer points into.
+ * The sizes a role states are a struct role's and an array role's element size, which the table
+ * gate checks against the Go type at every standard-library site; buffer lengths and element
+ * counts are argument values, and every range is bounded by the Go object the pointer points into.
  */
 final class Role {
     static final int K_VAL = 0, K_CSTR = 1, K_BYTES = 2, K_STRUCT = 3, K_IOV = 4, K_MSGHDR = 5;
@@ -35,12 +35,16 @@ final class Role {
     final long size;
     /** Sel: the only values the executor accepts; null for every other role. */
     long[] allowed;
+    /** Struct out: the kernel writes it also when the call fails with EINTR. */
+    final boolean outOnEintr;
 
     private Role(int kind, int lenArg, boolean out, boolean filledResult, boolean lenIndirect, long size) {
-        this(kind, lenArg, out, filledResult, lenIndirect, size, 1);
+        this(kind, lenArg, out, filledResult, lenIndirect, size, 1, false);
     }
 
-    private Role(int kind, int lenArg, boolean out, boolean filledResult, boolean lenIndirect, long size, long scale) {
+    private Role(int kind, int lenArg, boolean out, boolean filledResult, boolean lenIndirect, long size, long scale,
+            boolean outOnEintr) {
+        this.outOnEintr = outOnEintr;
         this.scale = scale;
         this.kind = kind;
         this.lenArg = lenArg;
@@ -60,7 +64,7 @@ final class Role {
 
     /** {@code lenArg} elements of {@code scale} bytes each; the kernel writes all of them when {@code out}. */
     static Role array(int lenArg, long scale, boolean out) {
-        return new Role(K_BYTES, lenArg, out, false, false, 0, scale);
+        return new Role(K_BYTES, lenArg, out, false, false, 0, scale, false);
     }
 
     /** An array of {@code syscall.Iovec} counted by argument {@code lenArg}; {@code out}: the kernel writes the buffers. */
@@ -86,6 +90,11 @@ final class Role {
         Role r = new Role(K_VAL, -1, false, false);
         r.allowed = allowed;
         return r;
+    }
+
+    /** An out struct role the kernel also writes when the call is interrupted (nanosleep's {@code rem}). */
+    static Role structOnEintr(long size) {
+        return new Role(K_STRUCT, -1, true, false, false, size, 1, true);
     }
 
     /** A pointer to a pointer-free value of {@code size} bytes; {@code out}: the kernel writes it. */

@@ -117,6 +117,8 @@ func TestParseErrors(t *testing.T) {
 		"0 read block struct(syscall.Rlimit,0,in)",                                        // bad size
 		"0 read block struct(syscall.Rlimit,16,rw)",                                       // bad direction
 		"0 read block struct(,16,in)",                                                     // no type
+		"0 read block struct(syscall.Rlimit,16,in,eintr)",                                 // the kernel writes no in struct
+		"0 read block struct(syscall.Rlimit,16,out,intr)",                                 // unknown fourth word
 		"0 read block\n0 read block",                                                      // duplicate
 		"76 truncate wr cstr bytes(1,in)",                                                 // wr without a descriptor at a1
 		"55 getsockopt - val val val bytes(*6,out,all) val",                               // an indirect length beyond the roles
@@ -178,6 +180,15 @@ func TestParseVariants(t *testing.T) {
 	}
 	if tab.Via["fcntlx"] != 72 || !tab.Entries[1].Roles[0].FD {
 		t.Errorf("via: %v", tab.Via)
+	}
+}
+
+func TestRoleRoundTrip(t *testing.T) {
+	for _, s := range []string{"struct(syscall.Timespec,16,out,eintr)", "struct(syscall.Timespec,16,out)", "struct(timezone,8,in)"} {
+		r, err := parseRole(s)
+		if err != nil || r.String() != s {
+			t.Errorf("parseRole(%q) = %v, %v", s, r, err)
+		}
 	}
 }
 

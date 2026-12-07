@@ -58,7 +58,9 @@
 #                                 that holds no pointer, SIZE bytes on
 #                                 gc linux/amd64; read by the kernel
 #          struct(TYPE,SIZE,out)  ... written by the kernel (copied in,
-#                                 and back after a successful call)
+#                                 and back after a successful call; with a
+#                                 fourth word eintr, after one interrupted
+#                                 with EINTR too: nanosleep's rem)
 #          sel(V,...)             an integer that selects what the other
 #                                 words mean (fcntl's command): the call
 #                                 runs only for the listed values, whose
@@ -120,7 +122,7 @@
 # first transfer through pointers to Go objects that hold pointers. Their size is
 # the sum over the elements, so a write is never taken for one that does not wait.
 20  writev     wr     val iov(3,in) val
-35  nanosleep  block  struct(syscall.Timespec,16,in) struct(syscall.Timespec,16,out)
+35  nanosleep  block  struct(syscall.Timespec,16,in) struct(syscall.Timespec,16,out,eintr)
 32  dup        -      val
 33  dup2       -      val val
 39  getpid     -
@@ -168,7 +170,7 @@ site fcntl64syscall 72
 95  umask      -      val
 # gettimeofday: gc reaches it through the vDSO (syscall.gettimeofday, an intrinsic of
 # the backend that issues this entry), so no call site names it.
-96  gettimeofday - struct(syscall.Timeval,16,out) val abi
+96  gettimeofday - struct(syscall.Timeval,16,out) struct(timezone,8,out) abi
 98  getrusage  -      val struct(syscall.Rusage,144,out)
 99  sysinfo    -      struct(syscall.Sysinfo_t,112,out)
 100 times      -      struct(syscall.Tms,32,out)

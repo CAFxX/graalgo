@@ -69,6 +69,9 @@ type Role struct {
 	LenArg       int
 	Dir          Dir
 	FilledResult bool
+	// OnEINTR: an out struct the kernel writes also when the call fails
+	// with EINTR (nanosleep's remaining time).
+	OnEINTR bool
 	// LenIndirect: the length is not the value of argument LenArg but the
 	// 32-bit value the pointer at that argument designates (getsockopt's
 	// optlen); that argument is a struct role of 4 bytes.
@@ -103,7 +106,11 @@ func (r Role) String() string {
 		}
 		return "sel(" + strings.Join(v, ",") + ")"
 	case Struct:
-		return fmt.Sprintf("struct(%s,%d,%s)", r.Type, r.Size, r.Dir)
+		eintr := ""
+		if r.OnEINTR {
+			eintr = ",eintr"
+		}
+		return fmt.Sprintf("struct(%s,%d,%s%s)", r.Type, r.Size, r.Dir, eintr)
 	case Iov:
 		return fmt.Sprintf("iov(%d,%s)", r.LenArg+1, r.Dir)
 	case Msghdr:
@@ -350,20 +357,22 @@ func parseRole(s string) (Role, error) {
 	}
 	if strings.HasPrefix(s, "struct(") && strings.HasSuffix(s, ")") {
 		p := strings.Split(s[len("struct("):len(s)-1], ",")
-		if len(p) != 3 || p[0] == "" || strings.ContainsAny(p[0], " ()") {
-			return Role{}, fmt.Errorf("%s: want struct(TYPE,SIZE,in) or struct(TYPE,SIZE,out)", s)
+		bad := fmt.Errorf("%s: want struct(TYPE,SIZE,in), struct(TYPE,SIZE,out) or struct(TYPE,SIZE,out,eintr)", s)
+		eintr := len(p) == 4 && p[2] == "out" && p[3] == "eintr"
+		if (len(p) != 3 && !eintr) || p[0] == "" || strings.ContainsAny(p[0], " ()") {
+			return Role{}, bad
 		}
 		n, err := strconv.ParseInt(p[1], 10, 64)
 		if err != nil || n < 1 || n > 4096 {
 			return Role{}, fmt.Errorf("%s: bad size", s)
 		}
-		r := Role{Kind: Struct, Type: p[0], Size: n}
+		r := Role{Kind: Struct, Type: p[0], Size: n, OnEINTR: eintr}
 		switch p[2] {
 		case "in":
 		case "out":
 			r.Dir = Out
 		default:
-			return Role{}, fmt.Errorf("%s: want struct(TYPE,SIZE,in) or struct(TYPE,SIZE,out)", s)
+			return Role{}, bad
 		}
 		return r, nil
 	}

@@ -489,8 +489,8 @@
    "class": "syscall",
    "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Executor.java",
    "description": "exec struct not copied back",
-   "old": "yield Part.buffer(node, obj, off, n, r.out, r.filledResult);",
-   "new": "yield Part.buffer(node, obj, off, n, r.kind != Role.K_STRUCT && r.out, r.filledResult);",
+   "old": "yield Part.buffer(node, e, i, obj, off, n, r.out, r.filledResult);",
+   "new": "yield Part.buffer(node, e, i, obj, off, n, r.kind != Role.K_STRUCT && r.out, r.filledResult);",
    "kill": [
     "m1c:test/m1c/programs/syscall_rlimit.go"
    ]
@@ -654,7 +654,7 @@
    "class": "vectored I/O (BUG-0250)",
    "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Part.java",
    "description": "The native iovec array keeps the bases but loses the lengths: writev sends nothing, so net.Buffers.WriteTo reports bytes the peer never gets.",
-   "old": "ByteBuffer.wrap(image).order(NATIVE).putLong(k * (int) IOV_ELEM + 8, len);",
+   "old": "ByteBuffer.wrap(image).order(NATIVE).putLong(k * (int) IOV_ELEM + 8, keep);",
    "new": "image[k * (int) IOV_ELEM + 8] = 0;",
    "kill": [
     "m1d:test/m1d/programs/net_sockets.go"

@@ -11,7 +11,10 @@ and the same failure: go test's progress and verdict lines, the JVM's warnings, 
 of test log messages, how often a message repeats (which subtests of a racy
 failure hit it), addresses, the directories given to `judge` and the numbers
 in the names of temporary files (under the directory named $TMP). A new
-message — an assertion, a panic, a build error — changes it.
+message — an assertion, a panic, a build error — changes it. Where the output
+is not reproducible even so (process ids, timing counters, racing helpers),
+the signature is `unpinned` and the reason says why: such a test must still
+fail, in any way.
 
 Usage: std_excl.py check <std.txt>
        std_excl.py judge <std.txt> <package> <test> <exit status> <log> [DIR=NAME...]
@@ -25,7 +28,7 @@ import sys
 
 import norm
 
-SIGNATURE = re.compile(r'^[0-9a-f]{16}$')
+SIGNATURE = re.compile(r'^([0-9a-f]{16}|unpinned)$')
 # go test's progress and verdict lines. Not its "exit status N": go test itself
 # exits 1 however the test binary ended.
 PROGRESS = re.compile(r'^\s*(=== (RUN|PAUSE|CONT|NAME)\b|--- (PASS|FAIL|SKIP):|(PASS|FAIL)$|(ok|FAIL)\s)')
@@ -47,7 +50,7 @@ def exclusions(path):
                 packages.add(fields[0])
                 continue
             if len(fields) < 4 or not SIGNATURE.match(fields[2]):
-                raise ValueError(f'{where}: want <package> <test> <16 hex digit signature> <reason>')
+                raise ValueError(f'{where}: want <package> <test> <16 hex digit signature|unpinned> <reason>')
             key = (fields[0], fields[1])
             if fields[0] not in packages:
                 raise ValueError(f'{where}: package {fields[0]} is not listed above')
@@ -74,11 +77,13 @@ def signature(status, output, directories):
 
 
 def judge(pinned, test, status, output, directories):
-    """None for the pinned failure, else the verdict."""
+    """None for the pinned (or any, when unpinned) failure, else the verdict."""
     if status == 0:
         if f'--- PASS: {test} ' in output:
             return 'STALE', 'passes now, remove its line from std.txt'
         return 'STALE', 'no such test failed'
+    if pinned == 'unpinned':
+        return None
     got = signature(status, output, directories)
     if got != pinned:
         return 'DRIFT', f'fails differently: signature {got}, std.txt pins {pinned} (exit status {status})'

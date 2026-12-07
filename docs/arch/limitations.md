@@ -235,18 +235,16 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   ([Signals.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java)):
   `Notify`, `Stop`, `Ignore`, `Reset` and `NotifyContext` behave as under gc
   for every signal the JVM lets a program take. SIGQUIT, SIGILL, SIGFPE and
-  SIGSEGV are the JVM's: asking for one is a fatal error naming it (BUG-0255).
-  Dispositions are process-global, as under gc, so contexts that share a JVM
-  (the batch gates) share them; a signal with no `Notify` keeps the JVM's
-  default handling (SIGINT/SIGTERM end the process through its shutdown path,
-  not by the signal). A signal the process was started with ignored (`nohup`)
-  stays ignored until `Notify` asks for it, as under gc. Signals gc catches and
-  drops when nobody asked (SIGUSR1, SIGWINCH, ...) kill the program here until a
-  `Notify` has asked for them once, because the JVM leaves them at the kernel
-  default (BUG-0280); after a `Stop` the handler stays and gives them gc's
-  default action (SIGHUP, SIGINT and SIGTERM end the program by the signal, the
-  rest are dropped); `Notify` with no signals
-  (all of them) is refused like the JVM's own (BUG-0255).
+  SIGSEGV are the JVM's: asking for one is a fatal error naming it, and so is
+  `Notify` with no signals (all of them; BUG-0255). Dispositions are
+  process-global, as under gc, so contexts that share a JVM (the batch gates)
+  share them. A signal with no `Notify` that gc catches and drops is dropped
+  by a program run as its own process (SIGPROF and the real-time signals
+  excepted, BUG-0285); SIGHUP, SIGINT and SIGTERM end it through the JVM's
+  shutdown path, with the status a shell reports, not by the signal, until a
+  `Notify` and a `Stop`, after which they end it by the signal. A process started with
+  SIGHUP or SIGINT ignored (`nohup`) keeps them ignored until `Notify` asks, as
+  under gc. An embedding host keeps its own dispositions.
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses
@@ -257,7 +255,11 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `sendmsg`, `recvmsg`: `net.Buffers`, `ReadMsgUDP`, descriptor passing), the
   terminal `ioctl`s, `flock` and the `fcntl` locks, `statfs`, `getrusage`,
   `sysinfo`, `times`, `nanosleep`, `getgroups`, the process-group calls,
-  `prctl` and `gettimeofday`. A call the table marks `enosys` (`pidfd_open`)
+  `prctl` and `gettimeofday`. `syscall.AllThreadsSyscall` (so `Setuid`,
+  `Setgid` and the like) answers `ENOTSUP`, as gc does in a cgo binary: the
+  JVM's threads are out of reach. One call copies at most 2 GiB - 17 bytes of
+  a buffer (a longer one is a fatal error), and a write to a non-blocking
+  descriptor at most 4 MiB, returning short. A call the table marks `enosys` (`pidfd_open`)
   answers `ENOSYS` instead, as an older kernel would.
 - **Sockets** (TCP, UDP, unix stream and datagram, `net/http` and TLS over
   them) run on the runtime poller: deadlines, `Close` of a waiting call and

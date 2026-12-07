@@ -30,7 +30,7 @@ final class SyscallTable {
         BY_NR[20] = new Entry(20, "writev", true, 119, new Role[] {Role.VAL, Role.iov(2, false), Role.VAL});
         BY_NR[32] = new Entry(32, "dup", false, 0, new Role[] {Role.VAL});
         BY_NR[33] = new Entry(33, "dup2", false, 0, new Role[] {Role.VAL, Role.VAL});
-        BY_NR[35] = new Entry(35, "nanosleep", true, 0, new Role[] {Role.struct(16, false), Role.struct(16, true)});
+        BY_NR[35] = new Entry(35, "nanosleep", true, 0, new Role[] {Role.struct(16, false), Role.structOnEintr(16)});
         BY_NR[39] = new Entry(39, "getpid", false, 0, new Role[] {});
         BY_NR[40] = new Entry(40, "sendfile", true, 119, new Role[] {Role.VAL, Role.VAL, Role.struct(8, true), Role.VAL});
         BY_NR[41] = new Entry(41, "socket", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
@@ -66,7 +66,7 @@ final class SyscallTable {
         BY_NR[91] = new Entry(91, "fchmod", false, 0, new Role[] {Role.VAL, Role.VAL});
         BY_NR[93] = new Entry(93, "fchown", false, 0, new Role[] {Role.VAL, Role.VAL, Role.VAL});
         BY_NR[95] = new Entry(95, "umask", false, 0, new Role[] {Role.VAL});
-        BY_NR[96] = new Entry(96, "gettimeofday", false, 0, new Role[] {Role.struct(16, true), Role.VAL});
+        BY_NR[96] = new Entry(96, "gettimeofday", false, 0, new Role[] {Role.struct(16, true), Role.struct(8, true)});
         BY_NR[98] = new Entry(98, "getrusage", false, 0, new Role[] {Role.VAL, Role.struct(144, true)});
         BY_NR[99] = new Entry(99, "sysinfo", false, 0, new Role[] {Role.struct(112, true)});
         BY_NR[100] = new Entry(100, "times", false, 0, new Role[] {Role.struct(32, true)});

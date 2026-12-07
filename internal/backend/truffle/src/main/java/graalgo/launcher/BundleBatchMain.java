@@ -3,6 +3,7 @@ package graalgo.launcher;
 import graalgo.language.GoLanguage;
 import graalgo.sched.ProcessHalt;
 import graalgo.syscall.ProcessStdio;
+import graalgo.syscall.Signals;
 import java.io.BufferedReader;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -79,6 +80,7 @@ public final class BundleBatchMain {
             report("usage: BundleBatchMain <manifest> <results>\n");
             Runtime.getRuntime().halt(2);
         }
+        Signals.ownProcess();
         List<Entry> entries = new ArrayList<>();
         try (BufferedReader r = Files.newBufferedReader(Path.of(args[0]), StandardCharsets.UTF_8)) {
             for (String line; (line = r.readLine()) != null;) {

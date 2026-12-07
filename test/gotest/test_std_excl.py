@@ -86,6 +86,12 @@ class StdExclTest(unittest.TestCase):
         for status, output in [(124, same), (2, same), (1, '')]:
             self.assertIn('DRIFT', self.judge(status, output)[1], f'status {status}')
 
+    def test_an_unpinned_failure_may_differ_but_not_pass(self):
+        self.list.write_text('x\nx TestX unpinned why not\n')
+        self.assertEqual(self.judge(1, 'anything at all\n'), (0, ''))
+        self.assertEqual(self.judge(124, ''), (0, ''))
+        self.assertIn('STALE', self.judge(0, '--- PASS: TestX (0.00s)\n')[1])
+
     def test_a_pass_and_a_vanished_test_are_stale(self):
         status, out = self.judge(0, '=== RUN   TestX\n--- PASS: TestX (0.00s)\nPASS\n')
         self.assertEqual((status, out), (1, 'STALE x TestX: passes now, remove its line from std.txt\n'))

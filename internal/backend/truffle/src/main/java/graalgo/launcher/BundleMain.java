@@ -3,6 +3,7 @@ package graalgo.launcher;
 import graalgo.language.GoLanguage;
 import graalgo.sched.ProcessHalt;
 import graalgo.sched.SchedulerCore;
+import graalgo.syscall.Signals;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -35,6 +36,7 @@ public final class BundleMain {
             return;
         }
         SchedulerCore.ownProcess();
+        Signals.ownProcess();
         int status;
         try (Context context = GoPolyglot.newContext(gomaxprocs(),
                 java.util.Arrays.copyOfRange(args, 1, args.length))) {

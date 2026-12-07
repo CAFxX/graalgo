@@ -106,7 +106,11 @@ func javaEntry(e Entry) string {
 			}
 			roles = append(roles, fmt.Sprintf("Role.bytes(%d, %t, %t)", r.LenArg, r.Dir == Out, r.FilledResult))
 		case Struct:
-			roles = append(roles, fmt.Sprintf("Role.struct(%d, %t)", r.Size, r.Dir == Out))
+			if r.OnEINTR {
+				roles = append(roles, fmt.Sprintf("Role.structOnEintr(%d)", r.Size))
+			} else {
+				roles = append(roles, fmt.Sprintf("Role.struct(%d, %t)", r.Size, r.Dir == Out))
+			}
 		}
 	}
 	return fmt.Sprintf("new Entry(%d, %q, %t, %d, new Role[] {%s})", e.Nr, e.Name, e.MayBlock, e.Ready, strings.Join(roles, ", "))

@@ -7,6 +7,8 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 /**
  * One pointer argument of a system call as the executor marshals it: the bytes of a Go object
@@ -17,15 +19,18 @@ import java.nio.ByteOrder;
  * gate checks: iovec 16 bytes, msghdr 56 bytes). The native block holds the kids first, so their
  * addresses are known when the parent is copied in.
  *
- * <p>After a successful call the parts the kernel writes ({@link #out}) are copied back into
- * their Go objects. No Go object is pinned and no native address outlives the call; every range
- * is bounded by the Go object it lies in (a fatal error otherwise, never a guess).
+ * <p>After the call the parts the kernel writes ({@link #out}) are copied back into their Go
+ * objects. No Go object is pinned and no native address outlives the call; every range is
+ * bounded by the Go object it lies in and by {@link #MAX_BYTES} (an {@link Executor.Fault}
+ * otherwise, never a guess).
  */
 final class Part {
     private static final long IOV_ELEM = 16;
     private static final long MSGHDR = 56;
-    /** The kernel's {@code IOV_MAX}: more elements are refused with EINVAL; here, a fatal error. */
+    /** The kernel's {@code IOV_MAX}: it refuses a longer array (EINVAL; sendmsg EMSGSIZE) unread. */
     private static final long IOV_MAX = 1024;
+    /** The longest array every JVM allocates, so the longest range the executor copies. */
+    static final int MAX_BYTES = Integer.MAX_VALUE - 16;
     private static final ByteOrder NATIVE = ByteOrder.nativeOrder();
 
     /** The Go bytes this part mirrors. */
@@ -44,9 +49,14 @@ final class Part {
      * call instead of the whole image (a msghdr's lengths and flags); null: the whole image.
      */
     final int[] back;
+    /** The kids share the result in order, each filled before the next (an iovec array read into). */
+    private final boolean spread;
+    /** An iovec count the kernel refuses is here: the call returns its errno without waiting. */
+    boolean refused;
     private MemorySegment seg;
 
-    private Part(Flat obj, long off, byte[] data, boolean out, boolean filledResult, Part[] kids, int[] kidAt, int[] back) {
+    private Part(Flat obj, long off, byte[] data, boolean out, boolean filledResult, Part[] kids, int[] kidAt, int[] back,
+            boolean spread) {
         this.obj = obj;
         this.off = off;
         this.data = data;
@@ -55,6 +65,7 @@ final class Part {
         this.kids = kids;
         this.kidAt = kidAt;
         this.back = back;
+        this.spread = spread;
     }
 
     /** The native address of this part once {@link #place}d. */
@@ -63,47 +74,77 @@ final class Part {
     }
 
     /** {@code n} bytes at {@code off}: copied in (an out buffer's unfilled tail reads back unchanged). */
-    static Part buffer(Node node, Flat obj, long off, long n, boolean out, boolean filledResult) {
+    static Part buffer(Node node, Entry e, int arg, Flat obj, long off, long n, boolean out, boolean filledResult) {
+        if (n > MAX_BYTES) {
+            throw new Executor.Fault(e, arg, "is a buffer of " + n + " bytes, more than the " + MAX_BYTES
+                    + " one call can copy");
+        }
         byte[] b = new byte[(int) n];
         Unsafe.readBytes(node, obj, off, b, b.length);
-        return new Part(obj, off, b, out, filledResult, null, null, null);
+        return new Part(obj, off, b, out, filledResult, null, null, null, false);
     }
 
-    /** The C string at {@code off} with its NUL, which must lie inside the object. */
+    /** The C string at {@code off} with its NUL, which must lie in the {@code room} bytes left of the object. */
     static Part cString(Node node, Flat obj, long off, long room, Entry e, int arg) {
-        int max = (int) Math.min(room, Integer.MAX_VALUE);
-        byte[] all = new byte[max];
-        Unsafe.readBytes(node, obj, off, all, max);
-        for (int k = 0; k < max; k++) {
-            if (all[k] == 0) {
-                return new Part(obj, off, java.util.Arrays.copyOf(all, k + 1), false, false, null, null, null);
+        int max = (int) Math.min(room, MAX_BYTES);
+        // In growing steps: a string is short, the object it lies in may be huge.
+        for (int n = Math.min(max, 256);; n = (int) Math.min(max, n * 16L)) {
+            byte[] b = new byte[n];
+            Unsafe.readBytes(node, obj, off, b, n);
+            for (int k = 0; k < n; k++) {
+                if (b[k] == 0) {
+                    return new Part(obj, off, Arrays.copyOf(b, k + 1), false, false, null, null, null, false);
+                }
+            }
+            if (n == max) {
+                throw new Executor.Fault(e, arg, "is a C string without a NUL inside its Go object");
             }
         }
-        throw Executor.fail(node, e, arg, "is a C string without a NUL inside its Go object");
     }
 
-    /** An array of {@code count} {@code syscall.Iovec} at {@code off}, each element's base a buffer of its own. */
-    static Part iov(Node node, Entry e, int arg, Flat obj, long off, long count, boolean out) {
+    /**
+     * An array of {@code count} {@code syscall.Iovec} at {@code off}, each element's base a buffer
+     * of its own. A write whose buffers add up to more than {@link Executor#WRITE_CAP} is cut
+     * there when {@code mayBeShort} says the descriptor may take less than it is given (asked only
+     * then): the later elements reach the kernel empty.
+     */
+    static Part iov(Node node, Entry e, int arg, Flat obj, long off, long count, boolean out, BooleanSupplier mayBeShort) {
+        if (Long.compareUnsigned(count, IOV_MAX) > 0) {
+            // The kernel refuses the count before it reads the array: there is nothing to marshal.
+            Part none = new Part(obj, off, new byte[0], false, false, null, null, null, false);
+            none.refused = true;
+            return none;
+        }
         long room = Unsafe.extent(obj) - off;
-        if (count < 0 || count > IOV_MAX || count * IOV_ELEM > room) {
-            throw Executor.fail(node, e, arg, "is " + count + " iovecs in a Go object with " + room + " bytes left");
+        if (count * IOV_ELEM > room) {
+            throw new Executor.Fault(e, arg, "is " + count + " iovecs in a Go object with " + room + " bytes left");
         }
         byte[] image = new byte[(int) (count * IOV_ELEM)];
         Part[] kids = new Part[(int) count];
         int[] at = new int[(int) count];
         int n = 0;
+        long budget = Long.MAX_VALUE;
+        long used = 0;
+        boolean asked = out;
         for (int k = 0; k < count; k++) {
             long elem = off + k * IOV_ELEM;
             long len = word(node, obj, elem + 8);
-            // The length is the native one; the base is patched in when the kid has an address.
-            ByteBuffer.wrap(image).order(NATIVE).putLong(k * (int) IOV_ELEM + 8, len);
-            Part kid = target(node, e, arg, obj, elem, len, out);
-            if (kid != null) {
-                kids[n] = kid;
+            Object p = target(node, e, arg, obj, elem, len);
+            long keep = len;
+            if (p != null) {
+                if (!asked && len > Executor.WRITE_CAP - used) {
+                    asked = true;
+                    budget = mayBeShort.getAsBoolean() ? Executor.WRITE_CAP : budget;
+                }
+                keep = Math.min(len, budget - used);
+                used += keep;
+                kids[n] = buffer(node, e, arg, Unsafe.referent(p), Unsafe.offset(p), keep, out, out);
                 at[n++] = k * (int) IOV_ELEM;
             }
+            // The length is the native one; the base is patched in when the kid has an address.
+            ByteBuffer.wrap(image).order(NATIVE).putLong(k * (int) IOV_ELEM + 8, keep);
         }
-        return new Part(obj, off, image, false, false, java.util.Arrays.copyOf(kids, n), java.util.Arrays.copyOf(at, n), null);
+        return new Part(obj, off, image, false, false, Arrays.copyOf(kids, n), Arrays.copyOf(at, n), null, out);
     }
 
     /**
@@ -114,7 +155,7 @@ final class Part {
     static Part msghdr(Node node, Entry e, int arg, Flat obj, long off, boolean out) {
         long room = Unsafe.extent(obj) - off;
         if (room < MSGHDR) {
-            throw Executor.fail(node, e, arg, "is a msghdr in a Go object with " + room + " bytes left");
+            throw new Executor.Fault(e, arg, "is a msghdr in a Go object with " + room + " bytes left");
         }
         byte[] image = new byte[(int) MSGHDR];
         ByteBuffer img = ByteBuffer.wrap(image).order(NATIVE);
@@ -125,39 +166,48 @@ final class Part {
         Part[] kids = new Part[3];
         int[] at = new int[3];
         int n = 0;
-        Part name = target(node, e, arg, obj, off, nameLen, out);
+        boolean refused = false;
+        Part name = whole(node, e, arg, obj, off, nameLen, out);
         if (name != null) {
             kids[n] = name;
             at[n++] = 0;
         }
         Object iovPtr = pointerAt(node, e, arg, obj, off + 16);
         if (iovPtr != null) {
-            kids[n] = iov(node, e, arg, Unsafe.referent(iovPtr), Unsafe.offset(iovPtr), iovLen, out);
+            // A message is not cut short: a datagram socket would send the cut as the message.
+            kids[n] = iov(node, e, arg, Unsafe.referent(iovPtr), Unsafe.offset(iovPtr), iovLen, out, () -> false);
+            refused = kids[n].refused;
             at[n++] = 16;
         }
-        Part control = target(node, e, arg, obj, off + 32, ctlLen, out);
+        Part control = whole(node, e, arg, obj, off + 32, ctlLen, out);
         if (control != null) {
             kids[n] = control;
             at[n++] = 32;
         }
-        return new Part(obj, off, image, out, false, java.util.Arrays.copyOf(kids, n), java.util.Arrays.copyOf(at, n),
-                out ? new int[] {8, 4, 40, 8, 48, 4} : null);
+        Part msg = new Part(obj, off, image, out, false, Arrays.copyOf(kids, n), Arrays.copyOf(at, n),
+                out ? new int[] {8, 4, 40, 8, 48, 4} : null, false);
+        msg.refused = refused;
+        return msg;
     }
 
     /** The buffer of {@code len} bytes that the pointer word at {@code at} designates; null for a nil pointer. */
-    private static Part target(Node node, Entry e, int arg, Flat obj, long at, long len, boolean out) {
+    private static Part whole(Node node, Entry e, int arg, Flat obj, long at, long len, boolean out) {
+        Object p = target(node, e, arg, obj, at, len);
+        return p == null ? null : buffer(node, e, arg, Unsafe.referent(p), Unsafe.offset(p), len, out, false);
+    }
+
+    /** The pointer word at {@code at}, whose target must hold {@code len} bytes; null for a nil pointer. */
+    private static Object target(Node node, Entry e, int arg, Flat obj, long at, long len) {
         Object p = pointerAt(node, e, arg, obj, at);
         if (p == null) {
             return null;
         }
-        Flat target = Unsafe.referent(p);
-        long toff = Unsafe.offset(p);
-        long room = Unsafe.extent(target) - toff;
+        long room = Unsafe.extent(Unsafe.referent(p)) - Unsafe.offset(p);
         if (len < 0 || len > room) {
-            throw Executor.fail(node, e, arg, "points to a buffer of " + len + " bytes in a Go object with " + room
+            throw new Executor.Fault(e, arg, "points to a buffer of " + len + " bytes in a Go object with " + room
                     + " bytes left");
         }
-        return buffer(node, target, toff, len, out, false);
+        return p;
     }
 
     /** The pointer word at {@code at}: null when nil, else a pointer into a Go object (anything else is fatal). */
@@ -167,7 +217,7 @@ final class Part {
             return null;
         }
         if (!Unsafe.isFlatPointer(p)) {
-            throw Executor.fail(node, e, arg, "holds a pointer that is not into Go memory");
+            throw new Executor.Fault(e, arg, "holds a pointer that is not into Go memory");
         }
         return p;
     }
@@ -212,8 +262,12 @@ final class Part {
     /** Copies what the kernel wrote back into the Go objects; {@code r1} is the call's result. */
     void copyOut(Node node, long r1) {
         if (kids != null) {
+            long left = r1;
             for (Part k : kids) {
-                k.copyOut(node, r1);
+                k.copyOut(node, left);
+                if (spread) {
+                    left = Math.max(0, left - k.data.length);
+                }
             }
         }
         if (!out) {

@@ -193,7 +193,7 @@ public final class GoContext {
             graalgo.go.runtime.GoProcess p =
                     new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
                             program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
-                            java.nio.file.Path.of(executable).toAbsolutePath().toString());
+                            absoluteExecutable(executable));
             process = p;
             scheduler = sched;
             SchedulerCore prev = SchedulerCore.install(sched);
@@ -213,6 +213,19 @@ public final class GoContext {
             }
         } finally {
             releaseRun(this);
+        }
+    }
+
+    /**
+     * The linked executable's absolute path as the context sees it ({@code os.Executable}): a
+     * relative name is relative to the context's working directory. A context without file access
+     * keeps the name it was given. (The launcher stub's path is already absolute and resolved.)
+     */
+    private String absoluteExecutable(String executable) {
+        try {
+            return env.getPublicTruffleFile(executable).getAbsoluteFile().getPath();
+        } catch (SecurityException e) {
+            return executable;
         }
     }
 

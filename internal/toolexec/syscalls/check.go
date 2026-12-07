@@ -101,7 +101,7 @@ func Check(t *Table, sites []Site) []string {
 		accepted := make([]int, len(group))
 		for _, s := range ss {
 			// internal/syscall/unix names its numbers fooTrap; the kernel's name
-			// may carry a prefix the Go constant drops (fstatfsTrap is newfstatat).
+			// may carry a prefix the Go constant drops (fstatatTrap is newfstatat).
 			trap, isTrap := strings.CutSuffix(s.Name, "trap")
 			if s.Name != "" && s.Name != e.Name && !(isTrap && trap != "" && strings.HasSuffix(strings.ReplaceAll(e.Name, "_", ""), strings.ReplaceAll(trap, "_", ""))) {
 				bad(e, "%s issues %d as SYS_%s, not %s", s.Pos, e.Nr, s.Name, e.Name)

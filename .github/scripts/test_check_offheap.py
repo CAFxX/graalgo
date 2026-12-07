@@ -32,7 +32,8 @@ class Gate(unittest.TestCase):
 
     def test_syscall_package_allowed(self):
         d = tree({"internal/backend/truffle/src/main/java/graalgo/syscall/Sys.java":
-                  "import java.lang.foreign.Arena;\nMemorySegment s;\n"})
+                  "import java.lang.foreign.Arena;\nMemorySegment s;\n",
+                  "internal/backend/truffle/src/test/java/graalgo/syscall/SysTest.java": "Arena a;\n"})
         self.assertEqual(g.scan(d), [])
 
     def test_memorysegment_elsewhere_fails(self):
@@ -42,6 +43,10 @@ class Gate(unittest.TestCase):
     def test_nio_channels_in_another_module_fails(self):
         d = tree({"internal/backend/gir/src/test/java/graalgo/gir/Y.java":
                   "import java.nio.channels.SocketChannel;\n"})
+        self.assertEqual(len(g.scan(d)), 1)
+
+    def test_a_test_of_another_package_fails(self):
+        d = tree({"internal/backend/truffle/src/test/java/graalgo/runtime/XTest.java": "Arena a;\n"})
         self.assertEqual(len(g.scan(d)), 1)
 
     def test_lookalike_package_fails(self):
