@@ -33,8 +33,8 @@ import java.lang.invoke.VarHandle;
  *
  * <p>Scheduling (GG-SCHED-0006): a call whose entry may block releases the goroutine's
  * scheduler slot ({@link SchedulerCore#ioEnter}) and runs on a platform thread outside the
- * carrier pool ({@link BlockingCall}); the slot is re-acquired through the wake lane after the
- * call. Other calls run inline: they return without waiting on anything. A may-block call is
+ * carrier pool ({@link BlockingCall}); after the call {@code ioExit} takes an idle P or waits on
+ * the global queue for one. Other calls run inline: they return without waiting on anything. A may-block call is
  * cancellable (ADR-0019): the goroutine's wait is Truffle-blocked, and its native buffers belong
  * to the call, so a context cancel, hard exit or scheduler teardown ends the wait at once while
  * the buffers stay valid until the kernel is done with them.

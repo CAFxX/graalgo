@@ -145,11 +145,6 @@ public final class SchedulerCore {
         return terminated;
     }
 
-    /** Whether the owning context is being cancelled or hard-exited ({@link #bindContext}). */
-    boolean isTornDown() {
-        return tornDown.getAsBoolean();
-    }
-
     /** {@link #endedByHost} saw the context's interrupt. */
     private volatile boolean interrupted;
     /** Completed by {@link #endedByHost}: the run is over without an exit status. */

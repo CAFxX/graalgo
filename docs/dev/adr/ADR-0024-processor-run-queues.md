@@ -10,7 +10,7 @@ drainer's admission above one FIFO carrier queue). Requirements: the drainer-wor
 (`req supersede`, then `req lock`; lane sched-followup, maintainer-approved) by
 [GG-SCHED-0007 to 0009, GG-WAKE-0004 and 0005, GG-FAIR-0004](#requirements). The
 Go-visible obligations they carry hold unchanged.
-**Scope:** `graalgo.sched` (`SchedulerCore`, `Carriers`, `P`,
+**Scope:** `graalgo.sched` (`SchedulerCore`, `Carriers`, `Procs`, `P`,
 `GoroutineHandle`; `Drainer` and `ResumeToken` deleted), SPEC §3.5.
 
 ## Context
@@ -46,7 +46,7 @@ detection — is what gc does with processors (Ps) and no central thread.
    > new > preempted holds per P, and nothing waits behind an unbounded
    stream (the 1/61 global check, bounded rings).
 4. **Wake-up protocol.** Park/unpark is a per-goroutine permit plus a
-   status (`RUNNING, PARKING, WAITING, RUNNABLE, SYSCALL, DEAD`), both in
+   status (`RUNNING, PARKING, WAITING, RUNNABLE, YIELDING, SYSCALL, DEAD`), both in
    one atomic word; one CAS `WAITING`-with-permit `→ RUNNABLE` decides who
    enqueues and consumes the permit. One word because `WAITING` recurs: a
    CAS on the status alone let a waker or carrier that read the permit and
@@ -107,7 +107,7 @@ detection — is what gc does with processors (Ps) and no central thread.
 
 | Invariant | Mechanism | Test |
 |---|---|---|
-| Go code runs only on a thread holding a P; ≤ `cap` such threads | P ownership; `pidleget` only hands out ids `< cap`; `GOMAXPROCS` lowering retires excess Ps at their next schedule point | `SchedulerCoreTest` (cap under load, GOMAXPROCS toggling), `PQueueTest` (release above / retire below a changed cap), `IoSlotsTest`, `CarriersTest`; pin-smoke runs them in thread mode |
+| Go code runs only on a thread holding a P; ≤ `cap` such threads | P ownership; `Procs.acquireIdle` only hands out ids `< cap`; `GOMAXPROCS` lowering retires excess Ps at their next schedule point | `SchedulerCoreTest` (cap under load, GOMAXPROCS toggling), `PQueueTest` (release above / retire below a changed cap), `IoSlotsTest`, `CarriersTest`; pin-smoke runs them in thread mode |
 | No lost wake-up, no spurious one | permit + status in one word, the claim CAS requires the permit (BUG-0350: `SchedulerCoreTest` every interleaving of two waits); parker re-reads the permit after publishing `WAITING`; bound waiters re-read the grant before parking (BUG-0191) | `WakeupRaceStressTest`, `SchedulerCoreTest` unpark-before-park, `CarriersTest` (BUG-0050/0055/0056/0191 forced interleavings), torture battery |
 | No runnable goroutine stranded while a P idles (beyond its P holder's next schedule point: a busy P's ring may wait for its holder, as in gc) | push-then-`wakep` vs spinner's release-then-recheck (both sequentially consistent); a yield wakes a P; a failed carrier start loses no P or goroutine (and while the program ends, a refused start is absorbed) | `PQueueTest` (handshake under every interleaving the threads produce, refused starts, spinner bound), `SchedulerCoreTest.testYieldWakesAnIdleP`; every differential gate (a stranded goroutine hangs its program) |
 | A park returns only for its own wait's one unpark | waker unparks once per registered wait; a second unpark with the permit pending fails fast (teardown exempt) | `SchedulerCoreTest.testSecondUnparkForOneWaitFailsFast`, `TimerTest` (a failing wake neither kills the timer thread nor goes unreported) |

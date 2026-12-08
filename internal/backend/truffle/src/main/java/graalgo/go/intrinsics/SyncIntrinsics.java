@@ -35,7 +35,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * <p>Waiting goroutines park through {@link SchedulerCore#parkCurrent} with gc's wait reason
  * ({@code sync.Mutex.Lock}, {@code sync.WaitGroup.Wait}, ...), so they release their scheduler
  * slot, count toward deadlock detection and appear with that reason in the deadlock report; a
- * waker {@link SchedulerCore#unpark}s them through the wake lane. No JVM blocking primitive is
+ * waker {@link SchedulerCore#unpark}s them. No JVM blocking primitive is
  * involved (GG-SCHED-0006, GG-WAKE-0004). The roots' monitors only guard queue edits — no
  * goroutine parks while holding one.
  */

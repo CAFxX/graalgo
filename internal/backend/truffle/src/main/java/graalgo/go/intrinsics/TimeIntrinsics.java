@@ -20,8 +20,7 @@ import java.time.Instant;
  * {@code time} — {@code Now}'s encoding, {@code Duration}, formatting, zones — is upstream's Go.
  *
  * <p>Timers live on the scheduler's existing timer heap ({@link TimerHeap}, GG-SCHED/WAKE):
- * {@code Sleep} parks the goroutine with a sleep entry, which the heap's thread unparks through
- * the wake lane; a {@code Timer}'s entry is a callback that starts a runtime goroutine
+ * {@code Sleep} parks the goroutine with a sleep entry, which the heap's thread unparks; a {@code Timer}'s entry is a callback that starts a runtime goroutine
  * ({@link SchedulerCore#spawnSystem}) to run the timer's Go function ({@code sendTime} or
  * {@code goFunc}) — gc runs it on the timer-running M. The {@code *Timer} {@code newTimer}
  * returns is a {@code time.Timer} value (gc returns its runtime timer, whose prefix has that

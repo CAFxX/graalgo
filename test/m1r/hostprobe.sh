@@ -1,0 +1,45 @@
+# shellcheck shell=bash
+# test/m1r/hostprobe.sh — sourced by the host-probe scripts (env, stdio,
+# interop, cancel, leak): each builds a Go program through graalgo-tool and runs
+# a graalgo.launcher probe class on it in a JVM of its own.
+# Env: as test/m1r/run.sh. Exit: the infra.sh contract.
+set -uo pipefail
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/infra.sh
+. "$HERE/../lib/infra.sh"
+# shellcheck source=../lib/toolexec.sh
+. "$HERE/../lib/toolexec.sh"
+ROOT="$GRAALGO_ROOT"
+
+infra_setup_go
+GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
+BK="$ROOT/internal/backend"
+
+# hostprobe_build <name> <probe class> <Go file under test/m1r>: leaves the
+# linked executable at $TMP/probe.
+hostprobe_build() {
+    [ -f "$BK/truffle/out/test-classes/graalgo/launcher/$2.class" ] \
+        || infra_die "test classes not built ($2 missing) — run \`make java-test-classes\`"
+    infra_mktemp "m1r-$1"
+    toolexec_setup
+    mkdir -p "$TMP/mod"
+    cp "$HERE/$3" "$TMP/mod/main.go"
+    printf 'module m1r/%s\n\ngo 1.27\n' "$1" >"$TMP/mod/go.mod"
+    ( cd "$TMP/mod" && toolexec_build "$TMP/probe" "$BK/graalgo-bundle-run" ) >"$TMP/build.log" 2>&1 \
+        || { cat "$TMP/build.log" >&2; infra_die "graalgo-tool cannot build $3"; }
+}
+
+# hostprobe_java <JVM args, class and its args>: the backend and test classes on
+# the class path. $HOSTPROBE_DEFAULTS are flags $GRAALGO_JAVA_OPTS may override.
+# The timeout only ends a hung JVM (the probe judges its own bounds): generous,
+# so that a loaded host is not a failure (BUG-0320).
+hostprobe_java() {
+    local cp="$BK/truffle/out/test-classes:$BK/truffle/out/classes" jar
+    for jar in "$BK"/truffle/lib/*.jar; do cp="$cp:$jar"; done
+    # shellcheck disable=SC2086
+    timeout 300 "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED \
+        --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData \
+        -XX:G1HeapRegionSize=32m -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 \
+        --sun-misc-unsafe-memory-access=allow ${HOSTPROBE_DEFAULTS:-} ${GRAALGO_JAVA_OPTS:-} \
+        -cp "$cp" "$@"
+}

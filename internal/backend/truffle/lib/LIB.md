@@ -11,8 +11,9 @@ deleted. When they are present and correct nothing is downloaded.
 `http://` or `file://`); `python3 tools/jars/fetch_jars.py` alone fetches
 every pinned jar of the repo (before going offline).
 
-The sums are of the jars from Maven Central of 2026-10-04, each one's sha1
-verified then against the `.jar.sha1` published there.
+The sums are of the jars from Maven Central, each one's sha1 verified against
+the `.jar.sha1` published there when it was pinned (2026-10-04; the tool and
+TCK jars 2026-11-18).
 
 **GraalVM pin (program-owner decision 2026-10-04): Oracle GraalVM 25.0.4.1.1,
 LTS line.** This closes the SPEC Appendix C `[OPEN]` (GraalVM pin version

@@ -235,10 +235,11 @@ All attributes exist on the pin `[JAR]`: `id`, `name`, `implementationName`,
   on JDK 23+ or the DSL and registration processors silently do not run
   `[PROTO]`.
 
-Options are declared with `@Option` in a `GoOptions` class and returned from
-`getOptionDescriptors()`: `go.RunMain` (boolean, §2.3), `go.GoroutineThreads`
-(`virtual` | `platform`, §2.6), `go.Args` is **not** an option — program
-arguments come from `Env.getApplicationArguments()`.
+Options are declared with `@Option` on `GoLanguage`: `go.RunMain` (boolean,
+§2.3), `go.GoroutineThreads` (`carrier` | `thread` | `virtual` | `platform`,
+§2.6), `go.Gomaxprocs` and `go.Stdio` (`context` | `process`, ADR-0025);
+`go.Args` is **not** an option — program arguments come from
+`Env.getApplicationArguments()`.
 
 ### 2.2 What `parse()` takes
 
@@ -261,14 +262,15 @@ launcher builds it with
 Executing that call target does the per-context work: allocate this context's
 global storage for every package, run package initialization in manifest
 order, and — if the bundle has a `main` package and `go.RunMain` is true —
-run `main.main` as the first goroutine and wait for it. The value returned to
-`Context.eval` is the program's **module object** (§5.4).
+run `main.main` as the first goroutine and wait for it. `Context.eval` then
+returns the exit status; with `go.RunMain=false` it returns the program's
+**module object** (§5.4).
 
 ### 2.3 Program lifecycle inside a context
 
 | Go event | Truffle mechanism |
 |---|---|
-| `main.main` returns | all other goroutines are abandoned: the context is marked finished, goroutine threads are cancelled through the context's cancellation, `eval` returns the module object. The launcher exits 0. |
+| `main.main` returns | all other goroutines are abandoned: the context is marked finished, goroutine threads are cancelled through the context's cancellation, `eval` returns the exit status. The launcher exits 0. |
 | `os.Exit(n)` | `env.getContext().closeExited(node, n)` `[JAR]`; the host sees `PolyglotException.isExit()` with the status. `exitContext()` flushes what gc flushes (nothing: Go runs no deferred calls or finalizers on exit). |
 | unrecovered panic, `fatal error` | the runtime prints gc's text to the context's fd 2, then `closeExited(node, 2)`. |
 | host closes or cancels the context | `finalizeContext` stops the scheduler monitor; goroutines observe cancellation at their next safepoint or blocking call (§2.7); `disposeContext` releases OS resources. |
@@ -1086,6 +1088,12 @@ behind a branch profile.
 | `defer`, `panic`, `recover` | §4.5 |
 
 ## 5. Interop (SPEC §2.4, §4.3)
+
+§5.1–5.4 are the design as written before implementation. The record of what is
+built, and what wins where they differ, is
+[ADR-0025](../dev/adr/ADR-0025-polyglot-interop.md): typed views in
+`graalgo.interop` instead of exports on the value classes, a panic's value as the
+exception's member `value`, no types as package members and no `getScope`.
 
 ### 5.1 Principles
 
@@ -1939,7 +1947,7 @@ silence is not. The rules a class file can show are enforced mechanically by
 One module (after T0.D), one source root. Names are proposals for toolexec W4.
 
 ```
-graalgo.language   GoLanguage, GoContext, GoOptions, G, M, GoBundleRootNode
+graalgo.language   GoLanguage, GoContext, G, M, GoBundleRootNode
 graalgo.loader     BundleLoader, PackageUnit, FunctionUnit, SymbolTable        (toolexec design §4.3)
 graalgo.build      NodeFactory (typed-IR visitor), OpSelect (pure (op, type) → node choice),
                    FrameLayout, PositionTable

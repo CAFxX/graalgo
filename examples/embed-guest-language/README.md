@@ -16,18 +16,3 @@ and the snippet calls back a Go function it was handed.
 - [BUG-0243](../../docs/dev/bugs.md): no guest language other than Go is
   pinned or installed (the GraalVM JDK here has no `languages/` directory; the
   pinned jars are the Truffle API, the SDK, tools and the TCK).
-
-## Shape of the example once unblocked
-
-Illustrative, not working code:
-
-```go
-import "graalgo/polyglot"
-
-ctx := polyglot.New("js")
-defer ctx.Close()
-f := ctx.Eval("js", "(a, b) => a + b")        // a JS function
-fmt.Println(f.Call(2, 3))                      // Go -> JS: 5
-ctx.Bind("greet", func(s string) string { return "hi " + s })
-fmt.Println(ctx.Eval("js", "greet('js')"))     // JS -> Go: hi js
-```

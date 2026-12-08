@@ -286,6 +286,8 @@ restores and fetches the pinned jars is
     (an `ExecutionListener` on statements and roots in both goroutine modes,
     a collecting `CPUSampler`: Go names and file:line, both modes;
     ADR-0020; run by `make test-goroutine-modes`);
+    [hostprobe.sh](../test/m1r/hostprobe.sh) is the shared build-and-JVM half
+    of the Java probe scripts (cancel.sh, leak.sh and the three below);
     [env.sh](../test/m1r/env.sh) embeds
     [env/probe.go](../test/m1r/env/probe.go) under three environment policies
     (BUG-0202; `make test-m1r`);
@@ -341,13 +343,12 @@ restores and fetches the pinned jars is
     (`make fuzz-newpath N= SEED=`, nightly
     [fuzz-newpath.yml](../.github/workflows/fuzz-newpath.yml), not per-push):
     [run.py](../test/fuzz/run.py) builds each program with gc and through
-    graalgo-tool ([setup.sh](../test/fuzz/setup.sh)), classifies it (match,
-    diverge, gg-crash, gg-build, timeout, bad-program), dedups signatures and
+    graalgo-tool ([setup.sh](../test/fuzz/setup.sh)), classifies it (the
+    classes: [README](../test/fuzz/README.md)), dedups signatures and
     delta-debugs failures (`--minimize`); [gen.py](../test/fuzz/gen.py)
     generates seeded programs (println output, generics, interfaces,
     closures, runtime panics under recover); [corpus/](../test/fuzz/corpus/)
-    holds hand-written adversarial programs by area (numeric, strslice,
-    lang, control, stdlib); [repro/](../test/fuzz/repro/) the minimal
+    holds hand-written adversarial programs by area; [repro/](../test/fuzz/repro/) the minimal
     reproducers of open bugs, listed with their pinned signatures in
     [known.txt](../test/fuzz/known.txt). A fixed bug's reproducer moves to
     the gate it belongs to (test/m1a, test/m1r, ...).
