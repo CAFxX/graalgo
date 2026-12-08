@@ -18,15 +18,22 @@ import graalgo.sched.SchedulerCore;
  * monitor). A waker on another channel that observes the claim taken
  * must NOT drop the select's waiter, and must NOT treat the queue as
  * empty and park: unlike a claim won by a waker (unpark in flight), a
- * self-claim carries no wakeup. The v2 contract, tested here:
+ * self-claim carries no wakeup. The contract, tested here:
  * <ul>
- *   <li>{@code trySend}/{@code tryRecv} report RETRY (not WOULD_BLOCK)
- *       when the only waiter is self-claimed and the buffer cannot
- *       complete the operation — and complete via the buffer even past
- *       a self-claimed waiter when it can.</li>
+ *   <li>{@code trySend}/{@code tryRecv} report RETRY whenever the only
+ *       waiter is self-claimed — even when the buffer could complete
+ *       the operation. The claim is op-wide: a selector mid-sweep on
+ *       another channel reads as self-claimed on every waiter it has
+ *       already enqueued, so buffering past it (or freeing a buffer
+ *       slot past it) leaves the selector parked with a ready case
+ *       and nobody to wake it (REVIEW-2026-12-08-09 A-P0-1). The one
+ *       exception is {@code tryRecv} on a closed channel, where
+ *       {@code close()}'s deferred retry owns the wakeup.</li>
  *   <li>{@code close()} RETRIES a self-claimed waiter outside the
  *       monitor until its transient self-claim resolves (claiming it
  *       then), instead of dropping it or returning with it stranded.</li>
+ *   <li>Timer fire and timer drain likewise retry on RETRY instead of
+ *       dropping the tick / leaving a stale value buffered.</li>
  *   <li>{@code canSend}/{@code canRecv} never purge a self-claimed
  *       waiter (purge is waker-claim-only).</li>
  * </ul>
@@ -129,22 +136,43 @@ public final class SelectSelfClaimTest {
     }
 
     /**
-     * trySend completes via the buffer even past a self-claimed waiter
-     * when space exists; the waiter stays enqueued for its selector.
+     * A-P0-1: trySend must RETRY past a self-claimed recv waiter even
+     * when the buffer has space. Buffering the value and returning
+     * SENT strands the selector: it finishes its sweep on another
+     * channel, parks, and nobody wakes it for the buffered value.
+     * After the claim resolves, the retrying send must hand off to
+     * the waiter and wake its goroutine.
      */
-    public void testTrySendBuffersPastSelfClaimedWaiter() throws Exception {
+    public void testTrySendRetriesPastSelfClaimedWaiterWithBufferSpace()
+            throws Exception {
         SchedulerCore sched = installScheduler();
         try {
             GoChan ch = new GoChan(1, 0L);
             SelectOp op = new SelectOp(new ChanOps.SelectCase[]{
                     new ChanOps.SelectCase(ch, false, null)});
+            GoroutineHandle h = sched.spawn(() ->
+                    SchedulerCore.current().parkCurrent(null, ParkReason.CHANNEL));
             setSelfClaim(op);
-            enqueueWaiter(op, ch, false, null, null);
-            assertTrue(ch.trySend(7L, sched) == GoChan.SendAttempt.SENT,
-                    "send completes via buffer");
-            assertEquals(1, ch.buffered(), "value buffered");
+            SelectOp.SelectCaseWaiter w = enqueueWaiter(op, ch, false, null, h);
+            synchronized (ch) {
+                assertTrue(ch.trySend(7L, sched) == GoChan.SendAttempt.RETRY,
+                        "send past self-claimed waiter must RETRY, not buffer");
+            }
+            assertEquals(0, ch.buffered(), "RETRY must not buffer the value");
             assertEquals(1, ch.recvWaitersCount(),
-                    "buffer completion must not drop the self-claimed waiter");
+                    "RETRY must not drop the self-claimed waiter");
+            // Claim resolves (selector finished its sweep step and
+            // parked): the retried send claims the waiter and wakes it.
+            setUnclaimed(op);
+            synchronized (ch) {
+                assertTrue(ch.trySend(7L, sched) == GoChan.SendAttempt.SENT,
+                        "retried send must complete");
+            }
+            assertTrue(w.isClaimedByWaker(), "retried send must claim the waiter");
+            assertEquals(0, ch.recvWaitersCount(), "claimed waiter removed");
+            assertTrue(Long.valueOf(7L).equals(op.resultValue()) && op.resultOk(),
+                    "selector must observe the sent value");
+            awaitQuiescence(sched);
         } finally {
             SchedulerCore.install(null);
         }
@@ -174,25 +202,203 @@ public final class SelectSelfClaimTest {
     }
 
     /**
-     * tryRecv returns a buffered value even past a self-claimed send
-     * waiter; the waiter stays enqueued for its selector.
+     * A-P0-1 symmetric hole: tryRecv must RETRY past a self-claimed
+     * send waiter even when the buffer is non-empty. Taking the
+     * buffered value frees a slot the parked selector's send case is
+     * ready for, with nobody to wake it. After the claim resolves,
+     * the retried recv takes the buffered head, refills the slot from
+     * the waiter, and wakes its goroutine.
      */
-    public void testTryRecvReturnsBufferedPastSelfClaimedSender() throws Exception {
+    public void testTryRecvRetriesPastSelfClaimedSenderWithBufferedValue()
+            throws Exception {
         SchedulerCore sched = installScheduler();
         try {
             GoChan ch = new GoChan(1, 0L);
-            assertTrue(ch.trySend(9L, sched) == GoChan.SendAttempt.SENT,
-                    "buffer fill must send");
+            synchronized (ch) {
+                assertTrue(ch.trySend(9L, sched) == GoChan.SendAttempt.SENT,
+                        "buffer fill must send");
+            }
             SelectOp op = new SelectOp(new ChanOps.SelectCase[]{
                     new ChanOps.SelectCase(ch, true, 5L)});
+            GoroutineHandle h = sched.spawn(() ->
+                    SchedulerCore.current().parkCurrent(null, ParkReason.CHANNEL));
             setSelfClaim(op);
-            enqueueWaiter(op, ch, true, 5L, null);
-            GoChan.RecvAttempt a = ch.tryRecv(sched);
-            assertTrue(!a.retry(), "buffered value beats RETRY");
-            assertTrue(a.result() != null && Long.valueOf(9L).equals(a.result().value()),
-                    "buffered value returned");
+            SelectOp.SelectCaseWaiter w = enqueueWaiter(op, ch, true, 5L, h);
+            GoChan.RecvAttempt a;
+            synchronized (ch) {
+                a = ch.tryRecv(sched);
+            }
+            assertTrue(a.retry(), "recv past self-claimed sender must RETRY");
+            assertTrue(a.result() == null, "retry carries no value");
+            assertEquals(1, ch.buffered(), "RETRY must not take the buffered value");
             assertEquals(1, ch.sendWaitersCount(),
-                    "buffered recv must not drop the self-claimed waiter");
+                    "RETRY must not drop the self-claimed waiter");
+            setUnclaimed(op);
+            synchronized (ch) {
+                a = ch.tryRecv(sched);
+            }
+            assertTrue(!a.retry() && a.result() != null
+                            && Long.valueOf(9L).equals(a.result().value()),
+                    "retried recv must return the buffered head");
+            assertTrue(w.isClaimedByWaker(), "retried recv must claim the waiter");
+            assertEquals(0, ch.sendWaitersCount(), "claimed waiter removed");
+            assertEquals(1, ch.buffered(), "waiter's value refills the freed slot");
+            awaitQuiescence(sched);
+            synchronized (ch) {
+                a = ch.tryRecv(sched);
+            }
+            assertTrue(a.result() != null && Long.valueOf(5L).equals(a.result().value()),
+                    "selector's sent value is next in FIFO order");
+        } finally {
+            SchedulerCore.install(null);
+        }
+    }
+
+    /**
+     * Closed-channel exception: tryRecv on a closed channel returns
+     * the buffered value / zero past a self-claimed send waiter
+     * without RETRY, because close()'s deferred retry owns waking
+     * (poisoning) that waiter once its claim resolves. The wakeup
+     * must still arrive.
+     */
+    public void testTryRecvOnClosedPastSelfClaimedSenderCloseOwnsWakeup()
+            throws Exception {
+        SchedulerCore sched = installScheduler();
+        try {
+            GoChan ch = new GoChan(1, 0L);
+            synchronized (ch) {
+                assertTrue(ch.trySend(9L, sched) == GoChan.SendAttempt.SENT,
+                        "buffer fill must send");
+            }
+            SelectOp op = new SelectOp(new ChanOps.SelectCase[]{
+                    new ChanOps.SelectCase(ch, true, 5L)});
+            GoroutineHandle h = sched.spawn(() ->
+                    SchedulerCore.current().parkCurrent(null, ParkReason.CHANNEL));
+            setSelfClaim(op);
+            SelectOp.SelectCaseWaiter w = enqueueWaiter(op, ch, true, 5L, h);
+            AtomicBoolean closerDone = new AtomicBoolean(false);
+            Thread closer = new Thread(() -> {
+                ChanOps.close(ch);
+                closerDone.set(true);
+            });
+            closer.start();
+            Thread.sleep(150);
+            assertTrue(ch.isClosed(), "close marks the channel closed");
+            assertTrue(!closerDone.get(),
+                    "close must still be retrying the self-claimed waiter");
+            GoChan.RecvAttempt a;
+            synchronized (ch) {
+                a = ch.tryRecv(sched);
+            }
+            assertTrue(!a.retry() && a.result() != null
+                            && Long.valueOf(9L).equals(a.result().value()),
+                    "closed recv returns the buffered value without RETRY");
+            synchronized (ch) {
+                a = ch.tryRecv(sched);
+            }
+            assertTrue(!a.retry() && a.result() != null && !a.result().ok(),
+                    "closed drained recv returns zero, ok=false");
+            setUnclaimed(op);
+            closer.join(5000);
+            assertTrue(closerDone.get(), "close must return after the claim resolves");
+            assertTrue(w.isClaimedByWaker(),
+                    "close's deferred retry must claim (poison) the waiter");
+            assertEquals(0, ch.sendWaitersCount(), "claimed waiter removed");
+            awaitQuiescence(sched);
+        } finally {
+            SchedulerCore.install(null);
+        }
+    }
+
+    /**
+     * A-P0-1 timer path: a one-shot timer firing while a select recv
+     * waiter on its channel is self-claimed must defer and retry, not
+     * buffer past the waiter (stranding the selector) and not drop
+     * the tick (RETRY treated as lossy). Once the claim resolves the
+     * fire must claim the waiter and wake its goroutine.
+     */
+    public void testTimerFireDefersPastSelfClaimedWaiter() throws Exception {
+        SchedulerCore sched = installScheduler();
+        try {
+            // Long-lived owner so its own arm never fires; the heap
+            // entry under test targets a plain buffered channel whose
+            // buffer occupancy is observable (TimerChan masks it).
+            GoTimer owner = GoTimer.newTimer(60_000_000_000L);
+            GoChan ch = new GoChan(1, 0L);
+            SelectOp op = new SelectOp(new ChanOps.SelectCase[]{
+                    new ChanOps.SelectCase(ch, false, null)});
+            GoroutineHandle h = sched.spawn(() ->
+                    SchedulerCore.current().parkCurrent(null, ParkReason.CHANNEL));
+            setSelfClaim(op);
+            SelectOp.SelectCaseWaiter w = enqueueWaiter(op, ch, false, null, h);
+            sched.timerHeap().addChan(System.nanoTime(), ch, owner, 0,
+                    owner.generationLocked());
+            // Give the timer thread ample time to attempt the fire.
+            // Buffering past the waiter (the bug) shows up as a
+            // buffered value with the waiter still enqueued.
+            long deadline = System.currentTimeMillis() + 2000;
+            while (System.currentTimeMillis() < deadline) {
+                assertEquals(0, ch.buffered(),
+                        "timer fire must not buffer past a self-claimed waiter");
+                Thread.sleep(10);
+            }
+            assertEquals(1, ch.recvWaitersCount(), "waiter still enqueued");
+            assertTrue(!w.isClaimedByWaker(), "not claimed while self-claimed");
+            setUnclaimed(op);
+            deadline = System.currentTimeMillis() + 5000;
+            while (!w.isClaimedByWaker()) {
+                assertTrue(System.currentTimeMillis() < deadline,
+                        "deferred timer fire must claim the waiter after release");
+                Thread.sleep(5);
+            }
+            assertTrue(op.resultValue() instanceof Long && op.resultOk(),
+                    "selector must observe the fire nanotime");
+            assertEquals(0, ch.recvWaitersCount(), "claimed waiter removed");
+            awaitQuiescence(sched);
+            owner.stop();
+        } finally {
+            SchedulerCore.install(null);
+        }
+    }
+
+    /**
+     * A-P0-1 drain path: Stop's unconditional drain must discard the
+     * stale buffered fire value even while a select send waiter on
+     * the timer channel is self-claimed — without consuming or
+     * dropping that waiter (gc timerchandrain discards buffered
+     * values only). A tryRecv-based drain reports RETRY here and
+     * leaves the stale tick receivable after Stop returns.
+     */
+    public void testTimerStopDrainPastSelfClaimedSender() throws Exception {
+        SchedulerCore sched = installScheduler();
+        try {
+            GoTimer timer = GoTimer.newTimer(10_000_000L);
+            GoChan ch = timer.channelImpl();
+            Thread.sleep(500); // let the fire value buffer
+            SelectOp op = new SelectOp(new ChanOps.SelectCase[]{
+                    new ChanOps.SelectCase(ch, true, 5L)});
+            GoroutineHandle h = sched.spawn(() ->
+                    SchedulerCore.current().parkCurrent(null, ParkReason.CHANNEL));
+            setSelfClaim(op);
+            SelectOp.SelectCaseWaiter w = enqueueWaiter(op, ch, true, 5L, h);
+            assertTrue(timer.stop(),
+                    "fired-but-undrained timer counts active");
+            assertTrue(!w.isClaimedByWaker(),
+                    "drain must not claim the self-claimed send waiter");
+            assertEquals(1, ch.sendWaitersCount(),
+                    "drain must not drop the self-claimed send waiter");
+            setUnclaimed(op);
+            // The stale fire value is gone: the only receivable value
+            // is the waiter's own send, which now completes and wakes
+            // its goroutine.
+            GoChan.RecvAttempt a;
+            synchronized (ch) {
+                a = ch.tryRecv(sched);
+            }
+            assertTrue(a.result() != null && Long.valueOf(5L).equals(a.result().value()),
+                    "only the waiter's value remains, stale tick drained");
+            assertTrue(w.isClaimedByWaker(), "recv must claim the waiter");
+            awaitQuiescence(sched);
         } finally {
             SchedulerCore.install(null);
         }

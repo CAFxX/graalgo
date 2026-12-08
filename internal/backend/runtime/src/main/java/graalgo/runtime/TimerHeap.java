@@ -26,14 +26,17 @@ import graalgo.sched.GoroutineHandle;
  * </ul>
  *
  * <p>Locking: all heap/byId mutation under {@link #lock}. For channel
- * entries, the staleness check, the non-blocking send, and the ticker
- * re-arm execute atomically under the heap lock (the send cannot
- * interleave with stop/reset — this closes gc's stale-send race
- * structurally; gc needs its seq/sendLock protocol only because it
- * cannot hold its timer lock across a blocking send). Re-arm and
- * staleness checks additionally synchronize on the entry owner, always
- * in the order heap-lock → owner-lock (never the reverse). Channel
- * monitor is the leaf: heap → owner → chan.
+ * entries, each fire attempt's staleness check, non-blocking send, and
+ * ticker re-arm execute atomically under the heap lock (the send
+ * cannot interleave with stop/reset — this closes gc's stale-send
+ * race structurally; gc needs its seq/sendLock protocol only because
+ * it cannot hold its timer lock across a blocking send). A RETRY
+ * attempt (self-claimed select waiter, A-P0-1) releases the heap lock
+ * and retries with a fresh staleness check, so a stop/reset during
+ * the deferral suppresses the fire. Re-arm and staleness checks
+ * additionally synchronize on the entry owner, always in the order
+ * heap-lock → owner-lock (never the reverse). Channel monitor is the
+ * leaf: heap → owner → chan.
  *
  * <p>verifies: GG-SCHED-0004 (timer slice), GG-0018 (timer heap, not a
  * netpoller — readiness-based I/O does not exist here)
@@ -269,17 +272,15 @@ public final class TimerHeap {
     private boolean drainLocked(GoTimer owner) {
         GoChan ch = owner.channelImpl();
         synchronized (ch) {
-            boolean drained = false;
-            // tryRecv is non-blocking and monitor-held; a null result
-            // means the buffer is empty (no send waiters exist — only
-            // the timer thread sends, via non-blocking trySend). A
-            // RETRY result is also null-valued (RETRY is only returned
-            // when the buffer is empty and the channel is open), so it
-            // ends the drain the same way: nothing stale remains.
-            while (ch.tryRecv(sched).result() != null) {
-                drained = true;
-            }
-            return drained;
+            // Discard buffered stale values only (gc timerchandrain).
+            // A tryRecv loop would also consume blocked senders and,
+            // past a self-claimed select send waiter, report RETRY
+            // with a stale value still buffered — ending the drain
+            // there leaves the stale tick receivable after Stop/Reset
+            // (A-P0-1). drainBuffered touches neither waiters nor the
+            // RETRY contract, so it cannot strand a selector and
+            // never spins under the heap lock.
+            return ch.drainBuffered();
         }
     }
 
@@ -345,57 +346,73 @@ public final class TimerHeap {
                 }
                 e = heap.poll();
                 byId.remove(e.id);
-                if (e.chan != null) {
-                    // P0-3/P0-4: the staleness check, the send, and the
-                    // ticker re-arm are atomic w.r.t. stopChan/resetChan:
-                    // the heap lock is held throughout, so no stop/reset
-                    // can interleave between pop and send. This closes the
-                    // stale-send window structurally (stronger than gc's
-                    // seq/sendLock protocol, which exists because gc
-                    // cannot hold its timer lock across a blocking send;
-                    // our trySend never blocks). Lock order throughout is
-                    // heap → owner → chan (leaf); trySend/unpark never
-                    // block and never acquire heap/owner locks.
-                    fireChanLocked(e);
-                    continue;
-                }
             }
-            fireNonChan(e);
+            if (e.chan != null) {
+                fireChan(e);
+            } else {
+                fireNonChan(e);
+            }
         }
     }
 
     /**
-     * Fires a channel entry; caller holds the heap lock (see timerLoop).
-     * P0-1: the channel monitor is held across the monitor-held
-     * {@code trySend}. P2-1: no {@code !e.cancelled} check — the peek
-     * loop skips cancelled heads, so a polled entry is never cancelled.
+     * Fires a channel entry on the timer thread, outside the heap
+     * lock. Each attempt re-acquires the heap lock, so the staleness
+     * check, the send, and the ticker re-arm stay atomic w.r.t.
+     * stopChan/resetChan per attempt (P0-3/P0-4 — no stop/reset can
+     * interleave between check and send; lock order heap → owner →
+     * chan, chan is the leaf). P2-1: no {@code !e.cancelled} check —
+     * the peek loop skips cancelled heads, so a polled entry is never
+     * cancelled.
+     *
+     * <p>RETRY (a self-claimed select recv waiter on the channel,
+     * A-P0-1) defers the fire: the heap lock is released and the
+     * attempt repeats once the transient self-claim resolves (one
+     * select sweep step; the selector needs no heap/owner lock to
+     * finish it, so this cannot deadlock). Dropping the tick on
+     * RETRY would lose a one-shot timer outright, and buffering past
+     * the waiter would strand its selector. A stop/reset landing
+     * during the deferral bumps the owner generation, so the next
+     * attempt's staleness check drops the fire (and the re-arm)
+     * instead of delivering a stale value after Stop/Reset returned.
+     * WOULD_BLOCK still drops the tick (buffer full — gc ticker
+     * parity for slow receivers).
      */
-    private void fireChanLocked(Entry e) {
-        // P3-1: the owner==null branch is dead (addChan rejects null
-        // owners); kept as a defensive guard.
-        if (e.owner == null || e.owner.stillCurrent(e.id, e.generation)) {
-            synchronized (e.chan) {
-                // Ignored outcome: WOULD_BLOCK drops the tick (buffer
-                // full — gc timer parity, ticks are lossy when the
-                // receiver has not consumed the previous one). RETRY
-                // also drops it, which is the same case: RETRY is only
-                // returned when the buffer is full.
-                e.chan.trySend(System.nanoTime(), sched);
-            }
-            if (e.periodNanos > 0) {
-                // Ticker re-arm, atomic w.r.t. stop/reset (heap lock
-                // held). gc grid alignment (runtime/time.go unlockAndRun):
-                // next = when + period*(1+delay/period), skipping missed
-                // ticks rather than bursting.
-                long delay = Math.max(0, System.nanoTime() - e.deadlineNanos);
-                e.deadlineNanos += e.periodNanos * (1 + delay / e.periodNanos);
-                if (e.deadlineNanos < 0) {
-                    e.deadlineNanos = Long.MAX_VALUE; // overflow guard
+    private void fireChan(Entry e) {
+        long fireValue = System.nanoTime();
+        for (;;) {
+            synchronized (lock) {
+                // P3-1: the owner==null branch is dead (addChan
+                // rejects null owners); kept as a defensive guard.
+                if (e.owner != null && !e.owner.stillCurrent(e.id, e.generation)) {
+                    return; // Stopped/reset (possibly during deferral).
                 }
-                heap.add(e);
-                byId.put(e.id, e);
-                lock.notifyAll();
+                GoChan.SendAttempt a;
+                synchronized (e.chan) {
+                    a = e.chan.trySend(fireValue, sched);
+                }
+                if (a == GoChan.SendAttempt.RETRY) {
+                    // Fall through: release the heap lock and retry.
+                } else {
+                    if (e.periodNanos > 0) {
+                        // Ticker re-arm, atomic w.r.t. stop/reset
+                        // (heap lock held). gc grid alignment
+                        // (runtime/time.go unlockAndRun): next = when
+                        // + period*(1+delay/period), skipping missed
+                        // ticks rather than bursting.
+                        long delay = Math.max(0, System.nanoTime() - e.deadlineNanos);
+                        e.deadlineNanos += e.periodNanos * (1 + delay / e.periodNanos);
+                        if (e.deadlineNanos < 0) {
+                            e.deadlineNanos = Long.MAX_VALUE; // overflow guard
+                        }
+                        heap.add(e);
+                        byId.put(e.id, e);
+                        lock.notifyAll();
+                    }
+                    return;
+                }
             }
+            Thread.yield();
         }
     }
 

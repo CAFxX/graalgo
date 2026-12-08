@@ -239,10 +239,13 @@ public class GoChan implements ChanOps.Chan {
          * Blocked only by a self-claimed select waiter: another select
          * holds its transient self-claim on this channel's queue. The
          * caller must retry (outside the monitor / without holding a
-         * self-claim) once that claim resolves — never drop the waiter
-         * and never treat this as "would block" and park: the waiter
-         * carries no wakeup for the blocked party, and parking on a
-         * RETRY strands the caller (CI run 41943236460 lost wakeup).
+         * self-claim) once that claim resolves — never drop the waiter,
+         * never complete via the buffer past it, and never treat this
+         * as "would block" and park: the waiter carries no wakeup for
+         * the blocked party, and parking on a RETRY strands the caller
+         * (CI run 41943236460 lost wakeup; A-P0-1 buffered variant).
+         * Every caller must honor RETRY by retrying — dropping the
+         * operation (e.g. a timer tick) loses it outright.
          */
         RETRY
     }
@@ -254,10 +257,15 @@ public class GoChan implements ChanOps.Chan {
      * Attempts a non-blocking send under the monitor. SENT if the send
      * completed (direct handoff or buffered); WOULD_BLOCK if it would
      * block; RETRY if the only waiter is a self-claimed select waiter
-     * (see {@link SendAttempt#RETRY}). A buffered completion is taken
-     * even past a self-claimed waiter: the waiter belongs to a select
-     * completing elsewhere, and the value is genuinely stored. Never
-     * parks.
+     * (see {@link SendAttempt#RETRY}) — even when the buffer has space.
+     * The self-claim is op-wide, not per-channel: a selector mid-sweep
+     * on another channel reads as self-claimed on every waiter it has
+     * already enqueued, so it is NOT necessarily "completing
+     * elsewhere". Buffering past it stores a value its recv case is
+     * ready for, then the selector parks with nobody left to wake it
+     * (REVIEW-2026-12-08-09 A-P0-1). RETRY defers the send until the
+     * claim resolves, when the waiter is accepting (handoff + wakeup)
+     * or gone (buffered completion). Never parks.
      */
     SendAttempt trySend(Object v, SchedulerCore sched) {
         ChanWaiter r = pollAccepting(recvWaiters);
@@ -265,29 +273,41 @@ public class GoChan implements ChanOps.Chan {
             deliverToReceiver(r, v, true, sched);
             return SendAttempt.SENT;
         }
+        if (r == RETRY_WAIT) {
+            return SendAttempt.RETRY;
+        }
         if (count < buf.length) {
             buf[tail] = v;
             tail = (tail + 1) % buf.length;
             count++;
             return SendAttempt.SENT;
         }
-        return r == RETRY_WAIT ? SendAttempt.RETRY : SendAttempt.WOULD_BLOCK;
+        return SendAttempt.WOULD_BLOCK;
     }
 
     /**
      * Attempts a non-blocking receive under the monitor. Returns the
      * result (or null result when it would block), plus a retry flag:
-     * retry is true only when the buffer is empty, the channel is open,
-     * and the only sender waiter is a self-claimed select waiter (see
-     * {@link SendAttempt#RETRY} — same contract, receive side). A
-     * buffered value, or the closed-channel zero, is returned even past
-     * a self-claimed waiter: the waiter belongs to a select completing
-     * elsewhere. Never parks.
+     * retry is true when the channel is open and the only sender
+     * waiter is a self-claimed select waiter (see
+     * {@link SendAttempt#RETRY} — same contract, receive side), even
+     * when the buffer is non-empty: taking the buffered value frees a
+     * slot the selector's send case is ready for, then it parks with
+     * nobody left to wake it (A-P0-1 symmetric hole). The closed
+     * channel is the one exception: the buffered value / zero is
+     * returned past a self-claimed waiter because {@link #close()}'s
+     * deferred retry owns waking (poisoning) that waiter — a send
+     * waiter can only be enqueued on a closed channel via that
+     * deferral, since the select sweep refuses to enqueue a send case
+     * on a closed channel. Never parks.
      */
     RecvAttempt tryRecv(SchedulerCore sched) {
         ChanWaiter s = pollAccepting(sendWaiters);
         if (s != null && s != RETRY_WAIT) {
             return new RecvAttempt(new RecvResult(takeFromSender(s, sched), true), false);
+        }
+        if (s == RETRY_WAIT && !closed) {
+            return new RecvAttempt(null, true);
         }
         if (count > 0) {
             Object v = buf[head];
@@ -299,7 +319,26 @@ public class GoChan implements ChanOps.Chan {
         if (closed) {
             return new RecvAttempt(new RecvResult(zeroValue, false), false);
         }
-        return new RecvAttempt(null, s == RETRY_WAIT);
+        return new RecvAttempt(null, false);
+    }
+
+    /**
+     * Discards every buffered value, leaving waiter queues untouched;
+     * returns true iff anything was discarded. Monitor-held. This is
+     * the timer drain (gc {@code timerchandrain}): it removes stale
+     * fire values from the buffer only — it must neither complete a
+     * blocked sender (a user select-send case on a timer channel is
+     * not the timer's to consume) nor spin on RETRY past a
+     * self-claimed waiter while the caller holds the timer heap lock.
+     */
+    boolean drainBuffered() {
+        boolean drained = count > 0;
+        while (count > 0) {
+            buf[head] = null;
+            head = (head + 1) % buf.length;
+            count--;
+        }
+        return drained;
     }
 
     /**
