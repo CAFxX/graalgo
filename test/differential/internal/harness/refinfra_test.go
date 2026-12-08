@@ -71,7 +71,9 @@ func TestBuildOnly_TimeoutFlagged(t *testing.T) {
 	if oc.BuildOK || !oc.BuildTimedOut || !RefInfra(oc) {
 		t.Fatalf("want a flagged build timeout, got %+v", oc)
 	}
-	// An ordinary build failure is not a timeout.
+	// An ordinary build failure is not a timeout. Under the real limit: on a loaded
+	// host even `false` can take longer than the one forced above.
+	buildTimeout = old
 	bad := &Backend{Name: "bad", Build: []string{"false"}, Run: []string{"{BIN}"}}
 	if oc := BuildOnly(&Config{TimeoutSec: 1}, bad, testProg("hello"), t.TempDir()); oc.BuildTimedOut {
 		t.Fatal("plain build failure flagged as timeout")
