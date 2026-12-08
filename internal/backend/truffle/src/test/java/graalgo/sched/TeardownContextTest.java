@@ -97,7 +97,7 @@ public final class TeardownContextTest {
                 threads.add(t);
                 return t;
             }, carrierMode ? () -> null : null, carrierMode);
-            scheduler.bindContext(() -> false);
+            scheduler.bindContext(() -> false, e -> false);
             scheduler.start();
             CountDownLatch running = new CountDownLatch(1);
             CountDownLatch released = release;

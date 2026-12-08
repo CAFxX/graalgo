@@ -5,12 +5,17 @@ import graalgo.syscall.Executor;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Source;
@@ -71,13 +76,65 @@ public final class StdioProbe {
         return new Run(r.status, out.toByteArray(), err.toByteArray());
     }
 
+    /**
+     * An eval interrupted while the program waits for input leaves the input to the next eval:
+     * the read under way is not the old run's to take.
+     */
+    private static void interrupted() throws InterruptedException {
+        byte[] data = "for the second run\n".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch asked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch served = new CountDownLatch(1);
+        InputStream gated = new ByteArrayInputStream(data) {
+            @Override
+            public synchronized int read(byte[] b, int off, int len) {
+                asked.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                int n = super.read(b, off, len);
+                served.countDown();
+                return n;
+            }
+        };
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (Context context = GoPolyglot.newContextBuilder(2, new String[] {exe, "echo"}).in(gated).out(out)
+                .err(new ByteArrayOutputStream()).build()) {
+            AtomicReference<Throwable> failed = new AtomicReference<>();
+            Thread interrupter = new Thread(() -> {
+                try {
+                    asked.await();
+                    context.interrupt(Duration.ofSeconds(60));
+                } catch (InterruptedException | TimeoutException e) {
+                    failed.set(e);
+                }
+            });
+            interrupter.start();
+            try {
+                context.eval(source);
+                throw new AssertionError("the first eval was not interrupted");
+            } catch (PolyglotException e) {
+                check(e.isInterrupted(), "the first eval: " + e);
+            }
+            interrupter.join();
+            check(failed.get() == null, "interrupting: " + failed.get());
+            release.countDown();
+            served.await(); // the stream's answer to the first run's read is in
+            int status = context.eval(source).asInt();
+            check(status == 0 && Arrays.equals(out.toByteArray(), data),
+                    "the second run's input: status " + status + ", " + out);
+        }
+    }
+
     private static void check(boolean ok, String what) {
         if (!ok) {
             throw new AssertionError(what);
         }
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws IOException, InterruptedException {
         if (args.length != 2) {
             throw new IllegalArgumentException("usage: StdioProbe <linked executable> <scratch dir>");
         }
@@ -97,6 +154,8 @@ public final class StdioProbe {
                     "echo of " + input.length + " random bytes (seed " + seed + "): status " + echo.status
                             + ", " + echo.out.length + " bytes out, err " + echo.errText());
         }
+
+        interrupted();
 
         // One stream for out and err: the program's order, the runtime's print included.
         ByteArrayOutputStream both = new ByteArrayOutputStream();

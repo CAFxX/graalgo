@@ -33,6 +33,8 @@ public final class ContextInput {
     private byte[] held;
     private int taken;
     private long errno;
+    /** Input a reader took and could not use ({@link #giveBack}): the next to be read; or null. */
+    private byte[] returned;
     /** A thread is reading the stream. */
     private boolean reading;
     /** Told of every new result and of {@link #wake}: pumps, which wait in {@code poll(2)}, not here. */
@@ -58,6 +60,12 @@ public final class ContextInput {
     synchronized Executor.Raw held(byte[] b, int n, BooleanSupplier over) {
         if (over.getAsBoolean()) {
             return new Executor.Raw(0, 0);
+        }
+        if (returned != null) {
+            int got = Math.min(n, returned.length);
+            System.arraycopy(returned, 0, b, 0, got);
+            returned = got == returned.length ? null : Arrays.copyOfRange(returned, got, returned.length);
+            return new Executor.Raw(got, 0);
         }
         if (errno != 0) {
             long e = errno;
@@ -105,6 +113,21 @@ public final class ContextInput {
             }
             fill(n, over);
         }
+    }
+
+    /** {@code b[from:to]}, taken by a reader that cannot use it, is the next reader's. */
+    synchronized void giveBack(byte[] b, int from, int to) {
+        if (from == to) {
+            return;
+        }
+        int kept = returned == null ? 0 : returned.length;
+        byte[] all = new byte[kept + to - from];
+        if (returned != null) {
+            System.arraycopy(returned, 0, all, 0, kept);
+        }
+        System.arraycopy(b, from, all, kept, to - from);
+        returned = all;
+        wake();
     }
 
     synchronized void watch(Runnable waker) {
@@ -157,7 +180,7 @@ public final class ContextInput {
     private byte[] read(int want) {
         byte[] b = new byte[want];
         try {
-            int got = in.read(b, 0, want);
+            int got = HostStream.call(() -> in.read(b, 0, want));
             return got < 0 ? new byte[0] : Arrays.copyOf(b, got);
         } catch (IOException | RuntimeException e) {
             return null; // the embedder's stream failed: the reader gets EIO

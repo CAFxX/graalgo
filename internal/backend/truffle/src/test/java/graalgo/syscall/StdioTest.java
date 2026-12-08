@@ -331,6 +331,46 @@ public final class StdioTest {
         ProcessStdio.close((int) fullEnd);
     }
 
+    /** What a stdin pump took and its child's pipe had no room for is still the program's. */
+    public void testAPumpGivesBackWhatItsChildHasNoRoomFor() throws Exception {
+        long setPipeSize = 1031;
+        long fionread = 0x541B;
+        long seed = Long.getLong("graalgo.test.seed", System.nanoTime());
+        byte[] input = new byte[3 * ContextInput.CHUNK];
+        new java.util.Random(seed).nextBytes(input);
+        Stdio s = Stdio.of(new ContextInput(new ByteArrayInputStream(input)), out, err);
+        List<Stdio.Pump> pending = new ArrayList<>();
+        long end = s.childFile(0, new ArrayList<>(), pending, new long[1]);
+        long room = Executor.invoke(Stdio.FCNTL, new long[] {end, setPipeSize, 4096, 0, 0, 0}).r1();
+        assertTrue(room > 0 && room < ContextInput.CHUNK, "a pipe smaller than one chunk: " + room);
+        s.startPumps(pending);
+        try (java.lang.foreign.Arena a = java.lang.foreign.Arena.ofConfined()) {
+            java.lang.foreign.MemorySegment held = a.allocate(4, 4);
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (held.get(java.lang.foreign.ValueLayout.JAVA_INT, 0) < room) {
+                assertTrue(System.nanoTime() < deadline, "the pump did not fill the pipe");
+                Thread.onSpinWait();
+                Executor.invoke(Stdio.IOCTL, new long[] {end, fionread, held.address(), 0, 0, 0});
+            }
+        }
+        ProcessStdio.close((int) end); // the child exits having read nothing
+        awaitOver(pending.get(0), "the pump of a child that is gone");
+        java.io.ByteArrayOutputStream rest = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[ContextInput.CHUNK];
+        for (;;) {
+            Executor.Raw r = call(s, Stdio.READ, new long[] {0, 0, b.length, 0, 0, 0}, 1, b);
+            assertTrue(r.errno() == 0, "read: " + r);
+            if (r.r1() == 0) {
+                break;
+            }
+            rest.write(b, 0, (int) r.r1());
+        }
+        assertTrue(java.util.Arrays.equals(rest.toByteArray(), java.util.Arrays.copyOfRange(input, (int) room, input.length)),
+                "all but what is in the pipe, in order: " + rest.size() + " of " + (input.length - room)
+                        + " bytes (seed " + seed + ")");
+        s.end();
+    }
+
     /**
      * A read the pool has not started when its run ends takes nothing from the embedder, and a
      * reader of a later run that waited on it asks on its own behalf.

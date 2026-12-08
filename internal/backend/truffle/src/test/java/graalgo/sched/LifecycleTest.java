@@ -145,6 +145,48 @@ public final class LifecycleTest {
         assertEquals(0, after.get(), "polls completed after exit was requested");
     }
 
+    // ---------- the embedder's interrupt ----------
+
+    /**
+     * A goroutine the context's interrupt ends is no crash. In a program the thread awaiting it
+     * is interrupted too and ends the run, so no exit code is decided here; a library has no
+     * such thread, so the loss of a goroutine exits it.
+     */
+    public void testAnInterruptedGoroutineIsNoCrash() throws Exception {
+        class Interrupt extends RuntimeException {
+            private static final long serialVersionUID = 1L;
+        }
+        for (boolean program : new boolean[] {true, false}) {
+            SchedulerCore sched = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+            sched.interruptForTest(e -> e instanceof Interrupt);
+            PrintStream oldErr = System.err;
+            ByteArrayOutputStream err = new ByteArrayOutputStream();
+            System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            try {
+                sched.start();
+                Runnable body = () -> {
+                    throw new Interrupt();
+                };
+                if (program) {
+                    sched.spawnMain(body);
+                } else {
+                    sched.spawn(body);
+                }
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (!sched.isExiting()) {
+                    assertTrue(System.nanoTime() < deadline, "the scheduler did not stop");
+                    Thread.onSpinWait();
+                }
+                assertTrue(sched.terminate(10_000).isEmpty(), "goroutines did not stop");
+            } finally {
+                System.setErr(oldErr);
+            }
+            assertTrue(err.size() == 0 && !sched.crashed(), "reported as a crash: " + err);
+            assertTrue(sched.exitRequested().isDone() != program, "program " + program + ": exit requested "
+                    + sched.exitRequested().isDone());
+        }
+    }
+
     // ---------- fatal panic ----------
 
     /** An uncaught panic in a non-main goroutine prints and exits 2 at once. */

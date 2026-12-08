@@ -76,9 +76,17 @@ public final class Stdio {
         drain();
         synchronized (outLocks[2]) {
             drainLocked(2);
-            outs[2].write(b);
-            outs[2].flush();
+            emit(2, b, b.length);
         }
+    }
+
+    /** Writes {@code b[0:n]} to the stream of {@code fd} and flushes it; the caller holds its lock. */
+    private void emit(int fd, byte[] b, int n) throws IOException {
+        HostStream.call(() -> {
+            outs[fd].write(b, 0, n);
+            outs[fd].flush();
+            return 0;
+        });
     }
 
     /**
@@ -148,7 +156,9 @@ public final class Stdio {
      * Whether the call would hand a standard descriptor of the process over as data, which no
      * descriptor word shows: a {@code sendmsg} whose control data passes 0, 1 or 2
      * ({@code SCM_RIGHTS}). The program's descriptors with those numbers are slots, not the
-     * process's, so the call is refused ({@code EINVAL}).
+     * process's, so the call is refused ({@code EINVAL}). Conservative: by number, whatever the
+     * slot holds — a file {@code dup2}ed onto 1 could be sent as its slot's kernel descriptor, but
+     * data is not rewritten as descriptor words are.
      */
     static boolean passesStandardDescriptor(long nr, Part[] parts) {
         if (nr != SENDMSG || parts[1] == null) {
@@ -342,8 +352,7 @@ public final class Stdio {
         synchronized (outLocks[fd]) {
             drainLocked(fd);
             try {
-                outs[fd].write(b, 0, n);
-                outs[fd].flush();
+                emit(fd, b, n);
             } catch (IOException e) {
                 return err(EIO);
             }
@@ -566,8 +575,7 @@ public final class Stdio {
                     if (!stdio.ended) {
                         MemorySegment.copy(buf, ValueLayout.JAVA_BYTE, 0, b, 0, (int) r.r1());
                         try {
-                            stdio.outs[fd].write(b, 0, (int) r.r1());
-                            stdio.outs[fd].flush();
+                            stdio.emit(fd, b, (int) r.r1());
                         } catch (IOException e) {
                             // The embedder's stream failed: the child's output has nowhere to go.
                         }
@@ -595,12 +603,12 @@ public final class Stdio {
             }
             Runnable waker = () -> signal(wake[1]);
             stdio.input.watch(waker);
+            byte[] b = new byte[CHUNK];
+            int off = 0;
+            int len = 0;
             try (Arena a = Arena.ofConfined()) {
                 MemorySegment buf = a.allocate(CHUNK);
                 MemorySegment polled = a.allocate(16, 4); // struct pollfd[2]
-                byte[] b = new byte[CHUNK];
-                int off = 0;
-                int len = 0;
                 while (!stdio.ended) {
                     if (off == len) {
                         Executor.Raw got = stdio.input.poll(b, CHUNK, () -> stdio.ended);
@@ -632,6 +640,7 @@ public final class Stdio {
                 }
             } finally {
                 stdio.input.unwatch(waker);
+                stdio.input.giveBack(b, off, len); // what the child's pipe had no room for
                 Executor.invoke(CLOSE, new long[] {wake[0], 0, 0, 0, 0, 0});
                 Executor.invoke(CLOSE, new long[] {wake[1], 0, 0, 0, 0, 0});
             }

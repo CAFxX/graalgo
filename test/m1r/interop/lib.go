@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"syscall"
 	"time"
 )
 
@@ -208,6 +209,22 @@ func Child() error {
 	}
 	_, err = p.Wait()
 	return err
+}
+
+// Later starts a child that writes to the library's standard output once the
+// file gate exists (or after a minute), and does not wait for it.
+func Later(gate string) error {
+	const script = `i=0; while [ ! -e "$0" ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done; echo late`
+	_, err := os.StartProcess("/bin/sh", []string{"sh", "-c", script, gate},
+		&os.ProcAttr{Files: []*os.File{nil, os.Stdout, os.Stderr}})
+	return err
+}
+
+// ReadInput reads one byte of the standard input.
+func ReadInput() int {
+	var b [1]byte
+	n, _ := syscall.Read(0, b[:])
+	return n
 }
 
 // Sum of no argument is -1: Go passes a variadic parameter nil then.

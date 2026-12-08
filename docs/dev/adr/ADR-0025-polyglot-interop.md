@@ -72,7 +72,12 @@ The three stages land separately, each green on `make pre-land`:
    | the poller (`internal/poll` registration) | `EPERM` (not pollable, as a regular file), so `os` keeps the descriptor blocking |
 
    A descriptor can also travel as data: a `sendmsg` on any socket whose
-   control data passes 0, 1 or 2 (`SCM_RIGHTS`) is `EINVAL`.
+   control data passes 0, 1 or 2 (`SCM_RIGHTS`) is `EINVAL`. This is
+   deliberately conservative: it refuses by number, whatever the slot holds,
+   so passing a file the program `dup2`ed onto 1 is `EINVAL` where gc sends
+   it, and passing a closed slot is `EINVAL` where gc answers `EBADF`. Data
+   is not rewritten as descriptor words are; passing the file's own
+   descriptor works.
 
    The runtime's own output (`print`, panic and fatal reports) already goes
    to `Env.err()`; with descriptor 2 emulated on the same stream and both
@@ -84,7 +89,8 @@ The three stages land separately, each green on `make pre-land`:
    (non-blocking, at most 1 MiB a pipe: the largest an unprivileged child can
    make), so output a child wrote before the parent's `Wait` returned
    precedes the parent's next line, as with a shared descriptor, and a child
-   that keeps writing does not hold its parent.
+   that keeps writing does not hold its parent. What a pipe holds beyond
+   1 MiB when the run ends is dropped (BUG-0345).
 
    Input is the context's (`graalgo.syscall.ContextInput`, one per context):
    the stream is read only when the program or a child's pump asks, by one
@@ -93,13 +99,20 @@ The three stages land separately, each green on `make pre-land`:
    its asker no longer wants is kept for the next. A stdin pump ends when the
    input does, when the child closes its
    end (it exited) and when the run ends. It fills the pipe as it has room,
-   so up to a pipe's capacity ahead of the child's reads: what a child does
-   not read of that is gone, as with `producer | child`, where gc's child,
+   and gives back what it took and had no room for, so it is ahead of the
+   child's reads by at most the pipe's capacity: what a child does not read
+   of that is gone, as with `producer | child`, where gc's child,
    sharing the parent's descriptor, would have left it (BUG-0341).
 5. **Thread safety.** One lock per output stream (one lock when the
    embedder passes the same stream for both) orders descriptor writes, the
    runtime's reports and the pumps' drains; slot changes take a leaf lock.
-   No lock is held across guest code or a blocking read.
+   No lock is held across guest code or a blocking read. The streams are host
+   code, which may call back: a thread inside a call of one
+   (`graalgo.syscall.HostStream`) cannot call into Go (S2, Calls).
+   A run ends the same way however it ends — exit, interrupt, cancellation or
+   close: its goroutines stop first, then its streams are let go
+   (`GoContext.endRun`). `Context.interrupt` of a program is not a crash: the
+   `eval` is interrupted and the context takes the next one.
 6. **Words, not paths.** A descriptor word is read as the kernel reads it
    (32 bits), so no word reaches the process's 0–2. Opening a stream by
    path (`/dev/stdout`, `/proc/self/fd/1`) does (BUG-0314). A child's pump
@@ -180,8 +193,9 @@ Alternatives rejected:
    value —, `string`, a view's own value) when it implements it.
 4. **Calls.** `GoFunction.execute` converts the arguments by the static
    parameter types (`ArityException`, `UnsupportedTypeException`; a host
-   array or hash is followed 200 deep, as it may contain itself, and gets
-   room for the elements read, not for the size it claims), then
+   array or hash is followed 200 deep, as it may contain itself, up to 2^24
+   elements and entries in all, as it may share its parts, and gets room
+   for the elements read, not for the size it claims), then
    runs the call **on a new goroutine** of the context's scheduler — a host
    thread is not a goroutine, and anything that parks (channels, mutexes,
    `time.Sleep`) needs one — while the host thread waits Truffle-blocked
@@ -190,8 +204,10 @@ Alternatives rejected:
    dropped when nil and thrown as `GoError` otherwise (truffle-design §5.3),
    as is a `runtime.Goexit` in the call. When a call returns, what a child it
    waited for had written is in the context's streams. A call from a thread
-   that is running Go (a stream or callback the program called) is refused:
-   waiting there would hold the thread the new goroutine may need.
+   that is running Go, or is inside a call of one of the context's streams (a
+   child's output pump and a read of the input run on threads of their own),
+   is refused: waiting there would hold the thread, the stream's lock or the
+   input's read that the new goroutine may need.
 5. **Exceptions.** An unrecovered panic of a host-initiated call is caught
    on its goroutine (it never reaches `fatalPanic`: there is no Go caller to
    crash) and thrown to the host as `GoPanicException`
@@ -270,7 +286,7 @@ from the test tree; the host (Java) side is real in the examples.
 | Layer | S1 | S2 | S3 |
 |---|---|---|---|
 | unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | — (the views are typed by a loaded bundle) | — |
-| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
+| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report, an eval interrupted in a read | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
 | example gate (`test-examples`) | `embed-go-in-java` captures the program's output | `embed-go-calls` | `embed-guest-language` |
 | modes | carrier (default) — the bundle tests run in the default mode only; thread mode is the `test-goroutine-modes` gate's | same | same |
 

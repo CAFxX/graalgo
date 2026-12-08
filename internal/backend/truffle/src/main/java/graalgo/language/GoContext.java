@@ -3,6 +3,9 @@ package graalgo.language;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleContext;
 import com.oracle.truffle.api.TruffleSafepoint;
+import com.oracle.truffle.api.interop.ExceptionType;
+import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.TruffleLanguage.ContextReference;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.nodes.Node;
@@ -113,15 +116,26 @@ public final class GoContext {
      */
     void finalizeContext() {
         try {
-            terminatePrevious();
+            endRun(0); // before the teardown, which may take its time or fail
         } finally {
-            releaseLibrary();
-            endStdio(); // a cancelled run's pumps and abandoned reads take no more input
+            try {
+                terminatePrevious();
+            } finally {
+                releaseLibrary();
+            }
         }
     }
 
-    /** Ends the last run's hold on the context's streams; idempotent. */
-    private void endStdio() {
+    /**
+     * The last run is over, however it ended: its goroutines stop where they are (an exit with
+     * {@code status}, unless it exited already) and then the context's streams are not theirs any
+     * more — in that order, so none of them runs on to see its input end. Idempotent.
+     */
+    private void endRun(int status) {
+        SchedulerCore sched = scheduler;
+        if (sched != null && !sched.isExiting()) {
+            sched.requestExit(status);
+        }
         graalgo.go.runtime.GoProcess p = process;
         if (p != null && p.stdio != null) {
             p.stdio.end();
@@ -194,7 +208,7 @@ public final class GoContext {
         SchedulerCore s = new SchedulerCore(gomaxprocs, SchedulerCore.DEFAULT_QUANTUM_NANOS,
                 goroutineThreads(carrierStack),
                 language.threadSlot::get, carrierMode);
-        s.bindContext(this::closing);
+        s.bindContext(this::closing, GoContext::isInterrupt);
         return s;
     }
 
@@ -245,8 +259,12 @@ public final class GoContext {
             sched.start();
             try {
                 sched.spawnMain(() -> p.run(() -> program.run(p)));
-                int status = awaitExit(sched);
-                endStdio();
+                int status;
+                try {
+                    status = awaitExit(sched);
+                } finally {
+                    endRun(2); // an interrupted eval abandons the program as an exit does
+                }
                 if (!sched.exitedNaturally()) {
                     hardExit(status);
                 }
@@ -316,8 +334,8 @@ public final class GoContext {
      * result Truffle-blocked (cancellable, playbook §10). {@code body} catches the panics it
      * reports; one it lets through is fatal to the program, as at a goroutine's top. When the
      * program exits meanwhile ({@code os.Exit}, a fatal panic of any goroutine) or exited
-     * before, the context's hard exit follows ({@link #hardExit}). A thread that is running Go
-     * is refused.
+     * before, the context's hard exit follows ({@link #hardExit}). A thread that is running Go,
+     * or is inside a call of one of the context's streams, is refused.
      */
     @TruffleBoundary
     public <T> T callFromHost(Node location, Function<graalgo.go.runtime.GoProcess, T> body) {
@@ -327,11 +345,11 @@ public final class GoContext {
         }
         graalgo.go.runtime.GoProcess p = process;
         SchedulerCore sched = p.scheduler();
-        if (sched.onSchedulerThread()) {
-            // A host stream or callback the program called: waiting here would hold the thread
-            // the new goroutine may need.
-            throw new IllegalStateException("a Go function cannot be called from a thread that runs Go; "
-                    + "call it from a host thread");
+        if (sched.onSchedulerThread() || graalgo.syscall.HostStream.running()) {
+            // A host stream or callback the program called: waiting here would hold the thread,
+            // the stream's lock or the input's read that the new goroutine may need.
+            throw new IllegalStateException("a Go function cannot be called from a thread that runs Go "
+                    + "or serves its streams; call it from a host thread");
         }
         java.util.concurrent.CompletableFuture<T> done = new java.util.concurrent.CompletableFuture<>();
         java.util.concurrent.CompletableFuture<Integer> exit = sched.exitRequested();
@@ -414,22 +432,32 @@ public final class GoContext {
 
     /**
      * {@link GoLanguage#exitContext}: a hard exit (ours, or one another language or the
-     * embedder started) freezes the program first — no goroutine runs or prints after the
-     * exit point, as in gc — then, in both modes, the context's output streams are flushed
+     * embedder started; a close of the context too) freezes the program first — no goroutine
+     * runs or prints after the exit point, as in gc — then the context's output streams are flushed
      * (the runtime's own reports go through {@link Env#err()}). gc has no exit hooks; deferred
      * calls do not run on exit.
      */
     void exitContext(boolean hard, int status) {
-        SchedulerCore sched = scheduler;
-        if (hard && sched != null && !sched.isExiting()) {
-            sched.requestExit(status);
-        }
-        endStdio(); // children's output already read reaches the streams before the flush
+        endRun(status); // children's output already read reaches the streams before the flush
         try {
-            env.out().flush();
-            env.err().flush();
+            graalgo.syscall.HostStream.call(() -> {
+                env.out().flush();
+                env.err().flush();
+                return 0;
+            });
         } catch (java.io.IOException e) {
             // Nothing to report to: the streams are the embedder's and are closing.
+        }
+    }
+
+    /** Whether {@code e} is the polyglot layer's interrupt of a context ({@code Context.interrupt}). */
+    @TruffleBoundary
+    private static boolean isInterrupt(RuntimeException e) {
+        InteropLibrary interop = InteropLibrary.getUncached();
+        try {
+            return interop.isException(e) && interop.getExceptionType(e) == ExceptionType.INTERRUPT;
+        } catch (UnsupportedMessageException unreachable) {
+            throw new IllegalStateException(unreachable);
         }
     }
 

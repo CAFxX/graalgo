@@ -47,15 +47,34 @@ final class ToGo {
 
     @TruffleBoundary
     static Object convert(GoType t, Object x) throws UnsupportedTypeException {
-        return convert(t, x, 0);
+        return convert(t, x, 0, new Budget());
     }
 
     /** The deepest nesting of host arrays and hashes one conversion follows: a host value may contain itself. */
     private static final int MAX_DEPTH = 200;
+    /**
+     * The most array elements and hash entries one conversion reads, all levels together: depth
+     * alone does not bound a host value that shares its parts, which costs width^depth to walk.
+     */
+    private static final int MAX_ELEMENTS = 1 << 24;
+
+    /** What one conversion may still read. */
+    private static final class Budget {
+        private int left = MAX_ELEMENTS;
+
+        void take(Object x, GoType t) throws UnsupportedTypeException {
+            if (left-- == 0) {
+                throw UnsupportedTypeException.create(new Object[] {x},
+                        "cannot use a value of more than " + MAX_ELEMENTS + " elements as Go " + t.str());
+            }
+        }
+    }
+
     /** The most room made for a host container's claimed size before its elements are read. */
     private static final int CLAIMED = 1024;
 
-    private static Object convert(GoType t, Object x, int depth) throws UnsupportedTypeException {
+    private static Object convert(GoType t, Object x, int depth, Budget budget)
+            throws UnsupportedTypeException {
         if (x instanceof GoValue v && same(v.type, t)) {
             return v.carrier();
         }
@@ -102,17 +121,17 @@ final class ToGo {
                     break;
                 case GoType.SLICE:
                     if (lib.hasArrayElements(x)) {
-                        return slice(u.elem, elements(x, lib, -1, t, depth));
+                        return slice(u.elem, elements(x, lib, -1, t, depth, budget));
                     }
                     break;
                 case GoType.ARRAY:
                     if (lib.hasArrayElements(x)) {
-                        return array(u, elements(x, lib, u.len, t, depth));
+                        return array(u, elements(x, lib, u.len, t, depth, budget));
                     }
                     break;
                 case GoType.MAP:
                     if (lib.hasHashEntries(x)) {
-                        return map(u, x, lib, depth);
+                        return map(u, x, lib, depth, budget);
                     }
                     break;
                 case GoType.STRUCT:
@@ -193,7 +212,8 @@ final class ToGo {
      * The elements of a host array converted to the element type of slice or array type {@code t};
      * {@code want} >= 0 is the required length.
      */
-    private static Object[] elements(Object x, InteropLibrary lib, long want, GoType t, int depth) throws InteropException {
+    private static Object[] elements(Object x, InteropLibrary lib, long want, GoType t, int depth, Budget budget)
+            throws InteropException {
         GoType elem = t.u().elem;
         long n = lib.getArraySize(x);
         if (want >= 0 && n != want) {
@@ -205,7 +225,8 @@ final class ToGo {
         // The size is the host's claim: room grows with the elements actually read.
         ArrayList<Object> out = new ArrayList<>((int) Math.min(n, CLAIMED));
         for (int i = 0; i < n; i++) {
-            out.add(convert(elem, lib.readArrayElement(x, i), depth + 1));
+            budget.take(x, t);
+            out.add(convert(elem, lib.readArrayElement(x, i), depth + 1, budget));
         }
         return out.toArray();
     }
@@ -230,16 +251,18 @@ final class ToGo {
     }
 
     /** A new map holding the host hash's entries, keys and values converted. */
-    private static GoMap map(GoType u, Object x, InteropLibrary lib, int depth) throws InteropException {
+    private static GoMap map(GoType u, Object x, InteropLibrary lib, int depth, Budget budget)
+            throws InteropException {
         long size = lib.getHashSize(x);
         GoMap m = new GoMap(u.mapKey, u.elem, (int) Math.min(size, CLAIMED));
         Object it = lib.getHashEntriesIterator(x);
         InteropLibrary iter = InteropLibrary.getUncached(it);
         while (iter.hasIteratorNextElement(it)) {
+            budget.take(x, u);
             Object entry = iter.getIteratorNextElement(it);
             InteropLibrary e = InteropLibrary.getUncached(entry);
-            Object key = convert(u.mapKey, e.readArrayElement(entry, 0), depth + 1);
-            Object value = convert(u.elem, e.readArrayElement(entry, 1), depth + 1);
+            Object key = convert(u.mapKey, e.readArrayElement(entry, 0), depth + 1, budget);
+            Object value = convert(u.elem, e.readArrayElement(entry, 1), depth + 1, budget);
             int at = GoMapView.put(m, key);
             Values.store(m.valType, m.vals, at * m.vp, at * m.vr, at * m.vb, value);
         }

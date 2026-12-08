@@ -102,6 +102,12 @@ public final class SchedulerCore {
     private java.util.function.BooleanSupplier tornDown = () -> false;
 
     /**
+     * Whether an exception is the embedder's interrupt of the context ({@code Context.interrupt}),
+     * which unwinds every thread of it: it ends a goroutine, and is not a crash.
+     */
+    private java.util.function.Predicate<RuntimeException> interrupt = e -> false;
+
+    /**
      * Goroutine threads (thread mode) are polyglot threads of a context: their parks are
      * Truffle-blocked ({@link TruffleSafepoint#setBlockedThreadInterruptible}), so thread-local
      * actions — cancellation, hard exit, samplers, the debugger — reach parked goroutines
@@ -111,10 +117,13 @@ public final class SchedulerCore {
 
     /**
      * Binds the scheduler to the polyglot context that owns its threads (before {@link #start}):
-     * {@code tornDown} tells whether the context is being cancelled or hard-exited.
+     * {@code tornDown} tells whether the context is being cancelled or hard-exited,
+     * {@code interrupt} whether an exception is the context's interrupt.
      */
-    public void bindContext(java.util.function.BooleanSupplier tornDown) {
+    public void bindContext(java.util.function.BooleanSupplier tornDown,
+            java.util.function.Predicate<RuntimeException> interrupt) {
         this.tornDown = tornDown;
+        this.interrupt = interrupt;
         this.inContext = true;
     }
 
@@ -124,6 +133,11 @@ public final class SchedulerCore {
      */
     void tornDownForTest(java.util.function.BooleanSupplier tornDown) {
         this.tornDown = tornDown;
+    }
+
+    /** Tests: the interrupt signal of {@link #bindContext} without a context. */
+    void interruptForTest(java.util.function.Predicate<RuntimeException> interrupt) {
+        this.interrupt = interrupt;
     }
 
     /** {@link #terminate} has begun (tests). */
@@ -1113,7 +1127,16 @@ public final class SchedulerCore {
                     recordCrash("internal error", e);
                 }
             } catch (RuntimeException e) {
-                recordCrash("internal error", e);
+                if (!interrupt.test(e)) {
+                    recordCrash("internal error", e);
+                } else if (mainSpawned) {
+                    // A program: the thread awaiting it is interrupted too and ends the run; an
+                    // exit requested here could reach it first and turn its interrupt into one.
+                    markExiting();
+                } else {
+                    // A library: no such thread, and it cannot go on without the goroutine.
+                    requestExit(1);
+                }
             } catch (Error e) {
                 if (tornDown.getAsBoolean()) {
                     // The polyglot layer cancels or hard-exits the context (Context.close(true)):

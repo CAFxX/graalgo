@@ -2,9 +2,12 @@ package graalgo.launcher;
 
 import graalgo.language.GoLanguage;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -13,9 +16,12 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -141,14 +147,21 @@ public final class InteropProbe {
     }
 
     /**
-     * Go cannot be called from a thread that is running Go (here the context's output stream,
-     * called back by the program's write): the call would wait for a goroutine while holding
-     * the one thread that may be needed to run it.
+     * Go cannot be called from a thread that is running Go, nor from one inside a call of the
+     * context's streams — the program's own write, a child's output pump, a read of the input:
+     * the call would wait for a goroutine while holding what that goroutine may need.
      */
-    private static void reentry() {
+    private static void reentry() throws Exception {
         AtomicReference<Value> add = new AtomicReference<>();
-        AtomicReference<String> answer = new AtomicReference<>();
-        OutputStream calling = new OutputStream() {
+        BlockingQueue<String> answers = new LinkedBlockingQueue<>();
+        Runnable callBack = () -> {
+            try {
+                answers.add("returned " + add.get().execute(2, 3));
+            } catch (PolyglotException e) {
+                answers.add(String.valueOf(e.getMessage()));
+            }
+        };
+        OutputStream out = new OutputStream() {
             @Override
             public void write(int b) {
                 write(new byte[] {(byte) b}, 0, 1);
@@ -156,22 +169,41 @@ public final class InteropProbe {
 
             @Override
             public void write(byte[] b, int off, int len) {
-                try {
-                    answer.set("returned " + add.get().execute(2, 3));
-                } catch (PolyglotException e) {
-                    answer.set(e.getMessage());
-                }
+                callBack.run();
             }
         };
-        try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}).option("go.RunMain", "false").out(calling)
+        InputStream in = new InputStream() {
+            @Override
+            public int read() {
+                callBack.run();
+                return -1;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                return read();
+            }
+        };
+        try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}).option("go.RunMain", "false").in(in).out(out)
                 .err(new ByteArrayOutputStream()).build()) {
             Value m = c.eval(source).getMember("main");
             add.set(m.getMember("Add"));
             m.getMember("Say").execute("x");
-            check(answer.get() != null && answer.get().contains("from a thread that runs Go"),
-                    () -> "a call from the program's own thread: " + answer.get());
-            check(add.get().execute(2, 3).asInt() == 5, "the library after the refused call");
+            refused(answers, "the program's own write");
+            // The child writes only once the call that started it is over: its pump's thread does.
+            Path gate = Path.of(exe).resolveSibling("gate");
+            check(m.getMember("Later").execute(gate.toString()).isNull(), "starting the child");
+            Files.createFile(gate);
+            refused(answers, "a child's output pump");
+            check(m.getMember("ReadInput").execute().asInt() == 0, "the input's end");
+            refused(answers, "a read of the input");
+            check(add.get().execute(2, 3).asInt() == 5, "the library after the refused calls");
         }
+    }
+
+    private static void refused(BlockingQueue<String> answers, String from) throws InterruptedException {
+        String answer = answers.poll(60, TimeUnit.SECONDS);
+        check(answer != null && answer.contains("from a thread that runs Go"), () -> "a call from " + from + ": " + answer);
     }
 
     /** A host array's claimed size allocates nothing, and nesting a value in itself is refused. */
@@ -218,6 +250,17 @@ public final class InteropProbe {
                     () -> m.getMember("DeepLen").execute(self[0]), "a host array that contains itself");
             check(deep.getMessage().contains("nested"), () -> "self-containing array: " + deep.getMessage());
             check(m.getMember("DeepLen").execute(ProxyArray.fromArray(ProxyArray.fromArray())).asInt() == 1, "a nest");
+            // Shared parts: three small arrays that stand for 2^30 elements.
+            Object shared = null;
+            for (int level = 0; level < 3; level++) {
+                Object[] elements = new Object[1024];
+                Arrays.fill(elements, shared);
+                shared = ProxyArray.fromArray(elements);
+            }
+            Object dag = shared;
+            IllegalArgumentException wide = expect(IllegalArgumentException.class, () -> m.getMember("DeepLen").execute(dag),
+                    "a host array that stands for 2^30 elements");
+            check(wide.getMessage().contains("elements"), () -> "shared parts: " + wide.getMessage());
         }
     }
 
