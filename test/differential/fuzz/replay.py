@@ -45,8 +45,8 @@ TEMPLATES = {
 }
 
 
-# Raw bytes inside a parsed Go string are carried as private-use
-# surrogates U+DC80..U+DCFF (byte b <-> chr(0xDC00 + b)): a Go \xNN or
+# Raw bytes inside a parsed Go string are carried as low surrogates
+# U+DC80..U+DCFF (byte b <-> chr(0xDC00 + b)): a Go \xNN or
 # \ooo escape denotes one raw byte, while \uXXXX / \UXXXXXXXX denotes a
 # rune, and the two must never be confused on re-emission. A decoded
 # rune U+0080..U+FFFF is therefore re-emitted as \uXXXX (its UTF-8
@@ -64,18 +64,20 @@ def _byte_to_char(b):
 def _go_string_to_bytes(s):
     """The bytes of a parsed Go string: raw bytes verbatim, every other
     rune UTF-8-encoded (Go []byte(string) / string-to-bytes semantics).
-    A lone surrogate that is not a byte surrogate (e.g. from a \uD800
-    escape, which Go never writes via %q) becomes U+FFFD, as Go does
-    for an invalid rune."""
+    A surrogate that is not a byte carrier is unrepresentable: gc
+    rejects \uD800..\uDFFF escapes in string literals outright (U+FFFD
+    substitution is the rune-conversion rule, not the literal rule),
+    so unquote_go_string rejects them and this raises rather than
+    silently substituting."""
     out = bytearray()
     for ch in s:
         o = ord(ch)
         if _BYTE_SURROGATE_LO <= o <= _BYTE_SURROGATE_HI:
             out.append(o - 0xDC00)
+        elif 0xD800 <= o <= 0xDFFF:
+            raise ValueError(f'invalid Unicode code point U+{o:04X}')
         elif o < 0x80:
             out.append(o)
-        elif 0xD800 <= o <= 0xDFFF:
-            out.extend('\ufffd'.encode('utf-8'))
         else:
             out.extend(ch.encode('utf-8'))
     return bytes(out)
@@ -118,6 +120,10 @@ def go_quote_string(s):
             out.append(ch)
         elif o < 32:
             out.append('\\x%02x' % o)
+        elif 0xD800 <= o <= 0xDFFF:
+            # Not a byte carrier (handled above): emitting \uD800..
+            # would generate Go that does not compile. Fail loudly.
+            raise ValueError(f'invalid Unicode code point U+{o:04X}')
         elif o < 65536:
             out.append('\\u%04x' % o)
         else:
@@ -130,8 +136,20 @@ def go_quote_bytes(b):
     return '[]byte{' + ', '.join(str(x) for x in b) + '}'
 
 
+class CorpusEntryError(ValueError):
+    """A well-formed v1 corpus file whose entry cannot be parsed or
+    represented faithfully. Distinct from a plain ValueError (not a v1
+    corpus file at all — a foreign file in the corpus dir, skippable):
+    dropping a v1 entry would silently replay a smaller corpus than
+    the fuzzer grew, so main() fails hard on this (D-P1-2)."""
+
+
 def parse_corpus_file(path):
-    """Parse a Go fuzz corpus file into a list of (type, value) pairs."""
+    """Parse a Go fuzz corpus file into a list of (type, value) pairs.
+
+    Raises plain ValueError if the file is not a v1 corpus file, and
+    CorpusEntryError if it is v1 but an entry is malformed or
+    unrepresentable."""
     with open(path, 'rb') as f:
         data = f.read()
     lines = data.decode('utf-8', errors='replace').splitlines()
@@ -144,9 +162,13 @@ def parse_corpus_file(path):
             continue
         m = re.match(r'^(string|\[\]byte|int|int64)\((.*)\)$', line, re.S)
         if not m:
-            raise ValueError(f'{path}: cannot parse corpus line: {line!r}')
+            raise CorpusEntryError(
+                f'{path}: cannot parse corpus line: {line!r}')
         typ, lit = m.group(1), m.group(2)
-        vals.append((typ, parse_go_literal(typ, lit)))
+        try:
+            vals.append((typ, parse_go_literal(typ, lit)))
+        except ValueError as e:
+            raise CorpusEntryError(f'{path}: {e}') from e
     return vals
 
 
@@ -214,11 +236,21 @@ def unquote_go_string(lit):
                 out.append(chr(val) if val < 0x80 else _byte_to_char(val))
             elif e == 'u':
                 val, i = _read_hex(inner, i, 4, lit)
+                if 0xD800 <= val <= 0xDFFF:
+                    # gc: escape is invalid Unicode code point. Also
+                    # U+DC80..U+DCFF would collide with the raw-byte
+                    # carrier above, silently turning a rune escape
+                    # into a raw byte.
+                    raise ValueError(
+                        f'escape is invalid Unicode code point '
+                        f'U+{val:04X} in {lit!r}')
                 out.append(chr(val))
             elif e == 'U':
                 val, i = _read_hex(inner, i, 8, lit)
-                if val > 0x10FFFF:
-                    raise ValueError(f'rune out of range in {lit!r}')
+                if val > 0x10FFFF or 0xD800 <= val <= 0xDFFF:
+                    raise ValueError(
+                        f'escape is invalid Unicode code point '
+                        f'U+{val:04X} in {lit!r}')
                 out.append(chr(val))
             elif e in '01234567':
                 # Go octal escape: exactly three octal digits, one byte.
@@ -226,7 +258,12 @@ def unquote_go_string(lit):
                 if len(digits) != 3 or any(
                         d not in '01234567' for d in digits):
                     raise ValueError(f'bad octal escape in {lit!r}')
-                val = int(digits, 8) & 0xFF
+                val = int(digits, 8)
+                if val > 0xFF:
+                    # gc: octal escape value N > 255. Masking here
+                    # would silently wrap to a different byte.
+                    raise ValueError(
+                        f'octal escape value {val} > 255 in {lit!r}')
                 out.append(chr(val) if val < 0x80 else _byte_to_char(val))
                 i += 2
             else:
@@ -267,13 +304,14 @@ def main():
                 continue
             try:
                 vals = parse_corpus_file(path)
-            except UnicodeEncodeError as e:
-                # A corpus entry the parser cannot represent is an
+            except CorpusEntryError as e:
+                # A v1 corpus entry the parser cannot represent is an
                 # oracle-fidelity failure, not a skippable entry:
                 # silently dropping it would replay a different
                 # (smaller) corpus than the fuzzer grew (D-P1-2).
-                # UnicodeEncodeError is a ValueError subclass, so this
-                # arm must precede the ValueError skip below.
+                # CorpusEntryError is a ValueError subclass, so this
+                # arm must precede the ValueError skip below, which is
+                # only for foreign (non-v1) files in the corpus dir.
                 print(f'FAIL {path}: {e} — refusing to skip a corpus '
                       f'entry', file=sys.stderr)
                 sys.exit(1)
