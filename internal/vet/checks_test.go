@@ -323,18 +323,161 @@ func (BadReader) Read(p []byte) int { return 0 } // bad: should return (int, err
 	}
 }
 
+// TestUnsafePtr mirrors upstream go vet's unsafeptr verdicts (checked
+// against the gc oracle): the canonical pointer-arithmetic idiom and
+// the reflect sources are silent, while a bare uintptr, arithmetic on
+// one, an unrelated type's Pointer/UnsafeAddr method, and conversions
+// through an aliased unsafe import are all flagged. Resolution is by
+// type information, never by identifier name.
 func TestUnsafePtr(t *testing.T) {
-	src := `package main
-
+	cases := []struct {
+		name string
+		src  string
+		want int // number of "possible misuse" diagnostics
+	}{
+		{"bare uintptr", `package p
 import "unsafe"
-
-func f(x uintptr) {
-	_ = unsafe.Pointer(x) // bad: uintptr -> unsafe.Pointer
+func f(x uintptr) { _ = unsafe.Pointer(x) }
+`, 1},
+		{"arithmetic on bare uintptr", `package p
+import "unsafe"
+func f(x uintptr) { _ = unsafe.Pointer(x + 8) }
+`, 1},
+		{"uintptr conversion of uintptr", `package p
+import "unsafe"
+func f(x uintptr) { _ = unsafe.Pointer(uintptr(x)) }
+`, 1},
+		{"pointer arithmetic idiom", `package p
+import "unsafe"
+func f(p *int) { _ = unsafe.Pointer(uintptr(unsafe.Pointer(p)) + 8) }
+`, 0},
+		{"pointer arithmetic sub and and-not", `package p
+import "unsafe"
+func f(p *int) {
+	_ = unsafe.Pointer(uintptr(unsafe.Pointer(p)) - 8)
+	_ = unsafe.Pointer(uintptr(unsafe.Pointer(p)) &^ 7)
+	_ = unsafe.Pointer((uintptr(unsafe.Pointer(p)) + 8) - 4)
 }
-`
-	joined := runVetOnSrc(t, src)
-	if !strings.Contains(joined, "unsafe.Pointer") {
-		t.Errorf("expected unsafeptr diagnostic, got:\n%s", joined)
+`, 0},
+		{"arithmetic with pointer on both sides", `package p
+import "unsafe"
+func f(p, q *int) {
+	_ = unsafe.Pointer(uintptr(unsafe.Pointer(p)) + uintptr(unsafe.Pointer(q)))
+}
+`, 1},
+		{"aliased unsafe import, valid idiom", `package p
+import unsafe2 "unsafe"
+func f(p *int) { _ = unsafe2.Pointer(uintptr(unsafe2.Pointer(p)) + 8) }
+`, 0},
+		{"aliased unsafe import, misuse", `package p
+import unsafe2 "unsafe"
+func f(x uintptr) { _ = unsafe2.Pointer(x) }
+`, 1},
+		{"alias of unsafe.Pointer as conversion target", `package p
+import "unsafe"
+type P = unsafe.Pointer
+func f(p *int, x uintptr) {
+	_ = P(uintptr(unsafe.Pointer(p)) + 8)
+	_ = P(x)
+}
+`, 1},
+		{"named uintptr type from unsafe.Pointer", `package p
+import "unsafe"
+type U uintptr
+func f(p *int) { _ = unsafe.Pointer(U(unsafe.Pointer(p))) }
+`, 0},
+		{"reflect.Value.Pointer and UnsafeAddr", `package p
+import (
+	"reflect"
+	"unsafe"
+)
+func f(v reflect.Value) {
+	_ = unsafe.Pointer(v.Pointer())
+	_ = unsafe.Pointer(v.UnsafeAddr())
+}
+`, 0},
+		{"alias of reflect.Value receiver", `package p
+import (
+	"reflect"
+	"unsafe"
+)
+type V = reflect.Value
+func f(v V) { _ = unsafe.Pointer(v.Pointer()) }
+`, 0},
+		{"unrelated Pointer and UnsafeAddr methods", `package p
+import "unsafe"
+type fake struct{}
+func (fake) Pointer() uintptr    { return 0 }
+func (fake) UnsafeAddr() uintptr { return 0 }
+func f() {
+	_ = unsafe.Pointer(fake{}.Pointer())
+	_ = unsafe.Pointer(fake{}.UnsafeAddr())
+}
+`, 2},
+		{"local type named Value with Pointer method", `package p
+import "unsafe"
+type Value struct{}
+func (Value) Pointer() uintptr { return 0 }
+func f(v Value) { _ = unsafe.Pointer(v.Pointer()) }
+`, 1},
+		{"slice and string header Data via pointer", `package p
+import (
+	"reflect"
+	"unsafe"
+)
+func f(s []byte, str string) {
+	_ = unsafe.Pointer((*reflect.SliceHeader)(unsafe.Pointer(&s)).Data)
+	_ = unsafe.Pointer((*reflect.StringHeader)(unsafe.Pointer(&str)).Data)
+}
+`, 0},
+		{"header Data via non-pointer header", `package p
+import (
+	"reflect"
+	"unsafe"
+)
+func f() {
+	h := reflect.SliceHeader{}
+	_ = unsafe.Pointer(h.Data)
+}
+`, 1},
+		{"copying a reflect header", `package p
+import (
+	"reflect"
+	"unsafe"
+)
+func f(s []byte) { _ = *(*reflect.SliceHeader)(unsafe.Pointer(&s)) }
+`, 1},
+		{"address of a reflect header value", `package p
+import "reflect"
+func f() {
+	h := reflect.SliceHeader{}
+	_ = &h
+}
+`, 1},
+		{"alias of pointer to reflect header", `package p
+import (
+	"reflect"
+	"unsafe"
+)
+type HP = *reflect.SliceHeader
+func f(s []byte) { _ = unsafe.Pointer(HP(unsafe.Pointer(&s)).Data) }
+`, 0},
+		{"alias of reflect header copied", `package p
+import (
+	"reflect"
+	"unsafe"
+)
+type H = reflect.SliceHeader
+func f(s []byte) { _ = *(*H)(unsafe.Pointer(&s)) }
+`, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			joined := runVetOnSrc(t, tc.src)
+			if got := strings.Count(joined, "possible misuse"); got != tc.want {
+				t.Errorf("got %d unsafeptr diagnostics, want %d:\n%s", got, tc.want, joined)
+			}
+		})
 	}
 }
 

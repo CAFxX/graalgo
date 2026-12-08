@@ -240,38 +240,43 @@ func isTestingTType(t types.Type) bool {
 }
 
 // unsafeptr checks for invalid conversions of uintptr to unsafe.Pointer.
-// The only valid pattern is via reflect.Value.Pointer or similar.
+//
+// This is a port of the upstream analyzer
+// (golang.org/x/tools/go/analysis/passes/unsafeptr, as vendored in
+// GOROOT): the conversion target and every whitelisted source are
+// resolved through type information, never by identifier name, so an
+// aliased unsafe import is checked and an unrelated type's Pointer
+// method does not whitelist a conversion.
 func runUnsafePtr(pass *Pass) []Diagnostic {
 	var out []Diagnostic
 	for _, f := range pass.Files {
 		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) != 1 {
-				return true
-			}
-			// Look for unsafe.Pointer(x) conversions.
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Pointer" {
-				return true
-			}
-			if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "unsafe" {
-				return true
-			}
-			// Check if the argument is a uintptr.
-			arg := call.Args[0]
-			tv, ok := pass.Info.Types[arg]
-			if !ok || tv.Type == nil {
-				return true
-			}
-			if b, ok := tv.Type.Underlying().(*types.Basic); ok && b.Kind() == types.Uintptr {
-				// Check if it's from a valid source (reflect.Value.Pointer etc.).
-				// For now, flag all uintptr -> unsafe.Pointer.
-				// The valid pattern is: unsafe.Pointer(reflect.ValueOf(x).Pointer())
-				// We allow if arg is a call to .Pointer().
-				if !isValidUnsafePtrSource(arg) {
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				if len(x.Args) == 1 &&
+					hasBasicType(pass.Info, x.Fun, types.UnsafePointer) &&
+					hasBasicType(pass.Info, x.Args[0], types.Uintptr) &&
+					!isSafeUintptr(pass.Info, x.Args[0]) {
 					out = append(out, Diagnostic{
-						pass.position(call),
-						"possible misuse of unsafe.Pointer: converting uintptr to unsafe.Pointer",
+						pass.position(x),
+						"possible misuse of unsafe.Pointer",
+					})
+				}
+			case *ast.StarExpr:
+				if t := pass.Info.Types[x].Type; isReflectHeader(t) {
+					out = append(out, Diagnostic{
+						pass.position(x),
+						"possible misuse of " + t.String(),
+					})
+				}
+			case *ast.UnaryExpr:
+				if x.Op != token.AND {
+					return true
+				}
+				if t := pass.Info.Types[x.X].Type; isReflectHeader(t) {
+					out = append(out, Diagnostic{
+						pass.position(x),
+						"possible misuse of " + t.String(),
 					})
 				}
 			}
@@ -281,17 +286,144 @@ func runUnsafePtr(pass *Pass) []Diagnostic {
 	return out
 }
 
-func isValidUnsafePtrSource(e ast.Expr) bool {
-	// Allow reflect.Value.Pointer() and reflect.Value.UnsafeAddr().
-	call, ok := e.(*ast.CallExpr)
+// isSafeUintptr reports whether x - already known to be a uintptr -
+// is safe to convert to unsafe.Pointer.
+func isSafeUintptr(info *types.Info, x ast.Expr) bool {
+	// Check unsafe.Pointer safety rules according to
+	// https://golang.org/pkg/unsafe/#Pointer.
+
+	switch x := unparenExpr(x).(type) {
+	case *ast.SelectorExpr:
+		// "(6) Conversion of a reflect.SliceHeader or
+		// reflect.StringHeader Data field to or from Pointer."
+		if x.Sel.Name != "Data" {
+			break
+		}
+		// reflect.SliceHeader and reflect.StringHeader are okay,
+		// but only if they are pointing at a real slice or string.
+		// It's not okay to do:
+		//	var x SliceHeader
+		//	x.Data = uintptr(unsafe.Pointer(...))
+		//	... use x ...
+		//	p := unsafe.Pointer(x.Data)
+		// because in the middle the garbage collector doesn't
+		// see x.Data as a pointer and so x.Data may be dangling
+		// by the time we get to the conversion at the end.
+		// For now approximate by saying that *Header is okay
+		// but Header is not.
+		if t := info.Types[x.X].Type; t != nil {
+			if pt, ok := unaliasType(t).(*types.Pointer); ok && isReflectHeader(pt.Elem()) {
+				return true
+			}
+		}
+
+	case *ast.CallExpr:
+		// "(5) Conversion of the result of reflect.Value.Pointer or
+		// reflect.Value.UnsafeAddr from uintptr to Pointer."
+		if len(x.Args) != 0 {
+			break
+		}
+		sel, ok := unparenExpr(x.Fun).(*ast.SelectorExpr)
+		if !ok {
+			break
+		}
+		switch sel.Sel.Name {
+		case "Pointer", "UnsafeAddr":
+			if isReflectValue(info.Types[sel.X].Type) {
+				return true
+			}
+		}
+	}
+
+	// "(3) Conversion of a Pointer to a uintptr and back, with arithmetic."
+	return isSafeArith(info, x)
+}
+
+// isSafeArith reports whether x is a pointer arithmetic expression that is safe
+// to convert to unsafe.Pointer.
+func isSafeArith(info *types.Info, x ast.Expr) bool {
+	switch x := unparenExpr(x).(type) {
+	case *ast.CallExpr:
+		// Base case: initial conversion from unsafe.Pointer to uintptr.
+		return len(x.Args) == 1 &&
+			hasBasicType(info, x.Fun, types.Uintptr) &&
+			hasBasicType(info, x.Args[0], types.UnsafePointer)
+
+	case *ast.BinaryExpr:
+		// "It is valid both to add and to subtract offsets from a
+		// pointer in this way. It is also valid to use &^ to round
+		// pointers, usually for alignment."
+		switch x.Op {
+		case token.ADD, token.SUB, token.AND_NOT:
+			// TODO(mdempsky): Match compiler
+			// semantics. ADD allows a pointer on either
+			// side; SUB and AND_NOT don't care about RHS.
+			return isSafeArith(info, x.X) && !isSafeArith(info, x.Y)
+		}
+	}
+
+	return false
+}
+
+// hasBasicType reports whether x's type is a types.Basic with the given kind.
+func hasBasicType(info *types.Info, x ast.Expr, kind types.BasicKind) bool {
+	t := info.Types[x].Type
+	if t != nil {
+		t = t.Underlying()
+	}
+	b, ok := t.(*types.Basic)
+	return ok && b.Kind() == kind
+}
+
+// isReflectHeader reports whether t is reflect.SliceHeader or reflect.StringHeader.
+func isReflectHeader(t types.Type) bool {
+	return isNamedType(t, "reflect", "SliceHeader") ||
+		isNamedType(t, "reflect", "StringHeader")
+}
+
+// isReflectValue reports whether t is reflect.Value.
+func isReflectValue(t types.Type) bool {
+	return isNamedType(t, "reflect", "Value")
+}
+
+// isNamedType reports whether t (after unaliasing) is the named type
+// pkgPath.name, resolved by package path rather than by name alone.
+func isNamedType(t types.Type, pkgPath, name string) bool {
+	if t == nil {
+		return false
+	}
+	named, ok := unaliasType(t).(*types.Named)
 	if !ok {
 		return false
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return false
+	obj := named.Obj()
+	return obj != nil && obj.Pkg() != nil &&
+		obj.Pkg().Path() == pkgPath && obj.Name() == name
+}
+
+// unaliasType resolves type aliases to the aliased type. It uses the
+// structural Rhs method of *types.Alias rather than types.Unalias,
+// which requires go1.22 while this module declares go1.21. The named
+// types checked here (reflect.Value and the reflect headers) are not
+// generic, so no type-argument substitution is needed.
+func unaliasType(t types.Type) types.Type {
+	for {
+		alias, ok := t.(interface{ Rhs() types.Type })
+		if !ok {
+			return t
+		}
+		t = alias.Rhs()
 	}
-	return sel.Sel.Name == "Pointer" || sel.Sel.Name == "UnsafeAddr"
+}
+
+func unparenExpr(e ast.Expr) ast.Expr {
+	for {
+		paren, ok := e.(*ast.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = paren.X
+	}
 }
 
 // sigchanyzer checks for signal.Notify with an unbuffered channel.
