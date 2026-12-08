@@ -427,10 +427,17 @@ public final class Signals {
         synchronized (this) {
             keptHere = (held & bit(sig)) != 0;
         }
+        if (!keptHere) {
+            if (takePending(sig)) {
+                deliver(sig);
+            }
+            return;
+        }
         // One the program started with blocked stays pending on this thread under gc, which
-        // unblocks it only in the thread that waits for asked-for signals.
-        if (takePending(sig) && !keptHere) {
-            deliver(sig);
+        // unblocks it only in the thread that waits for asked-for signals: dropped here. Not one
+        // sent to the process (the call may have raised none: EPIPE with MSG_NOSIGNAL).
+        if ((procMask("SigPnd") & bit(sig)) != 0) {
+            takePending(sig);
         }
     }
 
@@ -747,13 +754,29 @@ public final class Signals {
     }
 
     /**
-     * {@code os.sigpipe}: whether a write to a broken stdout or stderr ends the program. gc's does
-     * not if the program asked for SIGPIPE (which the kernel has raised at the write) or ignores it.
+     * {@code os.sigpipe} (gc's {@code sigpipe}), after a write to a broken stdout or stderr: returns
+     * whether it ends the program. It does not if SIGPIPE is ignored, or asked for: then it is
+     * handed over, whatever the signal mask (one the kernel raised at the write may be held).
      */
     public static boolean brokenPipeEnds() {
-        synchronized (SIGNALS) {
-            return ((SIGNALS.wanted | SIGNALS.ignored) & bit(SIGPIPE)) == 0;
+        return SIGNALS.sigpipe();
+    }
+
+    private boolean sigpipe() {
+        Receiver woken;
+        synchronized (this) {
+            if ((ignored & bit(SIGPIPE)) != 0) {
+                return false;
+            }
+            if ((wanted & bit(SIGPIPE)) == 0) {
+                return true;
+            }
+            pending |= bit(SIGPIPE);
+            woken = receiver;
+            receiver = null;
         }
+        wake(woken);
+        return false;
     }
 
     /**
@@ -835,7 +858,8 @@ public final class Signals {
         boolean unwanted;
         boolean unhandled;
         synchronized (this) {
-            // The kernel drops a pending stop signal when a SIGCONT is sent, and the reverse.
+            // The kernel drops a pending stop signal when a SIGCONT is sent, and the reverse (also
+            // for SIGSTOP, TTIN and TTOU, which never come here: a held SIGCONT survives them).
             if (sig == SIGCONT || sig == SIGTSTP) {
                 heldPending &= ~bit(sig == SIGCONT ? SIGTSTP : SIGCONT);
             }

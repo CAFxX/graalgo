@@ -3,8 +3,14 @@ package graalgo.syscall;
 import graalgo.sched.SchedulerCore;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -16,6 +22,8 @@ import java.util.regex.Pattern;
  * own (graalgo-bundle-run's) is tested by {@code test/m1d/programs/sys_signal.go} against gc.
  */
 public final class SignalsTest {
+    private static final int SIGCONT = 18;
+    private static final int SIGTSTP = 20;
     private static final int SUSPEND = Signals.suspendSignal(System.getenv("_JAVA_SR_SIGNUM"));
 
     /**
@@ -152,14 +160,15 @@ public final class SignalsTest {
      * The child JVMs have -Xrs and the launcher's signals blocked, as graalgo-bundle-run starts
      * them: one is a process of its own, and the raise unblocks the signal, as its receiving thread
      * needs; one leaves SIGUSR1 unblocked, and {@link Signals#ownProcess} refuses it; one stops for
-     * a SIGTSTP only if no SIGCONT came after it (a failure leaves it stopped: the wait bounds it).
+     * a SIGTSTP held since its start and then asked for only if no SIGCONT came after it (a failure
+     * leaves it stopped: the wait bounds it).
      */
     public void testDeathBySignalEndsTheProcessEvenIfTheRaiseReturns() throws Exception {
-        Process own = launched(0, "own");
-        Process partial = launched(1L << (10 - 1), "partial");
-        Process stop = launched(0, "stop");
-        Process[] children = {own, partial, stop};
+        List<Process> children = new ArrayList<>();
         try {
+            children.add(launched(0, "own"));
+            children.add(launched(1L << (10 - 1), "partial"));
+            children.add(launched(0, "stop"));
             for (Process p : children) {
                 check(p.waitFor(60, TimeUnit.SECONDS), "the child JVM ended");
                 check(p.exitValue() == 128 + 28, "exit status " + p.exitValue());
@@ -171,7 +180,10 @@ public final class SignalsTest {
         }
     }
 
-    /** A child JVM running {@link #main} with {@code mode}, started as the launcher would but with {@code unblocked}. */
+    /**
+     * A child JVM running {@link #main} with {@code mode}, started as the launcher would but with
+     * {@code unblocked}; the program counts as started with SIGTSTP blocked.
+     */
     private static Process launched(long unblocked, String mode) throws IOException {
         StringBuilder blocked = new StringBuilder();
         for (long rest = Signals.LAUNCHER_BLOCKED & ~unblocked; rest != 0; rest &= rest - 1) {
@@ -180,24 +192,46 @@ public final class SignalsTest {
         return new ProcessBuilder("env", "--block-signal=" + blocked,
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xrs",
                 "-Xmx64m", "-XX:TieredStopAtLevel=1", "--enable-native-access=ALL-UNNAMED",
+                "-Dgraalgo.signals.blocked=" + Long.toHexString(1L << (SIGTSTP - 1)),
                 "-cp", System.getProperty("java.class.path"), SignalsTest.class.getName(), mode).inheritIO().start();
+    }
+
+    /** libc's {@code name}, of {@code fd}. */
+    private static MethodHandle libc(String name, FunctionDescriptor fd) {
+        Linker linker = Linker.nativeLinker();
+        return linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), fd);
+    }
+
+    /** libc's {@code name(int, int)}: {@code setpgid}, {@code kill}. */
+    private static int libc(String name, int a, int b) throws Throwable {
+        FunctionDescriptor fd = FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+        return (int) libc(name, fd).invokeExact(a, b);
     }
 
     /**
      * The children of the test above. A process of its own refuses the signals it leaves to the
      * JVM (SIGTRAP) and to the kernel (SIGTTIN, SIGTTOU), and takes the others.
      */
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws Throwable {
         if (args[0].equals("stop")) {
-            // No receiving thread: the SIGCONT stays pending until the SIGTSTP's stop takes it.
-            Signals.SIGNALS.takeProcess();
-            Process kill = new ProcessBuilder("kill", "-CONT", "" + ProcessHandle.current().pid()).start();
-            if (kill.waitFor() != 0 || disposition("ShdPnd:", 18) == 0) {
+            // The kernel drops SIGTSTP's stop in an orphaned process group, which this JVM's may be
+            // (a container, setsid): one of its own, whose parent is in another, is not. And
+            // SIGTSTP's default, which the runner may have left ignored.
+            int pid = (int) ProcessHandle.current().pid();
+            MethodHandle signal = libc("signal",
+                    FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+            if (libc("setpgid", 0, 0) != 0 || (long) signal.invokeExact(SIGTSTP, 0L) == -1L) { // SIG_DFL
                 System.exit(6);
             }
-            Signals.SIGNALS.deliver(20); // nobody asked: SIGTSTP's default, cancelled by the SIGCONT
-            if (disposition("ShdPnd:", 18) != 0) {
+            // No receiving thread: signals sent to the process stay pending until taken here.
+            Signals.SIGNALS.takeProcess();
+            Signals.SIGNALS.deliver(SIGTSTP); // held: it waits for being asked for
+            if (libc("kill", pid, SIGCONT) != 0 || disposition("ShdPnd:", SIGCONT) == 0) {
                 System.exit(7);
+            }
+            // Asked for, it takes the default it waited with, which the SIGCONT sent after it cancels.
+            if (Signals.enable(SIGTSTP) != null || disposition("ShdPnd:", SIGCONT) != 0) {
+                System.exit(8);
             }
             Signals.dieOf(28);
         }

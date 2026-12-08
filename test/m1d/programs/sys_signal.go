@@ -242,38 +242,67 @@ func selfExec() {
 	fmt.Print(said)
 	fmt.Println("quit: ended", crashed, strings.Contains(dump, "\ngoroutine 1 "), err)
 	keyboardStop(exe)
-	out, err = exec.Command("env", "--block-signal=USR1,TERM", exe, "masked").CombinedOutput()
+	out, err = exec.Command("env", "--block-signal=USR1,PIPE,TERM,CONT,TSTP", exe, "masked").CombinedOutput()
 	fmt.Print(string(out))
 	fmt.Println("masked: ended", err)
 	backgroundTerminal(exe)
 }
 
-// masked starts with SIGUSR1 and SIGTERM blocked: a child starts so too, and
-// SIGUSR1 (which, unlike SIGTERM, gc leaves blocked) waits for being asked for,
-// then takes the disposition it had while it waited: handed over, or dropped
-// if ignored.
+// masked starts with SIGUSR1, SIGPIPE, SIGTERM, SIGCONT and SIGTSTP blocked: a
+// child starts so too but for SIGTERM, which gc unblocks. A held signal waits
+// for being asked for, then takes the disposition it had while it waited:
+// handed over, or dropped if ignored or (SIGCONT) gc had no handler for it. A
+// SIGCONT drops a waiting SIGTSTP, and a SIGPIPE the kernel sends the writing
+// thread stays there.
 func masked() {
 	fmt.Printf("masked: child blocks %x\n", childStatus("SigBlk"))
-	usr1, usr2 := make(chan os.Signal, 1), make(chan os.Signal, 1)
-	signal.Notify(usr2, syscall.SIGUSR2)
-	// SIGUSR2 is taken after a SIGUSR1 sent before it: received, the SIGUSR1
-	// is held, or was dropped.
-	held := func() int {
-		syscall.Kill(syscall.Getpid(), syscall.SIGUSR1)
-		syscall.Kill(syscall.Getpid(), syscall.SIGUSR2)
-		received(usr2)
-		signal.Notify(usr1, syscall.SIGUSR1)
-		syscall.Kill(syscall.Getpid(), syscall.SIGUSR2)
-		received(usr2) // asked for, a held SIGUSR1 is handed over before it
-		n := len(usr1)
+	// SIGWINCH, unblocked and above the others, is taken after any sent
+	// before it: received, those are held, or were dropped.
+	winch := make(chan os.Signal, 1)
+	signal.Notify(winch, syscall.SIGWINCH)
+	settled := func() {
+		syscall.Kill(syscall.Getpid(), syscall.SIGWINCH)
+		received(winch)
+	}
+	taken := func(c chan os.Signal) int {
+		n := len(c)
 		if n > 0 {
-			<-usr1
+			<-c
 		}
 		return n
+	}
+	usr1 := make(chan os.Signal, 1)
+	held := func() int {
+		syscall.Kill(syscall.Getpid(), syscall.SIGUSR1)
+		settled()
+		signal.Notify(usr1, syscall.SIGUSR1)
+		settled() // asked for, a held SIGUSR1 is handed over before it
+		return taken(usr1)
 	}
 	fmt.Println("masked: held", held())
 	signal.Ignore(syscall.SIGUSR1)
 	fmt.Println("masked: held while ignored", held())
+
+	tstp, cont := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	syscall.Kill(syscall.Getpid(), syscall.SIGTSTP)
+	syscall.Kill(syscall.Getpid(), syscall.SIGCONT)
+	settled()
+	signal.Notify(tstp, syscall.SIGTSTP)
+	signal.Notify(cont, syscall.SIGCONT)
+	settled()
+	fmt.Println("masked: held stop and continue", taken(tstp), taken(cont))
+
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	r, w, err := os.Pipe()
+	if err != nil {
+		panic(err)
+	}
+	r.Close()
+	_, err = w.Write([]byte("lost"))
+	w.Close()
+	settled()
+	fmt.Println("masked: broken pipe", errors.Is(err, syscall.EPIPE), taken(pipe))
 }
 
 // backgroundTerminal runs ttyJob in a session of its own whose controlling

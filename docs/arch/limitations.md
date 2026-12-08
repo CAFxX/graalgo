@@ -265,7 +265,8 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
     EIO): `Notify` of one is a fatal error naming it (BUG-0389). `Ignore` and
     `Reset` of them behave as under gc.
   - A SIGCONT sent within microseconds (longer across a JVM pause) of the
-    runtime stopping the process for a SIGTSTP nobody asked for is lost, and
+    runtime stopping the process for a SIGTSTP nobody asked for (or one held
+    since the start that the program asks for) is lost, and
     the process stays stopped (the kernel drops a pending SIGCONT when a stop
     signal is sent; one sent earlier cancels the stop, as under gc; BUG-0391).
   - SIGQUIT's report lists the goroutines without their stacks (as
