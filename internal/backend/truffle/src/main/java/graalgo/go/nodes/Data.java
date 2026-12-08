@@ -19,7 +19,6 @@ import graalgo.go.runtime.Values;
 import graalgo.go.types.GoType;
 import graalgo.go.values.Flat;
 import graalgo.go.values.GoMap;
-import graalgo.go.values.Ptr;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
 import graalgo.runtime.GoErrors.BoundsCode;
@@ -295,7 +294,7 @@ public final class Data {
             if (s == null || s.base() == null) {
                 return value ? array.zeroFlat() : null;
             }
-            return Ptr.make(s.base(), s.prim(), s.ref(), s.byt());
+            return Mem.pointerAt(s.base(), s.prim(), s.ref(), s.byt());
         }
     }
 

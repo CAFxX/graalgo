@@ -46,6 +46,32 @@ import graalgo.go.values.View;
 public final class Mem {
     private Mem() {}
 
+    /**
+     * {@code graalgo.go.canonicalPtr}: address-of with run-time offsets yields the canonical
+     * pointer ({@link Ptr#make}) again, to measure what the non-canonical one buys and to plant
+     * the regression the PE guard's allocation check must catch (test/jit/run_pe_guard.sh).
+     */
+    private static final boolean CANONICAL_PTR = Boolean.getBoolean("graalgo.go.canonicalPtr");
+
+    /**
+     * The pointer a node builds from run-time offsets ({@code &s[i]}, {@code &p.f} through a
+     * {@link Ptr}, {@code (*[N]T)(s)}): always a {@link Ptr}, also at an object's start.
+     * {@link Ptr#make} would return the {@link Flat} there, and the merge of the two classes
+     * makes escape analysis materialize the {@code Ptr} on every path (docs/arch/performance.md
+     * §8.9). Where the offsets are constants, {@link Ptr#make}'s branch folds and the canonical
+     * pointer costs nothing.
+     */
+    static Object pointerAt(Flat obj, int prim, int ref, int byt) {
+        if (obj == null) {
+            // A slice with a length and no storage yet (a header written word by word through
+            // unsafe, Unsafe.sliceWithData): the canonical answer, nil at the start, as before.
+            // Never in compiled code: a null merged with the Ptr would materialize it again.
+            CompilerDirectives.transferToInterpreter();
+            return Ptr.make(null, prim, ref, byt);
+        }
+        return CANONICAL_PTR ? Ptr.make(obj, prim, ref, byt) : new Ptr(obj, prim, ref, byt);
+    }
+
     public abstract static class Loc extends GoNode {
         public abstract Flat resolve(VirtualFrame frame);
 
@@ -77,7 +103,7 @@ public final class Mem {
             if (o == null) {
                 return Unsafe.typed(this, viewObj(frame), viewOff(frame), type, null);
             }
-            return Ptr.make(o, prim(frame), ref(frame), byt(frame));
+            return pointerAt(o, prim(frame), ref(frame), byt(frame));
         }
 
         /**
@@ -206,6 +232,12 @@ public final class Mem {
         public int ref(VirtualFrame frame) {
             return r;
         }
+
+        /** The offsets are constants: the canonical pointer costs no branch here. */
+        @Override
+        public Object addr(VirtualFrame frame, GoType type) {
+            return Ptr.make(resolve(frame), p, r, b);
+        }
     }
 
     /**
@@ -299,7 +331,7 @@ public final class Mem {
                 return Ptr.make(flat, p, r, b);
             } else if (o instanceof Ptr q) {
                 interior.enter();
-                return Ptr.make(q.obj(), q.prim() + p, q.ref() + r, q.byt() + b);
+                return pointerAt(q.obj(), q.prim() + p, q.ref() + r, q.byt() + b);
             }
             resolveView(frame, o);
             return Unsafe.typed(this, viewObj(frame), viewOff(frame), type, null);
@@ -353,7 +385,7 @@ public final class Mem {
                 outOfRange.enter();
                 throw Panics.index(this, i, s.len(), signed);
             }
-            return Ptr.make(s.base(), s.prim() + (int) i * np + p, s.ref() + (int) i * nr + r, s.byt() + (int) i * nb + b);
+            return pointerAt(s.base(), s.prim() + (int) i * np + p, s.ref() + (int) i * nr + r, s.byt() + (int) i * nb + b);
         }
     }
 

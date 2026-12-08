@@ -8,6 +8,7 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.BranchProfile;
 import graalgo.go.types.GoType;
 import graalgo.go.values.Flat;
+import graalgo.go.values.Ptr;
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 
@@ -62,7 +63,7 @@ public final class PtrConvCache {
     @ExplodeLoop
     public Object convert(Node node, Object p) {
         GoType identity = identityType;
-        if (!Unsafe.isFlatPointer(p) || identity != null && p instanceof Flat f && f.type == identity) {
+        if (!Unsafe.isFlatPointer(p) || identity != null && Ptr.start(p) instanceof Flat f && f.type == identity) {
             return p;
         }
         for (PtrConv c : plans) {
@@ -89,7 +90,7 @@ public final class PtrConvCache {
     @TruffleBoundary
     private Object generic(Node node, Object p) {
         if (PtrConv.isIdentity(p, pointee)) {
-            identityType = ((Flat) p).type;
+            identityType = Ptr.start(p).type;
             return p;
         }
         Object q = sliced ? Unsafe.convertSliced(node, p, pointee) : Unsafe.convert(node, p, pointee);

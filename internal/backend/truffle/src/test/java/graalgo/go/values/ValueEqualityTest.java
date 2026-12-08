@@ -1,5 +1,7 @@
 package graalgo.go.values;
 
+import graalgo.go.runtime.Unsafe;
+import graalgo.go.runtime.Values;
 import graalgo.go.types.GoType;
 import graalgo.go.types.TypeTable;
 import java.nio.charset.StandardCharsets;
@@ -59,6 +61,16 @@ public final class ValueEqualityTest {
         Object pointer() {
             return Ptr.make(object, region == 0 ? index : 0, region == 1 ? index : 0, region == 2 ? index : 0);
         }
+
+        /**
+         * Every representation of the location: the canonical one, an always-{@link Ptr} one and
+         * a {@link View} by gc byte offset.
+         */
+        Object[] representations() {
+            return new Object[] {pointer(),
+                new Ptr(object, region == 0 ? index : 0, region == 1 ? index : 0, region == 2 ? index : 0),
+                new View(object, object.type.gcOffOfLeaf(index))};
+        }
     }
 
     public void testPointersAreEqualExactlyAtOneLocation() {
@@ -80,13 +92,22 @@ public final class ValueEqualityTest {
         for (Location x : locations) {
             check((x.pointer() == x.object()) == (x.index() == 0), "an object's start is the object: " + x);
             for (Location y : locations) {
-                Object p = x.pointer();
-                Object q = y.pointer();
                 boolean want = x.equals(y);
-                check(Ptr.same(p, q) == want, x + " and " + y + ": want " + want);
-                if (p instanceof Ptr) {
-                    checkEquality(p, q, want);
+                for (Object p : x.representations()) {
+                    for (Object q : y.representations()) {
+                        String what = p + " and " + q + " (" + x + ", " + y + ")";
+                        check(Ptr.same(p, q) == want, what + ": want " + want);
+                        if (p instanceof Ptr && q instanceof Ptr) {
+                            checkEquality(p, q, want);
+                        }
+                        check(!want || Unsafe.hashPointer(p) == Unsafe.hashPointer(q), what + ": equal pointers, different hashes");
+                        check(!want || Values.address(p).equals(Values.address(q)), what + ": equal pointers print apart");
+                    }
                 }
+            }
+            for (Object p : x.representations()) {
+                boolean flatOrPtr = !(p instanceof View);
+                check(Ptr.start(p) == (flatOrPtr && x.index() == 0 ? x.object() : null), "start of " + p + " (" + x + ")");
             }
             check(!Ptr.same(x.pointer(), null) && !Ptr.same(null, x.pointer()), "no location is nil: " + x);
             check(!Ptr.same(x.pointer(), new Addr(0)), "no location is an address outside every object: " + x);
@@ -99,7 +120,10 @@ public final class ValueEqualityTest {
         for (long a : addresses) {
             for (long b : addresses) {
                 check(Ptr.same(new Addr(a), new Addr(b)) == (a == b), "Addr " + a + " and " + b);
+                check(Unsafe.hashPointer(new Addr(a)) == Unsafe.hashPointer(new Addr(b)) || a != b, "Addr hash " + a);
             }
+            // println prints an address in no object as gc does: its integer.
+            check(Values.address(new Addr(a)).equals("0x" + Long.toHexString(a)), "Addr printed " + a);
         }
     }
 

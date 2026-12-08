@@ -862,14 +862,7 @@ measured gain, so not kept.
 
 **Rest of the plan** (§8.4 item 3):
 
-1. *`Ptr` without the canonical branch.* `Ptr.make` returns the `Flat` itself
-   when all offsets are zero, so `&s[i]` with a dynamic `i` is
-   `phi(Flat, virtual Ptr)`, and escape analysis materializes the `Ptr` at that
-   merge: the 128 B of `nbody`'s `bj`. Allowing a non-canonical zero-offset
-   `Ptr` (`Ptr.same` and `hashPointer` compare by location already; the
-   consumers that need the canonical object, finalizers and weak pointers,
-   canonicalize) removes the branch for addresses, receivers and arguments
-   alike.
+1. *`Ptr` without the canonical branch.* Done: §8.9.
 2. *Result destinations.* A struct result written into a caller-provided
    location (`p.pos = f()` stores into the element) instead of a fresh `Flat`.
 3. *Struct field classes.* A struct of ≤ 8 scalar fields as a generated class
@@ -882,3 +875,73 @@ measured gain, so not kept.
 5. *Boxed float arguments at a call boundary.* `nbody`'s JFR profile with
    the `Ptr` gone (the split build above) shows `Double` (30 % of sampled bytes) from the `Object[]`
    arguments of not-yet-inlined calls (`advance(bs, 0.01)`): §8.4 item 4.
+
+### 8.9 Lane perf-ptr (2026-12-08): a pointer at a run-time offset is always a `Ptr`
+
+**Cause.** `Ptr.make` returned the `Flat` itself when all three offsets were
+zero, so `&s[i]` with a run-time `i` was `phi(Flat, new Ptr)`. A merge of a
+virtual object with a real one makes partial escape analysis materialize the
+`Ptr` on every path, even where the offset is never zero (`nbody`'s `bj :=
+&bs[j]`, `j ≥ 1`): 128 B a pair in `nbody`'s inner loop (§8.8). A single
+pointer local in a loop escaped this (the merge was duplicated away); two
+pointers live across an inner loop did not.
+
+**Change.** A node that builds a pointer from run-time offsets
+(`Mem.pointerAt`: `&s[i]`, `&a[i]`, `&p.f` through a `Ptr`, `(*[N]T)(s)`)
+always builds a `Ptr`, also at an object's start. Where the offsets are
+constants (`&x`, `&p.f` through a `Flat`) and in the runtime, `Ptr.make`
+keeps the canonical form: its branch folds there. The start of an object
+therefore has two representations, so pointer identity is the location
+(referent and offsets), never the Java object, and it lives in `Ptr`:
+`Ptr.same` (equality; it now matches a `Flat` with a zero `Ptr`),
+`Unsafe.hashPointer` (hash), `Values.address` (`println` and panic
+addresses; it was the identity of the `Ptr` instance, so two `&s[1]` printed
+apart), and `Ptr.start` (the start-of-object fast paths of `Unsafe.add`,
+`PtrConvCache`, `PtrConv.isIdentity` and `Descriptors.typeOf`). The record's
+own `equals`/`hashCode` are structural. `graalgo.go.canonicalPtr` restores the
+canonical form at those nodes (A/B, the guard's plant).
+
+**Consumers audited** (all read a pointer by referent and offsets, or go
+through `Ptr.same`/`hashPointer`): `==`/`!=`, `switch`, comparable type
+parameters (`Arith`, `Values.equal`), interface equality and hashing, map
+keys plain and inside struct/array/interface keys (`MapKeys`, `KeyPlan`),
+`atomic.Pointer`/`atomic.Value` compare-and-swap, `uintptr`/`%p`/`reflect`
+(`Unsafe.toInt`), unsafe conversions and their caches (`PtrConv` keys a zero
+`Ptr` as a shape of its own), finalizers and cleanups (`Finalizers.locate`),
+weak pointers (keyed by referent and offset), `sync`'s semaphores and notify
+lists, timers, method receivers including promoted ones (`Receivers`),
+crypto/chacha intrinsics, interop (`GoStruct` identity). A slice with a
+length and no storage yet (a header written word by word through `unsafe`)
+keeps the canonical answer on an interpreter-only branch.
+
+| ms, best round (median of interleaved reps) | gc | canonical | `Ptr` always |
+|---|---:|---:|---:|
+| `nbody`, 5 reps, load 16→6 | 4.76 | 9.77 | 7.80 |
+| `nbody`, 5 reps, load 24–27 | 4.89 | 10.35 | 8.47 |
+| `structs`, 5 reps, load 16→6 | 0.240 | 0.561 | 0.526 |
+| `structs`, 5 reps, load 24–27 | 0.246 | 0.899 | 0.545 |
+
+`nbody` 2.1× → 1.6× gc (−20 %; the pre-change build measured 9.96 ms in
+the same hour). `structs` −6 % on the quieter run; under
+load the canonical leg degraded far more (0.84–1.07 ms) than the new one. A
+one-rep sweep of the other 26 programs (load 9–11, then 27–31): best-round
+ratios new/canonical 0.96–1.06 except `sliceappend` 1.28, `sort` 1.53 and
+`strconv` 2.34 under the second half's load; re-run with 3 reps (load 27–30)
+those three are 1.01, 0.83 and 0.93: noise, no regression.
+
+The split pointer locals of §8.8 removed the same allocation and bought no
+time; this change does, with the deref and address nodes unchanged — only
+the merge is gone. (Why the split lost the gain was not diagnosed further:
+it changed every pointer local's nodes and frame slots.)
+
+**Guards.** [peguard](../../test/jit/peguard/main.go) `guardPtrs` (two
+pointer locals across an inner loop, the start included) must be compiled
+and allocate under a byte an element over 100 passes;
+[run_pe_guard.sh](../../test/jit/run_pe_guard.sh) plants
+`graalgo.go.canonicalPtr`, under which `guardPtrs` must allocate and
+`guardValues` not (and `keepDeadSlots` separately for `guardValues`).
+[ptr_identity.go](../../test/m1w13/programs/ptr_identity.go) (the m1w13
+gate, gc as oracle) compares the two representations of one location through
+every consumer above; a `Ptr.same` without the `Flat` arm diverges on most of
+its lines. `ValueEqualityTest` checks `same`, `hashPointer`, `address` and
+`start` over every representation (canonical, `Ptr`, view) of every location.

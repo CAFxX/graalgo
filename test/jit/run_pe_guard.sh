@@ -17,9 +17,10 @@
 #     helper into JDK code, or a frame that escapes PE), or
 #   - the program output differs from test/jit/peguard/expected.txt
 #     (gc's output, recorded with `go run`) — it includes whether the
-#     compiled guardValues allocates (runtime.MemStats.TotalAlloc over
-#     409,600 elements: gc 0, the regression about 100 bytes each, the
-#     bound 1 byte; docs/arch/performance.md §8.8);
+#     compiled guardValues and guardPtrs allocate (runtime.MemStats.TotalAlloc
+#     over 409,600 and 25,600 elements: gc 0, the regressions about 100 bytes
+#     an element and 128 bytes a pair, the bound 1 byte an element;
+#     docs/arch/performance.md §8.8, §8.9);
 # the hot mode also fails when a guard* function or an OSR loop never
 # finishes compiling (a silent fallback to the interpreter is a
 # regression too). Compilation is synchronous (BackgroundCompilation=
@@ -44,7 +45,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/infra.sh
 . "$HERE/../lib/infra.sh"
 ROOT="$GRAALGO_ROOT"
-GUARDS="guardCall guardLoop guardIface guardStruct guardValues guardAppend guardMap guardDefer guardUnsafe"
+GUARDS="guardCall guardLoop guardIface guardStruct guardValues guardPtrs guardAppend guardMap guardDefer guardUnsafe"
 
 infra_setup_go
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
@@ -128,16 +129,22 @@ if [ "$fail" -eq 0 ]; then
   else
     fail=0
   fi
-  # The allocation check's planted violation: without dead-slot clearing
-  # (graalgo.go.keepDeadSlots) the compiled guardValues allocates.
+  # The allocation checks' planted violations, one run each, so that each
+  # proves its own check can fail: without dead-slot clearing
+  # (graalgo.go.keepDeadSlots) the compiled guardValues allocates (and so does
+  # guardPtrs); with the canonical pointer at a run-time offset
+  # (graalgo.go.canonicalPtr) the compiled guardPtrs does and guardValues not.
   if [ "$fail" -eq 0 ]; then
     run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true 2>/dev/null
-    if grep -qx 'guardValues allocation-free: false' "$WORK/keepdead.out"; then
-      fail=0
-    else
-      echo "peguard: the planted violation (keepDeadSlots) still reports guardValues allocation-free — the allocation check cannot fail" >&2
-      fail=1
-    fi
+    run_mode canonptr -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.canonicalPtr=true 2>/dev/null
+    fail=0 # run_mode failed them on the planted output; the verdict is the lines below
+    for want in 'keepdead guardValues false' 'canonptr guardPtrs false' 'canonptr guardValues true'; do
+      set -- $want
+      if ! grep -qx "$2 allocation-free: $3" "$WORK/$1.out"; then
+        echo "peguard: under the planted violation $1, $2 allocation-free is not $3 — the allocation check cannot fail" >&2
+        fail=1
+      fi
+    done
   fi
 fi
 

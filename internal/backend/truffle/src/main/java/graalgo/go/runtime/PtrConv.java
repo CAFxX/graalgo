@@ -56,7 +56,8 @@ public abstract sealed class PtrConv {
      * {@code Unsafe.typed} and {@code convertSliced} return {@code p}.
      */
     static boolean isIdentity(Object p, GoType u) {
-        return p instanceof Flat f && f.type != null && f.type.startsWith(u);
+        Flat f = Ptr.start(p);
+        return f != null && f.type != null && f.type.startsWith(u);
     }
 
     /** The conversion of {@code p}, or {@link #MISS}. {@code p} is not null. */

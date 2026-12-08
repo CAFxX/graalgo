@@ -123,6 +123,8 @@ public final class Unsafe {
             return 0;
         } else if (p instanceof Addr a) {
             return Long.hashCode(a.v());
+        } else if (Ptr.start(p) instanceof Flat f) {
+            return System.identityHashCode(f);
         } else if (!(p instanceof Ptr) && !(p instanceof View)) {
             return System.identityHashCode(p);
         }
@@ -313,14 +315,15 @@ public final class Unsafe {
      * no boundary; the rest is {@link #addSlow}.
      */
     public static Object add(Node n, Object p, long delta) {
-        if (delta == 0 && (p instanceof Flat || p instanceof View)) {
+        Flat f = Ptr.start(p);
+        if (delta == 0 && (f != null || p instanceof View)) {
             return p;
         } else if (p instanceof View v) {
             long off = v.off() + delta;
             if (off >= 0 && off <= extent(v.obj())) {
                 return pointer(v.obj(), off);
             }
-        } else if (p instanceof Flat f && delta > 0 && delta <= extent(f)) {
+        } else if (f != null && delta > 0 && delta <= extent(f)) {
             return new View(f, delta);
         }
         return addSlow(n, p, delta);

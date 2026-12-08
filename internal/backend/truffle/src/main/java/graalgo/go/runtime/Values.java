@@ -3,6 +3,7 @@ package graalgo.go.runtime;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import graalgo.go.types.GoType;
 import graalgo.go.types.GoType.Field;
+import graalgo.go.values.Addr;
 import graalgo.go.values.Complex;
 import graalgo.go.values.Flat;
 import graalgo.go.values.Iface;
@@ -343,7 +344,7 @@ public final class Values {
             }
             case GoType.SLICE -> {
                 Slice s = (Slice) v;
-                ascii(out, "[" + s.len() + "/" + s.cap() + "]" + address(s.base()));
+                ascii(out, "[" + s.len() + "/" + s.cap() + "]" + address(Unsafe.sliceData(s)));
             }
             case GoType.INTERFACE -> {
                 Iface i = (Iface) v;
@@ -360,8 +361,22 @@ public final class Values {
         }
     }
 
-    /** A stand-in for a machine address: nil is 0x0, anything else a stable fake. */
-    private static String address(Object o) {
-        return o == null ? "0x0" : "0xc" + String.format("%09x", System.identityHashCode(o));
+    /**
+     * A stand-in for a machine address, shaped like a gc heap pointer ({@code 0xc000…}): nil is
+     * {@code 0x0}; a pointer into a flat object is its referent's identity hash scaled to 16-byte
+     * granules plus the gc byte offset, so every representation of one location prints alike
+     * ({@link Ptr}); an address in no object ({@link Addr}) is its integer, as gc prints it;
+     * anything else is its own identity hash, scaled the same way. Not a real address — the
+     * JVM has none to give.
+     */
+    public static String address(Object o) {
+        if (o == null) {
+            return "0x0";
+        } else if (o instanceof Addr a) {
+            return "0x" + Long.toHexString(a.v());
+        }
+        boolean flat = Unsafe.isFlatPointer(o);
+        long granule = (long) System.identityHashCode(flat ? Unsafe.referent(o) : o) << 4;
+        return "0x" + Long.toHexString(0xc000000000L | (granule + (flat ? Unsafe.offset(o) : 0)));
     }
 }

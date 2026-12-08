@@ -430,7 +430,7 @@ public final class GoProcess {
             s = new String(Values.format(new GoType[] {u}, new Object[] {v.data}, false), StandardCharsets.UTF_8);
             return t.isNamed() ? t.str() + "(" + s + ")" : s;
         }
-        return "(" + t.str() + ") " + address(v.data);
+        return "(" + t.str() + ") " + Values.address(v.data);
     }
 
     /**
@@ -473,19 +473,6 @@ public final class GoProcess {
         } catch (graalgo.runtime.Goexit g) {
             return "panic while printing panic value: runtime.Goexit called";
         }
-    }
-
-    /**
-     * An address-like rendering of a data word, shaped like a gc heap pointer
-     * ({@code 0xc000…}): the object's identity hash scaled to 16-byte granules; {@code 0x0}
-     * for nil. Not a real address — the JVM has none to give — but distinct per object.
-     */
-    private static String address(Object data) {
-        Object o = data instanceof graalgo.go.values.Ptr p ? p.obj() : data;
-        if (o == null) {
-            return "0x0";
-        }
-        return "0x" + Long.toHexString(0xc000000000L | ((long) System.identityHashCode(o) << 4));
     }
 
     /**

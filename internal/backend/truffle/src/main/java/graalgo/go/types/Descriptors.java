@@ -5,6 +5,7 @@ import graalgo.go.types.GoType.Field;
 import graalgo.go.types.GoType.IMethod;
 import graalgo.go.types.GoType.Leaf;
 import graalgo.go.values.Flat;
+import graalgo.go.values.Ptr;
 import graalgo.go.values.Slice;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -119,7 +120,7 @@ public final class Descriptors {
     public static GoType typeOf(Object word) {
         if (word instanceof GoType t) {
             return t;
-        } else if (word instanceof Flat f && f.type != null && f.type.imageLayout) {
+        } else if (Ptr.start(word) instanceof Flat f && f.type != null && f.type.imageLayout) {
             return (GoType) f.refs[f.refs.length - 1];
         }
         return null;
