@@ -231,19 +231,35 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `SetMaxThreads`) record and report their settings but steer nothing (the
   JVM's heap flags size the heap); `WriteHeapDump` writes nothing.
 - **Signals:** `os/signal` works over the JVM's own signal handlers
-  ([Signals.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java)):
-  `Notify`, `Stop`, `Ignore`, `Reset` and `NotifyContext` behave as under gc
-  for every signal the JVM lets a program take. SIGQUIT, SIGILL, SIGFPE and
-  SIGSEGV are the JVM's: asking for one is a fatal error naming it, and so is
-  `Notify` with no signals (all of them; BUG-0255). Dispositions are
+  ([Signals.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java),
+  whose header lists what the JVM uses itself): `Notify`, `Stop`, `Ignore`,
+  `Reset` and `NotifyContext` behave as under gc for every standard signal but
+  those below, SIGUSR2 included (graalgo-bundle-run moves HotSpot's
+  thread-suspension signal to real-time signal 61). Dispositions are
   process-global, as under gc, so contexts that share a JVM (the batch gates)
-  share them. A signal with no `Notify` that gc catches and drops is dropped
-  by a program run as its own process (SIGPROF and the real-time signals
-  excepted, BUG-0285); SIGHUP, SIGINT and SIGTERM end it through the JVM's
-  shutdown path, with the status a shell reports, not by the signal, until a
-  `Notify` and a `Stop`, after which they end it by the signal. A process started with
-  SIGHUP or SIGINT ignored (`nohup`) keeps them ignored until `Notify` asks, as
-  under gc. An embedding host keeps its own dispositions.
+  share them. Where this differs from gc:
+  - `Notify` of SIGQUIT, SIGILL, SIGBUS, SIGFPE or SIGSEGV is a fatal error
+    naming it, and so is `Notify` with no signals (all of them) and `Notify`
+    of a real-time signal (BUG-0255). `Ignore` of SIGILL, SIGBUS, SIGFPE or
+    SIGSEGV is recorded, but one sent by `kill` still crashes the JVM.
+  - A SIGQUIT nobody ignored prints the JVM's thread dump on standard output
+    and the program goes on (gc: goroutine dump, exit 2). SIGILL, SIGTRAP,
+    SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSTKFLT and SIGSYS sent by `kill` and
+    not asked for end the program by the signal or with the JVM's crash
+    report, without gc's report and status 2.
+  - A real-time signal nobody asked for ends the program (BUG-0285). 61 and
+    62 are the JVM's: 62 does nothing, and a 61 sent by `kill` does nothing
+    but make the JVM print a warning on standard output.
+  - An embedding host keeps its own dispositions: nothing is taken before the
+    program asks, and `Notify` of SIGUSR2 is a fatal error unless the host's
+    JVM was started with `_JAVA_SR_SIGNUM=61` (as
+    `graalgo-bundle-run --host` does).
+
+  A program run as its own process starts with gc's dispositions: a signal gc
+  drops is dropped, and SIGHUP, SIGINT and SIGTERM end it by the signal (a
+  flight recording with a file name is written first). A process started with
+  SIGHUP or SIGINT ignored (`nohup`) keeps them ignored until `Notify` asks,
+  as under gc.
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses
@@ -277,7 +293,8 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `Process.Wait` work without process handles (no pidfd).
 - **SIGPIPE:** a write to a broken stdout/stderr pipe ends the process with
   exit status 141, the status a shell reports for death by SIGPIPE; the
-  process does not die of the signal.
+  process does not die of the signal. With SIGPIPE asked for or ignored the
+  write fails with `EPIPE`, as under gc.
 - **`reflect.StructOf` types have no promoted methods**; upstream supports
   them only for some embedded-field shapes and panics for the rest.
 - **GODEBUG:** the runtime's own settings are `panicnil` only (the default

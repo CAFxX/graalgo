@@ -31,6 +31,12 @@ public final class Environ {
 
     /** The environment of a context whose policy allows {@code allowed}, in this process. */
     public static Environ of(Map<String, String> allowed) {
+        if (Boolean.getBoolean("graalgo.srSignumAdded")) {
+            // graalgo-bundle-run's, for the JVM (graalgo.syscall.Signals): the program was not
+            // started with it, and its children get their own.
+            allowed = new TreeMap<>(allowed);
+            allowed.remove("_JAVA_SR_SIGNUM", System.getenv("_JAVA_SR_SIGNUM"));
+        }
         byte[] block = new byte[0];
         if (!allowed.isEmpty()) {
             try {

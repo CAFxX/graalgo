@@ -8,8 +8,8 @@ import graalgo.syscall.Signals;
 /**
  * The runtime half of {@code os/signal} (upstream runtime/sigqueue.go), here {@link Signals}:
  * the JVM's own signal handlers feed the queue {@code signal_recv} drains. Registered in
- * {@code internal/toolexec/intrinsics/registry.txt}; a signal the JVM owns (SIGQUIT, SIGSEGV,
- * ...) cannot be enabled, which is a fatal error naming it, never a silent no-op.
+ * {@code internal/toolexec/intrinsics/registry.txt}; a signal the JVM owns cannot be enabled,
+ * which is a fatal error naming it, never a silent no-op.
  */
 final class SignalIntrinsics {
     private SignalIntrinsics() {}

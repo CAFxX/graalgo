@@ -71,9 +71,18 @@ case "${1:-}" in
     MAIN="$3"
     shift 3 ;;
 esac
+# HotSpot suspends threads (JFR's sampler) with SIGUSR2, which is a Go program's
+# to Notify or Ignore (graalgo.syscall.Signals): the JVM gets a real-time signal
+# instead. Only an environment variable says so; the language hides the one this
+# script added from the program. A value already set stays.
+SR=()
+if [ -z "${_JAVA_SR_SIGNUM+set}" ]; then
+  export _JAVA_SR_SIGNUM=61
+  SR=(-Dgraalgo.srSignumAdded=true)
+fi
 # shellcheck disable=SC2086
 exec "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData -XX:G1HeapRegionSize=32m \
   -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 ${GRAALGO_JAVA_OPTS:-} \
-  --sun-misc-unsafe-memory-access=allow \
+  --sun-misc-unsafe-memory-access=allow "${SR[@]}" \
   -Djava.io.tmpdir="${TMPDIR:-/tmp}" \
   -cp "$CP" "$MAIN" "$@"

@@ -5,11 +5,15 @@
 // nobody asked for is dropped where gc drops it (SIGUSR1), and a SIGTERM let go
 // again by Stop ends the program. Which signals a child process inherits as
 // ignored after each of Notify, Stop, Ignore and Reset, from a parent started
-// with ignores and from one without.
+// with ignores and from one without. Every signal a program can take is handed
+// over when sent with kill, SIGUSR2 under a flight recording included (the JVM's
+// sampler must not suspend with it), and SIGPIPE asked for or ignored turns a
+// broken stdout into an error.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -50,12 +54,13 @@ func childIgnores() uint64 {
 
 // dispositions walks signals of every class through Notify, Stop, Ignore and
 // Reset, printing after each step what Ignored reports and what a child gets.
-// SIGBUS and SIGKILL are ones Ignore leaves alone. SIGQUIT, which graalgo's JVM
-// keeps from Notify, SIGKILL and a real-time signal are only ever ignored.
+// SIGBUS, SIGPROF and SIGKILL are ones Ignore leaves alone. SIGQUIT and SIGBUS,
+// which graalgo's JVM keeps from Notify, SIGKILL and a real-time signal are only
+// ever ignored.
 func dispositions() {
-	notified := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGBUS, syscall.SIGUSR1,
-		syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP}
-	all := append([]os.Signal{syscall.SIGQUIT, syscall.SIGKILL, syscall.Signal(40)}, notified...)
+	notified := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGUSR1, syscall.SIGUSR2,
+		syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP, syscall.SIGPROF}
+	all := append([]os.Signal{syscall.SIGQUIT, syscall.SIGBUS, syscall.SIGKILL, syscall.Signal(40)}, notified...)
 	c := make(chan os.Signal, 1)
 	show := func(step string) {
 		child := childIgnores()
@@ -82,10 +87,91 @@ func dispositions() {
 	}
 }
 
+// received is the number of the signal c is handed.
+func received(c chan os.Signal) int {
+	select {
+	case s := <-c:
+		return int(s.(syscall.Signal))
+	case <-time.After(10 * time.Second): // only bounds a failure
+		return -1
+	}
+}
+
+// delivered sends each signal a program can take to itself: asked for, it is
+// handed over; ignored, it does nothing. SIGPROF is never handed over (gc's
+// runtime keeps it for its profiler).
+func delivered() {
+	fmt.Print("delivered:")
+	for _, s := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTRAP, syscall.SIGABRT,
+		syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGALRM, syscall.SIGTERM, syscall.SIGSTKFLT,
+		syscall.SIGCHLD, syscall.SIGCONT, syscall.SIGURG, syscall.SIGXCPU, syscall.SIGXFSZ, syscall.SIGVTALRM,
+		syscall.SIGWINCH, syscall.SIGIO, syscall.SIGPWR, syscall.SIGSYS} {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, s)
+		syscall.Kill(syscall.Getpid(), s)
+		fmt.Print(" ", received(c))
+		signal.Stop(c)
+		if s != syscall.SIGCHLD { // ignoring it would also give up waiting for children
+			signal.Ignore(s)
+			syscall.Kill(syscall.Getpid(), s)
+			signal.Reset(s)
+		}
+	}
+	prof, usr1 := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	signal.Notify(prof, syscall.SIGPROF)
+	syscall.Kill(syscall.Getpid(), syscall.SIGPROF)
+	signal.Notify(usr1, syscall.SIGUSR1)
+	syscall.Kill(syscall.Getpid(), syscall.SIGUSR1)
+	received(usr1) // a SIGPROF sent before it would have arrived by now
+	signal.Stop(prof)
+	fmt.Println(" SIGPROF", len(prof))
+}
+
+// profiled runs under a flight recording: its sampler suspends threads while
+// the program holds SIGUSR2, which must see none of that. It ends by a SIGINT
+// nobody ever asked for (delivered leaves it alone), and the recording survives
+// that.
+func profiled() {
+	delivered()
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGUSR2)
+	var keep [][]byte
+	for start := time.Now(); time.Since(start) < 500*time.Millisecond; { // gives the sampler periods to hit
+		keep = append(keep[:0], make([]byte, 4096))
+	}
+	signal.Stop(c)
+	fmt.Println("profiled: unsent SIGUSR2", len(c), len(keep))
+	syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	time.Sleep(10 * time.Second) // only bounds a failure
+	fmt.Println("profiled: outlived SIGINT")
+}
+
+// brokenPipe has a standard output nobody reads. It ends by a SIGTRAP let go
+// again by Stop.
+func brokenPipe() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGPIPE)
+	_, err := os.Stdout.WriteString("lost\n")
+	fmt.Fprintln(os.Stderr, "pipe: asked for,", err, received(c))
+	signal.Stop(c)
+	signal.Ignore(syscall.SIGPIPE)
+	_, err = os.Stdout.WriteString("lost\n")
+	fmt.Fprintln(os.Stderr, "pipe: ignored,", err)
+	signal.Notify(c, syscall.SIGTRAP)
+	signal.Stop(c)
+	syscall.Kill(syscall.Getpid(), syscall.SIGTRAP)
+	time.Sleep(10 * time.Second) // only bounds a failure
+	fmt.Fprintln(os.Stderr, "pipe: outlived SIGTRAP")
+}
+
 // stopped asks for SIGTERM and lets it go again.
 func stopped() {
-	syscall.Kill(syscall.Getpid(), syscall.SIGUSR1) // nobody asked: dropped
-	fmt.Println("stopped: survived SIGUSR1")
+	for _, s := range []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGALRM,
+		syscall.SIGCHLD, syscall.SIGURG, syscall.SIGXCPU, syscall.SIGXFSZ, syscall.SIGVTALRM, syscall.SIGPROF,
+		syscall.SIGWINCH, syscall.SIGIO, syscall.SIGPWR, syscall.Signal(62)} {
+		syscall.Kill(syscall.Getpid(), s) // nobody asked: dropped
+	}
+	fmt.Println("stopped: survived the unasked")
 	c := make(chan os.Signal, 1)
 	signal.Ignore(syscall.SIGINT)
 	signal.Notify(c, syscall.SIGINT) // asking overrides the program's own Ignore
@@ -114,6 +200,36 @@ func selfExec() {
 	out, err = exec.Command(exe, "stopped").CombinedOutput()
 	fmt.Print(string(out))
 	fmt.Println("self exec", err)
+
+	// A flight recording for graalgo's JVM; gc reads no such variable.
+	dir, err := os.MkdirTemp("", "sys_signal")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	recording := filepath.Join(dir, "profiled.jfr")
+	cmd := exec.Command(exe, "profiled")
+	cmd.Env = append(os.Environ(), "GRAALGO_JAVA_OPTS="+os.Getenv("GRAALGO_JAVA_OPTS")+
+		" -Xlog:jfr*=off -XX:StartFlightRecording=settings=profile,filename="+recording)
+	out, err = cmd.CombinedOutput()
+	fmt.Print(string(out))
+	fmt.Println("self exec", err)
+	st, serr = os.Stat(recording)
+	fmt.Println("recording kept", errors.Is(serr, os.ErrNotExist) || serr == nil && st.Size() > 0)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		panic(err)
+	}
+	r.Close()
+	var report strings.Builder
+	cmd = exec.Command(exe, "pipe")
+	cmd.Stdout, cmd.Stderr = w, &report
+	err = cmd.Run()
+	w.Close()
+	said, _, _ := strings.Cut(report.String(), "SIGTRAP: trace trap") // gc's crash report
+	fmt.Print(said)
+	fmt.Println("pipe: ended", err != nil)
 }
 
 func main() {
@@ -123,9 +239,15 @@ func main() {
 			child()
 		case "stopped":
 			stopped()
+		case "profiled":
+			profiled()
+		case "pipe":
+			brokenPipe()
 		}
 		return
 	}
+	_, set := os.LookupEnv("_JAVA_SR_SIGNUM") // the launcher's, not the program's
+	fmt.Println("launcher variable", set)
 	selfExec()
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, syscall.SIGUSR1)

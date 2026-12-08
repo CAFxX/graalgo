@@ -8,6 +8,7 @@ import graalgo.go.values.Flat;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
 import graalgo.language.GoContext;
+import graalgo.syscall.Signals;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -47,14 +48,16 @@ final class OsIntrinsics {
     }
 
     /**
-     * {@code os.sigpipe}: gc raises SIGPIPE at itself after a write to a broken stdout or
-     * stderr pipe, and the process dies of the signal. A JVM cannot die of SIGPIPE (HotSpot
-     * owns the handler), so the process exits with the status a shell reports for that death,
-     * 128 + SIGPIPE (docs/arch/limitations.md).
+     * {@code os.sigpipe}: after a write to a broken stdout or stderr pipe gc's process dies of
+     * SIGPIPE, unless the program asked for the signal or ignores it. The JVM owns the handler,
+     * so the death is an exit with the status a shell reports for it, 128 + SIGPIPE
+     * (docs/arch/limitations.md).
      */
     @TruffleBoundary
     static void os_sigpipe(Node node) {
-        RuntimeIntrinsics.syscall_Exit(node, 128 + 13);
+        if (Signals.brokenPipeEnds()) {
+            RuntimeIntrinsics.syscall_Exit(node, 128 + 13);
+        }
     }
 
     /**
