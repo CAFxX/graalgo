@@ -162,9 +162,11 @@ public final class CancelProbe {
         int parked = Integer.getInteger("cancelprobe.parked", mode.equals("carrier") ? PARKED_CARRIER : PARKED_THREAD);
         ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
         PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8);
+        // The launchers' standard descriptors: the program's read of stdin is read(2), which a
+        // cancel must abort. A host stream's read cannot be (BUG-0340; LifecycleProbe).
         Context context = GoPolyglot.newContextBuilder(4,
                 new String[] {exe, ready.toString(), scenario, Integer.toString(parked)})
-                .err(err).build();
+                .option("go.Stdio", "process").err(err).build();
         Source source = Source.newBuilder(GoLanguage.ID, ByteSequence.create(bundle), exe)
                 .mimeType(GoLanguage.BUNDLE_MIME).buildLiteral();
         AtomicReference<Throwable> ended = new AtomicReference<>();
