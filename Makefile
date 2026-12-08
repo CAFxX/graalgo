@@ -712,7 +712,7 @@ java-test-lists-check:
 JAVA_TIMED := graalgo.jfr.JfrEventsTest graalgo.sched.JfrParkCostTest
 test-java-fast: java-test-classes java-test-lists-check
 	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS) $(COVERAGE_AGENT))
-	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(filter-out $(JAVA_TIMED),$(JAVA_FAST_RUNTIME)),$(JT_TRUFFLE_PROPS) $(COVERAGE_AGENT))
+	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(filter-out $(JAVA_TIMED),$(JAVA_FAST_RUNTIME)),$(COVERAGE_AGENT))
 	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_TIMED),)
 
 # The goroutine-mode matrix (GG-0074; per-push in `make all`). Carrier mode is

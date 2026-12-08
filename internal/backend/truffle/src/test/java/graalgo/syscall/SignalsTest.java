@@ -1,7 +1,6 @@
 package graalgo.syscall;
 
 import graalgo.sched.SchedulerCore;
-import graalgo.test.Bundles;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -197,8 +196,8 @@ public final class SignalsTest {
     }
 
     /** graalgo-bundle-run blocks exactly the signals a process of its own expects blocked. */
-    public void testTheLauncherBlocksWhatAProcessOfItsOwnTakes() throws IOException {
-        String script = Files.readString(Bundles.repo().resolve("internal/backend/graalgo-bundle-run"));
+    public void testTheLauncherBlocksWhatAProcessOfItsOwnTakes() throws Exception {
+        String script = Files.readString(launcher());
         Matcher m = Pattern.compile("--block-signal=([0-9,]+)").matcher(script);
         check(m.find(), "graalgo-bundle-run has no --block-signal list");
         long set = 0;
@@ -208,6 +207,22 @@ public final class SignalsTest {
         check(set == Signals.LAUNCHER_BLOCKED, "the launcher blocks " + Long.toHexString(set) + ", Signals expects "
                 + Long.toHexString(Signals.LAUNCHER_BLOCKED));
         check(!m.find(), "graalgo-bundle-run has a second --block-signal list");
+    }
+
+    /**
+     * graalgo-bundle-run, found above this class's class directory: every runner of the class (the
+     * module's, the pin audit's child JVM) runs it from the checkout it was compiled in.
+     */
+    private static Path launcher() throws Exception {
+        Path dir = Path.of(SignalsTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        for (; dir != null; dir = dir.getParent()) {
+            Path script = dir.resolve("internal/backend/graalgo-bundle-run");
+            if (Files.isRegularFile(script)) {
+                return script;
+            }
+        }
+        throw new IllegalStateException("no internal/backend/graalgo-bundle-run above " + SignalsTest.class
+                .getProtectionDomain().getCodeSource().getLocation());
     }
 
     private static void check(boolean ok, String what) {
