@@ -482,15 +482,21 @@ public final class JfrEventsTest {
     // nanoCost budgets vs a 0.80 ratio gate that could never catch a
     // realistic regression).
 
-    /** Spawns n yielders and waits for quiescence. */
+    /**
+     * Spawns n yielders and waits for quiescence. A goroutine of the one P spawns them, so all n
+     * are queued before the first yields, however slow the host is: a yield with nothing else to
+     * run keeps the P and is no park.
+     */
     private void runYielders(SchedulerCore sched, int n, int yields) throws Exception {
-        for (int i = 0; i < n; i++) {
-            sched.spawn(() -> {
-                for (int j = 0; j < yields; j++) {
-                    SchedulerCore.current().yieldCurrent();
-                }
-            });
-        }
+        sched.spawn(() -> {
+            for (int i = 0; i < n; i++) {
+                sched.spawn(() -> {
+                    for (int j = 0; j < yields; j++) {
+                        SchedulerCore.current().yieldCurrent();
+                    }
+                });
+            }
+        });
         awaitQuiescence(sched, 120000);
     }
 
