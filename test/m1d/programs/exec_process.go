@@ -134,18 +134,34 @@ func execSignals() {
 	err = c.Wait()
 	fmt.Println("ctx", err, ctx.Err())
 
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel2()
-	c = exec.CommandContext(ctx2, "sh", "-c", "sleep 60")
-	c.Cancel = func() error { return c.Process.Signal(syscall.SIGTERM) }
-	c.WaitDelay = time.Second
-	err = c.Run()
-	fmt.Println("timeout", err)
+	expired, release := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer release()
+	fmt.Println("expired", exec.CommandContext(expired, "true").Start())
+	timeout()
 
 	c = exec.Command("sh", "-c", "exit 0")
 	c.Run()
 	p, err := os.FindProcess(c.Process.Pid)
 	fmt.Println(p != nil, err)
+}
+
+// timeout lets a context's deadline end a running child. Load can delay Start
+// past the deadline, which it then reports without starting anything: the
+// deadline doubles until the child was started inside it.
+func timeout() {
+	for d := 100 * time.Millisecond; ; d *= 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		c := exec.CommandContext(ctx, "sleep", "60")
+		c.Cancel = func() error { return c.Process.Signal(syscall.SIGTERM) }
+		c.WaitDelay = time.Second
+		err := c.Start()
+		if errors.Is(err, context.DeadlineExceeded) && d < time.Minute {
+			continue
+		}
+		fmt.Println("timeout", err, c.Wait(), ctx.Err())
+		return
+	}
 }
 
 func execSections() {
