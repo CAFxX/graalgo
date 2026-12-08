@@ -8,11 +8,20 @@ import java.lang.invoke.VarHandle;
  * and — in carrier mode — its continuation and the goroutine-local values a carrier swaps in on
  * mount (ADR-0018).
  *
- * <p>Park/unpark is a permit plus a {@link #status}: an unpark leaves the permit and, when the
- * goroutine is {@link #WAITING}, moves it to {@link #RUNNABLE} by CAS and enqueues it — the CAS
- * decides who enqueues, so a goroutine is in at most one queue. A parker publishes {@link
- * #PARKING} or {@link #WAITING} before it reads the permit again (both sides sequentially
- * consistent), so a wake is never lost.
+ * <p>Park/unpark is a permit plus a {@link #status}, both in one atomic word: an unpark leaves
+ * the permit and, when the goroutine is {@link #WAITING}, claims the wake ({@link #claimWake}: the
+ * CAS from {@code WAITING} with the permit to {@link #RUNNABLE}, which consumes the permit) and
+ * enqueues it — the CAS decides who enqueues, so a goroutine is in at most one queue. A parker
+ * publishes {@link #PARKING} or {@link #WAITING} before it reads the permit again (both sides
+ * sequentially consistent), so a wake is never lost.
+ *
+ * <p>One word, not two, because {@code WAITING} recurs: with the permit in a word of its own, a
+ * waker (or the parker's carrier) that read "permit pending" and then lost the CPU could win the
+ * {@code WAITING → RUNNABLE} CAS of the goroutine's NEXT wait, after the wake it carried had
+ * already been served and its permit consumed — a spurious resume, after which the goroutine
+ * registers its still-registered wait again and is woken twice (BUG-0350). The claim CAS
+ * requires the permit in the same word, and a {@code WAITING} word holds a permit only for a
+ * wake not served yet.
  */
 public final class GoroutineHandle {
     /** Status: in a run queue, or handed a P and about to run. */
@@ -30,8 +39,11 @@ public final class GoroutineHandle {
     /** Status: its body has returned. */
     static final int DEAD = 6;
 
-    private static final VarHandle STATUS;
-    private static final VarHandle PERMIT;
+    /** The permit bit of {@link #state}, beside the status. */
+    private static final int PERMIT = 8;
+    private static final int STATUS_MASK = PERMIT - 1;
+
+    private static final VarHandle STATE;
     private static final VarHandle GRANTED;
 
     /** {@link #granted} of a bound goroutine that unwound (teardown): no P is handed to it. */
@@ -40,8 +52,7 @@ public final class GoroutineHandle {
     static {
         try {
             MethodHandles.Lookup l = MethodHandles.lookup();
-            STATUS = l.findVarHandle(GoroutineHandle.class, "status", int.class);
-            PERMIT = l.findVarHandle(GoroutineHandle.class, "permit", boolean.class);
+            STATE = l.findVarHandle(GoroutineHandle.class, "state", int.class);
             GRANTED = l.findVarHandle(GoroutineHandle.class, "granted", P.class);
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
@@ -57,8 +68,8 @@ public final class GoroutineHandle {
     public volatile Thread thread;
 
     // ---- scheduling (ADR-0024) ----
-    @SuppressWarnings("unused") private volatile int status = RUNNABLE;
-    @SuppressWarnings("unused") private volatile boolean permit;
+    /** The status, and the {@link #PERMIT} bit of a wake not consumed yet. */
+    @SuppressWarnings("unused") private volatile int state = RUNNABLE;
     /** The P this goroutine runs on while it runs (owner thread only). */
     P p;
     /** Link of the global run queue (scheduler lock). */
@@ -135,33 +146,39 @@ public final class GoroutineHandle {
     }
 
     int status() {
-        return (int) STATUS.getVolatile(this);
+        return (int) STATE.getVolatile(this) & STATUS_MASK;
     }
 
+    /** Moves to status {@code s}; a pending permit stays pending. */
     void setStatus(int s) {
-        STATUS.setVolatile(this, s);
-    }
-
-    boolean casStatus(int expect, int next) {
-        return STATUS.compareAndSet(this, expect, next);
+        int old;
+        do {
+            old = (int) STATE.getVolatile(this);
+        } while (!STATE.compareAndSet(this, old, s | (old & PERMIT)));
     }
 
     /** Leaves the wake permit; true when one was already pending. */
     boolean offerPermit() {
-        return (boolean) PERMIT.getAndSet(this, true);
+        return ((int) STATE.getAndBitwiseOr(this, PERMIT) & PERMIT) != 0;
     }
 
     /** Consumes the wake permit; true when one was pending. */
     boolean takePermit() {
-        return (boolean) PERMIT.getAndSet(this, false);
+        return ((int) STATE.getAndBitwiseAnd(this, ~PERMIT) & PERMIT) != 0;
     }
 
     boolean hasPermit() {
-        return (boolean) PERMIT.getVolatile(this);
+        return ((int) STATE.getVolatile(this) & PERMIT) != 0;
     }
 
-    void clearPermit() {
-        PERMIT.setVolatile(this, false);
+    /**
+     * Claims the wake of a parked goroutine: {@link #WAITING} with a pending permit moves to
+     * {@code next} ({@link #RUNNABLE}: the caller enqueues it; {@link #RUNNING}: a bound parker
+     * keeps its P), the permit consumed. False when the goroutine is not parked or no wake is
+     * pending — or another thread claimed it first.
+     */
+    boolean claimWake(int next) {
+        return STATE.compareAndSet(this, WAITING | PERMIT, next);
     }
 
     /** Hands {@code p} to this bound goroutine; false when it abandoned its wait. */

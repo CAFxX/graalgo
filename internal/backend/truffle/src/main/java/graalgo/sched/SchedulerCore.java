@@ -746,10 +746,9 @@ public final class SchedulerCore {
             throw new AssertionError("graalgo.sched: goroutine " + g.id
                     + " unparked twice for one wait (the first wake's permit is still pending)");
         }
-        if (g.status() != GoroutineHandle.WAITING
-                || !g.casStatus(GoroutineHandle.WAITING, GoroutineHandle.RUNNABLE)) {
+        if (!g.claimWake(GoroutineHandle.RUNNABLE)) {
             // The goroutine is not parked yet: it sees the permit at its park (or its carrier
-            // does, after the yield).
+            // does, after the yield). Or its parker's re-check claimed the wake first.
             return;
         }
         GoroutineHandle w = currentHandle.get();
@@ -881,15 +880,14 @@ public final class SchedulerCore {
     void boundPark(GoroutineHandle h) {
         markBound(h);
         h.setStatus(GoroutineHandle.WAITING);
-        if (h.takePermit() && h.casStatus(GoroutineHandle.WAITING, GoroutineHandle.RUNNING)) {
+        if (h.claimWake(GoroutineHandle.RUNNING)) {
             // Woken before it let go of its P: it keeps it.
             unbind(h);
             return;
         }
-        // Not woken yet, or a waker already enqueued it (the CAS above lost): it waits for a P.
+        // Not woken yet, or a waker already claimed the wake and enqueued it: it waits for a P.
         procs.schedule(detachP(h));
         attachP(h, awaitGrant(h));
-        h.clearPermit();
     }
 
     /**

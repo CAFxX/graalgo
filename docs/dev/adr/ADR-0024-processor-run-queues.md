@@ -46,8 +46,11 @@ detection — is what gc does with processors (Ps) and no central thread.
    > new > preempted holds per P, and nothing waits behind an unbounded
    stream (the 1/61 global check, bounded rings).
 4. **Wake-up protocol.** Park/unpark is a per-goroutine permit plus a
-   status (`RUNNING, PARKING, WAITING, RUNNABLE, SYSCALL, DEAD`); one CAS
-   `WAITING → RUNNABLE` decides who enqueues. Work placed where another P
+   status (`RUNNING, PARKING, WAITING, RUNNABLE, SYSCALL, DEAD`), both in
+   one atomic word; one CAS `WAITING`-with-permit `→ RUNNABLE` decides who
+   enqueues and consumes the permit. One word because `WAITING` recurs: a
+   CAS on the status alone let a waker or carrier that read the permit and
+   then stalled enqueue the goroutine's *next* wait (BUG-0350). Work placed where another P
    could run it calls `wakep`: an idle P goes to a *spinning* carrier
    (at most one new spinner at a time, gc's `nmspinning`); a spinner that
    finds nothing gives its P back, decrements the spinner count and then
@@ -105,7 +108,7 @@ detection — is what gc does with processors (Ps) and no central thread.
 | Invariant | Mechanism | Test |
 |---|---|---|
 | Go code runs only on a thread holding a P; ≤ `cap` such threads | P ownership; `pidleget` only hands out ids `< cap`; `GOMAXPROCS` lowering retires excess Ps at their next schedule point | `SchedulerCoreTest` (cap under load, GOMAXPROCS toggling), `PQueueTest` (release above / retire below a changed cap), `IoSlotsTest`, `CarriersTest`; pin-smoke runs them in thread mode |
-| No lost wake-up | permit + status CAS; parker re-reads the permit after publishing `WAITING`; bound waiters re-read the grant before parking (BUG-0191) | `WakeupRaceStressTest`, `SchedulerCoreTest` unpark-before-park, `CarriersTest` (BUG-0050/0055/0056/0191 forced interleavings), torture battery |
+| No lost wake-up, no spurious one | permit + status in one word, the claim CAS requires the permit (BUG-0350: `SchedulerCoreTest` every interleaving of two waits); parker re-reads the permit after publishing `WAITING`; bound waiters re-read the grant before parking (BUG-0191) | `WakeupRaceStressTest`, `SchedulerCoreTest` unpark-before-park, `CarriersTest` (BUG-0050/0055/0056/0191 forced interleavings), torture battery |
 | No runnable goroutine stranded while a P idles (beyond its P holder's next schedule point: a busy P's ring may wait for its holder, as in gc) | push-then-`wakep` vs spinner's release-then-recheck (both sequentially consistent); a yield wakes a P; a failed carrier start loses no P or goroutine (and while the program ends, a refused start is absorbed) | `PQueueTest` (handshake under every interleaving the threads produce, refused starts, spinner bound), `SchedulerCoreTest.testYieldWakesAnIdleP`; every differential gate (a stranded goroutine hangs its program) |
 | A park returns only for its own wait's one unpark | waker unparks once per registered wait; a second unpark with the permit pending fails fast (teardown exempt) | `SchedulerCoreTest.testSecondUnparkForOneWaitFailsFast`, `TimerTest` (a failing wake neither kills the timer thread nor goes unreported) |
 | Ring never loses or duplicates an entry | owner-only tail; head CAS; thief copies before its CAS | `PQueueTest` model and steal properties (printed seed) |

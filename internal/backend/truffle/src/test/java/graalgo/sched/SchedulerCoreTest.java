@@ -676,6 +676,182 @@ public final class SchedulerCoreTest {
         }
     }
 
+    /**
+     * BUG-0350: a wake is claimed for the wait it belongs to, never for a later one. Every
+     * interleaving of one goroutine's two consecutive waits (each parked through the carrier
+     * yield, the bound thread-mode park or the pinned carrier's bound fallback) with their two
+     * wakers, each step a call to the handle operation the scheduler makes there (unpark: {@link
+     * GoroutineHandle#offerPermit}, then {@link GoroutineHandle#claimWake}; the parker: {@code
+     * takePermit}, {@code PARKING}, {@code WAITING}, its own re-check by {@code claimWake}; a run
+     * or a grant: {@code RUNNING}): no wait ends before its own wake, the goroutine is never
+     * queued twice, no wake is lost and none is left over. The failure it pins (sync_contention
+     * on CI): a waker that left the permit while the goroutine was {@code PARKING} lost the CPU,
+     * the carrier's re-check served that wake, the goroutine parked again — and the waker's late
+     * {@code WAITING → RUNNABLE} CAS enqueued the new wait. Mutation: {@code claimWake} accepts
+     * {@code WAITING} without the permit (the separate permit word it replaced) — red (a wait
+     * ends before its wake); {@code setStatus} drops a pending permit — red (a lost wake).
+     */
+    public void testWakeIsClaimedOnlyForItsOwnWait() {
+        int paths = 0;
+        for (ParkPath first : ParkPath.values()) {
+            for (ParkPath second : ParkPath.values()) {
+                paths += explore(new ParkPath[] {first, second}, new ArrayList<>());
+            }
+        }
+        assertTrue(paths > 2_000, "interleavings explored: " + paths);
+    }
+
+    /** How a park waits: what the scheduler does after the goroutine registered its wait. */
+    private enum ParkPath {
+        /** Carriers.park: the continuation yields; its carrier publishes WAITING and re-checks. */
+        CARRIER,
+        /** Thread mode: boundPark from RUNNING. */
+        THREAD,
+        /** A carrier park whose yield was refused: PARKING, then boundPark. */
+        PINNED
+    }
+
+    /** Depth-first over every interleaving that extends {@code prefix}; returns the paths. */
+    private static int explore(ParkPath[] waits, List<Integer> prefix) {
+        WakeSim sim = new WakeSim(waits);
+        for (int actor : prefix) {
+            sim.step(actor);
+        }
+        int paths = 0;
+        for (int actor = 0; actor < 3; actor++) {
+            if (sim.enabled(actor)) {
+                prefix.add(actor);
+                paths += explore(waits, prefix);
+                prefix.remove(prefix.size() - 1);
+            }
+        }
+        if (paths == 0) {
+            sim.checkFinal(prefix);
+            return 1;
+        }
+        return paths;
+    }
+
+    /** One goroutine (actor 0: it and its carrier) and the wakers of its waits 1 and 2. */
+    private static final class WakeSim {
+        final ParkPath[] waits;
+        final GoroutineHandle h = new GoroutineHandle();
+        /** The wait the goroutine registered last (1-based; 0: none yet); 3 once both ended. */
+        int registered;
+        /** The parker's step within its current wait. */
+        int pc;
+        /** Copies of the goroutine in run queues. */
+        int queued;
+        final int[] wakerPc = new int[3];
+        final boolean[] offered = new boolean[3];
+
+        WakeSim(ParkPath[] waits) {
+            this.waits = waits;
+            h.setStatus(GoroutineHandle.RUNNING);
+        }
+
+        boolean enabled(int actor) {
+            if (actor > 0) {
+                return registered >= actor && wakerPc[actor] < 2;
+            }
+            if (registered > 2) {
+                return false;
+            }
+            return pc != BLOCKED || queued > 0;
+        }
+
+        private static final int BLOCKED = 99;
+
+        void step(int actor) {
+            if (actor > 0) {
+                wakerStep(actor);
+            } else {
+                parkerStep();
+            }
+            assertTrue(queued <= 1, "the goroutine is queued twice");
+        }
+
+        /** {@link SchedulerCore#unpark}: leave the permit, then claim the wake of a parked goroutine. */
+        private void wakerStep(int k) {
+            if (wakerPc[k]++ == 0) {
+                assertTrue(!h.offerPermit(), "wake " + k + " found a permit pending");
+                offered[k] = true;
+            } else if (h.claimWake(GoroutineHandle.RUNNABLE)) {
+                queued++;
+            }
+        }
+
+        private void parkerStep() {
+            if (registered == 0 || pc == DONE) {
+                registered++; // registers its next wait (or, after the second, stops)
+                pc = 0;
+                return;
+            }
+            ParkPath path = waits[registered - 1];
+            switch (pc) {
+                case 0 -> {
+                    // Carriers.park takes a permit left before the park; a thread-mode park
+                    // publishes WAITING at once (boundPark).
+                    if (path == ParkPath.THREAD) {
+                        boundPublish();
+                    } else if (h.takePermit()) {
+                        endWait();
+                    } else {
+                        h.setStatus(GoroutineHandle.PARKING);
+                        pc = 1;
+                    }
+                }
+                case 1 -> {
+                    if (path == ParkPath.PINNED) {
+                        boundPublish();
+                    } else {
+                        h.setStatus(GoroutineHandle.WAITING); // its carrier, after the unmount
+                        pc = 2;
+                    }
+                }
+                case 2 -> {
+                    if (h.claimWake(GoroutineHandle.RUNNABLE)) {
+                        queued++;
+                    }
+                    pc = BLOCKED;
+                }
+                case 3 -> {
+                    if (h.claimWake(GoroutineHandle.RUNNING)) {
+                        endWait(); // a bound parker woken before it let go of its P keeps it
+                    } else {
+                        pc = BLOCKED; // it waits for a P: an unpark's enqueue grants one
+                    }
+                }
+                case BLOCKED -> {
+                    queued--; // a carrier runs it, or its P is granted
+                    h.setStatus(GoroutineHandle.RUNNING);
+                    endWait();
+                }
+                default -> throw new AssertionError("pc " + pc);
+            }
+        }
+
+        private void boundPublish() {
+            h.setStatus(GoroutineHandle.WAITING);
+            pc = 3;
+        }
+
+        private static final int DONE = 100;
+
+        private void endWait() {
+            assertTrue(offered[registered], "wait " + registered + " ended before its wake");
+            pc = DONE;
+        }
+
+        void checkFinal(List<Integer> schedule) {
+            String where = " (waits " + java.util.Arrays.toString(waits) + ", schedule " + schedule + ")";
+            assertTrue(registered == 3, "a wake was lost: the goroutine never ended wait " + registered + where);
+            assertTrue(queued == 0, "the goroutine is left queued" + where);
+            assertTrue(!h.hasPermit(), "a permit is left over" + where);
+            assertTrue(h.status() == GoroutineHandle.RUNNING, "status " + h.status() + where);
+        }
+    }
+
     /** Blocks a goroutine on a latch the test thread releases. */
     private static void awaitUninterrupted(CountDownLatch latch) {
         try {

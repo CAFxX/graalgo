@@ -210,9 +210,7 @@ final class Carriers implements Procs.MStarter {
         }
         h.setStatus(GoroutineHandle.PARKING);
         if (tryYield(h)) {
-            // Resumed by a carrier (possibly another one) after an unpark.
-            h.clearPermit();
-            return;
+            return; // resumed by a carrier (possibly another one): its wake was claimed
         }
         pinnedParks.incrementAndGet();
         sched.boundPark(h);
@@ -560,7 +558,7 @@ final class Carriers implements Procs.MStarter {
         }
         // A park: parked unless a permit arrived meanwhile (the waker saw PARKING and left it).
         h.setStatus(GoroutineHandle.WAITING);
-        if (h.hasPermit() && h.casStatus(GoroutineHandle.WAITING, GoroutineHandle.RUNNABLE)) {
+        if (h.claimWake(GoroutineHandle.RUNNABLE)) {
             procs.ready(c.p, h, true);
         }
     }
