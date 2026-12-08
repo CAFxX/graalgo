@@ -67,6 +67,7 @@ public final class Spawn {
     private static final MethodHandle ATTR_SETSIGMASK = libc("posix_spawnattr_setsigmask", I, A, A);
     private static final MethodHandle ATTR_SETPGROUP = libc("posix_spawnattr_setpgroup", I, A, I);
     private static final MethodHandle SIGFILLSET = libc("sigfillset", I, A);
+    private static final MethodHandle SIGDELSET = libc("sigdelset", I, A, I);
     private static final MethodHandle SIGEMPTYSET = libc("sigemptyset", I, A);
 
     private static MethodHandle libc(String name, java.lang.foreign.MemoryLayout result,
@@ -183,9 +184,14 @@ public final class Spawn {
                 check((int) ATTR_INIT.invokeExact(attr));
                 try {
                     buildActions(a, r, actions, temps);
-                    buildAttr(r, attr, set);
-                    int rc = (int) POSIX_SPAWN.invokeExact(pid, cstr(a, r.path), actions, attr,
-                            vector(a, r.args), vector(a, r.env));
+                    MemorySegment path = cstr(a, r.path);
+                    MemorySegment argv = vector(a, r.args);
+                    MemorySegment envp = vector(a, r.env);
+                    int rc;
+                    synchronized (Signals.SIGNALS) {
+                        buildAttr(r, attr, set, Signals.SIGNALS.childKeeps());
+                        rc = (int) POSIX_SPAWN.invokeExact(pid, path, actions, attr, argv, envp);
+                    }
                     return rc != 0 ? new long[] {0, rc} : new long[] {pid.get(I, 0), 0};
                 } finally {
                     int ignored = (int) ATTR_DESTROY.invokeExact(attr);
@@ -257,8 +263,11 @@ public final class Spawn {
         }
     }
 
-    /** Every signal back to its default and none blocked, as upstream's child leaves them. */
-    private static void buildAttr(Request r, MemorySegment attr, MemorySegment set) throws Throwable {
+    /**
+     * No signal blocked, and every one back to its default except {@code keep}, whose ignore (if
+     * the parent has one) the child inherits, as upstream's child does.
+     */
+    private static void buildAttr(Request r, MemorySegment attr, MemorySegment set, long keep) throws Throwable {
         short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
         if ((r.flags & SETSID) != 0) {
             flags |= POSIX_SPAWN_SETSID;
@@ -269,6 +278,9 @@ public final class Spawn {
         }
         check((int) ATTR_SETFLAGS.invokeExact(attr, flags));
         check((int) SIGFILLSET.invokeExact(set));
+        for (long rest = keep; rest != 0; rest &= rest - 1) {
+            check((int) SIGDELSET.invokeExact(set, Long.numberOfTrailingZeros(rest)));
+        }
         check((int) ATTR_SETSIGDEFAULT.invokeExact(attr, set));
         check((int) SIGEMPTYSET.invokeExact(set));
         check((int) ATTR_SETSIGMASK.invokeExact(attr, set));

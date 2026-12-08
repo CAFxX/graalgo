@@ -3,7 +3,9 @@
 // executes itself (os.Executable) under nohup's ignored SIGHUP: the signal
 // counts as ignored until asked for and is ignored again once let go. A signal
 // nobody asked for is dropped where gc drops it (SIGUSR1), and a SIGTERM let go
-// again by Stop ends the program.
+// again by Stop ends the program. Which signals a child process inherits as
+// ignored after each of Notify, Stop, Ignore and Reset, from a parent started
+// with ignores and from one without.
 package main
 
 import (
@@ -13,6 +15,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -29,6 +33,53 @@ func child() {
 	syscall.Kill(syscall.Getpid(), syscall.SIGHUP) // ignored again: the child survives it
 	signal.Reset(syscall.SIGHUP)
 	fmt.Println("child: survived", signal.Ignored(syscall.SIGHUP))
+	dispositions()
+}
+
+// childIgnores is the set of signals a process spawned now starts with ignored.
+func childIgnores() uint64 {
+	out, err := exec.Command("/bin/cat", "/proc/self/status").Output()
+	_, rest, found := strings.Cut(string(out), "SigIgn:")
+	line, _, _ := strings.Cut(rest, "\n")
+	set, perr := strconv.ParseUint(strings.TrimSpace(line), 16, 64)
+	if err != nil || !found || perr != nil {
+		panic(fmt.Sprint("SigIgn of a child: ", err, found, perr))
+	}
+	return set
+}
+
+// dispositions walks signals of every class through Notify, Stop, Ignore and
+// Reset, printing after each step what Ignored reports and what a child gets.
+// SIGBUS is one Ignore leaves alone; SIGQUIT is only ever ignored (graalgo's
+// JVM keeps it from Notify).
+func dispositions() {
+	notified := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGBUS, syscall.SIGUSR1,
+		syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP}
+	all := append([]os.Signal{syscall.SIGQUIT}, notified...)
+	c := make(chan os.Signal, 1)
+	show := func(step string) {
+		child := childIgnores()
+		fmt.Print(step, ":")
+		for _, s := range all {
+			n := s.(syscall.Signal)
+			fmt.Printf(" %d=%d/%t", int(n), child>>(n-1)&1, signal.Ignored(s))
+		}
+		fmt.Println()
+	}
+	show("start")
+	for _, step := range strings.Fields("notify stop ignore reset notify reset ignore notify stop") {
+		switch step {
+		case "notify":
+			signal.Notify(c, notified...)
+		case "stop":
+			signal.Stop(c)
+		case "ignore":
+			signal.Ignore(all...)
+		case "reset":
+			signal.Reset(all...)
+		}
+		show(step)
+	}
 }
 
 // stopped asks for SIGTERM and lets it go again.
@@ -51,13 +102,13 @@ func stopped() {
 	fmt.Println("stopped: outlived SIGTERM")
 }
 
-// selfExec runs this program again, with SIGHUP ignored as nohup leaves it,
-// then as it is.
+// selfExec runs this program again, with signals ignored as nohup (SIGHUP) and
+// a shell's `&` (SIGINT, SIGQUIT) leave them and more, then as it is.
 func selfExec() {
 	exe, err := os.Executable()
 	st, serr := os.Stat(exe)
 	fmt.Println("executable", filepath.Base(exe), filepath.IsAbs(exe), err, serr == nil && st.Mode().IsRegular())
-	out, err := exec.Command("/bin/sh", "-c", `trap '' HUP; exec "$0" child`, exe).CombinedOutput()
+	out, err := exec.Command("/bin/sh", "-c", `trap '' HUP INT QUIT USR1 PIPE TERM CONT TSTP; exec "$0" child`, exe).CombinedOutput()
 	fmt.Print(string(out))
 	fmt.Println("self exec", err)
 	out, err = exec.Command(exe, "stopped").CombinedOutput()
@@ -92,5 +143,6 @@ func main() {
 	fmt.Println("ignored", signal.Ignored(syscall.SIGUSR2))
 	syscall.Kill(syscall.Getpid(), syscall.SIGUSR2)
 	signal.Reset(syscall.SIGUSR2)
+	dispositions() // last: it leaves signals ignored
 	fmt.Println("done")
 }
