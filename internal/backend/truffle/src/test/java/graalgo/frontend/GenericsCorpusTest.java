@@ -75,6 +75,9 @@ public final class GenericsCorpusTest {
     public void testGn09FmtOverlay() throws Exception { checkProgram("gn09_fmt_overlay"); }
     public void testGn10MethodrefBox() throws Exception { checkProgram("gn10_methodref_box"); }
     public void testGn11NestedStruct() throws Exception { checkProgram("gn11_nested_struct"); }
+    public void testGn12InstantiationIface() throws Exception {
+        checkProgram("gn12_instantiation_iface");
+    }
 
     /**
      * Runs one corpus program through both backends and asserts every

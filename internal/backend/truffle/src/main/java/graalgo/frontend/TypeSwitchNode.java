@@ -151,7 +151,10 @@ public final class TypeSwitchNode extends GoStmtNode {
     /**
      * Implements check for interface type-switch clauses (P3-M8b): the
      * dynamic type's method implkey set must cover the interface's.
-     * Mirrors {@link TypeAssertNode#holds}.
+     * Mirrors {@link TypeAssertNode#holds}, including the E-P1-1
+     * scoping: coverage by the monomorphized methods present in the set
+     * decides first; the template-methods-skipped sentinel throws the
+     * named P3-M3 scope error only when a required implkey is missing.
      */
     private boolean implementsDyn(GoTypeDescriptor dyn, java.util.List<String> ifaceMethods) {
         if (dyn == null) {
@@ -159,11 +162,14 @@ public final class TypeSwitchNode extends GoStmtNode {
         }
         java.util.Set<String> dynMethods =
                 dynamicMethodSets.getOrDefault(dyn.name(), java.util.Set.of());
+        if (dynMethods.containsAll(ifaceMethods)) {
+            return true;
+        }
         if (dynMethods.contains(NodeFactory.TEMPLATE_METHODS_SKIPPED)) {
             throw new FrontendException("cannot switch generic instantiation "
                     + dyn.name() + " on interface: method tables for instantiated methods"
                     + " are not supported (P3-M3 scope)");
         }
-        return dynMethods.containsAll(ifaceMethods);
+        return false;
     }
 }

@@ -24,6 +24,7 @@ public final class Runner {
         TESTS.add(graalgo.frontend.CompositeCorpusTest.class);
         TESTS.add(graalgo.frontend.PanicCorpusTest.class);
         TESTS.add(graalgo.frontend.GenericsCorpusTest.class);
+        TESTS.add(graalgo.frontend.TemplateMethodsSkippedTest.class);
         TESTS.add(graalgo.frontend.FrontendRobustnessTest.class);
         TESTS.add(graalgo.frontend.VarsCorpusTest.class);
         TESTS.add(graalgo.runtime.BuiltinsCorpusTest.class);

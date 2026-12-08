@@ -230,9 +230,10 @@ public final class IfaceDispatchBuilder implements NodeFactory.ExprBuilder {
                 throw new FrontendException(path
                         + ": cannot box a node without a type-table id (WS E)");
             }
-            // P3-M3 remediation (R1 P1-2): a generic instantiation boxed
-            // into a non-empty interface fails fast with the named P3-M3
-            // scope error (its wire method table is empty by design).
+            // P3-M3 remediation (R1 P1-2, scoped by E-P1-1): a generic
+            // instantiation boxed into a non-empty interface fails fast
+            // with the named P3-M3 scope error only when a method the
+            // interface requires is missing from its wire method table.
             NodeFactory.checkInstantiationBoxedAsInterface(ctx, fromId, toTypeId, path);
             descriptor = ctx.typeDescs.get(fromId);
             if (descriptor == null) {

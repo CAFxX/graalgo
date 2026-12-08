@@ -1826,14 +1826,22 @@ public final class NodeFactory {
     }
 
     /**
-     * P3-M3 remediation (R1 P1-2): fail fast with the named P3-M3 scope
-     * error when a generic instantiation (e.g. {@code Box[int]}) would be
-     * boxed into a non-empty interface. The exporter's method tables skip
-     * template methods, so the instantiation's wire {@code "methods"} list
-     * is empty (marked {@code "templateMethodsSkipped"}) and the first
-     * dispatch would otherwise die with the misleading "no method table
-     * installed" error. Boxing into the empty interface stays legal (no
-     * method table is consulted there).
+     * P3-M3 remediation (R1 P1-2), scoped by E-P1-1: fail fast with the
+     * named P3-M3 scope error when a generic instantiation (e.g.
+     * {@code Box[int]}) would be boxed into a non-empty interface whose
+     * required methods are not all present in the instantiation's wire
+     * {@code "methods"} list. The exporter skips template methods it
+     * cannot monomorphize (marked {@code "templateMethodsSkipped"}), but
+     * non-generic methods of the instantiation ARE monomorphized and
+     * present — an interface requiring only those (e.g. {@code Get() int}
+     * on {@code S[int]} whose generic {@code Map[U]} was skipped; generic
+     * methods can never be interface methods) boxes and dispatches
+     * normally. Only when a required implkey is missing from the wire
+     * table is the outcome undecidable (the missing method may be a
+     * skipped template method), so only then does the check throw
+     * instead of letting dispatch die with the misleading "no method
+     * table installed" error. Boxing into the empty interface stays
+     * legal (no method table is consulted there).
      *
      * <p>Greppable re-test trigger: when instantiation method tables are
      * supported, delete this check and the exporter's
@@ -1853,6 +1861,14 @@ public final class NodeFactory {
         Json.Object detail = entry.object("detail", path);
         Json.Value v = detail.opt("templateMethodsSkipped");
         if (!(v instanceof Json.Bool b) || !b.value()) {
+            return;
+        }
+        // E-P1-1: the marker alone does not condemn the boxing — if every
+        // method the target interface requires is present (by implkey) in
+        // the wire method table, dispatch will find it; the skipped
+        // template methods are ones the interface cannot require.
+        if (methodImplKeys(detail, path)
+                .containsAll(interfaceMethodImplKeys(ctx, toTypeId, path))) {
             return;
         }
         String display = "named".equals(k) ? detail.string("name", path)
@@ -2149,12 +2165,16 @@ public final class NodeFactory {
 
     /**
      * Sentinel member of a descriptor's implkey set (P3-M3 remediation, R1
-     * P1-2): the wire method table skipped template methods, so the set is
-     * empty by design — not because the type has no methods. The runtime
-     * implements check fails fast with the named P3-M3 scope error on this
-     * sentinel instead of reporting "not implemented": the instantiation
-     * may well implement the interface (gc decides by its real method
-     * set), and a bare {@code false} would be a silent divergence.
+     * P1-2; scoped by E-P1-1): the wire method table skipped some template
+     * methods, so the set may be incomplete — the non-generic methods that
+     * were monomorphized are present alongside this sentinel. The runtime
+     * implements check first tests coverage: if the asserted interface's
+     * implkeys are all present, the assertion holds. Only when a required
+     * implkey is missing does it fail fast with the named P3-M3 scope
+     * error on this sentinel instead of reporting "not implemented": the
+     * missing method may be a skipped template method, so the outcome is
+     * undecidable from the wire table and a bare {@code false} would be a
+     * silent divergence (gc decides by the real method set).
      */
     public static final String TEMPLATE_METHODS_SKIPPED =
             "\u0000<instantiation: template methods skipped (P3-M3 scope)>";
@@ -2249,9 +2269,10 @@ public final class NodeFactory {
             // GoKind.transparent(INTERFACE, INTERFACE) returns true above,
             // so interface-to-interface never reaches here; the WS-D
             // retirement amendment covers the live paths.
-            // P3-M3 remediation (R1 P1-2): a generic instantiation boxed
-            // into a non-empty interface fails fast with the named P3-M3
-            // scope error (its wire method table is empty by design).
+            // P3-M3 remediation (R1 P1-2, scoped by E-P1-1): a generic
+            // instantiation boxed into a non-empty interface fails fast
+            // with the named P3-M3 scope error only when a method the
+            // interface requires is missing from its wire method table.
             checkInstantiationBoxedAsInterface(ctx, child.typeId(), toTypeId, path);
             // P3-M3 (WS D): concrete→non-empty-interface boxes (see javadoc
             // above). The empty-interface fast path below is subsumed.
@@ -3490,9 +3511,10 @@ public final class NodeFactory {
             if (!isInterfaceType(ctx, paramTypeIds.get(i), path)) {
                 continue;
             }
-            // P3-M3 remediation (R1 P1-2): a generic instantiation passed
-            // to a non-empty interface parameter fails fast with the named
-            // P3-M3 scope error (its wire method table is empty by design).
+            // P3-M3 remediation (R1 P1-2, scoped by E-P1-1): a generic
+            // instantiation passed to a non-empty interface parameter
+            // fails fast with the named P3-M3 scope error only when a
+            // required method is missing from its wire method table.
             checkInstantiationBoxedAsInterface(ctx, args[i].typeId(), paramTypeIds.get(i), path);
             args[i] = boxInterface(args[i], ctx, path);
         }

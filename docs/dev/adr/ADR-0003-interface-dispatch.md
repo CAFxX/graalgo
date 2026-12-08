@@ -177,6 +177,26 @@ divergences vs gc, both fixed with red-green evidence
    interface: method tables for instantiated methods are not supported
    (P3-M3 scope)` (GREEN).
 
+## Amendment 2026-12-08 (E-P1-1: scope the templateMethodsSkipped check)
+
+The R1 P1-2 fail-fast above was over-broad: it rejected a generic
+instantiation boxed into ANY non-empty interface whenever any template
+method was skipped, even when the interface required only non-generic
+methods that were monomorphized and present in the wire method table
+(e.g. `S[int]` with `Get() int` present and generic `Map[U]` skipped,
+boxed as `interface{ Get() int }` — legal Go; generic methods can
+never be interface methods). All three enforcement points
+(`NodeFactory.checkInstantiationBoxedAsInterface`, `TypeAssertNode.holds`,
+`TypeSwitchNode.implementsDyn`) now test coverage by implkey first:
+if every required method is present in the wire table, boxing /
+assertion / switch proceed; the named P3-M3 scope error fires only
+when a required implkey is missing, where the outcome is genuinely
+undecidable from the wire table. Red-green: the E-P1-1 reproducer
+dies pre-fix with the P3-M3 scope error at the boxing site, prints
+`1 2 3 4 4 5` (gc-identical) post-fix; pinned by corpus
+`gn12_instantiation_iface.go`, `TemplateMethodsSkippedTest`, and
+`InstantiationIfaceEndToEndTest`.
+
 ## Amendment 2026-10-06 (factory-side WS-D retirements)
 
 End-to-end testing found three fail-fasts in the frozen factory that made

@@ -18,6 +18,8 @@ public final class IfaceTestRunner {
     static {
         TESTS.add(IfaceDispatchNodeTest.class);
         TESTS.add(IfaceMethodTablesTest.class);
+        // E-P1-1: generic instantiation boxed as interface (scoped marker check).
+        TESTS.add(graalgo.p3sync.launcher.InstantiationIfaceEndToEndTest.class);
         TESTS.add(graalgo.frontend.DescriptorNamesTest.class);
         TESTS.add(LinknameTest.class);
         // fix-linkname (Caddy/godebug lane): sync.Map backing store.
