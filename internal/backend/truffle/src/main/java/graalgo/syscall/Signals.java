@@ -339,10 +339,10 @@ public final class Signals {
         }
         long started = startedBlocked();
         synchronized (this) {
+            startedBlocked = started;
+            held = started & OWN & ~NOT_BLOCKABLE; // before own: afterFailedCall reads it without the monitor
             own = true;
             probed = ~0L;
-            startedBlocked = started;
-            held = started & OWN & ~NOT_BLOCKABLE;
             for (long rest = (OWN | bits(SIGTRAP)) & procMask("SigIgn"); rest != 0; rest &= rest - 1) {
                 int sig = lowest(rest);
                 if ((INHERITABLE & bit(sig)) == 0) {
@@ -423,11 +423,9 @@ public final class Signals {
     }
 
     private void takeFromThisThread(int sig) {
-        boolean keptHere;
-        synchronized (this) {
-            keptHere = (held & bit(sig)) != 0;
-        }
-        if (!keptHere) {
+        // No monitor until the signal is taken: a virtual thread blocked on one may resume on
+        // another carrier, the OS thread the signal is pending on. (held is final once own is set.)
+        if ((held & bit(sig)) == 0) {
             if (takePending(sig)) {
                 deliver(sig);
             }

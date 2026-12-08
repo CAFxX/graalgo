@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
  * own (graalgo-bundle-run's) is tested by {@code test/m1d/programs/sys_signal.go} against gc.
  */
 public final class SignalsTest {
+    private static final int SIGPIPE = 13;
     private static final int SIGCONT = 18;
     private static final int SIGTSTP = 20;
     private static final int SUSPEND = Signals.suspendSignal(System.getenv("_JAVA_SR_SIGNUM"));
@@ -182,18 +183,21 @@ public final class SignalsTest {
 
     /**
      * A child JVM running {@link #main} with {@code mode}, started as the launcher would but with
-     * {@code unblocked}; the program counts as started with SIGTSTP blocked.
+     * {@code unblocked}; the program counts as started with SIGTSTP and SIGPIPE blocked.
      */
     private static Process launched(long unblocked, String mode) throws IOException {
         StringBuilder blocked = new StringBuilder();
         for (long rest = Signals.LAUNCHER_BLOCKED & ~unblocked; rest != 0; rest &= rest - 1) {
             blocked.append(blocked.isEmpty() ? "" : ",").append(Signals.lowest(rest));
         }
-        return new ProcessBuilder("env", "--block-signal=" + blocked,
+        ProcessBuilder b = new ProcessBuilder("env", "--block-signal=" + blocked,
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xrs",
                 "-Xmx64m", "-XX:TieredStopAtLevel=1", "--enable-native-access=ALL-UNNAMED",
-                "-Dgraalgo.signals.blocked=" + Long.toHexString(1L << (SIGTSTP - 1)),
-                "-cp", System.getProperty("java.class.path"), SignalsTest.class.getName(), mode).inheritIO().start();
+                "-Dgraalgo.signals.blocked=" + Long.toHexString(1L << (SIGTSTP - 1) | 1L << (SIGPIPE - 1)),
+                "-cp", System.getProperty("java.class.path"), SignalsTest.class.getName(), mode);
+        // The stop child is a background job: on a terminal with tostop its output would stop it.
+        return (mode.equals("stop") ? b.redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD) : b.inheritIO()).start();
     }
 
     /** libc's {@code name}, of {@code fd}. */
@@ -232,6 +236,14 @@ public final class SignalsTest {
             // Asked for, it takes the default it waited with, which the SIGCONT sent after it cancels.
             if (Signals.enable(SIGTSTP) != null || disposition("ShdPnd:", SIGCONT) != 0) {
                 System.exit(8);
+            }
+            // A held SIGPIPE sent to the process, not raised at this thread's failed write, stays.
+            if (libc("kill", pid, SIGPIPE) != 0) {
+                System.exit(9);
+            }
+            Signals.afterFailedCall(32); // EPIPE
+            if (disposition("ShdPnd:", SIGPIPE) == 0) {
+                System.exit(10);
             }
             Signals.dieOf(28);
         }

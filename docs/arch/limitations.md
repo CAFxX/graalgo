@@ -269,6 +269,8 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
     since the start that the program asks for) is lost, and
     the process stays stopped (the kernel drops a pending SIGCONT when a stop
     signal is sent; one sent earlier cancels the stop, as under gc; BUG-0391).
+    A SIGCONT held since the start survives a later SIGSTOP, SIGTTIN or
+    SIGTTOU, which the kernel would drop it for.
   - SIGQUIT's report lists the goroutines without their stacks (as
     `runtime.Stack` does), a running one as `[runnable]` (gc: `[running]`);
     SIGABRT, SIGSTKFLT and SIGSYS sent by `kill` and nobody asked for end the

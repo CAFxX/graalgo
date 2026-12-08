@@ -253,7 +253,7 @@ func selfExec() {
 // for being asked for, then takes the disposition it had while it waited:
 // handed over, or dropped if ignored or (SIGCONT) gc had no handler for it. A
 // SIGCONT drops a waiting SIGTSTP, and a SIGPIPE the kernel sends the writing
-// thread stays there.
+// thread stays there, but for a write to standard output.
 func masked() {
 	fmt.Printf("masked: child blocks %x\n", childStatus("SigBlk"))
 	// SIGWINCH, unblocked and above the others, is taken after any sent
@@ -300,9 +300,25 @@ func masked() {
 	}
 	r.Close()
 	_, err = w.Write([]byte("lost"))
-	w.Close()
 	settled()
 	fmt.Println("masked: broken pipe", errors.Is(err, syscall.EPIPE), taken(pipe))
+	// A broken standard output hands an asked-for SIGPIPE over anyway (os's
+	// epipecheck).
+	stdout, err := syscall.Dup(1)
+	if err != nil {
+		panic(err)
+	}
+	if err := syscall.Dup2(int(w.Fd()), 1); err != nil {
+		panic(err)
+	}
+	_, err = os.Stdout.Write([]byte("lost"))
+	if err := syscall.Dup2(stdout, 1); err != nil {
+		panic(err)
+	}
+	syscall.Close(stdout)
+	w.Close()
+	settled()
+	fmt.Println("masked: broken stdout", errors.Is(err, syscall.EPIPE), taken(pipe))
 }
 
 // backgroundTerminal runs ttyJob in a session of its own whose controlling
