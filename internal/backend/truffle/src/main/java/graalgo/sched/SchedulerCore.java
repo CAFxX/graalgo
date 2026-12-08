@@ -1359,8 +1359,9 @@ public final class SchedulerCore {
         }
         try {
             ProcessStdio.close(fd);
-        } catch (IOException alreadyClosed) {
-            // The program closed the number itself: there is nothing left to release.
+        } catch (IOException | RuntimeException | Error lost) {
+            // The program closed the number itself, or a dying one has no memory or stack left
+            // to close it with; a reporter still has to exit.
         }
     }
 
@@ -1408,13 +1409,14 @@ public final class SchedulerCore {
     }
 
     /**
-     * The runtime's own machinery failed with {@code t} outside any goroutine's body:
+     * The runtime's own machinery, not the program's code, failed with {@code t}:
      * {@code service} names it (a timer's fire, a carrier start, an idle carrier's park). While
      * the program is {@link #ending} such a failure is expected (a closing context refuses new
      * carriers) and dropped. Otherwise it is recorded as a goroutine's internal error is:
      * counted, and, if it wins the one fatal report, printed with its stack (or named as fd
-     * exhaustion) before exit 1. This only reports: what the failing thread does next is the
-     * caller's business.
+     * exhaustion) before exit 1. This only reports: the calling thread goes on as its caller
+     * decides. A goroutine can be that caller (a {@code go} statement starting a carrier);
+     * having claimed the report, it is not frozen with the others.
      */
     public void reportServiceFailure(String service, Throwable t) {
         if (ending()) {

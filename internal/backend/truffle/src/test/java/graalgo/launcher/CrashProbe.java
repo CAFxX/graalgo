@@ -2,6 +2,7 @@ package graalgo.launcher;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,6 +53,27 @@ final class CrashProbe {
                         "crash output of " + death.mode + ": status " + status + ", copy:\n" + copy
                                 + "\nstderr:\n" + stderr);
             }
+            // A standard error that throws what no stream may: the report still ends, with its
+            // copy and its exit status.
+            Files.writeString(file, "");
+            OutputStream thrower = new OutputStream() {
+                @Override
+                public void write(int b) {
+                    write(new byte[] {(byte) b}, 0, 1);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) {
+                    if (new String(b, off, len, StandardCharsets.UTF_8).startsWith("panic: ")) {
+                        throw new AssertionError("thrown by the stream");
+                    }
+                }
+            };
+            int status = EnvProbe.status(source, exe, EnvironmentAccess.NONE, Map.of(), thrower,
+                    "panic", file.toString());
+            String copy = Files.readString(file);
+            EnvProbe.check(status == 2 && copy.startsWith("panic: loud error\n"),
+                    "crash output past a throwing stderr: status " + status + ", copy:\n" + copy);
         } finally {
             Files.delete(file);
         }

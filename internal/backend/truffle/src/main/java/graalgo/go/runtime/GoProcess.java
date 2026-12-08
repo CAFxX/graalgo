@@ -273,9 +273,14 @@ public final class GoProcess {
         if (!sched.claimFatalReport()) {
             return;
         }
-        writeErr((head + body).getBytes(StandardCharsets.UTF_8));
-        sched.copyToCrashOutput(body);
-        sched.requestExit(2);
+        try {
+            writeErr((head + body).getBytes(StandardCharsets.UTF_8));
+        } finally {
+            // The claim is the only one: an embedder's stream that throws must not keep the
+            // copy, its descriptor and the exit from happening.
+            sched.copyToCrashOutput(body);
+            sched.requestExit(2);
+        }
     }
 
     /** {@code runtime/debug.SetCrashOutput}'s descriptor; returns the previous one. */
