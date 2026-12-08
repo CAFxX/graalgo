@@ -168,10 +168,23 @@ public final class ReflectValues {
     // ------------------------------------------------------------------
 
     public static long getInt(Object d5) {
-        return ((Long) d5).longValue();
+        // Any Number box: narrow Byte/Short boxes sign-extend
+        // correctly through longValue; canonical Integer/Long too.
+        return ((Number) d5).longValue();
     }
 
     public static long getUint(Object d5) {
+        // Zero-extend at the BOX's width (r91 fixup finisher): a
+        // narrow Byte/Short box (uint8 200 as Byte(-56) from
+        // Array.get over byte[] backing) masked at a flat 32 bits
+        // yielded 4294967240; canonical Integer boxes (uint8/16
+        // already zero-extended, uint32 raw bits) mask at 32.
+        if (d5 instanceof Byte b) {
+            return b.longValue() & 0xFFL;
+        }
+        if (d5 instanceof Short s) {
+            return s.longValue() & 0xFFFFL;
+        }
         if (d5 instanceof Long l) {
             return l.longValue();
         }
@@ -213,6 +226,19 @@ public final class ReflectValues {
         if (carrierKind != null && carrierKind != elemKind
                 && isIntegerKind(carrierKind) && isIntegerKind(elemKind)
                 && java.lang.reflect.Array.getLength(array) == 1) {
+            // Widening conversions invent semantics gc does not have
+            // (review FX6): an int[1] carrier read as INT64/UINT64
+            // would sign/zero-extend, where gc reads 8 bytes of
+            // adjacent storage — and no legitimate path needs it
+            // (canonical int64/uint64 boxes are Long; Integer boxes
+            // serve kinds <= 32 bits). Same for a genuine [1]int32
+            // read as int64. Reject loudly; narrowing and same-width
+            // conversions keep the carrier semantics above.
+            if (elemKind.bits() > carrierKind.bits()) {
+                throw new IllegalStateException(
+                        "reflect: cannot widen " + carrierKind + " carrier scalar to "
+                                + elemKind + " (no adjacent storage in the value model)");
+            }
             return convertScalar(arrayGet(array, carrierKind, i), elemKind);
         }
         return switch (elemKind) {

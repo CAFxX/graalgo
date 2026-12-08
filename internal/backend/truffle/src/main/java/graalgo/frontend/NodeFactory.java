@@ -90,6 +90,10 @@ public final class NodeFactory {
      * bridge, and a field adapter cannot carry {@code Iter.Next}'s
      * table walk). A future entry needs the same justification: the
      * body must be unexecutable under D5, never merely inconvenient.
+     * Adjudication record: docs/arch/bridge-inventory.md
+     * ("Adjudicated non-bridges", 2026-12-08 r91 entry); the
+     * no-bridges gate flags qualified-name set literals of this
+     * shape outside the adjudicated symbols/files.
      */
     private static final Set<String> RUNTIME_PROVIDED = Set.of(
             "reflect.mapIterStart",
@@ -581,20 +585,19 @@ public final class NodeFactory {
 
     /**
      * The runtime-provided symbol for a funcdecl, or null when the
-     * function builds normally. The qualified name comes from the
-     * funcdecl's additive {@code "pkgpath"} field, falling back to the
-     * document package name (the same rule as
-     * {@code LinknameIntrinsics.bindGoFuncs}); a document with neither
-     * yields null, never a throw — old fixtures predate both fields.
+     * function builds normally. The qualified name comes ONLY from
+     * the funcdecl's additive {@code "pkgpath"} field, matched
+     * exactly (fix-redmaster-r91 review FX3): there is deliberately
+     * NO fallback to the document package NAME — a user package
+     * merely NAMED {@code reflect} (pkgpath {@code example.com/reflect})
+     * defining {@code mapIterStart} must build its own body, never be
+     * hijacked by the runtime provision. The exporter always emits
+     * {@code pkgpath} for real funcdecls, so a missing/empty field
+     * (old fixtures) yields null, never a throw. Package-private
+     * for the collision regression test.
      */
-    private static String runtimeProvidedSymbol(Json.Object fields, Json.Object doc, String name) {
+    static String runtimeProvidedSymbol(Json.Object fields, String name) {
         String pkgPath = fields.opt("pkgpath") instanceof Json.Str pp ? pp.value() : null;
-        if (pkgPath == null || pkgPath.isEmpty()) {
-            Json.Value pkg = doc.opt("package");
-            if (pkg instanceof Json.Object pkgObj && pkgObj.opt("name") instanceof Json.Str ns) {
-                pkgPath = ns.value();
-            }
-        }
         if (pkgPath == null || pkgPath.isEmpty()) {
             return null;
         }
@@ -723,7 +726,7 @@ public final class NodeFactory {
                 Json.Value linkname = fields.opt("linkname");
                 Json.Value unimplemented = fields.opt("unimplemented");
                 RootCallTarget target;
-                String runtimeProvided = runtimeProvidedSymbol(fields, doc, name);
+                String runtimeProvided = runtimeProvidedSymbol(fields, name);
                 if (runtimeProvided != null) {
                     // fix-redmaster-r91 (bi21): a runtime-provided
                     // function builds a LinknameRootNode dispatching by

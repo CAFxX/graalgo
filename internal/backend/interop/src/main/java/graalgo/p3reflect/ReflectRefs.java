@@ -353,7 +353,29 @@ public final class ReflectRefs {
             if (f.type == null || f.index.length != 1) {
                 continue;
             }
-            if (byteOffset == f.offset) {
+            if (byteOffset == f.offset && f.type.size > 0) {
+                // Zero-size fields share their offset with the
+                // following field (review FX5, same family as
+                // UnsafeToPtrNode.structInteriorPointer): a scalar
+                // read at that offset denotes the following data
+                // field, never the zero-size one — reading the
+                // zero-size struct as a scalar kind would return the
+                // GoStruct itself into a numeric decode.
+                if (isScalarKind(kind) && f.type.kind == GoKind.STRUCT) {
+                    Object fv = ReflectValues.structFieldGet(gs, f.index[0], f.type.kind);
+                    if (fv instanceof GoStruct nested) {
+                        return readStructFieldAt(nested, 0, kind);
+                    }
+                }
+                if (isScalarKind(kind) && f.type.kind == GoKind.ARRAY && f.type.elem != null) {
+                    // Scalar at an array field's offset denotes the
+                    // scalar inside element 0 (array-of-struct
+                    // prefix identity), not the array object.
+                    Object fv = ReflectValues.structFieldGet(gs, f.index[0], f.type.kind);
+                    if (fv != null && fv.getClass().isArray()) {
+                        return readArrayInterior(fv, f.type.elem, 0, kind);
+                    }
+                }
                 return ReflectValues.structFieldGet(gs, f.index[0], kind);
             }
             if (f.type.size > 0 && byteOffset > f.offset && byteOffset < f.offset + f.type.size) {
@@ -362,6 +384,10 @@ public final class ReflectRefs {
                     return readStructFieldAt(nested, byteOffset - f.offset, kind);
                 }
                 if (fv != null && fv.getClass().isArray()) {
+                    if (f.type.kind == GoKind.ARRAY && f.type.elem != null) {
+                        return readArrayInterior(fv, f.type.elem,
+                                byteOffset - f.offset, kind);
+                    }
                     return readScalarWalk(fv, byteOffset - f.offset, kind);
                 }
                 throw new graalgo.values.UnsafeHandles.UnsafeEscapeException(
@@ -436,6 +462,54 @@ public final class ReflectRefs {
         return readScalarWalk(array, byteOffset, kind);
     }
 
+    /**
+     * Reads the scalar of {@code kind} at a byte offset into array
+     * storage whose element type is known (r91 fixup finisher, the
+     * read half of UnsafeToPtrNode.arrayInteriorPointer): divide by
+     * the ELEMENT size and descend into the element's layout, so an
+     * offset inside an array-of-struct element names that element's
+     * field. Offsets inside a scalar element and widening reads
+     * fail loudly (D5).
+     */
+    private static Object readArrayInterior(Object array,
+            ReflectTypes.TypeInfo elemInfo, long byteOffset, GoKind kind) {
+        if (elemInfo == null || elemInfo.size <= 0 || byteOffset < 0) {
+            throw new graalgo.values.UnsafeHandles.UnsafeEscapeException(
+                    "reflect: cannot read scalar at byte offset " + byteOffset
+                            + " through an unsized array element (D5)");
+        }
+        long idx = byteOffset / elemInfo.size;
+        long rem = byteOffset % elemInfo.size;
+        int len = java.lang.reflect.Array.getLength(array);
+        if (idx < 0 || idx >= len) {
+            throw new graalgo.values.UnsafeHandles.UnsafeEscapeException(
+                    "reflect: byte-derived element index " + idx + " out of range [0, "
+                            + len + ") (D5: derivation cannot leave its referent)");
+        }
+        if (array instanceof Object[] oa) {
+            Object elem = oa[(int) idx];
+            if (elem instanceof GoStruct gs) {
+                return readStructFieldAt(gs, rem, kind);
+            }
+            if (elem != null && elem.getClass().isArray()
+                    && elemInfo.kind == GoKind.ARRAY && elemInfo.elem != null) {
+                return readArrayInterior(elem, elemInfo.elem, rem, kind);
+            }
+            if (rem != 0) {
+                throw new graalgo.values.UnsafeHandles.UnsafeEscapeException(
+                        "reflect: byte offset " + byteOffset
+                                + " into a non-aggregate array element (D5)");
+            }
+            return boxedScalar(elem, kind);
+        }
+        if (rem != 0 || elemSize(kind) > elemInfo.size) {
+            throw new graalgo.values.UnsafeHandles.UnsafeEscapeException(
+                    "reflect: byte offset " + byteOffset
+                            + " does not name a " + kind + " element (D5)");
+        }
+        return ReflectValues.arrayGet(array, normalizeKind(kind), (int) idx);
+    }
+
     /** Reads the scalar of {@code kind} at a byte offset into a Java array. */
     private static Object readScalarWalk(Object array, long byteOffset, GoKind kind) {
         Object cur = array;
@@ -468,6 +542,20 @@ public final class ReflectRefs {
                     cur = oa[(int) index];
                     off = rem;
                     continue;
+                }
+                // Struct elements (array-of-struct storage): the
+                // element size comes from the element type's layout;
+                // the remainder names a field inside the element.
+                if (first instanceof GoStruct gsElem) {
+                    ReflectTypes.TypeInfo elemInfo =
+                            ReflectTypes.infoForName(gsElem.descriptor().typeName());
+                    if (elemInfo == null) {
+                        elemInfo = ReflectTypes.infoForStructString(
+                                gsElem.descriptor().typeName());
+                    }
+                    if (elemInfo != null && elemInfo.size > 0) {
+                        return readArrayInterior(oa, elemInfo, off, kind);
+                    }
                 }
                 // Non-array elements (e.g. []any boxes): only offset 0
                 // is meaningful, and the element must carry the kind.
@@ -536,6 +624,16 @@ public final class ReflectRefs {
             throw new graalgo.values.UnsafeHandles.UnsafeEscapeException(
                     "reflect: element " + elem.getClass().getSimpleName()
                             + " does not carry scalar kind " + kind + " (D5)");
+        }
+        // Canonical box for sub-64-bit kinds is Integer extended per
+        // signedness; Byte/Short boxes (Array.get over narrow
+        // backing) must not leak sign-extended narrow values into
+        // unsigned decodes (uint8 200 as Byte(-56); r91 finisher).
+        if (elem instanceof Byte b) {
+            return Integer.valueOf(k == GoKind.UINT8 ? b.intValue() & 0xFF : b.intValue());
+        }
+        if (elem instanceof Short s) {
+            return Integer.valueOf(k == GoKind.UINT16 ? s.intValue() & 0xFFFF : s.intValue());
         }
         return elem;
     }

@@ -156,6 +156,17 @@ public final class DerefNode extends GoExprNode {
                 return w;
             }
         }
+        if (o instanceof Number n && kind().isIntKind()) {
+            // Canonicalize narrow boxes per the node's kind (r91
+            // fixup finisher): the array peel above and element
+            // pointers produce Byte/Short boxes for byte[]/short[]
+            // backing (uint8 200 as Byte(-56)); the canonical box
+            // for sub-64-bit kinds is Integer extended per
+            // signedness, and consumers cast to it / store it in
+            // int frame slots. fromLongBits is that decoder (the
+            // Long-carried case is subsumed).
+            return Boxing.fromLongBits(kind(), n.longValue());
+        }
         if (o instanceof Long l) {
             // Long-carried value: decode per the node's kind.
             return Boxing.fromLongBits(kind(), l.longValue());

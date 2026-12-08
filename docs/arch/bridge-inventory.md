@@ -190,7 +190,8 @@ Mechanical gate ([check_no_bridges.py](../../.github/scripts/check_no_bridges.py
 false positives: additions the gate flags by pattern that an independent
 reviewer adjudicated as real implementations, not bridges. Each entry names
 the commit, the reviewer verdict, and the narrowly-scoped allowlist in the
-gate script (`ADJUDICATED_WIRE_NODES` / `ADJUDICATED_REGISTRATIONS`). Do NOT
+gate script (`ADJUDICATED_WIRE_NODES` / `ADJUDICATED_REGISTRATIONS` /
+`ADJUDICATED_QUALIFIED_NAMES`). Do NOT
 extend these entries or add new ones without a fresh independent review.
 
 - **2026-10-16 — `runtimenumgoroutine` wire node + `runtime.NumGoroutine`
@@ -233,6 +234,45 @@ extend these entries or add new ones without a fresh independent review.
   bridge: no synthetic stdlib logic, no name-keyed special case — the
   call interception reuses the existing general runtime-overlay guard
   block, exactly like `NumGoroutine`.
+
+- **2026-12-08 — `reflect.mapIterStart` / `reflect.mapIterNext`
+  runtime provision (lane r91, tip `148bb87a`; independent review
+  APPROVE-WITH-FIXUPS, FX3).** In form,
+  `NodeFactory.RUNTIME_PROVIDED = Set.of("reflect.mapIterStart",
+  "reflect.mapIterNext")` in
+  [NodeFactory.java](../../internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java)
+  is a qualified-name-keyed special case in the backend, and the
+  no-bridges gate was blind to that shape (Rule 2 matched `== "reflect"`
+  patterns, not qualified-name set literals) — its PASS adjudicated
+  nothing. The gate now flags quoted stdlib qualified-name literals
+  (`ADJUDICATED_QUALIFIED_NAMES` is the narrow file+symbol allowlist
+  for this entry; the same symbols in any other file still flag).
+  In substance this is runtime provision, not a bridge: gc documents
+  both functions as "Equivalent to runtime.mapIterStart/mapIterNext"
+  (`reflect/map.go`), and their Go bodies drive
+  `internal/runtime/maps.Iter` over gc's Swiss-table `maps.Map`
+  layout (`used`/`dirPtr`/`dirLen`/`globalDepth`), which cannot
+  exist under D5 where maps are `GoMap` host objects — the bodies
+  are **unexecutable**, not merely inconvenient. That is the
+  criterion for this seam, and the bar any future entry must meet:
+  a bodied function may be runtime-provided only when its body
+  cannot execute under D5 at all. The replacement is the same seam
+  as the bodyless `//go:linkname` helpers (a `LinknameRootNode`
+  dispatching to a registered intrinsic in
+  [ReflectLinknames.java](../../internal/backend/interop/src/main/java/graalgo/p3reflect/ReflectLinknames.java)
+  implementing real iteration over the real `GoMap` representation,
+  with iteration state carried in the `maps.Iter` struct value so
+  copies continue independently and Reset/break-early release it).
+  No synthetic package, no import overlay, no selector special-case.
+  Matching is **pkgpath-exact**: `runtimeProvidedSymbol` consults
+  only the funcdecl `pkgpath` field, with no fallback to the
+  document package name, so a user package merely named `reflect`
+  (e.g. `example.com/reflect`) defining `mapIterStart` builds its
+  own body and is never hijacked. If Carlo/coordinator rules that
+  replacing a bodied stdlib function by name is per se a banned
+  bridge regardless of substance, this adjudication is void and the
+  lane's verdict flips to REJECT — that policy call sits above the
+  review.
 
 ## Retired
 

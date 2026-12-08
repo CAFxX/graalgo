@@ -41,6 +41,9 @@ public final class Runner {
         TESTS.add(graalgo.frontend.AtomicCellFieldAddrTest.class);
         TESTS.add(graalgo.frontend.CommaOkLvalueTest.class);
         TESTS.add(graalgo.frontend.v2.BinaryDecoderTest.class);
+        // r91 review FX3/FX4: pkgpath-exact runtime provision
+        // (user package named reflect must not be hijacked).
+        TESTS.add(graalgo.frontend.RuntimeProvidedSymbolTest.class);
     }
 
     public static void main(String[] args) {

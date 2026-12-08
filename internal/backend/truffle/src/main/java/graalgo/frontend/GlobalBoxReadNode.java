@@ -35,9 +35,11 @@ public final class GlobalBoxReadNode extends GoExprNode {
     public long executeLong(VirtualFrame frame) {
         Object v = boxed();
         return switch (kind()) {
-            case INT8, INT16, INT32 -> (long) ((Number) v).intValue();
-            case UINT8, UINT16, UINT32 -> ((Number) v).longValue() & 0xFFFFFFFFL;
-            case INT64, UINT64, UNTYPED_INT, UNSAFE_POINTER -> ((Number) v).longValue();
+            // Kind-width extension via the canonical decoder: a flat
+            // 32-bit mask misread narrow Byte/Short boxes (uint8 200
+            // as Byte(-56) -> 4294967240; r91 fixup finisher).
+            case INT8, INT16, INT32, UINT8, UINT16, UINT32,
+                    INT64, UINT64, UNTYPED_INT, UNSAFE_POINTER -> Boxing.toLong(v, kind());
             case FLOAT32 -> (long) ((Float) v).floatValue();
             case FLOAT64, UNTYPED_FLOAT -> (long) ((Double) v).doubleValue();
             default -> throw new UnsupportedOperationException("cannot read " + kind() + " as long");
@@ -46,7 +48,7 @@ public final class GlobalBoxReadNode extends GoExprNode {
 
     @Override
     public int executeInt(VirtualFrame frame) {
-        return ((Integer) boxed()).intValue();
+        return (int) Boxing.toLong(boxed(), kind());
     }
 
     @Override

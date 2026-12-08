@@ -5,6 +5,7 @@ No-bridges check (2026-10-15, his direct order).
 Fails if the diff introduces new bridges:
 - New synth_*.go files
 - New package-name conditionals in frontend/backend
+- New qualified-name special cases ("reflect.foo" set literals etc.)
 - New panic stubs
 - New wire node kinds for stdlib functions
 - New synthetic function registrations
@@ -77,6 +78,29 @@ ADJUDICATED_REGISTRATIONS = {
     # public register-kind hook (no Phase-1 factory change), not synthetic
     # stdlib logic.
     ("internal/frontend/export.go", "Gosched"),
+}
+
+
+ADJUDICATED_QUALIFIED_NAMES = {
+    # (file substring, qualified symbol)
+    # r91 (2026-12-08, independent review APPROVE-WITH-FIXUPS FX3):
+    # reflect.mapIterStart/mapIterNext are runtime provision, not a
+    # bridge — their Go bodies drive internal/runtime/maps.Iter over
+    # gc's Swiss-table layout, which cannot exist under D5 GoMap host
+    # objects, so the bodies are unexecutable (never merely
+    # inconvenient). NodeFactory.RUNTIME_PROVIDED replaces them with
+    # the same LinknameRootNode seam as bodyless //go:linkname
+    # helpers, matched pkgpath-exact. Inventory record:
+    # docs/arch/bridge-inventory.md (2026-12-08 r91 entry). Any OTHER
+    # qualified name, or these names in any other file, still flags.
+    ("internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java",
+     "reflect.mapIterStart"),
+    ("internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java",
+     "reflect.mapIterNext"),
+    ("internal/backend/interop/src/main/java/graalgo/p3reflect/ReflectLinknames.java",
+     "reflect.mapIterStart"),
+    ("internal/backend/interop/src/main/java/graalgo/p3reflect/ReflectLinknames.java",
+     "reflect.mapIterNext"),
 }
 
 def get_diff():
@@ -187,6 +211,19 @@ def check_no_bridges(diff):
             ):
                 if re.search(pat, line):
                     found.append((kind, pkg))
+        # Qualified-name special cases (r91 review FX3): a quoted
+        # "pkgpath.name" literal for a stdlib package — the
+        # Set.of("reflect.mapIterStart", ...) shape — is
+        # package-name-keyed special-casing in literal form, and
+        # Rule 2 was blind to it (its PASS adjudicated nothing).
+        # The first path segment must be a stdlib package (or
+        # "internal", for internal/... paths); the pair carries the
+        # full symbol so narrowing (same symbol on a removed line)
+        # and the adjudicated allowlist stay symbol-exact.
+        for m in re.finditer(r'"([A-Za-z][\w.-]*(?:/[\w.-]+)*)\.([A-Za-z_]\w*)"', line):
+            first = m.group(1).split("/")[0]
+            if first in stdlib_pkgs or first == "internal":
+                found.append(("qualified", m.group(1) + "." + m.group(2)))
         return found
 
     # A wrapped case list continues on lines that are only quoted
@@ -258,9 +295,15 @@ def check_no_bridges(diff):
             elif status == "+":
                 added_with_pairs.append((line, pairs))
         for line, pairs in added_with_pairs:
-            new_pairs = [p for p in pairs if p not in removed_pairs]
+            new_pairs = [p for p in pairs if p not in removed_pairs
+                         and not (p[0] == "qualified" and any(
+                             f_sub in fname and sym == p[1]
+                             for f_sub, sym in ADJUDICATED_QUALIFIED_NAMES))]
             if new_pairs:
-                errors.append(f"PACKAGE-NAME CONDITIONAL in {fname}: {line.strip()[:80]}")
+                label = ("QUALIFIED-NAME SPECIAL CASE"
+                         if any(p[0] == "qualified" for p in new_pairs)
+                         else "PACKAGE-NAME CONDITIONAL")
+                errors.append(f"{label} in {fname}: {line.strip()[:80]}")
 
     # 3. New panic stubs. The old regex only caught literal "not implemented"/
     #    "unsupported"/"todo" messages; fail-fast stubs also hide behind bare

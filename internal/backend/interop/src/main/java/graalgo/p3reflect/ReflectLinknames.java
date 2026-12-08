@@ -13,8 +13,6 @@ import graalgo.values.GoStruct;
 import graalgo.values.GoStructDescriptor;
 
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The runtime-provided half of {@code reflect} (and
@@ -84,7 +82,7 @@ public final class ReflectLinknames {
             Linknames.register(pkg + ".chanlen",
                     args -> chanLen(args[0], pkg + ".chanlen"), 1);
             Linknames.register(pkg + ".maplen",
-                    args -> (long) asMap(args[0], pkg + ".maplen").size(), 1);
+                    args -> (long) asMapNilAsEmpty(args[0], pkg + ".maplen").size(), 1);
             Linknames.register(pkg + ".ifaceE2I", args -> {
                 ifaceE2I(tokForTypeArg(args[0], pkg + ".ifaceE2I"), args[1], args[2]);
                 return null;
@@ -130,7 +128,7 @@ public final class ReflectLinknames {
             // ValueError{Invalid} instead of reaching the map branch.
             // gc: clearing a nil map is a no-op, so null / null-handle
             // map words clear to nothing instead of failing the
-            // "not a map" check in asMap.
+            // "not a map" check in asMapNilAsEmpty.
             Linknames.register("reflect.mapclear", args -> {
                 tokForTypeArg(args[0], "reflect.mapclear");
                 Object ptr = args[1];
@@ -141,7 +139,7 @@ public final class ReflectLinknames {
                         && ReflectRefs.denotedValue(n.longValue(), GoKind.MAP) == null) {
                     return null;
                 }
-                asMap(ptr, "reflect.mapclear").clear();
+                asMapNilAsEmpty(ptr, "reflect.mapclear").clear();
                 return null;
             }, 2);
             Linknames.register("reflect.typedslicecopy", args -> typedSliceCopy(
@@ -1024,32 +1022,43 @@ public final class ReflectLinknames {
 
     /**
      * Offset-0 descent for unnamed structs (see {@link #loadOffsetZero}):
-     * walks field 0 while it is a struct, then reads field 0 with the
-     * target kind's carrier decoding. A zero-sized struct at field 0
-     * (or any other shape that cannot yield the target kind) fails
-     * loudly rather than returning a wrong value.
+     * walks the first DATA field while it is a struct, then reads it
+     * with the target kind's carrier decoding. Zero-size fields are
+     * skipped (review FX5): they share offset 0 with the following
+     * field, so {@code struct{ _ struct{}; X int }} loads X, exactly
+     * as {@link #firstDataFieldAtZero} does for named structs. A
+     * struct with no data field (or any other shape that cannot
+     * yield the target kind) fails loudly rather than returning a
+     * wrong value.
      */
     private static Object loadOffsetZeroUnnamed(GoStruct gs, ReflectTypes.TypeInfo target, String symbol) {
         Object cur = gs;
         while (true) {
             if (cur instanceof GoStruct s) {
                 graalgo.values.GoStructDescriptor d = s.descriptor();
-                if (d.fields().size() == 0) {
+                int ord = -1;
+                for (int i = 0; i < d.fields().size(); i++) {
+                    if (!isZeroSizeField(d.field(i))) {
+                        ord = i;
+                        break;
+                    }
+                }
+                if (ord < 0) {
                     throw new IllegalStateException(symbol
                             + ": cannot load " + target.name + " at offset 0 of empty struct "
                             + d.typeName());
                 }
-                graalgo.values.GoStructDescriptor.Field f0 = d.field(0);
+                graalgo.values.GoStructDescriptor.Field f0 = d.field(ord);
                 if (f0.kind() == GoKind.STRUCT) {
-                    cur = ReflectValues.structFieldGet(s, 0, GoKind.STRUCT);
+                    cur = ReflectValues.structFieldGet(s, ord, GoKind.STRUCT);
                     continue;
                 }
                 if (f0.kind() == target.kind) {
-                    return ReflectValues.structFieldGet(s, 0, target.kind);
+                    return ReflectValues.structFieldGet(s, ord, target.kind);
                 }
                 throw new IllegalStateException(symbol
                         + ": cannot load " + target.name + " at offset 0 of unnamed struct "
-                        + d.typeName() + " (field 0 kind " + f0.kind() + ")");
+                        + d.typeName() + " (first data field kind " + f0.kind() + ")");
             } else if (isArray(cur)) {
                 if (target.kind == GoKind.ARRAY) {
                     return cur;
@@ -1064,6 +1073,29 @@ public final class ReflectLinknames {
                 return cur;
             }
         }
+    }
+
+    /**
+     * Whether a descriptor field is zero-size from layout facts
+     * alone: a zero-length array, or a struct whose fields are all
+     * zero-size (recursively; value-embedding cycles are illegal in
+     * Go, so this terminates). A struct field without nested
+     * descriptor metadata is NOT assumed zero-size — unknown shapes
+     * keep the loud failure in the caller.
+     */
+    private static boolean isZeroSizeField(graalgo.values.GoStructDescriptor.Field f) {
+        if (f.kind() == GoKind.ARRAY) {
+            return f.arrayLen() == 0;
+        }
+        if (f.kind() == GoKind.STRUCT && f.structDesc() != null) {
+            for (graalgo.values.GoStructDescriptor.Field inner : f.structDesc().fields()) {
+                if (!isZeroSizeField(inner)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     /** The first field with data at byte offset 0 (skipping zero-sized fields). */
@@ -1292,7 +1324,7 @@ public final class ReflectLinknames {
         return o != null && o.getClass().isArray();
     }
 
-    private static ChanOps.Chan asChan(Object ptr, String symbol) {
+    static ChanOps.Chan asChan(Object ptr, String symbol) {
         // The guest's Value.pointer() for a direct (non-indir) chan
         // value is the channel object itself; addressable values pass
         // a handle or GoPointer to their storage.
@@ -1305,7 +1337,19 @@ public final class ReflectLinknames {
         throw new IllegalStateException(symbol + ": not a channel: " + describe(ptr));
     }
 
-    private static GoMap asMap(Object ptr, String symbol) {
+    /**
+     * The GoMap denoted by a guest map word, with a nil map read as
+     * a fresh EMPTY map (bi22). Nil contract (review FX7): the
+     * throwaway empty map is correct ONLY for callers whose gc
+     * semantics treat nil as empty — len (0), clear (no-op), and
+     * iteration (zero entries), the three callers today. A future
+     * caller that MUTATES through the result (assign/delete) must
+     * NOT use this helper: writes to a nil map panic in gc, and
+     * writes here would silently land in a throwaway. Such a caller
+     * needs a strict variant that fails on nil, like {@link #asChan}
+     * vs {@link #asChanOrNull}. Package-private for regression tests.
+     */
+    static GoMap asMapNilAsEmpty(Object ptr, String symbol) {
         Object ref = ptr instanceof Number n
                 ? ReflectRefs.denotedValue(n.longValue(), GoKind.MAP)
                 : ptr instanceof GoPointer p ? p.referent() : ptr;
@@ -1345,13 +1389,13 @@ public final class ReflectLinknames {
     }
 
     /** {@code len} of a channel word, 0 for a nil channel (gc parity). */
-    private static long chanLen(Object ptr, String symbol) {
+    static long chanLen(Object ptr, String symbol) {
         ChanOps.Chan ch = asChanOrNull(ptr, symbol);
         return ch == null ? 0L : ChanOps.len(ch);
     }
 
     /** {@code cap} of a channel word, 0 for a nil channel (gc parity). */
-    private static long chanCap(Object ptr, String symbol) {
+    static long chanCap(Object ptr, String symbol) {
         ChanOps.Chan ch = asChanOrNull(ptr, symbol);
         return ch == null ? 0L : ChanOps.cap(ch);
     }
@@ -1361,35 +1405,51 @@ public final class ReflectLinknames {
     // ------------------------------------------------------------------
 
     /**
-     * Iteration state for one {@code maps.Iter} (fix-redmaster-r91,
-     * bi21): the snapshot is taken once at start (the same rule as the
-     * synthetic reflect path's {@code MapIterState} and the
-     * {@code range} statement's {@code RangeMapNode}), so entries
-     * deleted mid-iteration are not produced and the order is stable
-     * for the life of the iteration; values are looked up from the
-     * live map at each advance, so an entry updated mid-iteration is
-     * observed at its new value.
+     * Immutable iteration snapshot for one {@code maps.Iter}
+     * (fix-redmaster-r91, bi21; state placement reworked by the
+     * r91 review FX2): the snapshot is taken once at start (the
+     * same rule as the synthetic reflect path's {@code MapIterState}
+     * and the {@code range} statement's {@code RangeMapNode}), so
+     * entries deleted mid-iteration are not produced and the order
+     * is stable for the life of the iteration; values are looked up
+     * from the live map at each advance, so an entry updated
+     * mid-iteration is observed at its new value.
+     *
+     * <p>The state TRAVELS WITH THE STRUCT VALUE, exactly as gc's
+     * table-walk state does: this object (immutable — map plus key
+     * snapshot) is stored in the Iter's {@code tab} field and the
+     * next snapshot index in its {@code entryIdx} field, both
+     * fields of gc's Swiss-table walk that never runs under D5
+     * (the only guest readers of Iter are {@code Initialized()}
+     * (typ), {@code Map()} (m), {@code Key()}/{@code Elem()}
+     * (key/elem), and the replaced {@code mapIterStart}/
+     * {@code mapIterNext}). Consequences, all gc-parity:
+     * <ul>
+     *   <li>Copying a {@code reflect.MapIter} copies tab (shared
+     *       immutable snapshot) and entryIdx (by value), so the
+     *       copy continues INDEPENDENTLY from the same position —
+     *       gc probe: both copies yield the remaining entries.</li>
+     *   <li>No registry: breaking out of a {@code MapRange} loop
+     *       early, or {@code Reset(Value{})} zeroing the hiter,
+     *       drops the last reference to the snapshot and the map
+     *       with the struct value itself — nothing leaks, and
+     *       Reset's documented GC-release purpose holds.</li>
+     *   <li>Exhaustion clears tab, releasing the snapshot even if
+     *       the exhausted iterator value stays reachable.</li>
+     * </ul>
+     * The previous design keyed a strong static registry by Iter
+     * storage identity: copies threw "no live iteration" and
+     * break-early/Reset leaked the entry (and the map) forever.
      */
     private static final class MapRangeState {
         final GoMap map;
         final Object[] snapshot;
-        int index;
 
         MapRangeState(GoMap map) {
             this.map = map;
             this.snapshot = map.keysSnapshot();
-            this.index = 0;
         }
     }
-
-    /**
-     * Live iterations, keyed by the {@code maps.Iter} struct's storage
-     * identity (see {@link #iterKey}). The entry is dropped at
-     * exhaustion; breaking out of a {@code MapRange} loop early leaks
-     * one small entry, the same as the synthetic path's interned
-     * {@code MapIterState}.
-     */
-    private static final Map<Object, MapRangeState> ITER_STATES = new ConcurrentHashMap<>();
 
     /**
      * {@code reflect.mapIterStart(t, m, it)} (Go 1.27
@@ -1398,23 +1458,34 @@ public final class ReflectLinknames {
      * body drives {@code maps.Iter.Init} over gc's Swiss-table layout,
      * which does not exist under D5 (maps are {@code GoMap} host
      * objects); the runtime provides this function instead (see
-     * {@code NodeFactory.RUNTIME_PROVIDED}). {@code it.typ}/{@code it.m}
-     * are set from the arguments as-is, so {@code Initialized()} and
-     * {@code Map()} observe the same values as the real {@code Init};
-     * the remaining {@code Iter} fields belong to the real table walk,
-     * which never runs. A nil map iterates zero entries (gc:
-     * {@code MapRange} over a nil map yields no entries).
+     * {@code NodeFactory.RUNTIME_PROVIDED}). Field writes mirror
+     * gc's {@code Iter.Init} + {@code Iter.Next} (review FX7):
+     * {@code typ} is always set (so {@code Initialized()} holds);
+     * for a nil/empty map Init returns before touching {@code m}
+     * and Next then nils key/elem — so {@code m} is left untouched
+     * and key/elem are nil here too; otherwise {@code m} is set
+     * from the argument as-is (so {@code Map()} observes the same
+     * value as the real Init) and the walk state goes in
+     * tab/entryIdx (see {@link MapRangeState}). Package-private
+     * for regression tests.
      */
-    private static void mapIterStart(Object typeArg, Object mapArg, Object iterArg) {
+    static void mapIterStart(Object typeArg, Object mapArg, Object iterArg) {
         String symbol = "reflect.mapIterStart";
-        GoMap m = asMap(mapArg, symbol);
+        GoMap m = asMapNilAsEmpty(mapArg, symbol);
         GoStruct it = iterStruct(iterArg, symbol);
-        Object key = iterKey(iterArg, symbol);
-        MapRangeState st = new MapRangeState(m);
-        ITER_STATES.put(key, st);
         setIterField(it, "typ", typeArg, symbol);
+        if (m.size() == 0) {
+            setIterField(it, "key", null, symbol);
+            setIterField(it, "elem", null, symbol);
+            setIterField(it, "tab", null, symbol);
+            setIterField(it, "entryIdx", 0L, symbol);
+            return;
+        }
         setIterField(it, "m", mapArg, symbol);
-        advanceIter(it, st, key, symbol);
+        MapRangeState st = new MapRangeState(m);
+        setIterField(it, "tab", st, symbol);
+        setIterField(it, "entryIdx", 0L, symbol);
+        advanceIter(it, st, symbol);
     }
 
     /**
@@ -1423,18 +1494,21 @@ public final class ReflectLinknames {
      * entry. Only ever called with live state (the Go side's
      * {@code Next} routes uninitialized iterators to
      * {@code mapIterStart} and panics on exhausted ones before
-     * calling here); a missing entry fails loudly.
+     * calling here); an Iter whose tab holds no live state
+     * (never started, exhausted, or zeroed by Reset) fails loudly
+     * instead of inventing an iteration. A copied iterator carries
+     * its own tab/entryIdx and advances independently (FX2).
+     * Package-private for regression tests.
      */
-    private static void mapIterNext(Object iterArg) {
+    static void mapIterNext(Object iterArg) {
         String symbol = "reflect.mapIterNext";
         GoStruct it = iterStruct(iterArg, symbol);
-        Object key = iterKey(iterArg, symbol);
-        MapRangeState st = ITER_STATES.get(key);
-        if (st == null) {
+        Object tab = getIterField(it, "tab", symbol);
+        if (!(tab instanceof MapRangeState st)) {
             throw new IllegalStateException(symbol
                     + ": no live iteration for this maps.Iter (mapIterStart not called)");
         }
-        advanceIter(it, st, key, symbol);
+        advanceIter(it, st, symbol);
     }
 
     /**
@@ -1449,27 +1523,33 @@ public final class ReflectLinknames {
      * executeLong) — a raw GoPointer here dies in that decode with a
      * ClassCastException, so intern a {@link ReflectRefs.Cell} (the
      * same shape {@code unsafe_New} produces) and store its handle.
-     * Entries deleted
-     * since the snapshot are skipped. At exhaustion both fields are
-     * set nil (gc writes nil to indicate iteration end — see
+     * Entries deleted since the snapshot are skipped. The next
+     * index is written back to {@code entryIdx} on every advance
+     * (that write-back is what makes a struct copy independent:
+     * each copy carries its own index). At exhaustion both fields
+     * are set nil (gc writes nil to indicate iteration end — see
      * {@code maps.Iter} in {@code internal/runtime/maps/table.go})
-     * and the state is dropped.
+     * and tab/entryIdx are cleared, releasing the snapshot.
      */
-    private static void advanceIter(GoStruct it, MapRangeState st, Object key, String symbol) {
-        while (st.index < st.snapshot.length) {
-            Object k = st.snapshot[st.index++];
+    private static void advanceIter(GoStruct it, MapRangeState st, String symbol) {
+        Object idxObj = getIterField(it, "entryIdx", symbol);
+        int index = idxObj instanceof Number n ? n.intValue() : 0;
+        while (index < st.snapshot.length) {
+            Object k = st.snapshot[index++];
             if (!st.map.containsKey(k)) {
                 continue;
             }
+            setIterField(it, "entryIdx", (long) index, symbol);
             setIterField(it, "key",
                     ReflectRefs.intern(new ReflectRefs.Cell(k)), symbol);
             setIterField(it, "elem",
                     ReflectRefs.intern(new ReflectRefs.Cell(st.map.get(k))), symbol);
             return;
         }
+        setIterField(it, "entryIdx", 0L, symbol);
+        setIterField(it, "tab", null, symbol);
         setIterField(it, "key", null, symbol);
         setIterField(it, "elem", null, symbol);
-        ITER_STATES.remove(key);
     }
 
     /** The {@code maps.Iter} struct denoted by a guest pointer argument. */
@@ -1510,61 +1590,23 @@ public final class ReflectLinknames {
         throw new IllegalStateException(symbol + ": not a maps.Iter struct: " + describe(ptr));
     }
 
-    /**
-     * Canonical storage-identity key for a {@code maps.Iter} pointer
-     * (fix-redmaster-r91, bi21): {@code &iter.hiter} and {@code &it}
-     * allocate a fresh cell per evaluation, so Java object identity
-     * is the wrong equivalence — the key is the storage identity
-     * ({@code GoPointer.storageKey}, stable across evaluations of
-     * the same {@code &} expression), canonicalized so the GoPointer
-     * and handle spellings of one pointer key equal (a bare referent
-     * is wrapped in an identity-based {@code StorageKey}; a
-     * {@code StorageKey} is already canonical).
-     */
-    private static Object iterKey(Object ptr, String symbol) {
-        Object raw;
-        if (ptr instanceof GoPointer p) {
-            if (p.isNil()) {
-                throw new IllegalStateException(symbol + ": nil maps.Iter pointer");
+    /** Reads one {@code maps.Iter} field by name, in its descriptor kind. */
+    private static Object getIterField(GoStruct it, String name, String symbol) {
+        GoStructDescriptor desc = it.descriptor();
+        for (int i = 0; i < desc.fields().size(); i++) {
+            if (desc.field(i).name().equals(name)) {
+                return ReflectValues.structFieldGet(it, i, desc.field(i).kind());
             }
-            raw = p.storageKey();
-        } else if (ptr instanceof Number n) {
-            long h = n.longValue();
-            if (h == 0) {
-                throw new IllegalStateException(symbol + ": nil maps.Iter pointer");
-            }
-            Object ref = tryResolve(h);
-            if (ref == null) {
-                UnsafeTable.ResolvedView view = UnsafeTable.current().resolveView(h);
-                if (view.byteOffset() != 0) {
-                    throw new IllegalStateException(symbol
-                            + ": byte-offset view of a maps.Iter is not an Iter");
-                }
-                ref = view.root();
-            }
-            if (ref instanceof GoCell gc) {
-                raw = gc.storageKey();
-            } else if (ref instanceof GoPointer gp) {
-                raw = gp.storageKey();
-            } else {
-                raw = ref;
-            }
-        } else {
-            throw new IllegalStateException(symbol
-                    + ": cannot key maps.Iter pointer: " + describe(ptr));
         }
-        if (raw instanceof GoCell.StorageKey) {
-            return raw;
-        }
-        return new GoCell.StorageKey(raw, 0);
+        throw new IllegalStateException(symbol + ": maps.Iter has no field " + name);
     }
 
-    /** Writes one {@code maps.Iter} field by name (pointer fields). */
+    /** Writes one {@code maps.Iter} field by name, in its descriptor kind. */
     private static void setIterField(GoStruct it, String name, Object value, String symbol) {
         GoStructDescriptor desc = it.descriptor();
         for (int i = 0; i < desc.fields().size(); i++) {
             if (desc.field(i).name().equals(name)) {
-                ReflectValues.structFieldSet(it, i, GoKind.POINTER, value);
+                ReflectValues.structFieldSet(it, i, desc.field(i).kind(), value);
                 return;
             }
         }

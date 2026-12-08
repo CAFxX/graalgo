@@ -203,6 +203,19 @@ public final class UnsafeToPtrNode extends GoExprNode {
                 if (fieldPtr != null) {
                     return fieldPtr;
                 }
+            } else {
+                // Bare array root at offset 0 (r91 fixup finisher):
+                // a conversion whose target lives inside element 0
+                // (reflect Value.Index(0).Field(0).Int() over a
+                // [2]inner array value) addresses that interior
+                // storage, not the array as a whole — falling
+                // through handed the Object[] to a scalar deref.
+                // continuedFieldPointer only resolves array roots
+                // here; struct roots keep the identity fallthrough.
+                Object fieldPtr = continuedFieldPointer(resolved, 0);
+                if (fieldPtr != null) {
+                    return fieldPtr;
+                }
             }
         }
         if (headerQName != null) {
@@ -428,6 +441,21 @@ public final class UnsafeToPtrNode extends GoExprNode {
                 offset = rem;
             }
         }
+        // Struct-element arrays are shape-opaque to goArrayElemSize,
+        // but their element size IS known from the element type:
+        // flat division by the TARGET size is only valid when the
+        // target is the element type itself. Otherwise the offset
+        // names storage inside an element (array-of-struct
+        // interior, r91 fixup finisher) and flat arithmetic
+        // silently indexes the wrong element — trap loudly; the
+        // typed interior walk in continuedFieldPointer is the
+        // resolving path for those offsets.
+        ReflectTypes.TypeInfo structElem = structElemInfo(array);
+        if (structElem != null && elemSize != structElem.size) {
+            throw new UnsafeHandles.UnsafeEscapeException(
+                    "unsafe: byte offset into an array of structs does not name an element "
+                            + "(D5: interior offsets resolve through the typed layout walk)");
+        }
         if (byteOffset % elemSize != 0) {
             throw new UnsafeHandles.UnsafeEscapeException(
                     "unsafe: byte offset " + byteOffset + " is not a multiple of the target "
@@ -572,6 +600,15 @@ public final class UnsafeToPtrNode extends GoExprNode {
                 || rootInfo.kind != GoKind.STRUCT) {
             return null;
         }
+        // Same-offset candidates (review FX5): zero-size fields share
+        // their offset with the following field, so the FIRST field
+        // at an offset is not necessarily the addressed one —
+        // struct{ _ struct{}; M inner } at M's offset must resolve
+        // to M when the target token is inner, not to the blank
+        // zero-size field. Prefer a token-matching candidate; fall
+        // back to the first candidate (the caller's view chain and
+        // continuedFieldPointer adjudicate a mismatch, as before).
+        FieldHit first = null;
         for (ReflectTypes.FieldInfo f : rootInfo.fields) {
             if (f.offset != byteOffset || f.type == null || f.index.length != 1) {
                 continue;
@@ -579,13 +616,19 @@ public final class UnsafeToPtrNode extends GoExprNode {
             int ord = f.index[0];
             if (ord < 0 || ord >= gs.descriptor().fields().size()
                     || !gs.descriptor().field(ord).name().equals(f.name)) {
-                return null;
+                continue;
             }
-            return new FieldHit(
+            FieldHit hit = new FieldHit(
                     new GoFieldCell(gs, ord, gs.descriptor().field(ord).kind()),
                     f.type.tok, targetTok);
+            if (f.type.tok == targetTok) {
+                return hit;
+            }
+            if (first == null) {
+                first = hit;
+            }
         }
-        return null;
+        return first;
     }
 
     /**
@@ -665,7 +708,7 @@ public final class UnsafeToPtrNode extends GoExprNode {
             int ord = f.index[0];
             if (ord < 0 || ord >= gs.descriptor().fields().size()
                     || !gs.descriptor().field(ord).name().equals(f.name)) {
-                return null;
+                continue;
             }
             Object arr = new GoFieldCell(gs, ord, gs.descriptor().field(ord).kind()).get();
             long base = 0;
@@ -766,7 +809,7 @@ public final class UnsafeToPtrNode extends GoExprNode {
             int ord = f.index[0];
             if (ord < 0 || ord >= gs.descriptor().fields().size()
                     || !gs.descriptor().field(ord).name().equals(f.name)) {
-                return null;
+                continue;
             }
             Object arr = new GoFieldCell(gs, ord, gs.descriptor().field(ord).kind()).get();
             if (arr instanceof UnsafeTable.ArrayRef ref) {
@@ -858,8 +901,14 @@ public final class UnsafeToPtrNode extends GoExprNode {
             int ord = f.index[0];
             if (ord < 0 || ord >= gs.descriptor().fields().size()
                     || !gs.descriptor().field(ord).name().equals(f.name)) {
-                return null;
+                continue;
             }
+            // Same-offset candidates (review FX5): a candidate that
+            // does not resolve must not end the search — zero-size
+            // fields share their offset with the following field
+            // (struct{ _ struct{}; inner Inner }), so continue to
+            // the next field at this offset and fail loudly (null)
+            // only after every candidate is exhausted.
             if (exact) {
                 FieldHit hit = structFieldAt(gs, byteOffset);
                 if (hit != null && hit.fieldTok() == hit.targetTok()) {
@@ -876,24 +925,61 @@ public final class UnsafeToPtrNode extends GoExprNode {
                 if (f.type.kind == GoKind.STRUCT) {
                     Object fv = structFieldValue(gs, ord);
                     if (fv instanceof GoStruct nested) {
-                        return structInteriorPointer(nested, 0, depth + 1);
+                        p = structInteriorPointer(nested, 0, depth + 1);
+                        if (p != null) {
+                            return p;
+                        }
                     }
                 }
-                return null;
+                if (f.type.kind == GoKind.ARRAY && f.type.elem != null) {
+                    // Target inside element 0 of an array field
+                    // (array-of-struct prefix identity): descend
+                    // the typed layout instead of handing the whole
+                    // array to a scalar deref.
+                    Object[] storage = arrayFieldStorage(gs, ord);
+                    if (storage != null) {
+                        p = arrayInteriorPointer(storage[0], (Long) storage[1],
+                                f.type.elem, 0, depth + 1);
+                        if (p != null) {
+                            return p;
+                        }
+                    }
+                }
+                continue;
             }
             Object fv = structFieldValue(gs, ord);
             long rem = byteOffset - f.offset;
             if (fv instanceof GoStruct nested) {
-                return structInteriorPointer(nested, rem, depth + 1);
+                Object p = structInteriorPointer(nested, rem, depth + 1);
+                if (p != null) {
+                    return p;
+                }
+                continue;
+            }
+            if (f.type.kind == GoKind.ARRAY && f.type.elem != null) {
+                // Inside an array field: divide by the ELEMENT
+                // size from the field's type and descend into the
+                // element (array-of-struct interior). The old flat
+                // derivedPointer divided by the TARGET size, which
+                // indexes the wrong element whenever the target
+                // lives inside an aggregate element.
+                Object[] storage = arrayFieldStorage(gs, ord);
+                if (storage != null) {
+                    Object p = arrayInteriorPointer(storage[0], (Long) storage[1],
+                            f.type.elem, rem, depth + 1);
+                    if (p != null) {
+                        return p;
+                    }
+                }
+                continue;
             }
             if (fv != null && fv.getClass().isArray()) {
                 try {
                     return derivedPointer(fv, rem);
                 } catch (RuntimeException e) {
-                    return null;
+                    continue;
                 }
             }
-            return null;
         }
         return null;
     }
@@ -911,6 +997,119 @@ public final class UnsafeToPtrNode extends GoExprNode {
             v = rc.value;
         }
         return v;
+    }
+
+    /** Raw array-field storage: {array, baseIndex}, or null. */
+    private static Object[] arrayFieldStorage(GoStruct gs, int ord) {
+        Object v = new GoFieldCell(gs, ord, gs.descriptor().field(ord).kind()).get();
+        long base = 0;
+        if (v instanceof UnsafeTable.ArrayRef ref) {
+            base = ref.offset();
+            v = ref.array();
+        }
+        while (v instanceof GoCell cell) {
+            v = cell.get();
+        }
+        while (v instanceof graalgo.p3reflect.ReflectRefs.Cell rc) {
+            v = rc.value;
+        }
+        if (v == null || !v.getClass().isArray()) {
+            return null;
+        }
+        return new Object[] {v, base};
+    }
+
+    /**
+     * The element TypeInfo of an Object[] whose elements are structs
+     * (from the first non-null element's descriptor), or null when
+     * the array is not struct-element storage. Layout facts only —
+     * never keyed on a type name beyond resolving its own layout.
+     */
+    private static ReflectTypes.TypeInfo structElemInfo(Object array) {
+        if (!(array instanceof Object[] oa)) {
+            return null;
+        }
+        for (Object e : oa) {
+            if (e instanceof GoStruct gs) {
+                try {
+                    ReflectTypes.TypeInfo info =
+                            ReflectTypes.infoForName(gs.descriptor().typeName());
+                    if (info == null) {
+                        info = ReflectTypes.infoForStructString(gs.descriptor().typeName());
+                    }
+                    return info != null && info.kind == GoKind.STRUCT ? info : null;
+                } catch (RuntimeException ex) {
+                    return null;
+                }
+            }
+            if (e != null) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Typed array-interior resolution (r91 fixup finisher): a byte
+     * offset into array storage whose element type is known divides
+     * by the ELEMENT size; an element boundary with a matching
+     * target token is the element pointer, otherwise the remainder
+     * descends into the element's own layout (struct fields, nested
+     * arrays). This is the array half of the layout walk
+     * {@link #structInteriorPointer} does for struct fields — the
+     * shape reflect's {@code Value.Index(i).Field(j)} produces over
+     * array-of-struct values, where flat target-size division
+     * indexes the wrong element. Offsets inside a scalar element,
+     * widening reinterpretations, and out-of-range indices return
+     * null so the caller keeps its loud D5 failure.
+     */
+    private Object arrayInteriorPointer(Object array, long baseIndex,
+            ReflectTypes.TypeInfo elemInfo, long byteOffset, int depth) {
+        if (depth > 16 || targetElemWireId < 0 || elemInfo == null
+                || elemInfo.size <= 0 || byteOffset < 0
+                || array == null || !array.getClass().isArray()) {
+            return null;
+        }
+        long idx = byteOffset / elemInfo.size;
+        long rem = byteOffset % elemInfo.size;
+        long total = baseIndex + idx;
+        int len = java.lang.reflect.Array.getLength(array);
+        if (total < 0 || total > len) {
+            return null;
+        }
+        long targetTok;
+        try {
+            targetTok = ReflectTypes.tokForWireId(targetElemWireId);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (total == len) {
+            // One-past-the-end element pointer may be formed.
+            return rem == 0 && targetTok == elemInfo.tok
+                    ? UnsafeTable.pointerFor(new UnsafeTable.ArrayRef(array, (int) total))
+                    : null;
+        }
+        if (rem == 0 && targetTok == elemInfo.tok) {
+            return UnsafeTable.pointerFor(new UnsafeTable.ArrayRef(array, (int) total));
+        }
+        Object elem = array instanceof Object[] oa ? oa[(int) total] : null;
+        if (elem instanceof GoStruct gs) {
+            return structInteriorPointer(gs, rem, depth + 1);
+        }
+        if (elem != null && elem.getClass().isArray()
+                && elemInfo.kind == GoKind.ARRAY && elemInfo.elem != null) {
+            return arrayInteriorPointer(elem, 0, elemInfo.elem, rem, depth + 1);
+        }
+        if (rem == 0 && elemInfo.kind != GoKind.STRUCT && elemInfo.kind != GoKind.ARRAY
+                && (elemSize <= 0 || elemSize <= elemInfo.size)) {
+            // Element-boundary reinterpretation of a non-aggregate
+            // element at no greater width (scalar narrowing, string
+            // header view): the element storage itself, decoded by
+            // the deref/view chain. Widening past the element size
+            // would invent adjacent storage and stays loud.
+            return UnsafeTable.pointerFor(new UnsafeTable.ArrayRef(array, (int) total));
+        }
+        return null;
     }
 
     /**
@@ -937,6 +1136,23 @@ public final class UnsafeToPtrNode extends GoExprNode {
             } else {
                 break;
             }
+        }
+        // Bare array / element-view root (r91 fixup finisher): an
+        // offset into array-of-struct storage descends the typed
+        // element layout; struct roots use the loop below.
+        Object arrayRoot = cur;
+        long arrayBase = 0;
+        if (arrayRoot instanceof UnsafeTable.ArrayRef ref) {
+            arrayRoot = ref.array();
+            arrayBase = ref.offset();
+        }
+        if (arrayRoot != null && arrayRoot.getClass().isArray()) {
+            ReflectTypes.TypeInfo elemInfo = structElemInfo(arrayRoot);
+            if (elemInfo != null) {
+                return arrayInteriorPointer(arrayRoot, arrayBase, elemInfo,
+                        byteOffset, 0);
+            }
+            return null;
         }
         for (int depth = 0; depth < 8 && cur instanceof GoStruct gs; depth++) {
             Object p = arrayElemPointer(cur, byteOffset);

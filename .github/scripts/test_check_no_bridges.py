@@ -277,6 +277,73 @@ index 00000000..11111111 100644
 """
 
 
+# --- Qualified-name special cases (r91 review FX3) ---------------------
+# The Set.of("reflect.mapIterStart", ...) shape: Rule 2's ==/case
+# patterns are blind to it. A NEW qualified-name literal for a stdlib
+# package in shipped code must flag.
+QUALIFIED_SET_LITERAL = """\
+diff --git a/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java b/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java
+index 3239f8e3..572e12b3 100644
+--- a/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java
++++ b/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java
+@@ -90,3 +90,5 @@ public final class SomeFactory {
+     private static final int MAX = 10;
++    private static final java.util.Set<String> SPECIAL = java.util.Set.of(
++            "reflect.mapIterStart",
++            "fmt.Println");
+ }
+"""
+
+# The adjudicated r91 symbols in their adjudicated file must NOT flag
+# (runtime provision, bridge-inventory 2026-12-08 entry).
+QUALIFIED_ADJUDICATED = """\
+diff --git a/internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java b/internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java
+index 3239f8e3..572e12b3 100644
+--- a/internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java
++++ b/internal/backend/truffle/src/main/java/graalgo/frontend/NodeFactory.java
+@@ -90,3 +90,5 @@ public final class NodeFactory {
+     private static final int MAX = 10;
++    private static final java.util.Set<String> RUNTIME_PROVIDED = java.util.Set.of(
++            "reflect.mapIterStart",
++            "reflect.mapIterNext");
+ }
+"""
+
+# The same adjudicated symbol copied into ANOTHER file must flag: the
+# allowlist is file+symbol exact, not a blanket symbol exemption.
+QUALIFIED_ADJUDICATED_WRONG_FILE = QUALIFIED_ADJUDICATED.replace(
+    "NodeFactory.java", "OtherFactory.java")
+
+# Narrowing/reshuffle: the same qualified symbol on a removed line of
+# the same hunk (the reflect.chancap registration edit shape) is not
+# a new special case.
+QUALIFIED_RESHUFFLE = """\
+diff --git a/internal/backend/interop/src/main/java/graalgo/p3reflect/ReflectLinknames.java b/internal/backend/interop/src/main/java/graalgo/p3reflect/ReflectLinknames.java
+index 3239f8e3..572e12b3 100644
+--- a/internal/backend/interop/src/main/java/graalgo/p3reflect/ReflectLinknames.java
++++ b/internal/backend/interop/src/main/java/graalgo/p3reflect/ReflectLinknames.java
+@@ -100,3 +100,3 @@ public final class ReflectLinknames {
+-            Linknames.register("reflect.chancap",
+-                    args -> (long) ChanOps.cap(asChan(args[0], "reflect.chancap")), 1);
++            Linknames.register("reflect.chancap",
++                    args -> chanCap(args[0], "reflect.chancap"), 1);
+ }
+"""
+
+# A user package that merely shares a stdlib package NAME
+# (example.com/reflect) is not a stdlib qualified name.
+QUALIFIED_USER_PACKAGE = """\
+diff --git a/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java b/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java
+index 3239f8e3..572e12b3 100644
+--- a/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java
++++ b/internal/backend/truffle/src/main/java/graalgo/frontend/SomeFactory.java
+@@ -90,3 +90,4 @@ public final class SomeFactory {
+     private static final int MAX = 10;
++    private static final String USER = "example.com/reflect.mapIterStart";
+ }
+"""
+
+
 class TestNoBridgesGate(unittest.TestCase):
     def test_narrowing_loader_case_not_flagged(self):
         self.assertEqual(cnb.check_no_bridges(LOADER_NARROWING), [])
@@ -322,6 +389,23 @@ class TestNoBridgesGate(unittest.TestCase):
 
     def test_import_addition_not_flagged(self):
         self.assertEqual(cnb.check_no_bridges(IMPORT_ADDITION), [])
+
+    def test_qualified_set_literal_flagged(self):
+        errs = cnb.check_no_bridges(QUALIFIED_SET_LITERAL)
+        self.assertTrue(any("QUALIFIED-NAME SPECIAL CASE" in e for e in errs), errs)
+
+    def test_qualified_adjudicated_not_flagged(self):
+        self.assertEqual(cnb.check_no_bridges(QUALIFIED_ADJUDICATED), [])
+
+    def test_qualified_adjudicated_wrong_file_flagged(self):
+        errs = cnb.check_no_bridges(QUALIFIED_ADJUDICATED_WRONG_FILE)
+        self.assertTrue(any("QUALIFIED-NAME SPECIAL CASE" in e for e in errs), errs)
+
+    def test_qualified_reshuffle_not_flagged(self):
+        self.assertEqual(cnb.check_no_bridges(QUALIFIED_RESHUFFLE), [])
+
+    def test_qualified_user_package_not_flagged(self):
+        self.assertEqual(cnb.check_no_bridges(QUALIFIED_USER_PACKAGE), [])
 
 
 if __name__ == "__main__":

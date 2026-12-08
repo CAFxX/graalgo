@@ -84,7 +84,14 @@ public final class GoPointer {
      */
     public static java.util.function.Function<Object, Long> internHook;
 
-    /** Interns a pointer-shaped value via {@link #internHook}, or null. */
+    /**
+     * Interns a pointer-shaped value via {@link #internHook}, or null
+     * when no hook is registered (pure-frontend tests) or the value
+     * is null. A hook FAILURE is loud (review FX7): swallowing it
+     * returned null, the caller then returned the raw object, and
+     * the failure surfaced as a root-cause-free ClassCastException
+     * in Boxing.toLong.
+     */
     public static Long internWord(Object o) {
         if (internHook == null || o == null) {
             return null;
@@ -92,7 +99,9 @@ public final class GoPointer {
         try {
             return internHook.apply(o);
         } catch (RuntimeException e) {
-            return null;
+            throw new IllegalStateException(
+                    "unsafe.Pointer word load: interning " + o.getClass().getName()
+                            + " failed", e);
         }
     }
 
@@ -101,7 +110,11 @@ public final class GoPointer {
      * value is not pointer-shaped (fix-redmaster-r91, bi21): numbers
      * already are words, null is the nil word (callers decode it),
      * and the one-word reference carriers (pointer, map, channel,
-     * func) intern to their handle. Multi-word values (struct,
+     * func) intern to their handle. A {@link GoCell} stored value
+     * is storage, so its word is the handle denoting that storage
+     * (the {@code &x} shape; review FX7 decision — interning the
+     * cell itself, never its current contents, keeps writes through
+     * the word aliasing the variable). Multi-word values (struct,
      * slice, string, interface) are NOT words — returning null keeps
      * the caller's loud failure instead of inventing an address.
      */
@@ -110,6 +123,7 @@ public final class GoPointer {
             return n.longValue();
         }
         if (o instanceof GoPointer || o instanceof GoMap || o instanceof GoFunc
+                || o instanceof GoCell
                 || o instanceof graalgo.runtime.ChanOps.Chan) {
             return internWord(o);
         }

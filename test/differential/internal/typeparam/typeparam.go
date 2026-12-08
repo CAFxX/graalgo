@@ -386,7 +386,7 @@ func runBatched(cfg *harness.Config, ref, alt *harness.Backend, included []TFile
 	}
 
 	// Run the batch: one JVM for all graalgo invocations in this job.
-	batchOut := runGraalgoBatch(cfg, alt, batchPath, workRoot)
+	batchOut := runGraalgoBatch(cfg, alt, batchPath, entries, workRoot)
 
 	// Now do the gc backend work and combine with batch results.
 	for k, idx := range mine {
@@ -495,22 +495,16 @@ type batchResult struct {
 // batchFailure builds a failed outcome for every batch entry carrying
 // the batch-level cause as the build log, so a dead batch JVM (bogus
 // launcher path, OOM kill, timeout) is diagnosable from the divergence
-// reasons instead of surfacing as empty-log alt failures.
-func batchFailure(alt *harness.Backend, batchPath, cause string) map[string]harness.Outcome {
-	out := make(map[string]harness.Outcome)
-	data, _ := os.ReadFile(batchPath)
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		colon := strings.Index(line, ":")
-		if colon < 0 {
-			continue
-		}
-		mode, src := line[:colon], line[colon+1:]
-		out[batchKey(mode, src)] = harness.Outcome{
-			Program:  filepath.Base(filepath.Dir(src)),
+// reasons instead of surfacing as empty-log alt failures. Entries are
+// passed in, not re-read from the batch file (review FX7): the old
+// re-read ignored its ReadFile error, so a vanished batch file
+// silently produced an empty outcome map — the exact empty-log
+// masking shape this function exists to prevent.
+func batchFailure(alt *harness.Backend, entries []batchEntry, cause string) map[string]harness.Outcome {
+	out := make(map[string]harness.Outcome, len(entries))
+	for _, e := range entries {
+		out[batchKey(e.mode, e.src)] = harness.Outcome{
+			Program:  filepath.Base(filepath.Dir(e.src)),
 			Backend:  alt.Name,
 			BuildOK:  false,
 			BuildLog: harness.Normalize(cause),
@@ -523,7 +517,7 @@ func batchFailure(alt *harness.Backend, batchPath, cause string) map[string]harn
 // runGraalgoBatch invokes graalgo-run --batch and returns outcomes keyed by
 // batchKey(mode, src). The graalgo backend's build command is
 // {GRAALGO_RUN} --check {SRC}; we replace it with --batch for the whole job.
-func runGraalgoBatch(cfg *harness.Config, alt *harness.Backend, batchPath, workRoot string) map[string]harness.Outcome {
+func runGraalgoBatch(cfg *harness.Config, alt *harness.Backend, batchPath string, entries []batchEntry, workRoot string) map[string]harness.Outcome {
 	out := make(map[string]harness.Outcome)
 	// Render the batch command from the backend's build template, replacing
 	// the per-file invocation with --batch.
@@ -569,7 +563,7 @@ func runGraalgoBatch(cfg *harness.Config, alt *harness.Backend, batchPath, workR
 		// file diverge with an empty alt build log, hiding a bogus
 		// launcher path (unset PHASE1_DIR) behind 37 unexplained
 		// divergences.
-		return batchFailure(alt, batchPath, fmt.Sprintf(
+		return batchFailure(alt, entries, fmt.Sprintf(
 			"graalgo batch %v failed: %v\n%s", batchCmd, err, stderr.String()))
 	}
 	// Parse JSON array. Results are in the same order as the batch file
@@ -581,29 +575,20 @@ func runGraalgoBatch(cfg *harness.Config, alt *harness.Backend, batchPath, workR
 		Stderr string `json:"stderr"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
-		return batchFailure(alt, batchPath, fmt.Sprintf(
+		return batchFailure(alt, entries, fmt.Sprintf(
 			"graalgo batch output is not JSON: %v\nstdout: %s\nstderr: %s",
 			err, stdout.String(), stderr.String()))
 	}
 	// Map results by (mode, src) using positional matching: the Nth
-	// non-empty batch line corresponds to the Nth result.
-	data, _ := os.ReadFile(batchPath)
+	// batch entry corresponds to the Nth result. Entries come from
+	// the caller, not a batch-file re-read (FX7, see batchFailure).
 	resultIdx := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
+	for _, e := range entries {
 		if resultIdx >= len(results) {
 			break
 		}
-		colon := strings.Index(line, ":")
-		if colon < 0 {
-			resultIdx++
-			continue
-		}
-		mode := line[:colon]
-		src := line[colon+1:]
+		mode := e.mode
+		src := e.src
 		r := results[resultIdx]
 		resultIdx++
 		// Sanity: the result's file should match the batch line's src.

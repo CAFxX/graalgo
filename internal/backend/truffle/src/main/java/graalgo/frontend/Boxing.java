@@ -302,22 +302,34 @@ public final class Boxing {
     }
 
     /**
-     * Converts a canonically-boxed integer to {@code long} with the correct
+     * Converts a boxed integer to {@code long} with the correct
      * extension for the kind (P3-M9 uint32 fix).
      *
-     * <p>Sub-64-bit kinds box as {@link Integer}; for unsigned kinds the
-     * {@code int} bits must be <em>zero</em>-extended (not sign-extended) so
-     * that e.g. uint32(0xFFFFFFFF) becomes 4294967295L, not -1L. This keeps
-     * {@code executeLong()} consistent across all producer paths (struct
-     * fields, locals, constants, array elements), which the
+     * <p>Extension is by the KIND's width, never a flat 32-bit mask
+     * (r91 fixup finisher): sub-64-bit kinds canonically box as
+     * {@link Integer} already extended, but narrow backing stores
+     * also produce {@link Byte}/{@link Short} boxes through
+     * {@code java.lang.reflect.Array.get} (DerefNode's array peel,
+     * GoPointer element referents) — a uint8 200 arrives as
+     * Byte(-56), and masking at 32 bits yielded 4294967240 instead
+     * of 200 (reflect {@code Value.Uint} / fmt on [2]uint8{200,250}).
+     * Truncating to the kind's width then extending per signedness
+     * is exact for canonical and narrow boxes alike, and keeps
+     * {@code executeLong()} consistent across all producer paths
+     * (struct fields, locals, constants, array elements), which the
      * {@link BinaryOpNode} unsigned comparisons rely on.
      */
     public static long toLong(Object boxed, graalgo.values.GoKind kind) {
-        if (boxed instanceof Long l) {
-            return l.longValue();
-        }
-        int i = ((Number) boxed).intValue();
-        return kind.isUintKind() ? (i & 0xFFFFFFFFL) : (long) i;
+        long v = ((Number) boxed).longValue();
+        return switch (kind) {
+            case INT8 -> (byte) v;
+            case INT16 -> (short) v;
+            case INT32 -> (int) v;
+            case UINT8 -> v & 0xFFL;
+            case UINT16 -> v & 0xFFFFL;
+            case UINT32 -> v & 0xFFFFFFFFL;
+            default -> v;
+        };
     }
 
     /**

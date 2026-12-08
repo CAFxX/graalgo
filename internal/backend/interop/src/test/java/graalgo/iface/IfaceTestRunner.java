@@ -66,6 +66,11 @@ public final class IfaceTestRunner {
         // fix-redmaster-r40: AbiTypes abi.Name byte encoding
         // (flags + LEB128 varints), decoded gc-style.
         TESTS.add(graalgo.p3reflect.AbiNameEncodingTest.class);
+        // r91 review FX2/FX4/FX6/FX7: carrier widening rejection,
+        // MapIter copy/Reset/exhaustion, nil map/chan, word loads —
+        // unit level plus end-to-end Go programs.
+        TESTS.add(graalgo.p3reflect.RedMasterR91FixupsTest.class);
+        TESTS.add(graalgo.p3sync.launcher.RedMasterR91EndToEndTest.class);
     }
 
     private IfaceTestRunner() {}
