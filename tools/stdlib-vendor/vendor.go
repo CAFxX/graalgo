@@ -118,6 +118,18 @@ func vendorTree(o vendorOptions, log io.Writer) error {
 		return fmt.Errorf("source tree %q is not a directory", srcDir)
 	}
 
+	// Validate the source tree before any destructive step: the
+	// symlink / non-regular-file refusals used to live only in
+	// copyTree, i.e. after the --force clean, so a refused run
+	// destroyed the old target and left a partial tree behind a stale
+	// manifest (F1, review 2026-12-08). Pre-walking makes every
+	// refusal happen before the clean (and, without --force, before
+	// any partial copy). Mid-copy / manifest-write IO failures after
+	// a successful clean remain inherently unfixable.
+	if err := validateSourceTree(srcDir); err != nil {
+		return err
+	}
+
 	if o.Force {
 		// --force re-vendor must start from an empty target: overlaying
 		// the new tree on the old one leaves stale files from the older
@@ -334,6 +346,41 @@ func cleanTargetContents(target string) error {
 		}
 	}
 	return nil
+}
+
+// validateSourceTree pre-walks src and refuses anything copyTree would
+// refuse -- symlinks and non-regular files -- without copying anything.
+// vendorTree runs it before the --force clean so a refused run never
+// destroys the existing target. The extra walk only stats entries;
+// copyTree still hashes every file, and re-checks each entry as it
+// copies (the source could change between the two walks).
+func validateSourceTree(src string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return nil
+		case info.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("refusing to vendor symlink %q (source tree must be plain files)", rel)
+		case info.Mode().IsRegular():
+			return nil
+		default:
+			return fmt.Errorf("refusing to vendor non-regular file %q (mode %v)", rel, info.Mode())
+		}
+	})
 }
 
 // copyTree copies src into dst (creating dst), hashing every regular file.

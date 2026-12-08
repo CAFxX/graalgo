@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -449,5 +450,196 @@ func TestForceRefusesUnsafeTargets(t *testing.T) {
 	}
 	if _, err := os.Stat(keep); err != nil {
 		t.Fatalf("target cleaned despite refusal: %v", err)
+	}
+}
+
+// F1 (review 2026-12-08): source symlink / non-regular-file refusals must
+// happen BEFORE the --force clean, so a refused run never destroys the
+// existing target tree or leaves a stale manifest behind a partial tree.
+func TestForceRefusalOnBadSourceLeavesTargetIntact(t *testing.T) {
+	cases := []struct {
+		name  string
+		plant func(t *testing.T, srcDir string)
+	}{
+		{"symlink", func(t *testing.T, srcDir string) {
+			if err := os.Symlink(filepath.Join(srcDir, "a.go"), filepath.Join(srcDir, "link.go")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"symlink-dir", func(t *testing.T, srcDir string) {
+			if err := os.Symlink(filepath.Join(srcDir, "pkg"), filepath.Join(srcDir, "linkdir")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"fifo", func(t *testing.T, srcDir string) {
+			if err := syscall.Mkfifo(filepath.Join(srcDir, "pipe"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			goroot := fakeGoroot(t, "go1.27.1", stdFiles)
+			target := filepath.Join(t.TempDir(), "vendored")
+			o := vendorOptsFor(t, goroot, target)
+			var log bytes.Buffer
+			if err := vendorTree(o, &log); err != nil {
+				t.Fatalf("first vendor: %v", err)
+			}
+			keep := filepath.Join(target, "keep.txt")
+			if err := os.WriteFile(keep, []byte("keep me\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			manifestBefore, err := os.ReadFile(o.ManifestPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tc.plant(t, filepath.Join(goroot, "src"))
+			o.Force = true
+			if err := vendorTree(o, &log); err == nil {
+				t.Fatalf("--force vendored a source tree containing a %s", tc.name)
+			}
+			for rel, want := range map[string]string{
+				"a.go":     "package a\n",
+				"pkg/b.go": "package b\n",
+				"keep.txt": "keep me\n",
+			} {
+				raw, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(rel)))
+				if err != nil || string(raw) != want {
+					t.Fatalf("refused --force damaged target %q: %q, err=%v", rel, raw, err)
+				}
+			}
+			manifestAfter, err := os.ReadFile(o.ManifestPath)
+			if err != nil || !bytes.Equal(manifestBefore, manifestAfter) {
+				t.Fatalf("refused --force changed the manifest: err=%v", err)
+			}
+		})
+	}
+}
+
+// F2 (review 2026-12-08): guard coverage for inside-src, pin-in-target,
+// and a symlinked target pointing into the source tree. Each refusal must
+// leave everything intact.
+func TestForceRefusesMoreUnsafeTargets(t *testing.T) {
+	goroot := fakeGoroot(t, "go1.27.1", stdFiles)
+	var log bytes.Buffer
+
+	// Target inside the source tree.
+	o := vendorOptsFor(t, goroot, filepath.Join(goroot, "src", "pkg"))
+	o.Force = true
+	if err := vendorTree(o, &log); err == nil {
+		t.Fatalf("--force vendored into a directory inside the source tree")
+	}
+	if _, err := os.Stat(filepath.Join(goroot, "src", "pkg", "b.go")); err != nil {
+		t.Fatalf("source tree damaged by refused --force: %v", err)
+	}
+	if _, err := os.Stat(o.ManifestPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused --force wrote a manifest (err=%v)", err)
+	}
+
+	// Pin inside the target: cleaning would delete provenance. The pin
+	// content matches the source version so the pin check itself passes
+	// and the force-clean guard is what must refuse.
+	target := filepath.Join(t.TempDir(), "vendored")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(target, "keep.txt")
+	if err := os.WriteFile(keep, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o2 := vendorOptsFor(t, goroot, target)
+	o2.PinPath = filepath.Join(target, "pinned-version.txt")
+	if err := os.WriteFile(o2.PinPath, []byte("go1.27.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o2.Force = true
+	if err := vendorTree(o2, &log); err == nil {
+		t.Fatalf("--force vendored with pin inside target")
+	}
+	for _, p := range []string{keep, o2.PinPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("target cleaned despite refusal: %q: %v", p, err)
+		}
+	}
+
+	// Symlinked target pointing into the source tree.
+	link := filepath.Join(t.TempDir(), "link-to-src-pkg")
+	if err := os.Symlink(filepath.Join(goroot, "src", "pkg"), link); err != nil {
+		t.Fatal(err)
+	}
+	o3 := vendorOptsFor(t, goroot, link)
+	o3.Force = true
+	if err := vendorTree(o3, &log); err == nil {
+		t.Fatalf("--force vendored through a symlinked target into the source tree")
+	}
+	if _, err := os.Stat(filepath.Join(goroot, "src", "pkg", "b.go")); err != nil {
+		t.Fatalf("source tree damaged by refused --force via symlink: %v", err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlinked target was replaced: mode=%v err=%v", fi.Mode(), err)
+	}
+}
+
+// F2 (review 2026-12-08): the filesystem root and a symlink to it are
+// refused. Unit-tested via checkForceCleanSafe so a guard regression
+// cannot endanger the real root during the test run.
+func TestCheckForceCleanSafeRefusesRoot(t *testing.T) {
+	srcDir := filepath.Join(t.TempDir(), "src")
+	manifestPath := filepath.Join(t.TempDir(), "vendor-manifest.json")
+	pinPath := filepath.Join(t.TempDir(), "pinned-version.txt")
+	if err := checkForceCleanSafe(string(filepath.Separator), srcDir, manifestPath, pinPath); err == nil {
+		t.Fatalf("checkForceCleanSafe accepted the filesystem root as --force target")
+	}
+	link := filepath.Join(t.TempDir(), "link-to-root")
+	if err := os.Symlink(string(filepath.Separator), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkForceCleanSafe(link, srcDir, manifestPath, pinPath); err == nil {
+		t.Fatalf("checkForceCleanSafe accepted a symlink to the filesystem root as --force target")
+	}
+}
+
+// F2 (review 2026-12-08): a pin/version mismatch with --force is refused
+// before any cleaning, leaving the existing target and manifest intact.
+func TestPinMismatchForceLeavesTargetIntact(t *testing.T) {
+	goroot127 := fakeGoroot(t, "go1.27.1", stdFiles)
+	target := filepath.Join(t.TempDir(), "vendored")
+	o := vendorOptsFor(t, goroot127, target)
+	var log bytes.Buffer
+	if err := vendorTree(o, &log); err != nil {
+		t.Fatalf("first vendor: %v", err)
+	}
+	keep := filepath.Join(target, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifestBefore, err := os.ReadFile(o.ManifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	goroot128 := fakeGoroot(t, "go1.28.0", stdFiles)
+	o2 := vendorOptsFor(t, goroot128, target)
+	o2.ManifestPath = o.ManifestPath
+	o2.PinPath = o.PinPath
+	o2.Force = true
+	if err := vendorTree(o2, &log); !errors.Is(err, ErrVersionMismatch) {
+		t.Fatalf("expected ErrVersionMismatch, got %v", err)
+	}
+	for rel, want := range map[string]string{
+		"a.go":     "package a\n",
+		"pkg/b.go": "package b\n",
+		"keep.txt": "keep me\n",
+	} {
+		raw, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(rel)))
+		if err != nil || string(raw) != want {
+			t.Fatalf("pin-mismatch --force damaged target %q: %q, err=%v", rel, raw, err)
+		}
+	}
+	manifestAfter, err := os.ReadFile(o.ManifestPath)
+	if err != nil || !bytes.Equal(manifestBefore, manifestAfter) {
+		t.Fatalf("pin-mismatch --force changed the manifest: err=%v", err)
 	}
 }
