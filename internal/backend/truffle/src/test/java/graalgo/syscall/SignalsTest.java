@@ -174,7 +174,7 @@ public final class SignalsTest {
             children.add(launched(0, "stop").redirectErrorStream(true).redirectOutput(stopLog.toFile()).start());
             for (Process p : children) {
                 boolean ended = p.waitFor(60, TimeUnit.SECONDS);
-                String log = p == children.get(2) ? "; its output: " + Files.readString(stopLog) : "";
+                String log = p == children.get(2) ? "; its output: " + new String(Files.readAllBytes(stopLog), java.nio.charset.StandardCharsets.ISO_8859_1) : "";
                 check(ended, "the child JVM ended" + log);
                 check(p.exitValue() == 128 + 28, "exit status " + p.exitValue() + log);
             }
@@ -182,7 +182,7 @@ public final class SignalsTest {
             for (Process p : children) {
                 p.destroyForcibly(); // a stopped one too: SIGKILL ends it
             }
-            Files.delete(stopLog);
+            Files.deleteIfExists(stopLog);
         }
     }
 

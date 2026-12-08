@@ -414,7 +414,8 @@ public final class Signals {
      * thread SIGPIPE with EPIPE (a broken pipe or socket) and SIGXFSZ with EFBIG (the file size
      * limit). In a process of its own the launcher's mask keeps such a signal pending on that thread,
      * where the receiving thread cannot take it: it is taken here, and goes where gc's handler
-     * sends it. Call it on the thread that made the call, before anything else blocks.
+     * sends it, unless the program started with it blocked: then it stays pending there, as under
+     * gc. Call it on the thread that made the call, before anything else blocks.
      */
     public static void afterFailedCall(long errno) {
         if ((errno == EPIPE || errno == EFBIG) && SIGNALS.own) {
