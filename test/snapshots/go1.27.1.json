@@ -312,7 +312,7 @@
       "name": "30_type_switch",
       "stderr": "",
       "stdin": "",
-      "stdout": "nil\nint 7\nstring \"hi\"\nslice len 2\nother float64\n",
+      "stdout": "nil\nptr-int nil=true\nint 7\nstring \"hi\"\nslice len 2\nother float64\n",
       "timedOut": false
     },
     {
