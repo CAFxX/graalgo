@@ -1,9 +1,6 @@
 package main
 
-import (
-	"example.com/twopkg/helper"
-	"fmt"
-)
+import "example.com/twopkg/helper"
 
 // T collides with helper.T by name (P0-1): after flattening, helper's
 // embedded T must still denote helper's type, not this one.
@@ -20,17 +17,17 @@ func (t T) Who() string { return "main.T" }
 var Counter = 1000
 
 func main() {
-	fmt.Println(helper.Greeting)
-	fmt.Println(helper.Add(40, 2))
+	println(helper.Greeting)
+	println(helper.Add(40, 2))
 	p := helper.Point{X: 1, Y: 2}
-	fmt.Println(p.String())
-	fmt.Println(helper.Inc(), helper.Inc(), helper.Counter)
-	fmt.Println(helper.Platform())
-	fmt.Println(helper.Describe(p))
+	println(p.String())
+	println(helper.Inc(), helper.Inc(), helper.Counter)
+	println(helper.Platform())
+	println(helper.Describe(p))
 	o := helper.Outer{}
-	fmt.Println(o.T.Who())
-	fmt.Println("main counter:", Counter)
-	fmt.Println("helper counter:", helper.Counter)
+	println(o.T.Who())
+	println("main counter:", Counter)
+	println("helper counter:", helper.Counter)
 	var t T
-	fmt.Println(t.Who())
+	println(t.Who())
 }

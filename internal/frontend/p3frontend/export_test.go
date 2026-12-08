@@ -143,21 +143,29 @@ func normalizeDoc(t *testing.T, doc string) map[string]any {
 }
 
 // TestSyntheticBootstrapRetained verifies: GG-0012 — a single-file program
-// importing the synthetic runtime+fmt packages produces a deep-equal
+// importing the runtime+sync packages produces a deep-equal
 // frontend/v1 document through the new ExportDir path and through the
 // frozen ExportFile directly. The bootstrap still works.
+// (R-P0-1: this program formerly imported fmt; fmt now fails fast in
+// checkRef via reflect's unsupported assembly, so the bootstrap pair is
+// runtime+sync, whose selected assembly all resolves to replacement
+// categories. The fmt fail-fast itself is pinned by
+// TestAsmGateStdlibImports.)
 func TestSyntheticBootstrapRetained(t *testing.T) {
 	dir := t.TempDir()
 	src := `package main
 
 import (
-	"fmt"
 	"runtime"
+	"sync"
 )
 
 func main() {
 	runtime.GC()
-	fmt.Println("bootstrap", fmt.Sprint(40+2))
+	var mu sync.Mutex
+	mu.Lock()
+	println("bootstrap", 40+2)
+	mu.Unlock()
 }
 `
 	// gofmt first: the flattener re-emits via go/format, so the merged
@@ -190,7 +198,11 @@ func main() {
 // shadowing Counter to pin the P0-1 and quiet-divergence fixes) runs
 // byte-identically under stock gc (a built binary run directly — `go run`
 // masks the program's exit code) and under graalgo-sync-run (on the merged
-// file, via graalgoRun): same stdout bytes, same exit code. The panic variant must produce
+// file, via graalgoRun): same output bytes, same exit code. The fixture
+// prints with builtin println (fmt fails fast under the R-P0-1 asm gate),
+// which writes to stderr under both gc and graalgo, so the comparison is
+// on stderr with an exact expected transcript -- comparing stdout would
+// be vacuous (0 bytes on both legs). The panic variant must produce
 // the identical panic line and exit code 2 on both. Panic stacks differ by
 // design (the graalgo runtime prints JVM Unsafe warnings on stderr), so the
 // comparison is the first `panic:` line by design, not the full stderr.
@@ -217,11 +229,16 @@ func TestTwoPackageDifferential(t *testing.T) {
 	}
 	gc := runCommand(t, twopkg, normalProg)
 	gr := graalgoRun(t, mergedPath)
-	if gc.code != gr.code || gc.stdout != gr.stdout {
+	const want = "hello\n42\n(1,2)\n1 2 2\nlinux\npoint (1,2)\nh.T\n" +
+		"main counter: 1000\nhelper counter: 2\nmain.T\n"
+	if gc.stderr != want {
+		t.Fatalf("gc oracle moved: stderr=%q want=%q", gc.stderr, want)
+	}
+	if gc.code != gr.code || gc.stdout != gr.stdout || gc.stderr != gr.stderr {
 		t.Fatalf("gc divergence (normal variant):\n gc exit=%d stdout=%q stderr=%q\n gr exit=%d stdout=%q stderr=%q",
 			gc.code, gc.stdout, gc.stderr, gr.code, gr.stdout, gr.stderr)
 	}
-	t.Logf("normal variant: %d stdout bytes, exit %d, identical", len(gc.stdout), gc.code)
+	t.Logf("normal variant: %d stderr bytes, exit %d, identical", len(gc.stderr), gc.code)
 
 	// Panic variant: helper.Boom is in the panic path. Note: `go run`
 	// masks the program's exit code (it exits 1 itself), so the gc leg
@@ -229,15 +246,12 @@ func TestTwoPackageDifferential(t *testing.T) {
 	pdir := copyDir(t, twopkg)
 	panicMain := `package main
 
-import (
-	"example.com/twopkg/helper"
-	"fmt"
-)
+import "example.com/twopkg/helper"
 
 func main() {
-	fmt.Println("before panic")
+	println("before panic")
 	helper.Boom()
-	fmt.Println("after panic")
+	println("after panic")
 }
 `
 	if err := os.WriteFile(filepath.Join(pdir, "main", "main.go"), []byte(panicMain), 0644); err != nil {
@@ -298,11 +312,9 @@ func Map[T any](s []T, f func(T) T) []T {
 `,
 		"main.go": `package main
 
-import "fmt"
-
 func main() {
 	doubled := Map([]int{1, 2, 3}, func(x int) int { return 2 * x })
-	fmt.Println(doubled)
+	println(len(doubled), doubled[0], doubled[1], doubled[2])
 }
 `,
 	})
@@ -372,10 +384,7 @@ type Agg struct{ Outer }
 `,
 		"main.go": `package main
 
-import (
-	"example.com/embed/h"
-	"fmt"
-)
+import "example.com/embed/h"
 
 type T struct{ X int }
 
@@ -383,12 +392,12 @@ func (t T) Who() string { return "main.T" }
 
 func main() {
 	o := h.Outer{}
-	fmt.Println(o.T.Who()) // (a)+(b): embedded-field selector
-	fmt.Println(o.X)       // (b): promoted field selector
+	println(o.T.Who()) // (a)+(b): embedded-field selector
+	println(o.X)       // (b): promoted field selector
 	a := h.Agg{Outer: h.Outer{T: h.T{X: 7}}}
-	fmt.Println(a.Outer.T.Who(), a.Outer.X) // (c): keyed literal, two-level promotion
+	println(a.Outer.T.Who(), a.Outer.X) // (c): keyed literal, two-level promotion
 	var t T
-	fmt.Println(t.Who()) // main's own T is untouched
+	println(t.Who()) // main's own T is untouched
 }
 `,
 	})
@@ -407,11 +416,13 @@ func main() {
 	}
 	gc := runCommand(t, dir, progPath)
 	gr := graalgoRun(t, mergedPath)
+	// Builtin println (fmt is asm-gated, R-P0-1) writes to stderr
+	// under both gc and graalgo; the transcript is compared there.
 	const want = "h.T\n0\nh.T 7\nmain.T\n"
-	if gc.stdout != want {
-		t.Fatalf("gc oracle moved: stdout=%q want=%q", gc.stdout, want)
+	if gc.stderr != want {
+		t.Fatalf("gc oracle moved: stderr=%q want=%q", gc.stderr, want)
 	}
-	if gr.code != gc.code || gr.stdout != gc.stdout {
+	if gr.code != gc.code || gr.stdout != gc.stdout || gr.stderr != gc.stderr {
 		t.Fatalf("gc divergence (embedded fields):\n gc exit=%d stdout=%q stderr=%q\n gr exit=%d stdout=%q stderr=%q",
 			gc.code, gc.stdout, gc.stderr, gr.code, gr.stdout, gr.stderr)
 	}
@@ -487,15 +498,19 @@ func TestInitRejected(t *testing.T) {
 	})
 }
 
-// TestStdlibCompilesFromGoroot verifies methodology P1-4 (REVISED):
-// import "os" (a stdlib package) resolves via ResolveImport (proving
-// the GOROOT mapping) and now COMPILES through the public API — the
-// "P3-M7+ waves" scope error is retired with the fmt/sync retirement
-// (REVIEW-2026-11-05-11): stdlib packages type-check from GOROOT
-// source. Formerly TestStdlibScopeError, which pinned the refusal.
-// (m7-wenc-core: this test used "strings", which has since become a
-// synthetic package — updated to "os".)
-func TestStdlibCompilesFromGoroot(t *testing.T) {
+// TestStdlibOsAsmGateFailFast verifies methodology P1-4 (REVISED) as
+// amended by R-P0-1: import "os" (a stdlib package) still resolves via
+// ResolveImport (proving the GOROOT mapping), but MergeDir now FAILS
+// FAST in checkRef's asm gate because os transitively imports syscall,
+// whose selected assembly (syscall/asm_linux_amd64.s) is categorized
+// "unsupported" until the syscall wave lands a backend implementation
+// and recategorizes it. Formerly TestStdlibCompilesFromGoroot, which
+// pinned MergeDir success for os -- that success was the R-P0-1 bypass:
+// the unsupported asm was silently ignored and its bodyless
+// declarations would panic at runtime. Stdlib packages whose assembly
+// all resolves to replacement categories still compile from GOROOT
+// source (see the sync control in TestAsmGateStdlibImports).
+func TestStdlibOsAsmGateFailFast(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
 		"main.go": "package main\n\nimport \"os\"\n\nfunc main() { println(os.Args[0]) }\n",
@@ -514,13 +529,13 @@ func TestStdlibCompilesFromGoroot(t *testing.T) {
 	}
 	t.Logf("os resolves to %s", ref.Dir)
 
-	merged, err := MergeDir(dir)
-	if err != nil {
-		t.Fatalf("MergeDir with import \"os\": expected success under real stdlib, got: %v", err)
+	_, err = MergeDir(dir)
+	if err == nil {
+		t.Fatal("MergeDir with import \"os\" succeeded silently; want asm fail-fast via syscall")
 	}
-	if !strings.Contains(merged, `"os"`) {
-		t.Error("merged source dropped the import \"os\" spec")
-	}
+	src := gorootSrc(t)
+	assertAsmError(t, err, filepath.Join(src, "syscall", "asm_linux_amd64.s"),
+		"syscall", "unsupported", "Panama FFI")
 }
 
 // TestIfaceMethodCallFlowThrough (P3-M3, WS D, ADR-0003): a program using

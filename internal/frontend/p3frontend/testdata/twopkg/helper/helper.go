@@ -1,6 +1,6 @@
 package helper
 
-import "fmt"
+import "strconv"
 
 // Greeting is a package-level constant.
 const Greeting = "hello"
@@ -15,8 +15,10 @@ type Point struct {
 }
 
 // String renders p explicitly (v1 has no Stringer dispatch).
+// strconv, not fmt.Sprintf: fmt fails fast under the R-P0-1 asm gate
+// (reflect unsupported) when this fixture is merged by MergeDir.
 func (p Point) String() string {
-	return fmt.Sprintf("(%d,%d)", p.X, p.Y)
+	return "(" + strconv.Itoa(p.X) + "," + strconv.Itoa(p.Y) + ")"
 }
 
 // Add adds two ints.

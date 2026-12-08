@@ -460,6 +460,94 @@ func TestAsmCompletenessCheckerDetectsFakeFile(t *testing.T) {
 	}
 }
 
+// TestAsmGateStdlibImports is the R-P0-1 regression test: stdlib
+// packages enter compilation through checkRef (Import/ImportRef), which
+// must apply the same CheckAsmFiles gate localRef/mainRef apply to
+// module-local packages. Before the fix, MergeDir on a program importing
+// hash/crc32, reflect, os (transitively syscall) or fmt (transitively
+// reflect/syscall) succeeded silently even though the selected assembly
+// is categorized "unsupported" -- the bodyless asm declarations then
+// panicked at runtime via UnimplementedRootNode instead of failing fast
+// at import time. The gate is general (inventory-driven, no package
+// name-keying): each wave that lands a backend implementation
+// recategorizes its inventory file and the package re-enables itself.
+func TestAsmGateStdlibImports(t *testing.T) {
+	src := gorootSrc(t)
+	cases := []struct {
+		name string
+		prog string
+		// wantFile/wantPkg/wantReason pin the fail-fast payload via
+		// assertAsmError.
+		wantFile   string
+		wantPkg    string
+		wantReason string
+	}{
+		{
+			name:       "crc32-direct",
+			prog:       "package main\n\nimport \"hash/crc32\"\n\nfunc main() { println(crc32.ChecksumIEEE([]byte(\"x\"))) }\n",
+			wantFile:   filepath.Join(src, "hash", "crc32", "crc32_amd64.s"),
+			wantPkg:    "hash/crc32",
+			wantReason: "no graalgo intrinsic yet",
+		},
+		{
+			name:       "reflect-direct",
+			prog:       "package main\n\nimport \"reflect\"\n\nfunc main() { println(reflect.TypeOf(1).Kind().String()) }\n",
+			wantFile:   filepath.Join(src, "reflect", "asm_amd64.s"),
+			wantPkg:    "reflect",
+			wantReason: "reimplemented on Truffle",
+		},
+		{
+			name:       "os-transitive-syscall",
+			prog:       "package main\n\nimport \"os\"\n\nfunc main() { println(os.Args[0]) }\n",
+			wantFile:   filepath.Join(src, "syscall", "asm_linux_amd64.s"),
+			wantPkg:    "syscall",
+			wantReason: "Panama FFI",
+		},
+		{
+			// fmt reaches reflect first (via internal/fmtsort, from
+			// fmt/print.go) before os->syscall; pinned from the
+			// observed deterministic payload.
+			name:       "fmt-transitive-reflect",
+			prog:       "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }\n",
+			wantFile:   filepath.Join(src, "reflect", "asm_amd64.s"),
+			wantPkg:    "reflect",
+			wantReason: "reimplemented on Truffle",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"main.go": tc.prog})
+			_, err := MergeDir(dir)
+			if err == nil {
+				t.Fatalf("MergeDir importing asm-unsupported stdlib succeeded silently; want asm fail-fast")
+			}
+			assertAsmError(t, err, tc.wantFile, tc.wantPkg, "unsupported", tc.wantReason)
+		})
+	}
+
+	// Control: real stdlib packages whose selected assembly all
+	// resolves to a replacement category (sync/atomic and
+	// internal/runtime/atomic are intrinsify; sync itself has no
+	// selected .s) must still merge. This proves the gate rejects by
+	// inventory category, not by "imports stdlib asm at all".
+	t.Run("control-sync-atomic", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{
+			"main.go": "package main\n\nimport (\n\t\"sync\"\n\t\"sync/atomic\"\n)\n\nfunc main() {\n\tvar mu sync.Mutex\n\tmu.Lock()\n\tvar n atomic.Int64\n\tn.Add(1)\n\tprintln(n.Load())\n\tmu.Unlock()\n}\n",
+		})
+		merged, err := MergeDir(dir)
+		if err != nil {
+			t.Fatalf("MergeDir with sync+sync/atomic (replaced asm): %v", err)
+		}
+		for _, want := range []string{`"sync"`, `"sync/atomic"`} {
+			if !strings.Contains(merged, want) {
+				t.Errorf("merged source lacks %q", want)
+			}
+		}
+	})
+}
+
 // checkInventoryCoversList returns the .s files under root (paths
 // relative to root) that have no inventory entry. Shared by the
 // real-tree completeness test and the fake-file probe.

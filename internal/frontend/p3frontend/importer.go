@@ -26,7 +26,9 @@ import (
 //     recursively, with results cached by import path;
 //   - stdlib packages are type-checked from GOROOT source via checkRef,
 //     recursively, with results cached by import path (the same mechanism
-//     as module-local packages).
+//     as module-local packages), and pass the CheckAsmFiles asm gate in
+//     checkRef first (R-P0-1: "unsupported" assembly fails fast at
+//     import time, exactly as for module-local packages).
 //
 // Importer is single-threaded (go/types drives it synchronously).
 type Importer struct {
@@ -236,9 +238,26 @@ func (imp *Importer) ImportRef(ref *PackageRef) (*types.Package, error) {
 	return imp.checkRef(ref)
 }
 
-// checkRef parses and type-checks one local package, recording its files
-// and type info for the flattener.
+// checkRef parses and type-checks one package, recording its files
+// and type info for the flattener. It is the single choke point where
+// real stdlib enters compilation (Import and ImportRef both funnel
+// here), so the asm gate lives here for kindStdlib refs (R-P0-1):
+// module-local and main packages are already gated in
+// localRef/mainRef, and synthetic packages have no directory. Without
+// this, a stdlib package whose selected assembly is categorized
+// "unsupported" (hash/crc32, reflect, syscall, and anything importing
+// them transitively, e.g. os and fmt) type-checked silently and its
+// bodyless asm declarations panicked at runtime instead of failing
+// fast at import time. The gate is inventory-driven, never
+// name-keyed: when a wave lands a backend implementation and
+// recategorizes the inventory file, the package re-enables itself
+// with no change here.
 func (imp *Importer) checkRef(ref *PackageRef) (*types.Package, error) {
+	if ref.Kind == kindStdlib {
+		if _, err := imp.loader.CheckAsmFiles(ref.Dir, ref.ImportPath); err != nil {
+			return nil, err
+		}
+	}
 	imp.stack = append(imp.stack, ref.ImportPath)
 	defer func() { imp.stack = imp.stack[:len(imp.stack)-1] }()
 
