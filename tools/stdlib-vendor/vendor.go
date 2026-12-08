@@ -118,6 +118,21 @@ func vendorTree(o vendorOptions, log io.Writer) error {
 		return fmt.Errorf("source tree %q is not a directory", srcDir)
 	}
 
+	if o.Force {
+		// --force re-vendor must start from an empty target: overlaying
+		// the new tree on the old one leaves stale files from the older
+		// version behind, and verifyTree then flags them EXTRA -- the
+		// tree fails its own verify immediately after a --force run
+		// (M-P1-03). Clean only after every refusal check above has
+		// passed, so a refused run never destroys the existing tree.
+		if err := checkForceCleanSafe(target, srcDir, manifestPath, pinPath); err != nil {
+			return err
+		}
+		if err := cleanTargetContents(target); err != nil {
+			return err
+		}
+	}
+
 	entries, totalBytes, err := copyTree(srcDir, target, log)
 	if err != nil {
 		return err
@@ -247,6 +262,80 @@ func dirNonEmpty(dir string) (bool, error) {
 	return err == nil, err
 }
 
+// checkForceCleanSafe refuses a --force clean that would destroy
+// anything other than a previous vendored tree: the filesystem root,
+// the source tree (target equal to, inside, or an ancestor of srcDir),
+// or the manifest/pin provenance files (inside the target).
+func checkForceCleanSafe(target, srcDir, manifestPath, pinPath string) error {
+	target = resolvedPath(target)
+	if target == filepath.Dir(target) {
+		return fmt.Errorf("refusing --force vendor into filesystem root %q", target)
+	}
+	srcDir = resolvedPath(srcDir)
+	if pathWithin(target, srcDir) || pathWithin(srcDir, target) {
+		return fmt.Errorf("refusing --force vendor: target %q overlaps source tree %q", target, srcDir)
+	}
+	for _, p := range []string{manifestPath, pinPath} {
+		if p != "" && pathWithin(target, resolvedPath(p)) {
+			return fmt.Errorf("refusing --force vendor: %q is inside target %q and would be deleted", p, target)
+		}
+	}
+	return nil
+}
+
+// resolvedPath returns the absolute, symlink-resolved form of path.
+// For a path that does not exist yet, the nearest existing ancestor is
+// resolved and the remainder appended, so containment checks still see
+// through symlinked parents.
+func resolvedPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	rest := ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(abs)
+		if parent == abs {
+			return filepath.Join(abs, rest)
+		}
+		rest = filepath.Join(filepath.Base(abs), rest)
+		abs = parent
+	}
+}
+
+// pathWithin reports whether child is parent itself or inside parent.
+// Both must already be absolute and cleaned (see resolvedPath).
+func pathWithin(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// cleanTargetContents removes every entry inside target, leaving the
+// (possibly not yet existing) target directory itself in place. Only
+// direct children are removed, so a symlink inside the target is
+// unlinked, never followed -- nothing outside target is touched.
+func cleanTargetContents(target string) error {
+	entries, err := os.ReadDir(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot clean --force target %q: %w", target, err)
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(target, e.Name())); err != nil {
+			return fmt.Errorf("cannot remove stale %q from --force target: %w", e.Name(), err)
+		}
+	}
+	return nil
+}
+
 // copyTree copies src into dst (creating dst), hashing every regular file.
 // It returns the sorted manifest entries and total byte count.
 func copyTree(src, dst string, log io.Writer) ([]fileEntry, int64, error) {
@@ -356,7 +445,7 @@ func runVendorCmd(argv []string, stdout, stderr io.Writer) error {
 	targetFlag := fs.String("target", "", "target directory (default: $HOME/workspace/graalgo-stdlib/<goVersion>/)")
 	manifestFlag := fs.String("manifest", "", "manifest output path (default: <repo>/phases/phase3/stdlib-fork/vendor-manifest.json)")
 	repoFlag := fs.String("repo", "", "repo root (default: discovered from CWD)")
-	forceFlag := fs.Bool("force", false, "vendor into an existing non-empty target directory")
+	forceFlag := fs.Bool("force", false, "vendor into an existing non-empty target directory (its contents are removed first)")
 	driftFlag := fs.Bool("allow-version-drift", false, "proceed when GOROOT version differs from the pin")
 	if err := fs.Parse(argv); err != nil {
 		return &usageError{err.Error()}

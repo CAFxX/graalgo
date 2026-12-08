@@ -285,3 +285,169 @@ func TestManifestHashesAreReal(t *testing.T) {
 		}
 	}
 }
+
+// (e) M-P1-03 regression: --force re-vendoring a SMALLER source over a
+// LARGER target must remove the stale files, so the tree passes its own
+// verify immediately afterwards.
+func TestForceRevendorSmallerOverLarger(t *testing.T) {
+	larger := map[string]string{
+		"a.go":          "package a\n",
+		"pkg/b.go":      "package b\n",
+		"pkg/c_test":    "package b\n",
+		"gone/d.go":     "package gone\n",
+		"gone/sub/e.go": "package sub\n",
+	}
+	gorootLarge := fakeGoroot(t, "go1.27.1", larger)
+	target := filepath.Join(t.TempDir(), "vendored")
+	o := vendorOptsFor(t, gorootLarge, target)
+	var log bytes.Buffer
+	if err := vendorTree(o, &log); err != nil {
+		t.Fatalf("first (larger) vendor: %v", err)
+	}
+
+	smaller := map[string]string{"a.go": "package a // v2\n"}
+	gorootSmall := fakeGoroot(t, "go1.27.1", smaller)
+	o2 := vendorOptsFor(t, gorootSmall, target)
+	o2.ManifestPath = o.ManifestPath
+	o2.PinPath = o.PinPath
+	o2.Force = true
+	if err := vendorTree(o2, &log); err != nil {
+		t.Fatalf("force re-vendor smaller over larger: %v", err)
+	}
+	for _, stale := range []string{"pkg/b.go", "pkg/c_test", "gone/d.go", "gone/sub/e.go", "pkg", "gone"} {
+		if _, err := os.Lstat(filepath.Join(target, filepath.FromSlash(stale))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("stale path %q survived --force re-vendor (err=%v)", stale, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(target, "a.go"))
+	if err != nil || string(raw) != "package a // v2\n" {
+		t.Fatalf("a.go = %q, err=%v", raw, err)
+	}
+	m := readManifest(t, o.ManifestPath)
+	if len(m.Files) != 1 || m.Files[0].Path != "a.go" {
+		t.Fatalf("manifest after smaller re-vendor = %+v", m.Files)
+	}
+	var out bytes.Buffer
+	if _, err := verifyTree(verifyOptions{Target: target, ManifestPath: o.ManifestPath}, &out); err != nil {
+		t.Fatalf("verify after --force smaller-over-larger failed: %v\n%s", err, out.String())
+	}
+}
+
+// --force also removes foreign files planted in the target (not just
+// files from an older vendored tree), including nested dirs and a
+// symlink — without following the symlink to delete outside the target.
+func TestForceCleansForeignStaleFiles(t *testing.T) {
+	goroot := fakeGoroot(t, "go1.27.1", stdFiles)
+	target := filepath.Join(t.TempDir(), "vendored")
+	o := vendorOptsFor(t, goroot, target)
+	var log bytes.Buffer
+	if err := vendorTree(o, &log); err != nil {
+		t.Fatalf("first vendor: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(target, "stale", "deep", "old.go")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("package old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "stowaway.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(target, "link-out")); err != nil {
+		t.Fatal(err)
+	}
+
+	o.Force = true
+	if err := vendorTree(o, &log); err != nil {
+		t.Fatalf("force re-vendor: %v", err)
+	}
+	for _, gone := range []string{"stale", "stowaway.txt", "link-out"} {
+		if _, err := os.Lstat(filepath.Join(target, gone)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("foreign stale path %q survived --force (err=%v)", gone, err)
+		}
+	}
+	raw, err := os.ReadFile(outside)
+	if err != nil || string(raw) != "keep me\n" {
+		t.Fatalf("file outside target was touched via symlink: %q, err=%v", raw, err)
+	}
+	var out bytes.Buffer
+	if _, err := verifyTree(verifyOptions{Target: target, ManifestPath: o.ManifestPath}, &out); err != nil {
+		t.Fatalf("verify after --force clean failed: %v\n%s", err, out.String())
+	}
+}
+
+// Without --force, a refused re-vendor must leave the target untouched:
+// the clean step is gated on Force, never unconditional.
+func TestNonForceRefusalLeavesTargetIntact(t *testing.T) {
+	goroot := fakeGoroot(t, "go1.27.1", stdFiles)
+	target := filepath.Join(t.TempDir(), "vendored")
+	o := vendorOptsFor(t, goroot, target)
+	var log bytes.Buffer
+	if err := vendorTree(o, &log); err != nil {
+		t.Fatalf("first vendor: %v", err)
+	}
+	stale := filepath.Join(target, "stowaway.txt")
+	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := vendorTree(o, &log) // Force still false
+	if !errors.Is(err, ErrTargetExists) {
+		t.Fatalf("expected ErrTargetExists, got %v", err)
+	}
+	for _, keep := range []string{"a.go", "pkg/b.go", "stowaway.txt"} {
+		if _, err := os.Stat(filepath.Join(target, filepath.FromSlash(keep))); err != nil {
+			t.Fatalf("non-force refusal deleted %q: %v", keep, err)
+		}
+	}
+}
+
+// --force must refuse targets whose cleaning would destroy the source
+// tree or the manifest/pin, and leave everything intact.
+func TestForceRefusesUnsafeTargets(t *testing.T) {
+	goroot := fakeGoroot(t, "go1.27.1", stdFiles)
+	var log bytes.Buffer
+
+	// Target == source tree.
+	o := vendorOptsFor(t, goroot, filepath.Join(goroot, "src"))
+	o.Force = true
+	if err := vendorTree(o, &log); err == nil {
+		t.Fatalf("--force vendored into the source tree itself")
+	}
+	if _, err := os.Stat(filepath.Join(goroot, "src", "a.go")); err != nil {
+		t.Fatalf("source tree damaged by refused --force: %v", err)
+	}
+
+	// Target is an ancestor of the source tree.
+	o2 := vendorOptsFor(t, goroot, goroot)
+	o2.Force = true
+	if err := vendorTree(o2, &log); err == nil {
+		t.Fatalf("--force vendored into an ancestor of the source tree")
+	}
+	if _, err := os.Stat(filepath.Join(goroot, "VERSION")); err != nil {
+		t.Fatalf("goroot damaged by refused --force: %v", err)
+	}
+
+	// Manifest inside the target: cleaning would delete provenance.
+	target := filepath.Join(t.TempDir(), "vendored")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(target, "keep.txt")
+	if err := os.WriteFile(keep, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o3 := vendorOptsFor(t, goroot, target)
+	o3.ManifestPath = filepath.Join(target, "vendor-manifest.json")
+	o3.Force = true
+	if err := vendorTree(o3, &log); err == nil {
+		t.Fatalf("--force vendored with manifest inside target")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("target cleaned despite refusal: %v", err)
+	}
+}
