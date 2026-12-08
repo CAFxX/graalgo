@@ -196,6 +196,25 @@ public final class ReflectValues {
     }
 
     public static Object arrayGet(Object array, GoKind elemKind, int i) {
+        // Carrier-aware read (fix-redmaster-r91, bi17): UnsafeTable
+        // normalizes bare scalar boxes to single-element carrier arrays
+        // of the BOX's kind (Integer -> int[1]), discarding the value's
+        // kind — so a uint8 scalar read through its interned handle
+        // arrives here as int[1] with kind UINT8, and the (byte[]) cast
+        // below would throw ClassCastException. A length-1 array whose
+        // component type is an integer carrier kind but differs from the
+        // requested integer kind IS such a carrier (genuine narrow
+        // arrays use byte[]/short[] backing, never int[]; a genuine
+        // int[] is always read with an int32/uint32 kind): read with
+        // the carrier's kind and narrow/extend to the requested kind.
+        // Multi-element arrays keep the strict behavior below — a kind
+        // mismatch there is a genuine bug elsewhere, not a carrier.
+        GoKind carrierKind = carrierKindOf(array);
+        if (carrierKind != null && carrierKind != elemKind
+                && isIntegerKind(carrierKind) && isIntegerKind(elemKind)
+                && java.lang.reflect.Array.getLength(array) == 1) {
+            return convertScalar(arrayGet(array, carrierKind, i), elemKind);
+        }
         return switch (elemKind) {
             // Narrow backing stores (D5): sign-extend on load, zero-extend
             // for unsigned kinds. Mirrors Boxing.arrayGet.
@@ -212,6 +231,72 @@ public final class ReflectValues {
         };
     }
 
+    /**
+     * The carrier kind of a {@code makeCarrier} shape (see
+     * {@code UnsafeTable.normalizeScalar}): the box's own kind. Genuine
+     * narrow backing stores ({@code byte[]}/{@code short[]}) are NOT
+     * carriers and yield null — a narrow array is always read with its
+     * own kind. {@code Object[]} (aggregate backing) likewise yields
+     * null.
+     */
+    private static GoKind carrierKindOf(Object array) {
+        if (array instanceof int[]) {
+            return GoKind.INT32;
+        }
+        if (array instanceof long[]) {
+            return GoKind.INT64;
+        }
+        if (array instanceof float[]) {
+            return GoKind.FLOAT32;
+        }
+        if (array instanceof double[]) {
+            return GoKind.FLOAT64;
+        }
+        if (array instanceof boolean[]) {
+            return GoKind.BOOL;
+        }
+        return null;
+    }
+
+    private static boolean isIntegerKind(GoKind k) {
+        return switch (k) {
+            case INT8, UINT8, INT16, UINT16, INT32, UINT32, INT64, UINT64 -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Converts a carrier-read scalar to the requested integer kind
+     * (narrowing with sign/zero-extension: UINT8 {@code & 0xFF}, INT8
+     * {@code (byte)}, UINT16 {@code & 0xFFFF}, INT16 {@code (short)}).
+     * Cross-family conversions (float/bool carriers read as integers)
+     * cannot arise from the carrier mechanism and fail loudly.
+     */
+    private static Object convertScalar(Object boxed, GoKind elemKind) {
+        if (boxed instanceof Boolean) {
+            throw new IllegalStateException(
+                    "reflect: cannot convert boolean carrier scalar to " + elemKind);
+        }
+        Number n = (Number) boxed;
+        return switch (elemKind) {
+            case INT8 -> Integer.valueOf(n.byteValue());
+            case UINT8 -> Integer.valueOf(n.intValue() & 0xFF);
+            case INT16 -> Integer.valueOf(n.shortValue());
+            case UINT16 -> Integer.valueOf(n.intValue() & 0xFFFF);
+            case INT32, UINT32 -> Integer.valueOf(n.intValue());
+            case INT64, UINT64 -> Long.valueOf(n.longValue());
+            default -> throw new IllegalStateException(
+                    "reflect: cannot convert carrier scalar to " + elemKind);
+        };
+    }
+
+    // NOTE (fix-redmaster-r91, bi17): arraySet is intentionally NOT
+    // made carrier-aware. Every arraySet call site passes genuine
+    // backing arrays (slice/array element refs, slice backings,
+    // typedarrayclear roots) — scalar storage is written through
+    // Cell/GoCell branches, never through arraySet — so no write path
+    // can hit a carrier, and converting there would silently mask a
+    // genuine kind bug instead of failing loudly.
     public static void arraySet(Object array, GoKind elemKind, int i, Object boxed) {
         switch (elemKind) {
             // Narrowing conversion preserves the low bits; reads re-extend

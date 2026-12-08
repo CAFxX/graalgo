@@ -145,6 +145,17 @@ public final class DerefNode extends GoExprNode {
             // below instead of returning null into Boxing.toLong.
             o = null;
         }
+        if (kind() == GoKind.UNSAFE_POINTER && o != null && !(o instanceof Number)) {
+            // fix-redmaster-r91 (bi21): a word load whose stored value
+            // is pointer-shaped (reflect copyVal's direct-iface load
+            // of a map element of map type) yields the value's intern
+            // handle — the guest unsafe.Pointer representation — not
+            // the raw object, which dies in Boxing.toLong.
+            Long w = GoPointer.wordValue(o);
+            if (w != null) {
+                return w;
+            }
+        }
         if (o instanceof Long l) {
             // Long-carried value: decode per the node's kind.
             return Boxing.fromLongBits(kind(), l.longValue());

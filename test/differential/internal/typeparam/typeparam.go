@@ -492,6 +492,34 @@ type batchResult struct {
 	Stderr string `json:"stderr"`
 }
 
+// batchFailure builds a failed outcome for every batch entry carrying
+// the batch-level cause as the build log, so a dead batch JVM (bogus
+// launcher path, OOM kill, timeout) is diagnosable from the divergence
+// reasons instead of surfacing as empty-log alt failures.
+func batchFailure(alt *harness.Backend, batchPath, cause string) map[string]harness.Outcome {
+	out := make(map[string]harness.Outcome)
+	data, _ := os.ReadFile(batchPath)
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		colon := strings.Index(line, ":")
+		if colon < 0 {
+			continue
+		}
+		mode, src := line[:colon], line[colon+1:]
+		out[batchKey(mode, src)] = harness.Outcome{
+			Program:  filepath.Base(filepath.Dir(src)),
+			Backend:  alt.Name,
+			BuildOK:  false,
+			BuildLog: harness.Normalize(cause),
+			ExitCode: 1,
+		}
+	}
+	return out
+}
+
 // runGraalgoBatch invokes graalgo-run --batch and returns outcomes keyed by
 // batchKey(mode, src). The graalgo backend's build command is
 // {GRAALGO_RUN} --check {SRC}; we replace it with --batch for the whole job.
@@ -536,8 +564,13 @@ func runGraalgoBatch(cfg *harness.Config, alt *harness.Backend, batchPath, workR
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		// Batch failed entirely; mark all as failed.
-		return out
+		// Batch failed entirely (fix-redmaster-r91): mark every entry
+		// failed WITH the cause. Returning an empty map made every
+		// file diverge with an empty alt build log, hiding a bogus
+		// launcher path (unset PHASE1_DIR) behind 37 unexplained
+		// divergences.
+		return batchFailure(alt, batchPath, fmt.Sprintf(
+			"graalgo batch %v failed: %v\n%s", batchCmd, err, stderr.String()))
 	}
 	// Parse JSON array. Results are in the same order as the batch file
 	// lines (the Java batch processor outputs sequentially).
@@ -548,7 +581,9 @@ func runGraalgoBatch(cfg *harness.Config, alt *harness.Backend, batchPath, workR
 		Stderr string `json:"stderr"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
-		return out
+		return batchFailure(alt, batchPath, fmt.Sprintf(
+			"graalgo batch output is not JSON: %v\nstdout: %s\nstderr: %s",
+			err, stdout.String(), stderr.String()))
 	}
 	// Map results by (mode, src) using positional matching: the Nth
 	// non-empty batch line corresponds to the Nth result.

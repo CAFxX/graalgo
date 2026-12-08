@@ -325,11 +325,25 @@ public final class TypeparamDifferentialTest {
                 "--dir", tp.toString(),
                 "--exclusions", exclusionsFile().toString(),
                 "--out", reportOut.toString(),
-                "--jobs", "4"));
+                // One batch JVM at a time (fix-redmaster-r91): each
+                // graalgo batch JVM carries ~1.3 GB RSS, so parallel
+                // jobs OOM on small hosts and the batch death surfaces
+                // as unexplained divergences. Serial still finishes in
+                // a few minutes, well inside the 40-minute bound.
+                "--jobs", "1"));
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.environment().put("GOTOOLCHAIN", "local");
         pb.environment().put("DH_GO", ToolPaths.stockGoRoot().toString());
         pb.environment().put("REPO_DIR", repoDir().toAbsolutePath().toString());
+        // backends.json resolves the graalgo launcher as
+        // ${PHASE1_DIR}/../../internal/backend/graalgo-run
+        // (fix-redmaster-r91): without PHASE1_DIR the expansion is a
+        // bogus absolute path, the batch JVM never starts, and every
+        // included file diverges with an empty alt build log. The
+        // snapshot targets in the root Makefile set the same value.
+        pb.environment().put("PHASE1_DIR",
+                repoDir().resolve("internal").resolve("backend")
+                        .toAbsolutePath().toString());
         pb.redirectErrorStream(true);
         Process p = pb.start();
         // Stream the adapter's progress to the test log.

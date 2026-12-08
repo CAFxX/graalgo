@@ -355,6 +355,17 @@ public final class SelectorNode extends GoExprNode {
             // and must decode to 0L for executeLong/executeInt callers.)
             return Long.valueOf(0);
         }
+        if (kind() == graalgo.values.GoKind.UNSAFE_POINTER && o != null
+                && !(o instanceof Number)) {
+            // fix-redmaster-r91 (bi21): an unsafe.Pointer field holding
+            // a pointer-shaped D5 value (a GoPointer from the r43
+            // offset-0 descent, a GoMap) reads as its intern handle,
+            // the guest word representation (cf. DerefNode.read).
+            Long w = GoPointer.wordValue(o);
+            if (w != null) {
+                return w;
+            }
+        }
         return o;
     }
 
