@@ -253,9 +253,10 @@ check-repo:
 	# annotation of a red run pointed at test_check_ratchets.py's planted
 	# tools/b.go). A self-test's output is shown only when it fails.
 	@set -e; for t in .github/scripts/test_*.py test/java/test_*.py test/lib/test_*.py test/corpus/test_*.py test/gotest/test_*.py; do \
-	  if out=$$(python3 $$t 2>&1); then echo "== $$t: ok"; \
+	  if out=$$(PATH="$(dir $(GO)):$$PATH" python3 $$t 2>&1); then echo "== $$t: ok"; \
 	  else echo "== $$t: FAILED"; echo "$$out"; exit 1; fi; done
 	python3 .github/scripts/check_tracked_files.py
+	PATH="$(dir $(GO)):$$PATH" python3 .github/scripts/check_gofmt.py
 	python3 .github/scripts/check_doc_paths.py
 	python3 .github/scripts/check_gg_ids.py
 	python3 .github/scripts/check_bug_ids.py

@@ -126,7 +126,7 @@ only rise.
   and placeholder, debug-leftover, `java.net`, off-heap/NIO (only
   `graalgo.syscall` may use `MemorySegment`/`Arena`/`java.nio.channels`) and
   pin-surface grep gates; dead-path; repo gates (`check-repo`: tracked-file
-  size/binary gate, doc-path existence, GG-id existence, BUG-id uniqueness and
+  size/binary gate, gofmt (`check_gofmt.py`), doc-path existence, GG-id existence, BUG-id uniqueness and
   existence (`check_bug_ids.py`: one `docs/dev/bugs.md` row per id, every
   cited id has its row), Makefile `.PHONY`/header consistency, placeholder/TODO
   and stub ratchets (`unimplemented`, `Unsupported`/`unsupportedf`), the

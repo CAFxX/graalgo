@@ -229,11 +229,11 @@ func TestAbsFile(t *testing.T) {
 	for _, tc := range []struct{ dir, file, rules, goroot, want string }{
 		{"/w", "x.go", "", "/g", "/w/x.go"},
 		{"/w", "/g/src/fmt/print.go", "", "/g", "$GOROOT/src/fmt/print.go"},
-		{"", "/g", "", "/g", "$GOROOT"},                             // equal to GOROOT
+		{"", "/g", "", "/g", "$GOROOT"},                            // equal to GOROOT
 		{"", "/g/src/x.go", "/g/src=>/g/src", "/g", "/g/src/x.go"}, // identity rewrite: rewritten, no $GOROOT
 		{"", "/A/b.go", "/a=>r", "", "r/b.go"},                     // prefix match folds case
 		{"", `/a\b.go`, "/a=>r", "", `r\b.go`},                     // and backslash
-		{"", "/a", "/a=>", "", "??"},                                // empty result
+		{"", "/a", "/a=>", "", "??"},                               // empty result
 		{"/w", "x.go", "/w=>", "/g", "x.go"},
 	} {
 		if got := AbsFile(tc.dir, tc.file, tc.rules, tc.goroot); got != tc.want {

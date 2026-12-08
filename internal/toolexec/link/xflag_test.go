@@ -58,11 +58,11 @@ func TestParseX(t *testing.T) {
 
 func TestPathToPrefix(t *testing.T) {
 	for in, want := range map[string]string{
-		"main":                "main",
-		"example.com/a/b":     "example.com/a/b",
-		"gopkg.in/yaml.v3":    "gopkg.in/yaml%2ev3",
-		"a b/c\"d%":           "a%20b/c%22d%25",
-		"example.com/ét": "example.com/%c3%a9t",
+		"main":             "main",
+		"example.com/a/b":  "example.com/a/b",
+		"gopkg.in/yaml.v3": "gopkg.in/yaml%2ev3",
+		"a b/c\"d%":        "a%20b/c%22d%25",
+		"example.com/ét":   "example.com/%c3%a9t",
 	} {
 		if got := PathToPrefix(in); got != want {
 			t.Errorf("PathToPrefix(%q) = %q, want %q", in, got, want)

@@ -45,6 +45,7 @@ func twice(p, q unsafe.Pointer, first bool) unsafe.Pointer {
 }
 
 // An integer local stays an integer: it is compared and printed.
+//
 //go:noinline
 func observed(p, q unsafe.Pointer) (bool, bool) {
 	x := uintptr(p)
@@ -53,6 +54,7 @@ func observed(p, q unsafe.Pointer) (bool, bool) {
 }
 
 // Reassigned and stepped: not a pointer local.
+//
 //go:noinline
 func stepped(p unsafe.Pointer, n int) int32 {
 	x := uintptr(p)

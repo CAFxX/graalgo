@@ -106,7 +106,9 @@ func main() {
 		for k := range freq {
 			keys = append(keys, k)
 		}
-		sort.Slice(keys, func(i, j int) bool { return freq[keys[i]] > freq[keys[j]] || freq[keys[i]] == freq[keys[j]] && keys[i] < keys[j] })
+		sort.Slice(keys, func(i, j int) bool {
+			return freq[keys[i]] > freq[keys[j]] || freq[keys[i]] == freq[keys[j]] && keys[i] < keys[j]
+		})
 		sum += freq[keys[0]] + len(keys)
 	}
 	println(sum)
