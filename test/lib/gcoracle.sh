@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # test/lib/gcoracle.sh — a cache of the gc leg of the toolexec differential
 # gates (test/m1a, m1r, m1c, m1d, m1w13, imgcheck). Sourced after
-# test/lib/infra.sh and infra_setup_go.
+# test/lib/infra.sh and infra_setup_go. infra.sh resets the signals the gate
+# was launched with ignored, so dispositions are not an input of the leg.
 #
 # The gc leg (build with the pinned toolchain, run, capture stdout, stderr
 # and the exit status) depends only on the module's files, the build flags,
