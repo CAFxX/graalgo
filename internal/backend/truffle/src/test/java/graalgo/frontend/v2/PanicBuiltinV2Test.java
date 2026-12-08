@@ -5,10 +5,15 @@ import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.source.Source;
 import graalgo.frontend.NodeFactory;
+import graalgo.runtime.GoChan;
 import graalgo.runtime.PanicException;
 import graalgo.values.GoInterface;
 import graalgo.values.GoKind;
+import graalgo.values.GoMap;
+import graalgo.values.GoPointer;
 import graalgo.values.GoString;
+import graalgo.values.GoStruct;
+import graalgo.values.GoStructDescriptor;
 import graalgo.values.GoTypeDescriptor;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -274,5 +279,170 @@ public final class PanicBuiltinV2Test {
                         + e.descriptor());
         check(e.goValue() instanceof Long && ((Long) e.goValue()).longValue() == 7L,
                 "panic(interface{MyInt}) value must be 7L, got " + e.goValue());
+    }
+
+    // --- Remaining composite kinds (review F1) ---
+    //
+    // Expected descriptor name/kind and typeName below are v1 semantics
+    // (NodeFactory.typeDescriptorFor + goSyntaxName for the descriptor
+    // display name; GoTypeStrings.of for the panic typeName), not values
+    // read back from the v2 code under test. Note the two names differ
+    // for anonymous structs in v1: the descriptor display name is the
+    // compact goSyntaxName form (struct{A int; B string}, tags dropped,
+    // embedded field shown as "MyInt main.MyInt"), while the typeName
+    // is the gc-exact GoTypeStrings form (struct { A int; B string
+    // "json:\"b\"" }, embedded field as just the type).
+    //
+    // The panic argument is a function parameter with its frame slot
+    // preset (the expectPanicWithSlot pattern above), because the
+    // literal/value forms are not yet expressible in v2 (verified
+    // 2026-12-08): a map literal throws ClassCastException
+    // (GoString -> Number) during evaluation, an array literal throws
+    // NegativeArraySizeException, a keyed struct literal is rejected
+    // ("unsupported expression kind \"fieldname\""), an unkeyed struct
+    // literal NPEs on a null struct descriptor, &x is rejected
+    // ("bad unary op \"&\""), new(MyInt) and a declared-func value are
+    // rejected ("object id ... not declared in scope"), and make is
+    // not yet a v2 builtin (a nil chan/map would correctly become
+    // PanicNilError per gc >= 1.21 and defeat the assertion). The
+    // descriptor/typeName under test derive from the argument's
+    // static type, which the parameter form exercises identically.
+
+    /** Asserts exact descriptor name/kind and panic typeName. */
+    private static void checkDesc(PanicException e, String what, String descName,
+            GoKind kind, String typeName) {
+        check(e.descriptor() instanceof GoTypeDescriptor,
+                what + " descriptor must be a GoTypeDescriptor, got " + e.descriptor());
+        GoTypeDescriptor desc = (GoTypeDescriptor) e.descriptor();
+        check(descName.equals(desc.name()),
+                what + " descriptor name must be " + descName + ", got " + desc.name());
+        check(desc.kind() == kind,
+                what + " descriptor kind must be " + kind + ", got " + desc.kind());
+        check(typeName == null ? e.goTypeName() == null : typeName.equals(e.goTypeName()),
+                what + " typeName must be <" + typeName + ">, got <" + e.goTypeName() + ">");
+    }
+
+    // --- f(m map[string]int) { panic(m) } ---
+
+    public void testPanicMapStructural() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_map.go",
+                "package main\n\nfunc f(m map[string]int) {\n\tpanic(m)\n}\n\n"
+                        + "func main() {\n}\n");
+        GoMap m = new GoMap();
+        PanicException e = expectPanicWithSlot(functionNamed(program, "f"), "m", m);
+        checkDesc(e, "panic(map[string]int)", "map[string]int", GoKind.MAP,
+                "map[string]int");
+        check(e.goValue() == m, "panic(map) value must be the preset map");
+    }
+
+    // --- two panic sites, same map type: one descriptor; a different
+    //     map type must NOT share it (structural-key discrimination) ---
+
+    public void testPanicMapIdentityAndDiscrimination() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_map2.go",
+                "package main\n\nfunc f(m map[string]int) {\n\tpanic(m)\n}\n\n"
+                        + "func g(m map[string]int) {\n\tpanic(m)\n}\n\n"
+                        + "func h(m map[string]string) {\n\tpanic(m)\n}\n\n"
+                        + "func main() {\n}\n");
+        PanicException ef = expectPanicWithSlot(functionNamed(program, "f"), "m", new GoMap());
+        PanicException eg = expectPanicWithSlot(functionNamed(program, "g"), "m", new GoMap());
+        PanicException eh = expectPanicWithSlot(functionNamed(program, "h"), "m", new GoMap());
+        check(ef.descriptor() != null && ef.descriptor() == eg.descriptor(),
+                "two panic(map[string]int) sites must share one descriptor instance, got "
+                        + ef.descriptor() + " vs " + eg.descriptor());
+        check(eh.descriptor() != null && eh.descriptor() != ef.descriptor(),
+                "panic(map[string]string) must not share the map[string]int descriptor");
+        checkDesc(eh, "panic(map[string]string)", "map[string]string", GoKind.MAP,
+                "map[string]string");
+    }
+
+    // --- f(a [3]int) { panic(a) } ---
+
+    public void testPanicArrayStructural() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_array.go",
+                "package main\n\nfunc f(a [3]int) {\n\tpanic(a)\n}\n\nfunc main() {\n}\n");
+        Object[] a = {1L, 2L, 3L};
+        PanicException e = expectPanicWithSlot(functionNamed(program, "f"), "a", a);
+        checkDesc(e, "panic([3]int)", "[3]int", GoKind.ARRAY, "[3]int");
+        check(e.goValue() == a, "panic(array) value must be the preset array");
+    }
+
+    // --- f(s struct { A int; B string `json:"b"` }) { panic(s) } ---
+
+    public void testPanicStructTagged() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_struct.go",
+                "package main\n\nfunc f(s struct {\n\tA int\n\tB string `json:\"b\"`\n}) {\n"
+                        + "\tpanic(s)\n}\n\nfunc main() {\n}\n");
+        GoStructDescriptor layout = GoStructDescriptor.layout("struct{A int; B string}",
+                List.of("A", "B"), List.of(GoKind.INT64, GoKind.STRING));
+        GoStruct s = new GoStruct(layout, new long[] {1L},
+                new Object[] {GoString.fromUtf8("x")});
+        PanicException e = expectPanicWithSlot(functionNamed(program, "f"), "s", s);
+        // Descriptor: compact v1 goSyntaxName form, tag dropped.
+        // typeName: gc-exact GoTypeStrings form, tag Go-quoted.
+        checkDesc(e, "panic(struct{A int; B string})", "struct{A int; B string}",
+                GoKind.STRUCT, "struct { A int; B string \"json:\\\"b\\\"\" }");
+        check(e.goValue() == s, "panic(struct) value must be the preset struct");
+    }
+
+    // --- f(s struct { MyInt; C int }) { panic(s) }: embedded field ---
+
+    public void testPanicStructEmbedded() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_embed.go",
+                "package main\n\ntype MyInt int\n\nfunc f(s struct {\n\tMyInt\n\tC int\n}) {\n"
+                        + "\tpanic(s)\n}\n\nfunc main() {\n}\n");
+        GoStructDescriptor layout = GoStructDescriptor.layout(
+                "struct{MyInt main.MyInt; C int}",
+                List.of("MyInt", "C"), List.of(GoKind.INT64, GoKind.INT64));
+        GoStruct s = new GoStruct(layout, new long[] {3L, 4L}, new Object[0]);
+        PanicException e = expectPanicWithSlot(functionNamed(program, "f"), "s", s);
+        // Descriptor shows the embedded field as "MyInt main.MyInt"
+        // (field name + display type); typeName renders it as just the
+        // type, as gc does.
+        checkDesc(e, "panic(struct{MyInt; C int})", "struct{MyInt main.MyInt; C int}",
+                GoKind.STRUCT, "struct { main.MyInt; C int }");
+        check(e.goValue() == s, "panic(embedded struct) value must be the preset struct");
+    }
+
+    // --- f(p *MyInt) { panic(p) }: pointer to named ---
+
+    public void testPanicPointerToNamed() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_ptr.go",
+                "package main\n\ntype MyInt int\n\nfunc f(p *MyInt) {\n\tpanic(p)\n}\n\n"
+                        + "func main() {\n}\n");
+        GoPointer p = new GoPointer(7L);
+        PanicException e = expectPanicWithSlot(functionNamed(program, "f"), "p", p);
+        checkDesc(e, "panic(*MyInt)", "*main.MyInt", GoKind.POINTER, "*main.MyInt");
+        check(e.goValue() == p, "panic(pointer) value must be the preset pointer");
+    }
+
+    // --- f(ch chan int) { panic(ch) } ---
+
+    public void testPanicChanStructural() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_chan.go",
+                "package main\n\nfunc f(ch chan int) {\n\tpanic(ch)\n}\n\nfunc main() {\n}\n");
+        GoChan ch = new GoChan(0, 0L);
+        PanicException e = expectPanicWithSlot(functionNamed(program, "f"), "ch", ch);
+        checkDesc(e, "panic(chan int)", "chan int", GoKind.CHAN, "chan int");
+        check(e.goValue() == ch, "panic(chan) value must be the preset chan");
+    }
+
+    // --- f(g func(int) string) { panic(g) }: signature ---
+    // FUNC is not in v1's typeName condition, so typeName must be null
+    // (not "" and not the signature rendering); the descriptor carries
+    // the signature name. The preset value is a non-nil sentinel: v2
+    // cannot yet mint a func value (a declared-func reference is
+    // rejected at build time, see the section comment), and
+    // PanicBuiltinNode passes Object-slot values through unchanged, so
+    // the static-type descriptor resolution is what is exercised.
+
+    public void testPanicFuncSignature() throws Exception {
+        NodeFactoryV2.V2Program program = programFor("panic_func.go",
+                "package main\n\nfunc f(g func(int) string) {\n\tpanic(g)\n}\n\n"
+                        + "func main() {\n}\n");
+        Object g = new Object();
+        PanicException e = expectPanicWithSlot(functionNamed(program, "f"), "g", g);
+        checkDesc(e, "panic(func(int) string)", "func(int) string", GoKind.FUNC, null);
+        check(e.goValue() == g, "panic(func) value must be the preset value");
     }
 }
