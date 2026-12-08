@@ -51,6 +51,13 @@ jobs:
         # future gate regression fails CI instead of reverting silently.
         run: python3 .github/scripts/test_check_no_bridges.py
 
+      - name: Native fuzz replay regression tests
+        # Pins the seed-floor / mutated-input guards in
+        # test/differential/fuzz/replay.py: the replay once read only
+        # testdata/fuzz (never populated by `go test -fuzz`) and
+        # silently materialized zero programs.
+        run: python3 test/differential/fuzz/test_replay.py
+
       - name: Duplicate-FQN overlay check (review R-01)
         run: python3 .github/scripts/check_duplicate_fqn.py
 

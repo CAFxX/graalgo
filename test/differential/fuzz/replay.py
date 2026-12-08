@@ -1,16 +1,42 @@
 #!/usr/bin/env python3
 """Replay native fuzz corpora differentially (GG-0037(i)).
 
-Reads testdata/fuzz/FuzzXxx/ corpus files (grown by `go test -fuzz`),
-materializes each entry as a single-file Go program calling the target
-stdlib function, and writes a diffharness corpus directory. The caller
-then runs `diffharness run -config backends.json -corpus <dir>` for the
-gc-vs-graalgo differential.
+Materializes corpus entries as single-file Go programs calling the
+target stdlib function, writing a diffharness corpus directory. The
+caller then runs `diffharness run -config backends.json -corpus
+<dir>` for the gc-vs-graalgo differential.
 
-Usage: replay.py --fuzzdir DIR --out DIR
+Corpus sources (each a dir with FuzzXxx/ subdirs of corpus files):
+
+  --seeds DIR    f.Add seed corpus, materialized by seeddump from
+                 seeds.go. Required: every target must have seeds,
+                 and the materialized count per target must be at
+                 least the seed count (the floor). This is the
+                 regression guard for the original bug, where the
+                 replay read only testdata/fuzz/ — a directory
+                 `go test -fuzz` never populates with mutations
+                 (they live in the fuzz cache) or seeds (written
+                 nowhere) — and silently materialized zero programs.
+  --fuzzdir DIR  mutated corpus; repeatable. Point it at the fuzz
+                 cache (run_fuzz_native.sh sets -test.fuzzcachedir
+                 to a known dir) and at testdata/fuzz (failing
+                 inputs the fuzzer writes there). A missing dir is
+                 fine (no failures yet); an unreadable or
+                 unparseable entry is fatal, never silently skipped.
+
+  --require-mutated
+                 Fail if no mutated entry was materialized. The
+                 soak script passes this so a fuzz run that
+                 produced nothing replayable goes red instead of
+                 replaying seeds only and calling it fuzz coverage.
+
+Identical entries (a mutation equal to a seed, or the same input in
+cache and testdata) are materialized once.
+
+Usage: replay.py --seeds DIR [--fuzzdir DIR ...] [--require-mutated]
+                 --out DIR
 """
 import argparse
-import ast as pyast
 import os
 import re
 import sys
@@ -45,29 +71,28 @@ TEMPLATES = {
 }
 
 
-def go_quote_string(s):
-    # Go double-quoted literal with escapes.
+class ReplayError(Exception):
+    pass
+
+
+def go_quote_string(b):
+    """Go double-quoted literal for the exact bytes b."""
     out = ['"']
-    for ch in s:
-        o = ord(ch)
-        if ch == '"':
+    for byte in b:
+        if byte == 0x22:  # "
             out.append('\\"')
-        elif ch == '\\':
+        elif byte == 0x5C:  # backslash
             out.append('\\\\')
-        elif ch == '\n':
+        elif byte == 0x0A:
             out.append('\\n')
-        elif ch == '\t':
+        elif byte == 0x09:
             out.append('\\t')
-        elif ch == '\r':
+        elif byte == 0x0D:
             out.append('\\r')
-        elif 32 <= o < 127:
-            out.append(ch)
-        elif o < 256:
-            out.append('\\x%02x' % o)
-        elif o < 65536:
-            out.append('\\u%04x' % o)
+        elif 32 <= byte < 127:
+            out.append(chr(byte))
         else:
-            out.append('\\U%08x' % o)
+            out.append('\\x%02x' % byte)
     out.append('"')
     return ''.join(out)
 
@@ -76,13 +101,74 @@ def go_quote_bytes(b):
     return '[]byte{' + ', '.join(str(x) for x in b) + '}'
 
 
+_SIMPLE_ESCAPES = {
+    'a': 0x07, 'b': 0x08, 'f': 0x0C, 'n': 0x0A, 'r': 0x0D,
+    't': 0x09, 'v': 0x0B, '\\': 0x5C, "'": 0x27, '"': 0x22,
+}
+
+
+def unquote_go_string(lit):
+    """Decode a Go string literal to its exact bytes.
+
+    Corpus files are written with strconv.Quote, which emits \\xNN
+    for invalid-UTF-8 bytes, \\uNNNN / \\UNNNNNNNN for valid but
+    non-printable runes, and raw UTF-8 for printable runes. All
+    three shapes must decode byte-exactly or mutated inputs are
+    silently lost (the previous decoder crashed on \\u escapes).
+    """
+    if len(lit) >= 2 and lit[0] == '`' and lit[-1] == '`':
+        # Raw string literal: no escapes; carriage returns stripped.
+        return lit[1:-1].replace('\r', '').encode('utf-8')
+    if len(lit) < 2 or lit[0] != '"' or lit[-1] != '"':
+        raise ReplayError(f'cannot unquote {lit!r}')
+    inner = lit[1:-1]
+    out = bytearray()
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if ch != '\\':
+            out += ch.encode('utf-8')
+            i += 1
+            continue
+        i += 1
+        if i >= len(inner):
+            raise ReplayError(f'trailing backslash in {lit!r}')
+        esc = inner[i]
+        i += 1
+        if esc in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[esc])
+        elif esc == 'x':
+            out.append(int(inner[i:i + 2], 16))
+            i += 2
+        elif esc == 'u':
+            out += chr(int(inner[i:i + 4], 16)).encode('utf-8')
+            i += 4
+        elif esc == 'U':
+            out += chr(int(inner[i:i + 8], 16)).encode('utf-8')
+            i += 8
+        elif esc in '01234567':
+            # Octal byte escape \ooo (exactly three digits in Go).
+            out.append(int(esc + inner[i:i + 2], 8))
+            i += 2
+        else:
+            raise ReplayError(f'unknown escape \\{esc} in {lit!r}')
+    return bytes(out)
+
+
 def parse_corpus_file(path):
-    """Parse a Go fuzz corpus file into a list of (type, value) pairs."""
+    """Parse a Go fuzz corpus file into a list of (type, value).
+
+    String and []byte values are exact bytes; int values are ints.
+    """
     with open(path, 'rb') as f:
         data = f.read()
-    lines = data.decode('utf-8', errors='replace').splitlines()
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError as e:
+        raise ReplayError(f'{path}: corpus file is not UTF-8: {e}')
+    lines = text.splitlines()
     if not lines or lines[0] != 'go test fuzz v1':
-        raise ValueError(f'{path}: not a v1 fuzz corpus file')
+        raise ReplayError(f'{path}: not a v1 fuzz corpus file')
     vals = []
     for line in lines[1:]:
         line = line.strip()
@@ -90,38 +176,31 @@ def parse_corpus_file(path):
             continue
         m = re.match(r'^(string|\[\]byte|int|int64)\((.*)\)$', line, re.S)
         if not m:
-            raise ValueError(f'{path}: cannot parse corpus line: {line!r}')
+            raise ReplayError(f'{path}: cannot parse corpus line: {line!r}')
         typ, lit = m.group(1), m.group(2)
-        vals.append((typ, parse_go_literal(typ, lit)))
+        try:
+            vals.append((typ, parse_go_literal(typ, lit)))
+        except (ValueError, ReplayError) as e:
+            raise ReplayError(f'{path}: {e}')
+    if not vals:
+        raise ReplayError(f'{path}: corpus file has no arguments')
     return vals
 
 
 def parse_go_literal(typ, lit):
-    # Corpus literals are written by encoding/gob-ish quoting; handle the
-    # common shapes: "quoted", []byte("...") / []byte{...}, decimal ints.
     lit = lit.strip()
     if typ == 'string':
         return unquote_go_string(lit)
     if typ == '[]byte':
-        if lit.startswith('"'):
-            return unquote_go_string(lit).encode('latin1')
-        inner = lit.strip('{}')
-        return bytes(int(x) for x in inner.split(',') if x.strip())
+        if lit.startswith('"') or lit.startswith('`'):
+            return unquote_go_string(lit)
+        if lit.startswith('[]byte{') and lit.endswith('}'):
+            inner = lit[len('[]byte{'):-1]
+            return bytes(int(x, 0) for x in inner.split(',') if x.strip())
+        raise ReplayError(f'cannot parse []byte literal {lit!r}')
     if typ in ('int', 'int64'):
         return int(lit, 0)
-    raise ValueError(f'unsupported corpus type {typ}')
-
-
-def unquote_go_string(lit):
-    # Use Python's literal parsing after translating Go escapes.
-    if len(lit) >= 2 and lit[0] == '"' and lit[-1] == '"':
-        inner = lit[1:-1]
-        # Translate Go-specific escapes Python doesn't know.
-        inner = inner.replace('\\x', '\\x')  # same syntax
-        return bytes(inner, 'utf-8').decode('unicode_escape').encode('latin1').decode('latin1')
-    if len(lit) >= 2 and lit[0] == '`' and lit[-1] == '`':
-        return lit[1:-1]
-    raise ValueError(f'cannot unquote {lit!r}')
+    raise ReplayError(f'unsupported corpus type {typ}')
 
 
 def render_arg(typ, val):
@@ -131,55 +210,105 @@ def render_arg(typ, val):
         return go_quote_bytes(val)
     if typ == 'int':
         return str(val)
-    raise ValueError(f'unsupported arg type {typ}')
+    raise ReplayError(f'unsupported arg type {typ}')
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--fuzzdir', required=True, help='dir with testdata/fuzz/FuzzXxx/')
-    ap.add_argument('--out', required=True, help='diffharness corpus output dir')
-    args = ap.parse_args()
+def read_corpus_dir(root, target, argtypes, required):
+    """Read every corpus entry for target under root/FuzzXxx/.
 
-    n = 0
-    for target, (imports, argtypes, body) in sorted(TEMPLATES.items()):
-        cdir = os.path.join(args.fuzzdir, target)
-        if not os.path.isdir(cdir):
-            print(f'skip {target}: no corpus dir')
+    Returns a list of rendered-arg tuples (the dedup key and the
+    program body inputs). Missing dir: fatal if required, else [].
+    """
+    cdir = os.path.join(root, target)
+    if not os.path.isdir(cdir):
+        if required:
+            raise ReplayError(f'{target}: no corpus dir at {cdir}')
+        return []
+    entries = []
+    for fn in sorted(os.listdir(cdir)):
+        if fn.startswith('.'):
             continue
-        for fn in sorted(os.listdir(cdir)):
-            if fn.startswith('.'):
-                continue
-            path = os.path.join(cdir, fn)
-            if not os.path.isfile(path):
-                continue
-            try:
-                vals = parse_corpus_file(path)
-            except ValueError as e:
-                print(f'skip {path}: {e}')
-                continue
-            if len(vals) != len(argtypes):
-                print(f'skip {path}: want {len(argtypes)} args, have {len(vals)}')
-                continue
-            qargs = {}
-            ok = True
-            for i, ((typ, val), want) in enumerate(zip(vals, argtypes)):
-                if typ != want and not (want == 'int' and typ == 'int64'):
-                    print(f'skip {path}: arg {i} type {typ} != {want}')
-                    ok = False
-                    break
-                qargs[f'a{i}'] = render_arg(want, val)
-            if not ok:
-                continue
-            progdir = os.path.join(args.out, f'{target}_{n:04d}')
-            os.makedirs(progdir, exist_ok=True)
-            implines = '\n'.join(f'\t"{i}"' for i in imports)
-            main_go = ('package main\n\nimport (\n\t"fmt"\n%s\n)\n\nfunc main() {\n\t%s\n}\n'
-                       % (implines, body.format(**qargs)))
-            with open(os.path.join(progdir, 'main.go'), 'w') as f:
-                f.write(main_go)
-            n += 1
-    print(f'materialized {n} replay programs in {args.out}')
+        path = os.path.join(cdir, fn)
+        if not os.path.isfile(path):
+            continue
+        vals = parse_corpus_file(path)
+        if len(vals) != len(argtypes):
+            raise ReplayError(
+                f'{path}: want {len(argtypes)} args, have {len(vals)}')
+        rendered = []
+        for i, ((typ, val), want) in enumerate(zip(vals, argtypes)):
+            if typ != want and not (want == 'int' and typ == 'int64'):
+                raise ReplayError(
+                    f'{path}: arg {i} type {typ} != {want}')
+            rendered.append(render_arg(want, val))
+        entries.append(tuple(rendered))
+    return entries
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--seeds', required=True,
+                    help='seed corpus dir (seeddump output, FuzzXxx/ subdirs)')
+    ap.add_argument('--fuzzdir', action='append', default=[],
+                    help='mutated corpus dir (fuzz cache, testdata/fuzz); repeatable')
+    ap.add_argument('--require-mutated', action='store_true',
+                    help='fail if no mutated entry is materialized')
+    ap.add_argument('--out', required=True, help='diffharness corpus output dir')
+    args = ap.parse_args(argv)
+
+    try:
+        total = 0
+        total_mutated = 0
+        for target, (imports, argtypes, body) in sorted(TEMPLATES.items()):
+            seeds = read_corpus_dir(args.seeds, target, argtypes, required=True)
+            if not seeds:
+                raise ReplayError(f'{target}: seed corpus at {args.seeds} is empty')
+            mutated = []
+            for fuzzdir in args.fuzzdir:
+                mutated += read_corpus_dir(fuzzdir, target, argtypes,
+                                           required=False)
+            # Seeds first, then mutations; identical inputs once.
+            seen = set()
+            unique = []
+            mutated_unique = 0
+            for is_seed, entry in ([(True, e) for e in seeds] +
+                                   [(False, e) for e in mutated]):
+                if entry in seen:
+                    continue
+                seen.add(entry)
+                unique.append(entry)
+                if not is_seed:
+                    mutated_unique += 1
+            if len(unique) < len(seeds):
+                raise ReplayError(
+                    f'{target}: materialized {len(unique)} < seed floor '
+                    f'{len(seeds)}')
+            for i, entry in enumerate(unique):
+                qargs = {f'a{j}': lit for j, lit in enumerate(entry)}
+                progdir = os.path.join(args.out, f'{target}_{i:04d}')
+                os.makedirs(progdir, exist_ok=True)
+                implines = '\n'.join(f'\t"{imp}"' for imp in imports)
+                main_go = ('package main\n\nimport (\n\t"fmt"\n%s\n)\n\n'
+                           'func main() {\n\t%s\n}\n'
+                           % (implines, body.format(**qargs)))
+                with open(os.path.join(progdir, 'main.go'), 'w') as f:
+                    f.write(main_go)
+            print(f'{target}: seeds={len(seeds)} mutated={mutated_unique} '
+                  f'materialized={len(unique)}')
+            total += len(unique)
+            total_mutated += mutated_unique
+        if args.require_mutated and total_mutated == 0:
+            raise ReplayError(
+                'no mutated inputs materialized: the fuzz cache and '
+                'testdata/fuzz contributed nothing, so this replay '
+                'would cover seeds only, not fuzz coverage')
+    except ReplayError as e:
+        print(f'replay: ERROR: {e}', file=sys.stderr)
+        return 1
+    print(f'materialized {total} replay programs '
+          f'({total_mutated} mutated) in {args.out}')
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

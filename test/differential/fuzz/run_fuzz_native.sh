@@ -2,9 +2,15 @@
 # Native differential fuzzing (GG-0037(i)): testing.F fuzzing of pure
 # stdlib functions with identical corpora under gc and graalgo.
 #
-# 1. `go test -fuzz` grows the corpus per target in testdata/fuzz/FuzzXxx/
-#    (fuzzer mutations supply input diversity; seeds in fuzz_test.go).
-# 2. replay.py materializes every corpus entry as a single-file program.
+# 1. `go test -fuzz` grows the mutated corpus per target. Mutations
+#    live in the fuzz cache, NOT in testdata/fuzz (that only receives
+#    failing inputs), so -test.fuzzcachedir points the cache at a
+#    known directory under --out. The f.Add seeds are written
+#    nowhere by the fuzzer; seeddump materializes them from seeds.go
+#    (the single source of truth) in corpus-file format.
+# 2. replay.py materializes seeds + mutations as single-file
+#    programs, failing loud if the corpus drops below the seed floor
+#    or contains no mutated input (--require-mutated).
 # 3. `diffharness run` executes the materialized corpus differential
 #    gc vs graalgo through the shared oracle (GG-0030).
 #
@@ -49,6 +55,14 @@ while [ $# -gt 0 ]; do
 done
 OUTDIR="${OUTDIR:-$DH_ROOT/test-results/fuzz-native}"
 mkdir -p "$OUTDIR"
+# Absolute: the fuzz cache path is handed to test binaries whose
+# working directory is the package dir, not the caller's cwd.
+OUTDIR="$(cd "$OUTDIR" && pwd)"
+
+FUZZCACHE="$OUTDIR/fuzz-cache"
+SEEDDIR="$OUTDIR/seed-corpus"
+rm -rf "$FUZZCACHE" "$SEEDDIR"
+mkdir -p "$FUZZCACHE" "$SEEDDIR"
 
 echo "== [1/4] native fuzz: grow corpora (${FUZZTIME}s per target) =="
 cd "$HERE"
@@ -56,23 +70,31 @@ for target in FuzzStringsToUpper FuzzStringsToLower FuzzStringsTrimSpace \
     FuzzStringsCount FuzzStringsReplaceAll FuzzStrconvAtoi FuzzStrconvItoa \
     FuzzBytesToUpper; do
   echo "--- $target ---"
-  go test -run=NONE -fuzz="$target" -fuzztime="${FUZZTIME}s" . 2>&1 | tail -2
+  go test -run=NONE -fuzz="$target" -fuzztime="${FUZZTIME}s" \
+    -test.fuzzcachedir="$FUZZCACHE" . 2>&1 | tail -2
 done
 
-echo "== [2/4] replay: materialize differential corpus =="
+echo "== [2/4] replay: materialize differential corpus (seeds + mutations) =="
+go build -o "$OUTDIR/seeddump" ./seeddump
+"$OUTDIR/seeddump" --out "$SEEDDIR"
 REPLAY_DIR="$OUTDIR/replay-corpus"
 rm -rf "$REPLAY_DIR" && mkdir -p "$REPLAY_DIR"
-python3 "$HERE/replay.py" --fuzzdir "$HERE/testdata/fuzz" --out "$REPLAY_DIR" | tee "$OUTDIR/replay.log"
+python3 "$HERE/replay.py" \
+  --seeds "$SEEDDIR" \
+  --fuzzdir "$FUZZCACHE" \
+  --fuzzdir "$HERE/testdata/fuzz" \
+  --require-mutated \
+  --out "$REPLAY_DIR" | tee "$OUTDIR/replay.log"
 
 echo "== [3/4] differential: gc vs graalgo =="
 cd "$DH_ROOT"
 go build -o "$OUTDIR/diffharness" ./cmd/diffharness
+rc=0
 PHASE1_DIR="$PHASE1_DIR" \
 "$OUTDIR/diffharness" run \
   -config "$DH_ROOT/backends.json" \
   -corpus "$REPLAY_DIR" \
-  -out "$OUTDIR/report.json" 2>&1 | tee "$OUTDIR/run.log"
-rc=$?
+  -out "$OUTDIR/report.json" 2>&1 | tee "$OUTDIR/run.log" || rc=$?
 
 echo "== [4/4] verdict =="
 if [ $rc -eq 0 ]; then
