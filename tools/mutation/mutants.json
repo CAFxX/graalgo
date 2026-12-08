@@ -205,8 +205,8 @@
    "class": "exit status (unrecovered panic)",
    "file": "internal/backend/truffle/src/main/java/graalgo/go/runtime/GoProcess.java",
    "description": "An unrecovered panic or throw (gc fatalpanic, fatalthrow) exits with status 1 instead of 2; the report text is unchanged.",
-   "old": "        sched.copyToCrashOutput(body);\n        sched.requestExit(2);",
-   "new": "        sched.copyToCrashOutput(body);\n        sched.requestExit(1);",
+   "old": "            sched.copyToCrashOutput(body);\n            sched.requestExit(2);",
+   "new": "            sched.copyToCrashOutput(body);\n            sched.requestExit(1);",
    "kill": [
     "m1a:test/m1a/programs/goroutine_panic.go",
     "m1a:test/m1a/programs/panic_print.go",
