@@ -2983,8 +2983,9 @@ type exporter struct {
 	// identical results. Keyed by substCanonKey (type params by object
 	// identity, so distinct parameters never conflate).
 	substCanon map[string]types.Type
-	// M6 (WS H, issue52026): named types deduplicated by qualified name
-	// (including substituted type arguments). A substituted *types.Named
+	// M6 (WS H, issue52026): named types deduplicated by identity key
+	// (namedTypeKey: qualified name + typeKeyOf type arguments; the
+	// display name is not identity — FX-2). A substituted *types.Named
 	// (e.g. Some[T] under T=int) is a fresh go/types object, but it denotes
 	// the same type as the Some[int] from non-generic code — they must share
 	// one wire type id, or type assertions on monomorphized values fail.
@@ -3654,9 +3655,18 @@ func substCanonKey(t types.Type) string {
 		if recv := t.Recv(); recv != nil {
 			// Canon must not return a signature minted for a
 			// different receiver. Interface method sigs carry the
-			// interface itself as Recv (rendering it recurses);
-			// substType's Interface case strips that recv when
-			// rebuilding, so a constant marker is exact there.
+			// interface itself as Recv (rendering it recurses), so
+			// they key by this constant marker instead of the
+			// receiver's identity. That is exact ONLY under the
+			// invariant that no consumer of a canonicalized
+			// signature reads an interface-method receiver:
+			// substType's Interface case strips it from every
+			// method on rebuild (FX-5), describeType's Signature
+			// case emits params/results/variadic only, and
+			// resolveIfaceMethod / classifyUserIfaceMultiResultCall
+			// use params/results only. A future consumer that
+			// needs the receiver must key it structurally (with a
+			// recursion guard) instead of relying on this marker.
 			if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
 				sb.WriteString("(irecv)")
 			} else {
@@ -3893,18 +3903,23 @@ func (e *exporter) substType(t types.Type) types.Type {
 		methods := make([]*types.Func, t.NumExplicitMethods())
 		for i := 0; i < t.NumExplicitMethods(); i++ {
 			m := t.ExplicitMethod(i)
-			if nt := e.substType(m.Type()); nt != m.Type() {
+			nt := e.substType(m.Type())
+			if nt != m.Type() {
 				changed = true
-				if sig, ok := nt.(*types.Signature); ok {
-					// Strip the receiver: it still points at the
-					// unsubstituted interface. NewInterfaceType
-					// method signatures carry no receiver;
-					// Complete() installs the new interface.
-					sig = types.NewSignatureType(nil, nil, nil,
-						sig.Params(), sig.Results(), sig.Variadic())
-					methods[i] = types.NewFunc(m.Pos(), m.Pkg(), m.Name(), sig)
-					continue
-				}
+			}
+			if sig, ok := nt.(*types.Signature); ok && sig.Recv() != nil {
+				// Strip the receiver from EVERY method on rebuild
+				// (FX-5), not only substituted ones: an unchanged
+				// method's receiver still points at the
+				// unsubstituted interface. NewInterfaceType method
+				// signatures carry no receiver; Complete() installs
+				// the new interface. (If nothing changed at all the
+				// original interface is returned below and these
+				// rebuilt methods are discarded.)
+				sig = types.NewSignatureType(nil, nil, nil,
+					sig.Params(), sig.Results(), sig.Variadic())
+				methods[i] = types.NewFunc(m.Pos(), m.Pkg(), m.Name(), sig)
+				continue
 			}
 			methods[i] = m
 		}
@@ -4000,7 +4015,11 @@ func typeParamSlice(l *types.TypeParamList) []*types.TypeParam {
 }
 
 // namedTypeName renders the qualified name of a named type including its
-// (already substituted) type arguments — the canonical identity key.
+// (already substituted) type arguments. This is the DISPLAY name (wire
+// "name", %T formatting) — it is NOT an identity key: types.TypeString
+// renders struct{x int} and interface{m()} identically regardless of
+// the unexported field/method package (FX-2). Identity dedup uses
+// namedTypeKey.
 func namedTypeName(nt *types.Named) string {
 	name := qualifiedName(nt.Obj())
 	if targs := nt.TypeArgs(); targs != nil && targs.Len() > 0 {
@@ -4009,6 +4028,29 @@ func namedTypeName(nt *types.Named) string {
 			args[i] = qualifiedNameForType(targs.At(i))
 		}
 		name += "[" + strings.Join(args, ", ") + "]"
+	}
+	return name
+}
+
+// namedTypeKey is the namedIDs identity key for a named type: qualified
+// name plus type arguments rendered by typeKeyOf, the identity-for-
+// matching renderer (unexported field/method package paths included,
+// aliases expanded, embedded interfaces expanded to their method set
+// plus type-set restrictions, basic kinds not names, parameter names
+// ignored). The named head keys by qualified name as before (the
+// synthetic/disk worlds re-check the same declaration into distinct
+// objects); the type arguments — where FX-2's collapse lived — are
+// now identity-exact. The display name (namedTypeName) may coincide
+// for distinct types (Box[struct{x int}] from two packages) and must
+// never dedup them onto one wire id.
+func namedTypeKey(nt *types.Named) string {
+	name := qualifiedName(nt.Obj())
+	if targs := nt.TypeArgs(); targs != nil && targs.Len() > 0 {
+		args := make([]string, targs.Len())
+		for i := 0; i < targs.Len(); i++ {
+			args[i] = typeKeyOf(targs.At(i))
+		}
+		name += "[" + strings.Join(args, ",") + "]"
 	}
 	return name
 }
@@ -4078,11 +4120,12 @@ func (e *exporter) typeID(t types.Type) (int, error) {
 		// M6 (WS H, issue52026): substitute bound type parameters before
 		// the memo lookup, so Some[T] under T=int denotes Some[int].
 		// The substituted *types.Named is a fresh object — deduplicate
-		// named types by qualified name, or the monomorphized body and
-		// the call site would mint different ids for the same type.
+		// named types by identity key (namedTypeKey), or the
+		// monomorphized body and the call site would mint different
+		// ids for the same type.
 		t = e.substType(t)
 		if nt, ok := t.(*types.Named); ok {
-			name := namedTypeName(nt)
+			name := namedTypeKey(nt)
 			if id, ok := e.namedIDs[name]; ok {
 				return id, nil
 			}
@@ -4112,10 +4155,10 @@ func (e *exporter) typeID(t types.Type) (int, error) {
 		return id, nil
 	}
 	if nt, ok := t.(*types.Named); ok {
-		// Named types deduplicate by qualified name globally as well, so a
+		// Named types deduplicate by identity key globally as well, so a
 		// substituted Some[int] (via namedIDs) shares the id with the
 		// Some[int] from non-generic code (issue52026).
-		name := namedTypeName(nt)
+		name := namedTypeKey(nt)
 		if id, ok := e.namedIDs[name]; ok {
 			return id, nil
 		}
@@ -4200,7 +4243,9 @@ func qualifiedName(obj *types.TypeName) string {
 }
 
 // qualifiedNameForType returns the qualified name for a type argument
-// (e.g. "main.foo" for type foo int). Used in instantiated type names.
+// (e.g. "main.foo" for type foo int). Used in instantiated type DISPLAY
+// names only (namedTypeName); identity dedup is namedTypeKey/typeKeyOf,
+// because TypeString cannot render unexported field/method packages.
 // Named type arguments render WITH their own type arguments (via
 // namedTypeName): dropping them collapses Box[Box[int]] and Box[Box[string]]
 // to the same dedup key, which mints a cyclic type graph and overflows the
@@ -10696,19 +10741,13 @@ func (e *exporter) recomputeMethodTables() error {
 	return nil
 }
 
-// implKeyOf returns the method-identity key for the P3-M3 implements check
-// (ADR-0003): the method name (unexported names qualified with their package
-// path, as gc compares them) plus a structural signature key WITHOUT the
-// receiver (interface method signatures never declare one; the caller passes
-// the receiver-stripped signature). Two methods share an implkey iff gc
-// considers their (name, signature) pairs identical: aliases are expanded —
-// e.g. func (T) Write(s B) with `type B = []byte` implements
-// interface{ Write([]byte) int } — and parameter names are ignored (gc
-// compares types, not names). The "\x00" separator cannot collide: neither
-// method names nor signature keys contain it.
 // ifaceStructKey renders an interface type structurally for deduplication:
-// "iface{" + sorted method implkeys + "}". Embedded types are expanded via
-// go/types' MethodSet semantics (t.Method includes promoted methods).
+// "iface{" + sorted method implkeys + type-set restriction keys + "}".
+// Embedded types are expanded via go/types' MethodSet semantics
+// (t.Method includes promoted methods), so interface{io.Reader} and
+// interface{Read([]byte)(int,error)} — identical in gc — share a key;
+// only embedded terms restricting the type set beyond the method set
+// (union terms, specific types, comparable) distinguish keys (FX-1).
 func ifaceStructKey(t *types.Interface) string {
 	keys := make([]string, 0, t.NumMethods())
 	for i := 0; i < t.NumMethods(); i++ {
@@ -10720,9 +10759,97 @@ func ifaceStructKey(t *types.Interface) string {
 		keys = append(keys, implKeyOf(m, msig))
 	}
 	sort.Strings(keys)
+	for _, r := range interfaceRestrictionKeys(t) {
+		keys = append(keys, "restrict:"+r)
+	}
 	return "iface{" + strings.Join(keys, ";") + "}"
 }
 
+// interfaceRestrictionKeys returns the sorted, deduplicated keys of the
+// type-set restrictions an interface's embedded types impose beyond its
+// method set (FX-1). Embedded interfaces (named, anonymous, alias,
+// generic instantiation) are expanded recursively: their methods are
+// already in the enclosing method set, so a method-set-only embedded
+// contributes nothing — appending it (the 28bc333f behavior) split
+// gc-identical interfaces in implkeys and broke the implements check.
+// What remains distinguishing: union terms (interface{~int}), specific
+// embedded types (interface{int}, interface{MyInt}), and comparable.
+// A specific type and a one-term union of it normalize to the same
+// key; union term order and duplicates are normalized away.
+func interfaceRestrictionKeys(t *types.Interface) []string {
+	out := make(map[string]bool)
+	seen := make(map[types.Type]bool)
+	var collect func(e types.Type)
+	collect = func(e types.Type) {
+		switch u := types.Unalias(e).(type) {
+		case *types.Interface:
+			if seen[u] {
+				return
+			}
+			seen[u] = true
+			for i := 0; i < u.NumEmbeddeds(); i++ {
+				collect(u.EmbeddedType(i))
+			}
+		case *types.Named:
+			if obj := u.Obj(); obj != nil && obj.Pkg() == nil && obj.Name() == "comparable" {
+				out["comparable"] = true
+				return
+			}
+			if ui, ok := u.Underlying().(*types.Interface); ok {
+				// Named (possibly instantiated) embedded interface:
+				// expand; its underlying embeddeds are already
+				// substituted for generic instantiations.
+				if seen[u] {
+					return
+				}
+				seen[u] = true
+				collect(ui)
+				return
+			}
+			// Specific named type term: interface{MyInt}.
+			out["union("+typeKeyOf(u)+")"] = true
+		case *types.Union:
+			terms := make([]string, 0, u.Len())
+			termSeen := make(map[string]bool, u.Len())
+			for i := 0; i < u.Len(); i++ {
+				term := u.Term(i)
+				k := typeKeyOf(term.Type())
+				if term.Tilde() {
+					k = "~" + k
+				}
+				if !termSeen[k] {
+					termSeen[k] = true
+					terms = append(terms, k)
+				}
+			}
+			sort.Strings(terms)
+			out["union("+strings.Join(terms, ";")+")"] = true
+		default:
+			// Specific type term: interface{int}, interface{*int}, ...
+			out["union("+typeKeyOf(u)+")"] = true
+		}
+	}
+	for i := 0; i < t.NumEmbeddeds(); i++ {
+		collect(t.EmbeddedType(i))
+	}
+	keys := make([]string, 0, len(out))
+	for k := range out {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// implKeyOf returns the method-identity key for the P3-M3 implements check
+// (ADR-0003): the method name (unexported names qualified with their package
+// path, as gc compares them) plus a structural signature key WITHOUT the
+// receiver (interface method signatures never declare one; the caller passes
+// the receiver-stripped signature). Two methods share an implkey iff gc
+// considers their (name, signature) pairs identical: aliases are expanded —
+// e.g. func (T) Write(s B) with `type B = []byte` implements
+// interface{ Write([]byte) int } — and parameter names are ignored (gc
+// compares types, not names). The "\x00" separator cannot collide: neither
+// method names nor signature keys contain it.
 func implKeyOf(mobj *types.Func, sig *types.Signature) string {
 	name := mobj.Name()
 	if !mobj.Exported() {
@@ -10854,34 +10981,38 @@ func typeKeyOf(t types.Type) string {
 			keys = append(keys, implKeyOf(mo, msig))
 		}
 		sort.Strings(keys)
-		// bug-108 fixup: the method set alone does not identify an
-		// interface — embedded type-set terms (interface{~int} vs
-		// interface{~string}, both methodless) are part of identity.
-		// Append embedded types structurally. (Embedded named
-		// interfaces render by qualified name; their method sets are
-		// already in keys.)
-		embeds := make([]string, 0, t.NumEmbeddeds())
-		for i := 0; i < t.NumEmbeddeds(); i++ {
-			embeds = append(embeds, "embed:"+typeKeyOf(t.EmbeddedType(i)))
+		// FX-1: the method set alone does not identify an interface
+		// — embedded type-set restrictions (interface{~int} vs
+		// interface{~string}, both methodless; comparable) are part
+		// of identity. Append ONLY those restrictions, expanding
+		// embedded interfaces recursively: a method-set-only
+		// embedded (io.Reader) is already fully represented by its
+		// methods in keys, and appending it split gc-identical
+		// spellings (interface{io.Reader} vs the explicit Read
+		// method) in this identity-for-matching key, breaking the
+		// backend implements check.
+		for _, r := range interfaceRestrictionKeys(t) {
+			keys = append(keys, "restrict:"+r)
 		}
-		sort.Strings(embeds)
-		keys = append(keys, embeds...)
 		return "interface(" + strings.Join(keys, ";") + ")"
 	case *types.Union:
-		var sb strings.Builder
-		sb.WriteString("union(")
+		// Term order and duplicates are not identity:
+		// ~int|~string and ~string|~int are the same type set.
+		terms := make([]string, 0, t.Len())
+		termSeen := make(map[string]bool, t.Len())
 		for i := 0; i < t.Len(); i++ {
-			if i > 0 {
-				sb.WriteString(";")
-			}
 			term := t.Term(i)
+			k := typeKeyOf(term.Type())
 			if term.Tilde() {
-				sb.WriteString("~")
+				k = "~" + k
 			}
-			sb.WriteString(typeKeyOf(term.Type()))
+			if !termSeen[k] {
+				termSeen[k] = true
+				terms = append(terms, k)
+			}
 		}
-		sb.WriteString(")")
-		return sb.String()
+		sort.Strings(terms)
+		return "union(" + strings.Join(terms, ";") + ")"
 	case *types.TypeParam:
 		// Unreachable in practice: mentionsTypeParam fails template
 		// methods before any implkey is computed. Total function anyway.
@@ -11354,6 +11485,24 @@ func mentionsTypeParam(t types.Type) bool {
 	case *types.Struct:
 		for i := 0; i < t.NumFields(); i++ {
 			if mentionsTypeParam(t.Field(i).Type()) {
+				return true
+			}
+		}
+		return false
+	case *types.Interface:
+		// FX-3: interface{M() T} mentions T. Explicit method
+		// signatures are checked via params/results (the Signature
+		// case ignores the receiver, which points back at this
+		// interface — checking it would recurse forever); embedded
+		// types (anonymous interfaces, unions, generic named
+		// interfaces via their type arguments) recurse directly.
+		for i := 0; i < t.NumExplicitMethods(); i++ {
+			if mentionsTypeParam(t.ExplicitMethod(i).Type()) {
+				return true
+			}
+		}
+		for i := 0; i < t.NumEmbeddeds(); i++ {
+			if mentionsTypeParam(t.EmbeddedType(i)) {
 				return true
 			}
 		}

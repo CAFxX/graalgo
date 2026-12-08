@@ -2906,7 +2906,11 @@ func (e *exporter) classifyUserIfaceMultiResultCall(selection *types.Selection) 
 	// by it so different instantiations get different pairs. The
 	// interface may be anonymous (no named receiver), so the key does
 	// not use an interface name.
-	key := pkgPath + "." + f.Name() + "." + types.TypeString(sig, nil)
+	// Identity key, not display rendering: TypeString collapses
+	// unexported field/method package paths (FX-2 family), which
+	// could share one pair type across distinct result types.
+	// sigKeyOf renders structurally with package paths.
+	key := pkgPath + "." + f.Name() + "." + sigKeyOf(sig)
 	if mrInfo, ok := e.userIfaceMRPairs[key]; ok {
 		return &mrPlan{
 			kind: mrIfaceMethod, helperPkg: pkgPath,
