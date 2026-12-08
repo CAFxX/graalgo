@@ -249,16 +249,31 @@ func selfExec() {
 }
 
 // masked starts with SIGUSR1 and SIGTERM blocked: a child starts so too, and
-// SIGUSR1 (which, unlike SIGTERM, gc leaves blocked) waits for being asked for.
+// SIGUSR1 (which, unlike SIGTERM, gc leaves blocked) waits for being asked for,
+// then takes the disposition it had while it waited: handed over, or dropped
+// if ignored.
 func masked() {
 	fmt.Printf("masked: child blocks %x\n", childStatus("SigBlk"))
 	usr1, usr2 := make(chan os.Signal, 1), make(chan os.Signal, 1)
-	syscall.Kill(syscall.Getpid(), syscall.SIGUSR1)
-	signal.Notify(usr1, syscall.SIGUSR1)
 	signal.Notify(usr2, syscall.SIGUSR2)
-	syscall.Kill(syscall.Getpid(), syscall.SIGUSR2)
-	received(usr2) // the held SIGUSR1 was handed over as it was asked for
-	fmt.Println("masked: held", len(usr1))
+	// SIGUSR2 is taken after a SIGUSR1 sent before it: received, the SIGUSR1
+	// is held, or was dropped.
+	held := func() int {
+		syscall.Kill(syscall.Getpid(), syscall.SIGUSR1)
+		syscall.Kill(syscall.Getpid(), syscall.SIGUSR2)
+		received(usr2)
+		signal.Notify(usr1, syscall.SIGUSR1)
+		syscall.Kill(syscall.Getpid(), syscall.SIGUSR2)
+		received(usr2) // asked for, a held SIGUSR1 is handed over before it
+		n := len(usr1)
+		if n > 0 {
+			<-usr1
+		}
+		return n
+	}
+	fmt.Println("masked: held", held())
+	signal.Ignore(syscall.SIGUSR1)
+	fmt.Println("masked: held while ignored", held())
 }
 
 // backgroundTerminal runs ttyJob in a session of its own whose controlling
@@ -270,7 +285,9 @@ func backgroundTerminal(exe string) {
 	}
 	defer os.Remove(report.Name())
 	report.Close()
-	err = exec.Command("script", "-qec", exe+" ttyjob "+report.Name(), "/dev/null").Run()
+	cmd := exec.Command("script", "-qec", exe+" ttyjob "+report.Name(), "/dev/null")
+	cmd.Env = append(os.Environ(), "SHELL=/bin/sh") // script(1) runs the command with it
+	err = cmd.Run()
 	got, rerr := os.ReadFile(report.Name())
 	fmt.Print(string(got))
 	fmt.Println("tty: ended", err, rerr)

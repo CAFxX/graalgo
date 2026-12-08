@@ -151,14 +151,23 @@ public final class SignalsTest {
      * dieFromSignal exits so too). SIGWINCH's default, to do nothing, shows it without a container.
      * The child JVMs have -Xrs and the launcher's signals blocked, as graalgo-bundle-run starts
      * them: one is a process of its own, and the raise unblocks the signal, as its receiving thread
-     * needs; the other leaves SIGUSR1 unblocked, and {@link Signals#ownProcess} refuses it.
+     * needs; one leaves SIGUSR1 unblocked, and {@link Signals#ownProcess} refuses it; one stops for
+     * a SIGTSTP only if no SIGCONT came after it (a failure leaves it stopped: the wait bounds it).
      */
     public void testDeathBySignalEndsTheProcessEvenIfTheRaiseReturns() throws Exception {
         Process own = launched(0, "own");
         Process partial = launched(1L << (10 - 1), "partial");
-        for (Process p : new Process[] {own, partial}) {
-            check(p.waitFor(60, TimeUnit.SECONDS), "the child JVM ended");
-            check(p.exitValue() == 128 + 28, "exit status " + p.exitValue());
+        Process stop = launched(0, "stop");
+        Process[] children = {own, partial, stop};
+        try {
+            for (Process p : children) {
+                check(p.waitFor(60, TimeUnit.SECONDS), "the child JVM ended");
+                check(p.exitValue() == 128 + 28, "exit status " + p.exitValue());
+            }
+        } finally {
+            for (Process p : children) {
+                p.destroyForcibly(); // a stopped one too: SIGKILL ends it, and its output with it
+            }
         }
     }
 
@@ -178,7 +187,20 @@ public final class SignalsTest {
      * The children of the test above. A process of its own refuses the signals it leaves to the
      * JVM (SIGTRAP) and to the kernel (SIGTTIN, SIGTTOU), and takes the others.
      */
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        if (args[0].equals("stop")) {
+            // No receiving thread: the SIGCONT stays pending until the SIGTSTP's stop takes it.
+            Signals.SIGNALS.takeProcess();
+            Process kill = new ProcessBuilder("kill", "-CONT", "" + ProcessHandle.current().pid()).start();
+            if (kill.waitFor() != 0 || disposition("ShdPnd:", 18) == 0) {
+                System.exit(6);
+            }
+            Signals.SIGNALS.deliver(20); // nobody asked: SIGTSTP's default, cancelled by the SIGCONT
+            if (disposition("ShdPnd:", 18) != 0) {
+                System.exit(7);
+            }
+            Signals.dieOf(28);
+        }
         try {
             Signals.ownProcess();
             if (args[0].equals("partial")) {

@@ -327,7 +327,7 @@ public final class Signals {
      * counts as the program's for HUP and INT, gc's {@code sigInitIgnored}); gc's handler goes over
      * any other.
      */
-    private void takeProcess() {
+    void takeProcess() {
         // Without -Xrs HotSpot unblocks HUP, INT and TERM in its threads (unless ignored) and QUIT in
         // one: the first check alone would not see a JVM started with all three ignored.
         boolean xrs = jvmLeavesShutdown();
@@ -423,7 +423,13 @@ public final class Signals {
     }
 
     private void takeFromThisThread(int sig) {
-        if (takePending(sig)) {
+        boolean keptHere;
+        synchronized (this) {
+            keptHere = (held & bit(sig)) != 0;
+        }
+        // One the program started with blocked stays pending on this thread under gc, which
+        // unblocks it only in the thread that waits for asked-for signals.
+        if (takePending(sig) && !keptHere) {
             deliver(sig);
         }
     }
@@ -575,18 +581,29 @@ public final class Signals {
             return null; // the C libraries': gc hands them to no channel
         }
         Receiver woken = null;
+        boolean stops = false;
         synchronized (this) {
+            // gc unblocks a held signal before it installs its handler: the one that waited takes
+            // the disposition it had, handed over only if gc's handler was already there.
+            boolean wasHeld = (heldPending & bit(sig)) != 0;
+            heldPending &= ~bit(sig);
+            if (wasHeld && (kernelIgnored & bit(sig)) == 0) {
+                if ((handled & bit(sig)) != 0) {
+                    pending |= bit(sig);
+                    woken = receiver;
+                    receiver = null;
+                } else {
+                    stops = sig == SIGTSTP; // the kernel's default; SIGCONT's has acted
+                }
+            }
             if ((kernelIgnored & bit(sig)) != 0) {
                 setKernel(sig, SIG_DFL); // gc's Notify overrides an ignore, inherited or its own
             }
             handled |= bit(sig);
             asked(sig);
-            if ((heldPending & bit(sig)) != 0) { // gc unblocks it: the kernel hands it over now
-                heldPending &= ~bit(sig);
-                pending |= bit(sig);
-                woken = receiver;
-                receiver = null;
-            }
+        }
+        if (stops) {
+            stop();
         }
         wake(woken);
         return null;
@@ -818,6 +835,10 @@ public final class Signals {
         boolean unwanted;
         boolean unhandled;
         synchronized (this) {
+            // The kernel drops a pending stop signal when a SIGCONT is sent, and the reverse.
+            if (sig == SIGCONT || sig == SIGTSTP) {
+                heldPending &= ~bit(sig == SIGCONT ? SIGTSTP : SIGCONT);
+            }
             if (((held & ~wanted) & bit(sig)) != 0) {
                 heldPending |= bit(sig);
                 return;
@@ -849,7 +870,8 @@ public final class Signals {
      * SIGTSTP's default: stops the process until a SIGCONT. The kernel drops a pending SIGCONT when
      * a stop signal is sent, as it drops a pending stop signal when a SIGCONT is: one that came
      * after the SIGTSTP (taken here first) cancels the stop. (One sent between the look and the
-     * raise is dropped by it, and the process stays stopped: a window of a few instructions.)
+     * raise is dropped by it, and the process stays stopped: a short window, microseconds, longer
+     * across a pause of the JVM's.)
      */
     private void stop() {
         if (takePending(SIGCONT)) {
