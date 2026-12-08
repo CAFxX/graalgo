@@ -1,16 +1,20 @@
 package graalgo.syscall;
 
 import graalgo.sched.SchedulerCore;
+import graalgo.test.Bundles;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The signal dispositions of a JVM that no launcher set up, as an embedding host's: it suspends
- * its threads with SIGUSR2 unless the environment of the test run says otherwise.
+ * its threads with SIGUSR2 unless the environment of the test run says otherwise. A process of its
+ * own (graalgo-bundle-run's) is tested by {@code test/m1d/programs/sys_signal.go} against gc.
  */
 public final class SignalsTest {
     private static final int SUSPEND = Signals.suspendSignal(System.getenv("_JAVA_SR_SIGNUM"));
@@ -65,7 +69,11 @@ public final class SignalsTest {
         // As measured on HotSpot, by the handlers its JVM has with each value.
         String[][] cases = {{null, "12"}, {"61", "61"}, {"16", "16"}, {"64", "64"}, {"061", "61"}, {"0x3d", "61"},
             {"0X3D", "61"}, {"11", "12"}, {"65", "12"}, {"99999999999999999999", "12"}, {"-1", "12"}, {"+61", "12"},
-            {" 61", "12"}, {"61k", "12"}, {"0x", "12"}, {"", "12"}, {"SIGUSR1", "12"}};
+            {" 61", "12"}, {"61k", "12"}, {"0x", "12"}, {"", "12"}, {"SIGUSR1", "12"},
+            // Leading zeros do not count against the number's size.
+            {"0000000061", "61"}, {"0x0000003d", "61"}, {"00000000000000000000000061", "61"},
+            {"0x000000000000000000003D", "61"}, {"0000000000", "12"}, {"000000000000000000099999999999", "12"},
+            {"0x00000000ffffffff", "12"}};
         for (String[] c : cases) {
             check(Signals.suspendSignal(c[0]) == Integer.parseInt(c[1]), "_JAVA_SR_SIGNUM=" + c[0]);
         }
@@ -142,9 +150,17 @@ public final class SignalsTest {
      * If the raise returns, the process still ends, with the status a shell reports for the signal:
      * the first process of a container ignores a signal with the default disposition (gc's
      * dieFromSignal exits so too). SIGWINCH's default, to do nothing, shows it without a container.
+     * The child JVM has -Xrs and the launcher's signals blocked but SIGUSR1: {@link
+     * Signals#ownProcess} refuses it, and the raise unblocks the signal, as the receiving thread of a
+     * process of its own needs.
      */
     public void testDeathBySignalEndsTheProcessEvenIfTheRaiseReturns() throws Exception {
-        Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        StringBuilder blocked = new StringBuilder();
+        for (long rest = Signals.LAUNCHER_BLOCKED & ~(1L << (10 - 1)); rest != 0; rest &= rest - 1) {
+            blocked.append(blocked.isEmpty() ? "" : ",").append(Signals.lowest(rest));
+        }
+        Process p = new ProcessBuilder("env", "--block-signal=" + blocked,
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xrs",
                 "-Xmx64m", "-XX:TieredStopAtLevel=1", "--enable-native-access=ALL-UNNAMED",
                 "-cp", System.getProperty("java.class.path"), SignalsTest.class.getName()).inheritIO().start();
         check(p.waitFor(60, TimeUnit.SECONDS), "the child JVM ended");
@@ -153,8 +169,45 @@ public final class SignalsTest {
 
     /** The child of the test above. */
     public static void main(String[] args) {
+        try {
+            Signals.ownProcess();
+            System.exit(3);
+        } catch (IllegalStateException e) {
+            if (!e.getMessage().endsWith("does not block signal 10 (SIGUSR1)")) {
+                e.printStackTrace();
+                System.exit(4);
+            }
+        }
         Signals.dieOf(28);
         System.exit(0);
+    }
+
+    /** A JVM no launcher started is no process of its own: refused, and its SIGTERM handler is kept. */
+    public void testOwnProcessNeedsTheLaunchersJvm() {
+        long handled = disposition("SigCgt:", 15);
+        try {
+            Signals.ownProcess();
+        } catch (IllegalStateException e) {
+            check(e.getMessage().endsWith("has no -Xrs"), e.getMessage());
+            check(disposition("SigCgt:", 15) == handled, "the check changed the SIGTERM handler");
+            check(Signals.enable(3) != null, "SIGQUIT stays the JVM's");
+            return;
+        }
+        throw new AssertionError("ownProcess accepted a JVM whose signals are not blocked");
+    }
+
+    /** graalgo-bundle-run blocks exactly the signals a process of its own expects blocked. */
+    public void testTheLauncherBlocksWhatAProcessOfItsOwnTakes() throws IOException {
+        String script = Files.readString(Bundles.repo().resolve("internal/backend/graalgo-bundle-run"));
+        Matcher m = Pattern.compile("--block-signal=([0-9,]+)").matcher(script);
+        check(m.find(), "graalgo-bundle-run has no --block-signal list");
+        long set = 0;
+        for (String n : m.group(1).split(",")) {
+            set |= 1L << (Integer.parseInt(n) - 1);
+        }
+        check(set == Signals.LAUNCHER_BLOCKED, "the launcher blocks " + Long.toHexString(set) + ", Signals expects "
+                + Long.toHexString(Signals.LAUNCHER_BLOCKED));
+        check(!m.find(), "graalgo-bundle-run has a second --block-signal list");
     }
 
     private static void check(boolean ok, String what) {

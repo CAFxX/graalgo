@@ -255,7 +255,7 @@ public final class GoProcess {
         sb.append("\ngoroutine ").append(sched.currentGoroutine().id).append(" [running]:\n");
         traceback(sb, stacks.of(top));
         if (allTraces) {
-            otherGoroutines(sb);
+            otherGoroutines(sched, sb);
         }
         printAndExit("", sb.toString());
     }
@@ -298,17 +298,17 @@ public final class GoProcess {
         StringBuilder sb = new StringBuilder("goroutine ").append(sched.currentGoroutine().id).append(" [running]:\n");
         traceback(sb, stacks.current(0, MAX_FRAMES + 1));
         if (all) {
-            otherGoroutines(sb);
+            otherGoroutines(sched, sb);
         }
         return sb.toString();
     }
 
     /**
-     * The other goroutines of a traceback of all of them (gc {@code tracebackothers}): header and
-     * wait reason. Their frames are on stacks only they can walk ({@link Stacks}), which gc's own
-     * line for such a goroutine says.
+     * The goroutines of {@code sched} but the caller's in a traceback of all of them (gc {@code
+     * tracebackothers}; a SIGQUIT's report): header and wait reason. Their frames are on stacks only
+     * they can walk ({@link Stacks}), which gc's own line for such a goroutine says.
      */
-    private void otherGoroutines(StringBuilder sb) {
+    public static void otherGoroutines(SchedulerCore sched, StringBuilder sb) {
         for (SchedulerCore.GoroutineStatus g : sched.otherGoroutines()) {
             sb.append("\ngoroutine ").append(g.id()).append(" [").append(g.status())
                     .append("]:\n\tgoroutine not running; stack unavailable\n");

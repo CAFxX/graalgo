@@ -54,11 +54,10 @@ testing/slogtest
 unicode
 unicode/utf8
 os/signal
-os/signal TestSignal b39adf15014780c8 Notify of every signal names signals the JVM owns or has no name for: a fatal error (BUG-0255)
+os/signal TestSignal e1d9ac28686a4f5b Notify of every signal names the signals the JVM owns (SIGILL first): a fatal error (BUG-0255)
 os/signal TestSignalTrace 4654337d7a6583d2 runtime/trace is not supported (BUG-0281)
 os/exec
 os/exec TestFindExecutableVsNoexec f9709464c36d7c4d mount(2) is not in the syscall role table (BUG-0282)
-os/exec TestWaitInterrupt unpinned SIGQUIT is the JVM's: the child neither dies of it nor is it catchable (BUG-0255); unpinned: the helpers log their process ids and race
 os/exec TestCredentialNoSetGroups d88c003fc23b4bd9 Credential needs the spawn helper: ENOSYS (BUG-0254)
 net
 net TestAllocs b0ab3a4df85c3d9d allocation count: the JVM counts no objects

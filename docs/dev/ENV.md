@@ -15,7 +15,10 @@ Pinned 2026-10-03; host layout updated 2026-11-18 for the current box.
 - Third-party jars: not in git. The first build downloads them from Maven
   Central (~23 MB per checkout) and every build checks them; a mirror and
   offline use: [LIB.md](../../internal/backend/truffle/lib/LIB.md).
-- OS: linux/amd64.
+- OS: linux/amd64. Running programs needs an `env` with `--block-signal`
+  (GNU coreutils 8.31 or later, or uutils): graalgo-bundle-run starts the JVM
+  through it with the program's signals blocked
+  ([limitations.md](../arch/limitations.md), Signals).
 - Repository: integration checkout `~/dev/graalgo` (`master`, fast-forward
   only); one worktree per lane inside it at `~/dev/graalgo/.worktrees/<lane>`
   (gitignored, local-only; [AGENTS.md](../../AGENTS.md) §4).

@@ -250,6 +250,7 @@ final class BlockingCall implements Runnable {
     public void run() {
         try {
             raw = task != null ? task.call() : e.ready != 0 ? gated() : Executor.invoke(nr, w);
+            Signals.afterFailedCall(raw.errno()); // this thread made the call
         } catch (Throwable t) {
             failure = t;
         } finally {

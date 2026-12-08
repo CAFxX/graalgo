@@ -8,13 +8,18 @@
 // with ignores and from one without. Every signal a program can take is handed
 // over when sent with kill, SIGUSR2 under a flight recording included (the JVM's
 // sampler must not suspend with it), and SIGPIPE asked for or ignored turns a
-// broken stdout into an error.
+// broken stdout into an error. The SIGPIPE and SIGXFSZ a failed write raises
+// are handed over too. SIGQUIT is the program's like any other: asked for, it
+// is handed over; nobody asking, it ends the program with gc's report and
+// status 2. A keyboard stop nobody asked for stops the process; once asked for
+// and let go, it is dropped.
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -54,13 +59,12 @@ func childIgnores() uint64 {
 
 // dispositions walks signals of every class through Notify, Stop, Ignore and
 // Reset, printing after each step what Ignored reports and what a child gets.
-// SIGBUS, SIGPROF and SIGKILL are ones Ignore leaves alone. SIGQUIT and SIGBUS,
-// which graalgo's JVM keeps from Notify, SIGKILL and a real-time signal are only
-// ever ignored.
+// SIGBUS, SIGPROF and SIGKILL are ones Ignore leaves alone. SIGBUS, which
+// graalgo's JVM keeps from Notify, and SIGKILL are only ever ignored.
 func dispositions() {
-	notified := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGUSR1, syscall.SIGUSR2,
-		syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP, syscall.SIGPROF}
-	all := append([]os.Signal{syscall.SIGQUIT, syscall.SIGBUS, syscall.SIGKILL, syscall.Signal(40)}, notified...)
+	notified := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2,
+		syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP, syscall.SIGPROF, syscall.Signal(40)}
+	all := append([]os.Signal{syscall.SIGBUS, syscall.SIGKILL}, notified...)
 	c := make(chan os.Signal, 1)
 	show := func(step string) {
 		child := childIgnores()
@@ -95,13 +99,15 @@ func received(c chan os.Signal) int {
 
 // delivered sends each signal a program can take to itself: asked for, it is
 // handed over; ignored, it does nothing. SIGPROF is never handed over (gc's
-// runtime keeps it for its profiler).
+// runtime keeps it for its profiler). SIGTRAP is graalgo's JVM's, as SIGBUS is
+// (docs/arch/limitations.md).
 func delivered() {
 	fmt.Print("delivered:")
-	for _, s := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTRAP, syscall.SIGABRT,
+	for _, s := range []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGABRT,
 		syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGALRM, syscall.SIGTERM, syscall.SIGSTKFLT,
-		syscall.SIGCHLD, syscall.SIGCONT, syscall.SIGURG, syscall.SIGXCPU, syscall.SIGXFSZ, syscall.SIGVTALRM,
-		syscall.SIGWINCH, syscall.SIGIO, syscall.SIGPWR, syscall.SIGSYS} {
+		syscall.SIGCHLD, syscall.SIGCONT, syscall.SIGTSTP, syscall.SIGURG, syscall.SIGXCPU, syscall.SIGXFSZ,
+		syscall.SIGVTALRM, syscall.SIGWINCH, syscall.SIGIO, syscall.SIGPWR, syscall.SIGSYS, syscall.Signal(40),
+		syscall.Signal(64)} {
 		c := make(chan os.Signal, 1)
 		signal.Notify(c, s)
 		syscall.Kill(syscall.Getpid(), s)
@@ -162,7 +168,7 @@ func brokenPipe() {
 func stopped() {
 	for _, s := range []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGALRM,
 		syscall.SIGCHLD, syscall.SIGURG, syscall.SIGXCPU, syscall.SIGXFSZ, syscall.SIGVTALRM, syscall.SIGPROF,
-		syscall.SIGWINCH, syscall.SIGIO, syscall.SIGPWR, syscall.Signal(62)} {
+		syscall.SIGWINCH, syscall.SIGIO, syscall.SIGPWR, syscall.Signal(40), syscall.Signal(62)} {
 		syscall.Kill(syscall.Getpid(), s) // nobody asked: dropped
 	}
 	fmt.Println("stopped: survived the unasked")
@@ -225,6 +231,105 @@ func selfExec() {
 	said, _, crashed := strings.Cut(report.String(), "SIGABRT: abort") // then gc's goroutine dump
 	fmt.Print(said)
 	fmt.Println("pipe: ended", crashed, err)
+
+	out, err = exec.Command(exe, "quit").CombinedOutput()
+	said, dump, crashed := strings.Cut(string(out), "SIGQUIT: quit\n")
+	fmt.Print(said)
+	fmt.Println("quit: ended", crashed, strings.Contains(dump, "\ngoroutine 1 "), err)
+	keyboardStop(exe)
+}
+
+// fileTooLarge writes past a file size limit: the SIGXFSZ the kernel sends
+// the writing thread is handed over when asked for, and dropped once let go;
+// the write fails either way.
+func fileTooLarge() {
+	f, err := os.CreateTemp("", "sys_signal")
+	if err != nil {
+		panic(err)
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+		panic(err)
+	}
+	defer syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit)
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 4096, Max: limit.Max}); err != nil {
+		panic(err)
+	}
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGXFSZ)
+	_, err = f.Write(make([]byte, 8192))
+	fmt.Println("xfsz: asked for,", errors.Is(err, syscall.EFBIG), received(c))
+	signal.Stop(c)
+	_, err = f.Write(make([]byte, 1))
+	fmt.Println("xfsz: let go,", errors.Is(err, syscall.EFBIG))
+}
+
+// quit takes a SIGQUIT it asked for, then lets it go: the next one ends the
+// program with gc's report, which lists the goroutines.
+func quit() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGQUIT)
+	syscall.Kill(syscall.Getpid(), syscall.SIGQUIT)
+	fmt.Println("quit: got", <-c)
+	signal.Stop(c)
+	syscall.Kill(syscall.Getpid(), syscall.SIGQUIT)
+	time.Sleep(time.Hour) // the harness's timeout bounds a failure
+	fmt.Println("quit: outlived SIGQUIT")
+}
+
+// keyboardStop runs tstp in a process group of its own (an orphaned one would
+// not stop) and continues it whenever it stops.
+func keyboardStop(exe string) {
+	// The child's standard input ends when this process does: a child in its
+	// own process group outlives a parent the harness's timeout kills.
+	r, w, err := os.Pipe()
+	if err != nil {
+		panic(err)
+	}
+	defer w.Close()
+	p, err := os.StartProcess(exe, []string{exe, "tstp"}, &os.ProcAttr{
+		Files: []*os.File{r, nil, os.Stderr}, Sys: &syscall.SysProcAttr{Setpgid: true}})
+	r.Close()
+	if err != nil {
+		panic(err)
+	}
+	for {
+		var ws syscall.WaitStatus
+		if _, err := syscall.Wait4(p.Pid, &ws, syscall.WUNTRACED, nil); err != nil {
+			panic(err)
+		}
+		if !ws.Stopped() {
+			fmt.Println("tstp: exited", ws.ExitStatus())
+			return
+		}
+		fmt.Println("tstp: stopped by", int(ws.StopSignal()))
+		syscall.Kill(p.Pid, syscall.SIGCONT)
+	}
+}
+
+// tstp sends itself a SIGTSTP nobody asked for, which stops it until the
+// parent continues it; then one asked for and let go again, which is dropped
+// (a SIGWINCH sent after it is taken after it). It gives up if the parent
+// ends first: the kernel drops a SIGTSTP to an orphaned process group.
+func tstp() {
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		fmt.Fprintln(os.Stderr, "tstp: parent gone")
+		os.Exit(3)
+	}()
+	cont, winch := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	signal.Notify(cont, syscall.SIGCONT)
+	syscall.Kill(syscall.Getpid(), syscall.SIGTSTP)
+	<-cont
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGTSTP)
+	signal.Stop(c)
+	signal.Notify(winch, syscall.SIGWINCH)
+	syscall.Kill(syscall.Getpid(), syscall.SIGTSTP)
+	syscall.Kill(syscall.Getpid(), syscall.SIGWINCH)
+	<-winch
 }
 
 func main() {
@@ -238,6 +343,10 @@ func main() {
 			profiled()
 		case "pipe":
 			brokenPipe()
+		case "quit":
+			quit()
+		case "tstp":
+			tstp()
 		}
 		return
 	}
@@ -255,6 +364,7 @@ func main() {
 	<-ctx.Done()
 	fmt.Println("ctx", ctx.Err())
 	stop()
+	fileTooLarge()
 
 	signal.Ignore(syscall.SIGUSR2)
 	fmt.Println("ignored", signal.Ignored(syscall.SIGUSR2))

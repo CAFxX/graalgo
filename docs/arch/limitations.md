@@ -230,40 +230,48 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   `runtime/debug` knobs (`SetGCPercent`, `SetMemoryLimit`, `SetMaxStack`,
   `SetMaxThreads`) record and report their settings but steer nothing (the
   JVM's heap flags size the heap); `WriteHeapDump` writes nothing.
-- **Signals:** `os/signal` works over the JVM's own signal handlers
+- **Signals:** `os/signal` takes the signals as gc does
   ([Signals.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java),
-  whose header lists what the JVM uses itself): `Notify`, `Stop`, `Ignore`,
-  `Reset` and `NotifyContext` behave as under gc for every standard signal but
-  those below, SIGUSR2 included (graalgo-bundle-run moves HotSpot's
-  thread-suspension signal to real-time signal 61). Dispositions are
-  process-global, as under gc, so contexts that share a JVM (the batch gates)
-  share them. Where this differs from gc:
-  - `Notify` of SIGQUIT, SIGILL, SIGBUS, SIGFPE or SIGSEGV is a fatal error
-    naming it, and so is `Notify` with no signals (all of them) and `Notify`
-    of a real-time signal (BUG-0255). `Ignore` of SIGILL, SIGBUS, SIGFPE or
-    SIGSEGV is recorded, but one sent by `kill` still crashes the JVM.
-  - A SIGQUIT nobody ignored prints the JVM's thread dump on standard output
-    and the program goes on (gc: goroutine dump, exit 2). SIGILL, SIGBUS,
-    SIGFPE and SIGSEGV sent by `kill` end the program with the JVM's crash
-    report; SIGTRAP, SIGABRT, SIGSTKFLT and SIGSYS not asked for end it with
-    status 2 and the first line of gc's report, without its goroutine dump.
-  - A real-time signal nobody asked for ends the program (BUG-0285). 61 and
-    62 are the JVM's: 62 does nothing, and a 61 sent by `kill` does nothing
+  whose header lists what the JVM uses itself). A program run as its own
+  process (graalgo-bundle-run, so every linked executable) has its JVM
+  started with `-Xrs` and with the program's signals blocked in every thread
+  (`env --block-signal`, [ENV.md](../dev/ENV.md)); the runtime takes them with
+  `sigwaitinfo`. It starts with gc's dispositions, and `Notify`, `Stop`,
+  `Ignore`, `Reset` and `NotifyContext` behave as under gc for every signal but
+  those below, SIGQUIT, SIGUSR2 (graalgo-bundle-run moves HotSpot's
+  thread-suspension signal to real-time signal 61) and the real-time signals
+  included. A signal nobody asked for does what it does under gc: SIGHUP,
+  SIGINT and SIGTERM end the program by the signal, SIGQUIT with gc's report
+  and status 2, a keyboard stop (SIGTSTP, SIGTTIN, SIGTTOU) stops it, and
+  those gc drops are dropped. A process started with SIGHUP or SIGINT ignored
+  (`nohup`) keeps them ignored until `Notify` asks, as under gc. A flight
+  recording with a file name is written however the program ends (SIGKILL and
+  the JVM's crashes apart). Dispositions are process-global, as under gc, so
+  contexts that share a JVM (the batch gates) share them. Where this differs
+  from gc:
+  - SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGSEGV and real-time signals 61 and 62
+    are the JVM's (HotSpot unblocks SIGTRAP with its fault signals whenever it
+    handles one, so it cannot stay blocked for the runtime): `Notify` of one is
+    a fatal error naming it, and so is `Notify` with no signals (all of them).
+    Sent by `kill`, the fault signals end the program with the JVM's crash
+    report even after `Ignore`, and a SIGTRAP nobody ignored ends it by the
+    signal (gc: its report, status 2); 62 does nothing, and a 61 does nothing
     but make the JVM print a warning on standard output.
-  - An embedding host keeps its own dispositions: nothing is taken before the
-    program asks, and `Notify` of SIGUSR2 is a fatal error unless the host's
-    JVM was started with `_JAVA_SR_SIGNUM=61` (as
+  - SIGQUIT's report lists the goroutines without their stacks (as
+    `runtime.Stack` does); SIGABRT, SIGSTKFLT and SIGSYS nobody asked for end
+    the program with status 2 and the first line of gc's report, without its
+    goroutine dump.
+  - The JVM has no attach listener (gc has none either): `jcmd` and `jstack`
+    need `-XX:-DisableAttachMechanism` in `GRAALGO_JAVA_OPTS`.
+  - An embedding host keeps its own dispositions and the JVM's handlers:
+    nothing is taken before the program asks, and then by the JVM's signal
+    dispatcher. There `Notify` of SIGQUIT (the JVM's thread dump) or of a
+    real-time signal is a fatal error too (BUG-0255), and so is `Notify` of
+    SIGUSR2 unless the host's JVM was started with `_JAVA_SR_SIGNUM=61` (as
     `graalgo-bundle-run --host` does). A handler of the host's that the
     program took is not put back by `Stop` or `Reset`: the signal then has
     gc's default, which for SIGHUP, SIGINT, SIGTERM, SIGTRAP, SIGABRT,
     SIGSTKFLT and SIGSYS ends the host process.
-
-  A program run as its own process starts with gc's dispositions: a signal gc
-  drops is dropped, and SIGHUP, SIGINT and SIGTERM end it by the signal. A
-  flight recording with a file name is written however the program ends
-  (SIGKILL and the JVM's crashes apart). A process started with
-  SIGHUP or SIGINT ignored (`nohup`) keeps them ignored until `Notify` asks,
-  as under gc.
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is
   per-thread (no cgo; system calls run where the executor puts them).
 - **System calls outside the role table are fatal errors**, never guesses

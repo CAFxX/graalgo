@@ -279,7 +279,7 @@ public final class Spawn {
         check((int) ATTR_SETFLAGS.invokeExact(attr, flags));
         check((int) SIGFILLSET.invokeExact(set));
         for (long rest = keep; rest != 0; rest &= rest - 1) {
-            check((int) SIGDELSET.invokeExact(set, Long.numberOfTrailingZeros(rest)));
+            check((int) SIGDELSET.invokeExact(set, Signals.lowest(rest)));
         }
         check((int) ATTR_SETSIGDEFAULT.invokeExact(attr, set));
         check((int) SIGEMPTYSET.invokeExact(set));

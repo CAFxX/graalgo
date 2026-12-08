@@ -253,6 +253,7 @@ public final class Executor {
             MemorySegment block = arena.allocate(Math.max(total, 16), 16);
             place(parts, w, block);
             raw = invoke(nr, w);
+            Signals.afterFailedCall(raw.errno);
             copyOut(node, e, raw, parts);
         }
         return new Object[] {raw.r1, 0L, raw.errno};

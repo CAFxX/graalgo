@@ -1,21 +1,41 @@
 package graalgo.syscall;
 
+import graalgo.go.runtime.GoProcess;
 import graalgo.jfr.ParkReason;
+import graalgo.sched.GoroutineHandle;
 import graalgo.sched.ProcessHalt;
+import graalgo.sched.SchedulerCore;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.StructLayout;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
-import graalgo.sched.GoroutineHandle;
-import graalgo.sched.SchedulerCore;
+import java.lang.invoke.VarHandle;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
- * sun.misc.Signal delivery to {@code os/signal} (upstream runtime/sigqueue.go, whose contract this
+ * Signal delivery to {@code os/signal} (upstream runtime/sigqueue.go, whose contract this
  * follows): {@code signal_enable} asks for a signal to be queued, {@code signal_recv} parks the
  * receiving goroutine until one is, {@code signal_ignore}/{@code signal_disable} give the
- * default or "ignore" disposition back. The kernel's signals reach Go code through the JVM's
- * own handler mechanism ({@link Signal#handle}); the handler runs on the JVM's signal
- * dispatcher thread and only sets a bit and unparks the receiver.
+ * default or "ignore" disposition back. A signal reaches {@link #deliver} one of two ways:
+ * <ul>
+ * <li>A JVM that runs Go programs as its process ({@link #ownProcess}) is started by
+ * graalgo-bundle-run with {@code -Xrs} (the JVM then keeps no handler for QUIT, HUP, INT and TERM)
+ * and with the signals of {@link #LAUNCHER_BLOCKED} blocked in every thread. A thread of this
+ * class takes them with {@code sigwaitinfo}, as gc's signal-handling M takes them from its
+ * handler. The kernel's dispositions of them are only ever the default or ignore, which a child
+ * inherits; a blocked signal arrives here whichever it is, and nothing runs native code.
+ * <li>A JVM of an embedding host keeps its own dispositions: nothing is taken before the program
+ * asks, and then by the JVM's handler mechanism ({@link sun.misc.Signal#handle}), whose
+ * dispatcher thread runs the handler.
+ * </ul>
+ * Either way the handler only sets a bit and unparks the receiver, or takes gc's default action.
  *
  * <p>The state is process-global, as the signal dispositions it follows are: one receiver (the
  * goroutine of os/signal's loop) at a time, signals 1..64 as a bit set, and a pending signal is
@@ -25,18 +45,18 @@ import graalgo.sched.SchedulerCore;
  * <ul>
  * <li>ILL, BUS, FPE, SEGV: the VM's faults (implicit checks, safepoint polls, mapped memory).
  * Refused, and no handler of theirs is ever replaced ({@link #JVM_OWNED}).
- * <li>QUIT: thread dumps and attach. Refused by the JDK; {@code Ignore} turns it off.
+ * <li>QUIT: thread dumps and attach, unless {@code -Xrs}. A process's own; in a host refused by
+ * the JDK, and {@code Ignore} turns it off.
  * <li>USR2 by default: suspending a thread (JFR's sampler). graalgo-bundle-run moves that to
  * {@code _JAVA_SR_SIGNUM=61}, which leaves USR2 to the program; a JVM that did not (an
  * embedding host's) refuses USR2.
  * <li>SIGRTMAX-2 (62): the JDK interrupts a thread blocked in NIO. Never touched.
  * <li>PROF: JFR's CPU-time sampler. gc never hands it to a program either.
  * <li>PIPE, XFSZ: the VM only ignores them, so they are taken like any other.
- * <li>HUP, INT, TERM: the JVM's shutdown. Taken like any other; a launcher gives them gc's
- * default ({@link #ownProcess}).
+ * <li>HUP, INT, TERM: the JVM's shutdown, unless {@code -Xrs}. Taken like any other.
  * </ul>
- * SIGKILL and SIGSTOP cannot be caught by anyone and are ignored here as in gc. A launcher, whose
- * JVM runs Go programs only, takes gc's startup dispositions; an embedding host keeps its own.
+ * SIGKILL and SIGSTOP cannot be caught by anyone, and gc hands 32 to 34 (the C libraries') to no
+ * channel: asking for them does nothing, here as in gc.
  */
 public final class Signals {
     private Signals() {}
@@ -54,11 +74,9 @@ public final class Signals {
     private static final int SIGBUS = 7;
     private static final int SIGFPE = 8;
     private static final int SIGKILL = 9;
-    private static final int SIGUSR1 = 10;
     private static final int SIGSEGV = 11;
     private static final int SIGUSR2 = 12;
     private static final int SIGPIPE = 13;
-    private static final int SIGALRM = 14;
     private static final int SIGTERM = 15;
     private static final int SIGSTKFLT = 16;
     private static final int SIGCONT = 18;
@@ -66,13 +84,11 @@ public final class Signals {
     private static final int SIGTSTP = 20;
     private static final int SIGTTIN = 21;
     private static final int SIGTTOU = 22;
-    private static final int SIGXCPU = 24;
-    private static final int SIGVTALRM = 26;
+    private static final int SIGXFSZ = 25;
     private static final int SIGPROF = 27;
-    private static final int SIGIO = 29;
-    private static final int SIGPWR = 30;
     private static final int SIGSYS = 31;
-    private static final int NSIG = 65;
+    /** The highest signal number; os/signal hands out 1..64. */
+    private static final int MAX_SIGNAL = 64;
     /** The JDK's own ({@code libnio}, {@code libnet}): SIGRTMAX - 2 interrupts a blocked thread. */
     private static final int NIO_INTERRUPT = 62;
     /** The signal HotSpot suspends a thread with. */
@@ -81,6 +97,25 @@ public final class Signals {
     private static final long JVM_OWNED = bits(SIGILL, SIGBUS, SIGFPE, SIGSEGV, NIO_INTERRUPT, SUSPEND);
     /** Those and PROF, the profiler's, which gc's {@code sigenable} and {@code sigignore} skip too. */
     private static final long LEFT_ALONE = JVM_OWNED | bits(SIGPROF);
+    /** 32 to 34: the C libraries' (glibc's cancellation and set-ID broadcast, musl's), gc's {@code _SigSetStack}. */
+    private static final long LIBC_OWNED = bits(32, 33, 34);
+    /**
+     * A process of its own leaves TRAP to the JVM as well: HotSpot's handler unblocks it with its
+     * fault signals while it handles any signal ({@code unblock_error_signals}, JDK-8252533), so a
+     * blocked TRAP could be taken there, with the kernel's default, instead of by the receiving
+     * thread. (gc keeps it unblocked too, {@code _SigUnblock}.)
+     */
+    private static final long JVM_OWNED_IN_PROCESS = JVM_OWNED | bits(SIGTRAP);
+    /**
+     * The signals graalgo-bundle-run blocks in every thread of a JVM it starts to run Go programs
+     * as its process (its {@code env --block-signal} list, which {@code SignalsTest} holds to
+     * this): every one but those nobody can catch, the JVM's, the profiler's and the C
+     * libraries'. It does not know the suspend signal: HotSpot unblocks that in its threads.
+     */
+    static final long LAUNCHER_BLOCKED = ~(bits(SIGKILL, SIGSTOP, SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGSEGV,
+            SIGPROF, NIO_INTERRUPT) | LIBC_OWNED);
+    /** The signals a process of its own takes with {@code sigwaitinfo}. */
+    private static final long OWN = LAUNCHER_BLOCKED & ~JVM_OWNED_IN_PROCESS;
     /**
      * The signals {@code signal.Ignore} sets no SIG_IGN for, so that a child starts with their
      * default: those gc's {@code sigtable} does not mark {@code _SigNotify} (ILL, TRAP, BUS, FPE,
@@ -88,40 +123,66 @@ public final class Signals {
      * drops them, as ours does for those it may take.
      */
     private static final long NOT_IGNORABLE = bits(SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGKILL, SIGSEGV, SIGSTKFLT,
-            SIGSTOP, SIGPROF, SIGSYS, 32, 33, 34);
+            SIGSTOP, SIGPROF, SIGSYS) | LIBC_OWNED;
     /**
      * The signals gc's runtime does not take over at startup if they are ignored then, so that a
      * child inherits the ignore: HUP and INT, and those it never takes unasked.
      */
     private static final long INHERITABLE = bits(SIGHUP, SIGINT, SIGCONT, SIGTSTP, SIGTTIN, SIGTTOU);
+    /**
+     * Those gc takes only once asked for ({@code _SigDefault}): until then the kernel's default
+     * acts, which for TSTP, TTIN and TTOU ({@link #STOPS}) stops the process.
+     */
+    private static final long DEFAULT_UNTIL_ASKED = bits(SIGCONT, SIGTSTP, SIGTTIN, SIGTTOU);
+    private static final long STOPS = bits(SIGTSTP, SIGTTIN, SIGTTOU);
     /** HUP, INT, TERM: the JDK keeps an ignore of these, and gc's default for them ends the program. */
     private static final long SHUTDOWN = bits(SIGHUP, SIGINT, SIGTERM);
     /** Those gc crashes on, with a report and status 2, if the program did not ask for them. */
-    private static final long CRASHES = bits(SIGTRAP, SIGABRT, SIGSTKFLT, SIGSYS);
-    /**
-     * The signals {@link #ownProcess} takes before the program asks: those of {@link #SHUTDOWN},
-     * which the JVM would answer with an exit status, those of {@link #CRASHES}, whose kernel
-     * default is another end than gc's, and those gc drops whose kernel default ends the process.
-     * (The JVM ignores PIPE and XFSZ itself.)
-     */
-    private static final int[] TAKEN_AT_START = {SIGHUP, SIGINT, SIGTERM, SIGTRAP, SIGABRT, SIGSTKFLT, SIGSYS,
-        SIGUSR1, SIGUSR2, SIGALRM, SIGXCPU, SIGVTALRM, SIGIO, SIGPWR};
+    private static final long CRASHES = bits(SIGQUIT, SIGTRAP, SIGABRT, SIGSTKFLT, SIGSYS);
 
     /** {@code <signal.h>}'s two dispositions that are not handlers. */
     private static final long SIG_DFL = 0;
     private static final long SIG_IGN = 1;
+    /** {@code pthread_sigmask}'s {@code how}. */
+    private static final int SIG_BLOCK = 0;
+    private static final int SIG_UNBLOCK = 1;
+    private static final int SIG_SETMASK = 2;
+    /** linux errnos. */
+    private static final int EINTR = 4;
+    private static final int EFBIG = 27;
+    private static final int EPIPE = 32;
+    /** glibc's {@code sigset_t}, of which the kernel's 64 signals are the first word. */
+    private static final long SIGSET_BYTES = 128;
+    private static final StructLayout CAPTURE = Linker.Option.captureStateLayout();
+    private static final VarHandle ERRNO = CAPTURE.varHandle(MemoryLayout.PathElement.groupElement("errno"));
 
     /** The libc calls, bound on first use: a program that never needs them pays nothing at startup. */
     private static final class Libc {
+        private static MethodHandle bind(String name, FunctionDescriptor fd, Linker.Option... options) {
+            Linker linker = Linker.nativeLinker();
+            return linker.downcallHandle(linker.defaultLookup().find(name).orElseThrow(), fd, options);
+        }
+
+        private static final ValueLayout.OfInt I = ValueLayout.JAVA_INT;
+        private static final ValueLayout A = ValueLayout.ADDRESS;
+
         /** {@code signal(sig, handler)}: only ever called with SIG_DFL or SIG_IGN ({@link #setNative}). */
-        static final MethodHandle SIGNAL = Linker.nativeLinker().downcallHandle(
-                Linker.nativeLinker().defaultLookup().find("signal").orElseThrow(),
-                FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+        static final MethodHandle SIGNAL = bind("signal", FunctionDescriptor.of(ValueLayout.JAVA_LONG, I,
+                ValueLayout.JAVA_LONG));
 
         /** {@code raise(sig)}: the signal to this thread, with whatever disposition libc then finds. */
-        static final MethodHandle RAISE = Linker.nativeLinker().downcallHandle(
-                Linker.nativeLinker().defaultLookup().find("raise").orElseThrow(),
-                FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        static final MethodHandle RAISE = bind("raise", FunctionDescriptor.of(I, I));
+
+        /** {@code pthread_sigmask(how, set, oldset)}. */
+        static final MethodHandle PTHREAD_SIGMASK = bind("pthread_sigmask", FunctionDescriptor.of(I, I, A, A));
+
+        /** {@code sigwaitinfo(set, info)}, with errno. */
+        static final MethodHandle SIGWAITINFO = bind("sigwaitinfo", FunctionDescriptor.of(I, A, A),
+                Linker.Option.captureCallState("errno"));
+
+        /** {@code sigtimedwait(set, info, timeout)}, with errno. */
+        static final MethodHandle SIGTIMEDWAIT = bind("sigtimedwait", FunctionDescriptor.of(I, A, A, A),
+                Linker.Option.captureCallState("errno"));
     }
 
     /** The JVM handler of {@code sig} (a class, not a lambda: it is installed at startup). */
@@ -137,7 +198,12 @@ public final class Signals {
     /** The process's one queue (signal dispositions are process-global); its state is guarded by its own monitor. */
     static final Signals SIGNALS = new Signals();
 
-    /** Bit {@code s} (1 &lt;&lt; s): wanted, ignored, pending; guarded by {@code this}. */
+    /**
+     * Whether this JVM runs Go programs as its process ({@link #ownProcess}): set once, before any
+     * program runs, and read without the monitor by {@link #afterFailedCall}.
+     */
+    private volatile boolean own;
+    /** Bit {@code s - 1}: wanted, ignored, pending; guarded by {@code this}. */
     private long wanted;
     private long ignored;
     private long pending;
@@ -150,13 +216,22 @@ public final class Signals {
      * again (gc's {@code fwdSig}).
      */
     private long stopIgnores;
+    /** A process of its own: the signals whose kernel disposition is SIG_IGN; the rest have SIG_DFL. */
+    private long kernelIgnored;
+    /**
+     * A process of its own: the signals gc would have its handler installed for ({@code
+     * handlingSig}). One nobody asked for that is not among them takes the kernel's default.
+     */
+    private long handled;
     /** The goroutine in {@link #recv} with nothing to take, if any; its program may have ended since. */
     private Receiver receiver;
     /** A signal taken by {@link #recv} whose receiver has not asked for the next one yet. */
     private boolean handling;
 
+    /** The kernel's bit of {@code sig} in a signal set: {@code 1 << (sig - 1)}. */
     private static long bit(int sig) {
-        return 1L << sig;
+        assert sig >= 1 && sig <= MAX_SIGNAL : sig;
+        return 1L << (sig - 1);
     }
 
     private static long bits(int... sigs) {
@@ -167,15 +242,24 @@ public final class Signals {
         return set;
     }
 
+    /** The lowest signal of a non-empty set. */
+    static int lowest(long set) {
+        return Long.numberOfTrailingZeros(set) + 1;
+    }
+
     /** HotSpot's reading of {@code _JAVA_SR_SIGNUM} ({@code SR_initialize}): SIGUSR2 if unset or unfit. */
     static int suspendSignal(String variable) {
-        // Digits, or 0x and hexadecimal digits; no sign, blank or unit.
-        if (variable == null || !variable.matches("[0-9]{1,9}|0[xX][0-9a-fA-F]{1,7}")) {
+        // Digits, or 0x and hexadecimal digits; no sign, blank or unit. Leading zeros are no limit.
+        if (variable == null || !variable.matches("[0-9]+|0[xX][0-9a-fA-F]+")) {
             return SIGUSR2;
         }
         boolean hex = variable.startsWith("0x") || variable.startsWith("0X");
-        int sig = hex ? Integer.parseInt(variable.substring(2), 16) : Integer.parseInt(variable);
-        return sig > SIGSEGV && sig < NSIG ? sig : SIGUSR2;
+        String digits = (hex ? variable.substring(2) : variable).replaceFirst("^0+(?=.)", "");
+        if (digits.length() > 2) { // every value in range has at most two digits, in either base
+            return SIGUSR2;
+        }
+        int sig = Integer.parseInt(digits, hex ? 16 : 10);
+        return sig > SIGSEGV && sig <= MAX_SIGNAL ? sig : SIGUSR2;
     }
 
     /** The JVM's name of {@code sig}; null for numbers without one. */
@@ -190,6 +274,11 @@ public final class Signals {
         }
     }
 
+    /** {@code sig} for a message: its number, and its name if it has one. */
+    private static String describe(int sig) {
+        return sig > 0 && sig < NAMES.length && NAMES[sig] != null ? sig + " (SIG" + NAMES[sig] + ")" : "" + sig;
+    }
+
     /**
      * {@code signal_enable}: queue {@code sig} for {@link #recv}. Returns null on success (also
      * for signals nobody can catch, which gc ignores), else why the JVM refuses.
@@ -199,25 +288,117 @@ public final class Signals {
     }
 
     /**
-     * gc's startup dispositions where the JVM's differ in what survives, for a JVM that runs Go
-     * programs as its process: a signal gc drops does not end the program when nobody asked for
-     * it, and one that ends a gc program ends this one the same way, where the JVM allows. (An inherited ignore
-     * needs nothing here: the launcher stub is a gc binary, whose exec hands on only the {@link
-     * #INHERITABLE} ones, and the JDK keeps an ignore of HUP and INT.)
+     * The launcher's declaration that this JVM runs Go programs as its process: it takes over
+     * every signal of {@link #OWN} with gc's startup dispositions, and a thread to receive them.
+     * Fails unless the launcher left them to it ({@code -Xrs}, the signals blocked).
      */
     public static void ownProcess() {
-        synchronized (SIGNALS) {
-            for (int sig : TAKEN_AT_START) {
-                if ((LEFT_ALONE & bit(sig)) != 0) {
+        SIGNALS.takeProcess();
+        Thread.ofPlatform().daemon().name("graalgo signals").start(SIGNALS::receiveBlocked);
+    }
+
+    /**
+     * gc's {@code initsig}: an inherited ignore stays only for the {@link #INHERITABLE} signals (and
+     * counts as the program's for HUP and INT, gc's {@code sigInitIgnored}); gc's handler goes over
+     * any other.
+     */
+    private void takeProcess() {
+        // Without -Xrs HotSpot unblocks HUP, INT and TERM in its threads (unless ignored) and QUIT in
+        // one: the first check alone would not see a JVM started with all three ignored.
+        boolean xrs = jvmLeavesShutdown();
+        long missing = OWN & ~procMask("SigBlk");
+        if (!xrs || missing != 0) {
+            throw new IllegalStateException("graalgo: a JVM that runs a Go program as its process is started by "
+                    + "graalgo-bundle-run, with -Xrs and the program's signals blocked; this one "
+                    + (!xrs ? "has no -Xrs" : "does not block signal " + describe(lowest(missing))));
+        }
+        synchronized (this) {
+            own = true;
+            probed = ~0L;
+            for (long rest = (OWN | bits(SIGTRAP)) & procMask("SigIgn"); rest != 0; rest &= rest - 1) {
+                int sig = lowest(rest);
+                if ((INHERITABLE & bit(sig)) == 0) {
+                    setNative(sig, SIG_DFL);
                     continue;
                 }
-                if ((SHUTDOWN & bit(sig)) == 0) {
-                    SIGNALS.probed |= bit(sig); // not an inherited disposition any more
+                inheritedIgnore |= bit(sig);
+                kernelIgnored |= bit(sig);
+                if (sig == SIGHUP || sig == SIGINT) {
+                    ignored |= bit(sig);
                 }
-                dispose(named(sig), new Handler(sig));
             }
+            handled = OWN & ~DEFAULT_UNTIL_ASKED & ~kernelIgnored;
         }
         dropProfiling();
+    }
+
+    /**
+     * Whether the JVM runs with {@code -Xrs}: it then refuses SIGTERM to {@link
+     * sun.misc.Signal#handle}, which without it installs a handler (put back at once) or answers
+     * an inherited ignore.
+     */
+    private static boolean jvmLeavesShutdown() {
+        sun.misc.Signal term = named(SIGTERM);
+        try {
+            sun.misc.Signal.handle(term, sun.misc.Signal.handle(term, sun.misc.SignalHandler.SIG_DFL));
+            return false;
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
+    }
+
+    /**
+     * The receiving thread of a process of its own: every signal of {@link #OWN} is blocked in every
+     * thread, so the kernel keeps it pending for {@code sigwaitinfo} here. A failure here leaves the
+     * program deaf to signals: it ends the process.
+     */
+    private void receiveBlocked() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment set = sigset(arena, OWN);
+            MemorySegment state = arena.allocate(CAPTURE);
+            for (;;) {
+                int sig = (int) Libc.SIGWAITINFO.invokeExact(state, set, MemorySegment.NULL);
+                if (sig > 0) {
+                    deliver(sig);
+                } else if ((int) ERRNO.get(state, 0L) != EINTR) { // EINTR: the JVM suspended this thread
+                    throw new IllegalStateException("sigwaitinfo failed: errno " + (int) ERRNO.get(state, 0L));
+                }
+            }
+        } catch (Throwable t) {
+            ProcessHalt.report("graalgo: fatal error in the signal thread: " + t);
+            t.printStackTrace();
+            Runtime.getRuntime().halt(2);
+        }
+    }
+
+    /**
+     * After a system call of the program failed with {@code errno}: the kernel sends the calling
+     * thread SIGPIPE with EPIPE (a broken pipe or socket) and SIGXFSZ with EFBIG (the file size
+     * limit). In a process of its own the launcher's mask keeps such a signal pending on that thread,
+     * where the receiving thread cannot take it: it is taken here, and goes where gc's handler
+     * sends it. Call it on the thread that made the call, before anything else blocks.
+     */
+    public static void afterFailedCall(long errno) {
+        if ((errno == EPIPE || errno == EFBIG) && SIGNALS.own) {
+            SIGNALS.takeFromThisThread(errno == EPIPE ? SIGPIPE : SIGXFSZ);
+        }
+    }
+
+    private void takeFromThisThread(int sig) {
+        int got;
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment set = sigset(a, bit(sig));
+            MemorySegment now = a.allocate(16); // struct timespec {0, 0}: only what is pending
+            MemorySegment state = a.allocate(CAPTURE);
+            do {
+                got = (int) Libc.SIGTIMEDWAIT.invokeExact(state, set, MemorySegment.NULL, now);
+            } while (got < 0 && (int) ERRNO.get(state, 0L) == EINTR);
+        } catch (Throwable t) {
+            throw new IllegalStateException("sigtimedwait(" + sig + ") downcall failed", t);
+        }
+        if (got == sig) {
+            deliver(sig);
+        }
     }
 
     /**
@@ -233,14 +414,15 @@ public final class Signals {
     }
 
     /**
-     * Reads a signal's inherited disposition, once. gc's {@code sigInitIgnored}: a process
-     * started with SIGHUP or SIGINT ignored ({@code nohup}) counts them as ignored until the
-     * program asks for them, and they go back to ignored when it stops asking. The disposition is
-     * read by swapping a handler in and out again: a signal arriving meanwhile reaches {@link
-     * #deliver}, which waits for this monitor and then does what gc would. Guarded by {@code this}.
+     * An embedding host: reads a signal's inherited disposition, once. gc's {@code sigInitIgnored}:
+     * a process started with SIGHUP or SIGINT ignored ({@code nohup}) counts them as ignored until
+     * the program asks for them, and they go back to ignored when it stops asking. The disposition
+     * is read by swapping a handler in and out again: a signal arriving meanwhile reaches {@link
+     * #deliver}, which waits for this monitor and then does what gc would. (A process of its own
+     * read every one at the start.) Guarded by {@code this}.
      */
     private void probe(int sig, sun.misc.Signal s) {
-        if (((probed | LEFT_ALONE) & bit(sig)) != 0) {
+        if (((probed | LEFT_ALONE) & bit(sig)) != 0 || s == null) {
             return;
         }
         probed |= bit(sig);
@@ -259,9 +441,10 @@ public final class Signals {
     }
 
     /**
-     * The signals a child process keeps ignored if this process ignores them now; every other one
-     * starts with its default, as gc's {@code clearSignalHandlers} and exec leave them. The
-     * caller holds this monitor until the child exists, so that no probe is half done.
+     * The signals a child process keeps ignored if this process ignores them now (bit {@code s -
+     * 1}); every other one starts with its default, as gc's {@code clearSignalHandlers} and exec
+     * leave them. The caller holds this monitor until the child exists, so that no probe is half
+     * done.
      */
     long childKeeps() {
         assert Thread.holdsLock(this);
@@ -280,24 +463,72 @@ public final class Signals {
         }
     }
 
+    /** A process of its own: the kernel disposition of {@code sig}, kept in {@link #kernelIgnored}. Guarded by this. */
+    private void setKernel(int sig, long disposition) {
+        setNative(sig, disposition);
+        kernelIgnored = disposition == SIG_IGN ? kernelIgnored | bit(sig) : kernelIgnored & ~bit(sig);
+    }
+
+    /**
+     * A signal set of this thread's {@code /proc} status, bit {@code s - 1}: {@code SigBlk}, the
+     * signals it blocks, or {@code SigIgn}, those the process ignores.
+     */
+    private static long procMask(String field) {
+        try {
+            for (String line : Files.readAllLines(Path.of("/proc/thread-self/status"))) {
+                if (line.startsWith(field + ":")) {
+                    return Long.parseUnsignedLong(line.substring(field.length() + 1).trim(), 16);
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        throw new IllegalStateException("no " + field + " in /proc/thread-self/status");
+    }
+
+    /** A {@code sigset_t} of {@code set}. */
+    private static MemorySegment sigset(Arena a, long set) {
+        MemorySegment s = a.allocate(SIGSET_BYTES); // zeroed
+        s.set(ValueLayout.JAVA_LONG, 0, set);
+        return s;
+    }
+
     private String doEnable(int sig) {
-        if (sig == SIGKILL || sig == SIGSTOP) {
+        if (sig == SIGKILL || sig == SIGSTOP || sig < 1 || sig > MAX_SIGNAL) {
             return null;
         }
-        sun.misc.Signal s = named(sig);
-        if (s == null) {
-            return "signal " + sig + " is not supported by graalgo (no JVM name)";
-        }
-        String reserved = "signal " + sig + " (SIG" + NAMES[sig] + ") is reserved by the JVM and cannot be delivered to Go code";
-        if ((JVM_OWNED & bit(sig)) != 0) {
+        if (((own ? JVM_OWNED_IN_PROCESS : JVM_OWNED) & bit(sig)) != 0) {
+            String reserved = "signal " + describe(sig) + " is reserved by the JVM and cannot be delivered to Go code";
             return sig != SUSPEND ? reserved
                     : reserved + ": the JVM suspends its threads with it unless it is started with _JAVA_SR_SIGNUM=61";
         }
-        synchronized (this) {
-            if (sig == SIGPROF) { // never handed out, as under gc
+        if (sig == SIGPROF) { // never handed out, as under gc
+            synchronized (this) {
                 ignored &= ~bit(sig);
-                return null;
             }
+            return null;
+        }
+        return own ? enableOwn(sig) : enableHosted(sig);
+    }
+
+    private synchronized String enableOwn(int sig) {
+        if ((OWN & bit(sig)) == 0) {
+            return null; // the C libraries': gc hands them to no channel
+        }
+        if ((kernelIgnored & bit(sig)) != 0) {
+            setKernel(sig, SIG_DFL); // gc's Notify overrides an ignore, inherited or its own
+        }
+        handled |= bit(sig);
+        asked(sig);
+        return null;
+    }
+
+    private String enableHosted(int sig) {
+        sun.misc.Signal s = named(sig);
+        if (s == null) {
+            return "signal " + sig + " is not supported by graalgo in an embedding host (no JVM name)";
+        }
+        synchronized (this) {
             probe(sig, s);
             if ((SHUTDOWN & bit(sig)) != 0 && ((ignored | inheritedIgnore | stopIgnores) & bit(sig)) != 0
                     && (wanted & bit(sig)) == 0) {
@@ -308,15 +539,20 @@ public final class Signals {
             try {
                 sun.misc.Signal.handle(s, new Handler(sig));
             } catch (IllegalArgumentException e) {
-                return reserved;
+                return "signal " + describe(sig) + " is reserved by the JVM and cannot be delivered to Go code";
             }
-            if (sig == SIGHUP || sig == SIGINT) {
-                stopIgnores |= ignored & bit(sig);
-            }
-            wanted |= bit(sig);
-            ignored &= ~bit(sig);
+            asked(sig);
         }
         return null;
+    }
+
+    /** The program asked for {@code sig}, which now reaches {@link #deliver}. Guarded by this. */
+    private void asked(int sig) {
+        if (sig == SIGHUP || sig == SIGINT) {
+            stopIgnores |= ignored & bit(sig);
+        }
+        wanted |= bit(sig);
+        ignored &= ~bit(sig);
     }
 
     /** {@code signal_disable}: back to the default action, unless ignored. */
@@ -325,8 +561,11 @@ public final class Signals {
     }
 
     private void doDisable(int sig) {
+        if (sig == SIGKILL || sig == SIGSTOP || sig < 1 || sig > MAX_SIGNAL) {
+            return;
+        }
         sun.misc.Signal s = named(sig);
-        if (s == null || sig == SIGKILL || sig == SIGSTOP) {
+        if (!own && s == null) {
             return;
         }
         synchronized (this) {
@@ -334,14 +573,20 @@ public final class Signals {
             // A signal that arrived while wanted stays queued: Stop's caller waits for it to be
             // handed to the channel it stopped (waitUntilIdle), as gc's does.
             wanted &= ~bit(sig);
-            if ((stopIgnores & bit(sig)) != 0) {
-                // Back to the ignore it was asked for from; gc's Ignored stays false, as it
-                // only reports what the program itself ignored or what was ignored at start.
+            if ((stopIgnores & bit(sig)) == 0) {
+                // The handler stays: a signal the JVM has queued for it must still reach deliver,
+                // which gives it gc's default action (ends the program, or is dropped). Replacing
+                // it with SIG_DFL would lose such a signal (os/signal's TestAtomicStop).
+                return;
+            }
+            // Back to the ignore it was asked for from; gc's Ignored stays false, as it only
+            // reports what the program itself ignored or what was ignored at start.
+            if (own) {
+                setKernel(sig, SIG_IGN);
+                handled &= ~bit(sig);
+            } else {
                 dispose(s, sun.misc.SignalHandler.SIG_IGN);
             }
-            // Otherwise the handler stays: a signal the JVM has queued for it must still reach
-            // deliver, which gives it gc's default action (ends the program, or is dropped).
-            // Replacing it with SIG_DFL would lose such a signal (os/signal's TestAtomicStop).
         }
     }
 
@@ -351,12 +596,12 @@ public final class Signals {
     }
 
     private void doIgnore(int sig) {
-        if (sig <= 0 || sig >= 64) {
+        if (sig < 1 || sig > MAX_SIGNAL) {
             return;
         }
         sun.misc.Signal s = named(sig);
         synchronized (this) {
-            if (s != null && sig != SIGKILL && sig != SIGSTOP) {
+            if (sig != SIGKILL && sig != SIGSTOP) {
                 probe(sig, s);
             }
             wanted &= ~bit(sig);
@@ -368,14 +613,19 @@ public final class Signals {
                 return;
             }
             if ((NOT_IGNORABLE & bit(sig)) != 0) {
-                if (s != null) {
+                if (own && sig == SIGTRAP) {
+                    setNative(sig, SIG_IGN); // never reaches deliver: only this keeps a sent one from ending it
+                } else if (!own && s != null) {
                     dispose(s, new Handler(sig)); // deliver drops it
                 }
-                return;
+                return; // a process of its own: deliver drops it
             }
-            if (s == null || sig == SIGQUIT) {
+            if (own) {
+                setKernel(sig, SIG_IGN);
+                handled &= ~bit(sig);
+            } else if (s == null || sig == SIGQUIT) {
                 // A real-time signal has no JVM name, and the JVM refuses to hand out SIGQUIT (its
-                // thread dump and attach trigger, off from here on, in an embedding host too).
+                // thread dump and attach trigger, off from here on).
                 setNative(sig, SIG_IGN);
             } else {
                 dispose(s, sun.misc.SignalHandler.SIG_IGN);
@@ -389,12 +639,14 @@ public final class Signals {
     }
 
     private boolean isIgnored(int sig) {
+        if (sig < 1 || sig > MAX_SIGNAL) {
+            return false;
+        }
         synchronized (this) {
-            sun.misc.Signal s = sig > 0 && sig < 64 ? named(sig) : null;
-            if (s != null && sig != SIGKILL && sig != SIGSTOP) {
-                probe(sig, s);
+            if (sig != SIGKILL && sig != SIGSTOP) {
+                probe(sig, named(sig));
             }
-            return sig > 0 && sig < 64 && (ignored & bit(sig)) != 0;
+            return (ignored & bit(sig)) != 0;
         }
     }
 
@@ -413,7 +665,7 @@ public final class Signals {
      */
     public static boolean brokenPipeEnds() {
         synchronized (SIGNALS) {
-            return ((SIGNALS.wanted | SIGNALS.ignored) & bits(SIGPIPE)) == 0;
+            return ((SIGNALS.wanted | SIGNALS.ignored) & bit(SIGPIPE)) == 0;
         }
     }
 
@@ -428,54 +680,90 @@ public final class Signals {
         } catch (RuntimeException e) {
             e.printStackTrace(); // the death must still happen
         } finally {
-            raiseByDefault(sig);
+            setNative(sig, SIG_DFL);
+            raiseHere(sig);
+            // Still here: the kernel drops a defaulted signal of a container's first process. gc's
+            // dieFromSignal exits with this status then.
+            Runtime.getRuntime().halt(128 + sig);
         }
     }
 
-    private static void raiseByDefault(int sig) {
-        setNative(sig, SIG_DFL);
-        try {
+    /**
+     * Sends {@code sig} to this thread with it unblocked, so that its disposition acts before
+     * this returns (the receiving thread of a process of its own blocks it), then blocks it again.
+     */
+    private static void raiseHere(int sig) {
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment was = a.allocate(SIGSET_BYTES);
+            int r = (int) Libc.PTHREAD_SIGMASK.invokeExact(SIG_UNBLOCK, sigset(a, bit(sig)), was);
             int unused = (int) Libc.RAISE.invokeExact(sig);
+            r |= (int) Libc.PTHREAD_SIGMASK.invokeExact(SIG_SETMASK, was, MemorySegment.NULL);
+            if (r != 0) {
+                throw new IllegalStateException("pthread_sigmask failed around raise(" + sig + ")");
+            }
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Throwable t) {
             throw new IllegalStateException("raise(" + sig + ") downcall failed", t);
         }
-        // Still here: the kernel drops a defaulted signal of a container's first process (or this
-        // thread blocks it). gc's dieFromSignal exits with this status then.
-        Runtime.getRuntime().halt(128 + sig);
     }
 
-    /** gc's end for a signal of {@link #CRASHES}: its report's first line (no goroutine dump), status 2. */
+    /**
+     * gc's end for a signal of {@link #CRASHES}: its report's first line, status 2. SIGQUIT's
+     * report goes on with the goroutines of the program running now, as gc's does.
+     */
     private static void crash(int sig) {
-        ProcessHalt.report(switch (sig) {
+        String report = switch (sig) {
+            case SIGQUIT -> "SIGQUIT: quit\n" + goroutines();
             case SIGTRAP -> "SIGTRAP: trace trap";
             case SIGABRT -> "SIGABRT: abort";
             case SIGSTKFLT -> "SIGSTKFLT: stack fault";
             case SIGSYS -> "SIGSYS: bad system call";
             default -> throw new IllegalStateException("gc does not crash on signal " + sig);
-        });
+        };
+        ProcessHalt.report(report);
         ProcessHalt.halt(2);
     }
 
+    /** The goroutines of the program running now, as a traceback of all of them lists them. */
+    private static String goroutines() {
+        SchedulerCore s = SchedulerCore.installedOrNull();
+        StringBuilder sb = new StringBuilder();
+        if (s != null) {
+            GoProcess.otherGoroutines(s, sb); // this thread runs none of them
+        }
+        return sb.toString();
+    }
+
     /**
-     * The JVM handler: queue the signal and wake the receiver (dispatcher thread). A signal that
-     * is not wanted (never asked for, or the handler was still installed when {@code
-     * signal_disable} ran) takes gc's default action unless ignored: those of {@link #SHUTDOWN}
-     * end the program by their own signal, those of {@link #CRASHES} with status 2; the rest are
-     * dropped.
+     * The handler: queue the signal and wake the receiver. A signal that is not wanted (never
+     * asked for, or the handler was still installed when {@code signal_disable} ran) takes gc's
+     * default action unless ignored: those of {@link #SHUTDOWN} end the program by their own
+     * signal, those of {@link #CRASHES} with status 2; the rest are dropped. In a process of its own
+     * one gc has no handler for takes the kernel's default instead: a {@link #STOPS} signal stops
+     * the process.
      */
     void deliver(int sig) {
         Receiver woken = null;
         boolean unwanted;
+        boolean unhandled;
         synchronized (this) {
-            // Stop may have put the ignore back after the signal was already on its way.
-            unwanted = ((wanted | ignored | stopIgnores) & bit(sig)) == 0;
+            // Stop may have put the ignore back after the signal was already on its way; and a
+            // process of its own receives a blocked signal whatever its disposition.
+            unwanted = ((wanted | ignored | stopIgnores | kernelIgnored) & bit(sig)) == 0;
+            unhandled = own && (handled & bit(sig)) == 0;
             if ((wanted & bit(sig)) != 0) {
                 pending |= bit(sig);
                 woken = receiver;
                 receiver = null;
             }
         }
-        if (unwanted && (SHUTDOWN & bit(sig)) != 0) {
+        if (unwanted && unhandled) {
+            assert (DEFAULT_UNTIL_ASKED & bit(sig)) != 0 : sig;
+            if ((STOPS & bit(sig)) != 0) {
+                raiseHere(sig); // SIG_DFL: stops the process until a SIGCONT (CONT's default has acted)
+            }
+        } else if (unwanted && (SHUTDOWN & bit(sig)) != 0) {
             dieOf(sig);
         } else if (unwanted && (CRASHES & bit(sig)) != 0) {
             crash(sig);
@@ -503,7 +791,7 @@ public final class Signals {
                 handling = false;
                 long ready = pending;
                 if (ready != 0) {
-                    int sig = Long.numberOfTrailingZeros(ready);
+                    int sig = lowest(ready);
                     pending &= ~bit(sig);
                     handling = true;
                     return sig;
