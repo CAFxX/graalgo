@@ -50,12 +50,12 @@ func childIgnores() uint64 {
 
 // dispositions walks signals of every class through Notify, Stop, Ignore and
 // Reset, printing after each step what Ignored reports and what a child gets.
-// SIGBUS is one Ignore leaves alone; SIGQUIT is only ever ignored (graalgo's
-// JVM keeps it from Notify).
+// SIGBUS and SIGKILL are ones Ignore leaves alone. SIGQUIT, which graalgo's JVM
+// keeps from Notify, SIGKILL and a real-time signal are only ever ignored.
 func dispositions() {
 	notified := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGBUS, syscall.SIGUSR1,
 		syscall.SIGUSR2, syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP}
-	all := append([]os.Signal{syscall.SIGQUIT}, notified...)
+	all := append([]os.Signal{syscall.SIGQUIT, syscall.SIGKILL, syscall.Signal(40)}, notified...)
 	c := make(chan os.Signal, 1)
 	show := func(step string) {
 		child := childIgnores()

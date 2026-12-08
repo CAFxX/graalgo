@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+IGNORABLE = tuple(s for s in range(1, 32) if s not in (signal.SIGKILL, signal.SIGSTOP))
 
 FAKE_GO = """#!/bin/bash
 # fake toolchain: `go version`, and `go build ... -o OUT .` writes a script
@@ -27,12 +28,13 @@ esac
 DRIVER = """
 set -uo pipefail
 args=("$@"); set --  # a gate may shift before it sources infra.sh
-. "$LIB/infra.sh"
+. "${INFRA:-$LIB/infra.sh}"
 . "$LIB/gcoracle.sh"
 run_leg() { local st=0; ( cd "$(dirname "$1")" && "$1" >"$2" 2>"$3" ) || st=$?; return "$st"; }
 gc_live() { gc_leg_build_run "$w/mod" "$w" run_leg; }
 w="$TMP/w"; rm -rf "$w"; mkdir -p "$w/mod"; printf '%s\\n%s\\n' "$LINE" "$STATUS" > "$w/mod/main.go"
 gc_oracle "$w" "$w/mod" gc_live gate "$MATERIAL"
+[ -z "${INFRA_SIGNALS_RESET+x}" ] || echo "the reset's marker leaked into the leg"
 [ ${#args[@]} -eq 0 ] || printf 'arg=%s\\n' "${args[@]}"
 echo "status=$(cat "$w/gc.status")"; cat "$w/gc.out" "$w/gc.err" 2>/dev/null; cat "$w/gc.build" 2>/dev/null
 """
@@ -53,18 +55,18 @@ class GcOracleTest(unittest.TestCase):
         subprocess.call(["rm", "-rf", self.d])
 
     def leg(self, line="hello", status="0", material="m", mark="", cache=None, driver_extra="", err="",
-            ignored=(), args=()):
+            ignored=(), args=(), infra=""):
         env = dict(os.environ, GO=self.go, GO_COUNT=self.count, LIB=HERE, TMP=self.tmp,
-                   LINE=line, STATUS=status, MATERIAL=material, MARK=mark, ERR=err,
+                   LINE=line, STATUS=status, MATERIAL=material, MARK=mark, ERR=err, INFRA=infra,
                    GC_ORACLE_CACHE=cache or os.path.join(self.d, "cache"))
         driver = DRIVER.replace("gc_live() {", driver_extra + "\ngc_live() {") if driver_extra else DRIVER
         script = os.path.join(self.d, "gate.sh")  # a file: a gate is an executed script
         with open(script, "w") as f:
             f.write(driver)
 
-        def ignore():
-            for s in ignored:
-                signal.signal(s, signal.SIG_IGN)
+        def ignore():  # exactly `ignored`, however this test was launched
+            for s in IGNORABLE:
+                signal.signal(s, signal.SIG_IGN if s in ignored else signal.SIG_DFL)
         out = subprocess.run(["bash", script, *args], env=env, capture_output=True, text=True, preexec_fn=ignore)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout
@@ -151,18 +153,24 @@ class GcOracleTest(unittest.TestCase):
             self.assertEqual(self.builds(), n + 1, damage)  # the fresh entry replays
 
     def test_launch_dispositions_do_not_reach_the_leg(self):
-        # BUG-0381: `trap '' INT`, nohup and a shell's `&` must neither show
-        # in the gc leg nor be remembered by the cache for a later run
-        none = "status=0\nSigIgn:\t0000000000000000\n"
-        every = sorted(signal.valid_signals() - {signal.SIGKILL, signal.SIGSTOP})
-        every = [s for s in every if s < 32]
-        for n, ignored in enumerate(((signal.SIGINT, signal.SIGQUIT), (signal.SIGHUP,), every)):
+        # BUG-0381: `trap '' INT` and a shell's `&` must neither show in the gc
+        # leg nor be remembered by the cache for a later run. nohup's SIGHUP
+        # stays (it keeps a detached run alive) under a key of its own.
+        def sigign(mask):
+            return "status=0\nSigIgn:\t%016x\n" % mask
+        through = os.path.join(self.d, "mid.sh")  # as test/m1r/hostprobe.sh
+        with open(through, "w") as f:
+            f.write('. "$LIB/infra.sh"\n')
+        cases = (((signal.SIGINT, signal.SIGQUIT), "", 0, 1), ((signal.SIGINT,), through, 0, 1),
+                 ((signal.SIGHUP,), "", 1, 2), (IGNORABLE, "", 1, 2))
+        for n, (ignored, infra, kept, builds) in enumerate(cases):
             cache = os.path.join(self.d, "cache%d" % n)
             args = ("test/a b.go", "", "*")
-            under = self.leg(line="SIGIGN", cache=cache, ignored=ignored, args=args)
-            self.assertEqual(under, "".join("arg=%s\n" % a for a in args) + none, ignored)
-            self.assertEqual(self.leg(line="SIGIGN", cache=cache), none, ignored)  # replayed
-        self.assertEqual(self.builds(), 3)
+            before = self.builds()
+            under = self.leg(line="SIGIGN", cache=cache, ignored=ignored, args=args, infra=infra)
+            self.assertEqual(under, "".join("arg=%s\n" % a for a in args) + sigign(kept), ignored)
+            self.assertEqual(self.leg(line="SIGIGN", cache=cache), sigign(0), ignored)
+            self.assertEqual(self.builds() - before, builds, ignored)
 
     def test_leg_text_is_in_the_key(self):
         # a changed run_leg (how the gate runs gc) is a new question

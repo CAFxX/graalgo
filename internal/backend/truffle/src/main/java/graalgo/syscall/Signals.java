@@ -44,9 +44,9 @@ public final class Signals {
     /**
      * The signals {@code signal.Ignore} leaves alone, though {@code Ignored} then reports them: those
      * gc's {@code sigtable} does not mark {@code _SigNotify} (ILL, TRAP, BUS, FPE, KILL, SEGV, STKFLT,
-     * STOP, SYS) and PROF, the profiler's.
+     * STOP, SYS and 32 to 34, the C library's) and PROF, the profiler's.
      */
-    private static final long NOT_IGNORABLE = bits(4, 5, 7, 8, SIGKILL, 11, 16, SIGSTOP, 27, 31);
+    private static final long NOT_IGNORABLE = bits(4, 5, 7, 8, SIGKILL, 11, 16, SIGSTOP, 27, 31, 32, 33, 34);
     /**
      * The signals gc's runtime does not take over at startup if they are ignored then, so that a
      * child inherits the ignore: HUP and INT, and those it never takes unasked.
@@ -184,6 +184,7 @@ public final class Signals {
      * caller holds this monitor until the child exists, so that no probe is half done.
      */
     long childKeeps() {
+        assert Thread.holdsLock(this);
         return INHERITABLE | ignored & ~NOT_IGNORABLE;
     }
 
@@ -262,18 +263,25 @@ public final class Signals {
     }
 
     private void doIgnore(int sig) {
-        sun.misc.Signal s = named(sig);
-        if (s == null || sig == SIGKILL || sig == SIGSTOP) {
+        if (sig <= 0 || sig >= 64) {
             return;
         }
+        sun.misc.Signal s = named(sig);
         synchronized (this) {
-            probe(sig, s);
+            if (s != null && sig != SIGKILL && sig != SIGSTOP) {
+                probe(sig, s);
+            }
             wanted &= ~bit(sig);
             pending &= ~bit(sig);
             ignored |= bit(sig);
-            if (sig == SIGQUIT) {
-                setNative(sig, SIG_IGN); // the JVM keeps it for its thread dump and refuses Signal.handle
-            } else if ((NOT_IGNORABLE & bit(sig)) == 0) {
+            if ((NOT_IGNORABLE & bit(sig)) != 0) {
+                return;
+            }
+            if (s == null || sig == SIGQUIT) {
+                // A real-time signal has no JVM name, and the JVM refuses to hand out SIGQUIT (its
+                // thread dump and attach trigger, off from here on, in an embedding host too).
+                setNative(sig, SIG_IGN);
+            } else {
                 dispose(s, sun.misc.SignalHandler.SIG_IGN);
             }
         }
@@ -335,7 +343,8 @@ public final class Signals {
         boolean die;
         synchronized (this) {
             if ((wanted & bit(sig)) == 0) {
-                die = (ignored & bit(sig)) == 0 && killsByDefault(sig);
+                // Stop may have put the ignore back after the signal was already on its way.
+                die = ((ignored | stopIgnores) & bit(sig)) == 0 && killsByDefault(sig);
                 g = null;
             } else {
                 die = false;

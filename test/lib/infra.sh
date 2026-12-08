@@ -14,12 +14,13 @@
 #                    (ClassNotFoundException & co). Never reported as a
 #                    divergence and never as a pass.
 #
-# A script that sources this file runs with every signal at its default: if
-# it was started with one ignored (`trap '' INT`, nohup, a shell's `&`), it
-# re-executes itself. Ignored signals pass through every exec and a program
-# can observe them (signal.Ignored, its children), so both legs of a verdict,
-# and the gc leg the oracle cache remembers, would depend on how the gate was
-# launched (BUG-0381).
+# A script that sources this file, directly or through another library, runs
+# with every signal but SIGHUP at its default: if it was started with one
+# ignored (`trap '' INT`, a shell's `&`), it re-executes itself. Ignored
+# signals pass through every exec and a program can observe them
+# (signal.Ignored, its children), so both legs of a verdict would depend on
+# how the gate was launched (BUG-0381). An ignored SIGHUP stays: nohup is what
+# keeps a detached run alive (the gc oracle's key covers it).
 #
 # This library never builds anything: a missing build is an INFRA error
 # telling the user what to run.
@@ -44,19 +45,22 @@ infra_die() {
     exit "$INFRA_EXIT"
 }
 
-# Only for the executed script itself (a shell that sources this by hand keeps
-# its dispositions). SigIgn is read by a child: what the legs would inherit.
-# Signals 1..31; INFRA_SIGNALS_RESET (this pid, which exec keeps) ends the loop.
-if [ "${BASH_SOURCE[1]:-}" = "$0" ]; then
+# Only in an executed script (a shell that sources this by hand keeps its
+# dispositions). SigIgn is read by a child: what the legs would inherit. Bits
+# 1..30 are signals 2..31; INFRA_SIGNALS_RESET (this pid, which exec keeps)
+# ends the loop.
+if [ "${BASH_SOURCE[-1]}" = "$0" ]; then
     infra_ignored=$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status)
     [ -n "$infra_ignored" ] || infra_die "no SigIgn in /proc/self/status"
-    if (( 16#$infra_ignored & 0x7fffffff )); then
+    if (( 16#$infra_ignored & 0x7ffffffe )); then
         [ "${INFRA_SIGNALS_RESET:-}" != "$$" ] || infra_die "signals still ignored (SigIgn $infra_ignored)"
         # the command line as launched, whatever the script has shifted since
         mapfile -d '' -t infra_argv < "/proc/$$/cmdline"
-        INFRA_SIGNALS_RESET=$$ exec env --default-signal "${infra_argv[@]}"
+        infra_env=(--default-signal)
+        (( 16#$infra_ignored & 1 )) && infra_env+=(--ignore-signal=HUP)
+        INFRA_SIGNALS_RESET=$$ exec env "${infra_env[@]}" "${infra_argv[@]}"
     fi
-    unset infra_ignored
+    unset infra_ignored INFRA_SIGNALS_RESET # no trace of the launch in the legs' environment
 fi
 
 # infra_setup_go: locate the gc reference toolchain, put it first on PATH.

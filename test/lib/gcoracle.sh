@@ -1,12 +1,12 @@
 # shellcheck shell=bash
 # test/lib/gcoracle.sh — a cache of the gc leg of the toolexec differential
 # gates (test/m1a, m1r, m1c, m1d, m1w13, imgcheck). Sourced after
-# test/lib/infra.sh and infra_setup_go. infra.sh resets the signals the gate
-# was launched with ignored, so dispositions are not an input of the leg.
+# test/lib/infra.sh and infra_setup_go.
 #
 # The gc leg (build with the pinned toolchain, run, capture stdout, stderr
 # and the exit status) depends only on the module's files, the build flags,
-# the run's arguments/environment/stdin and the toolchain, so its result is
+# the run's arguments/environment/stdin, the ignored signals it inherits
+# (infra.sh leaves at most SIGHUP) and the toolchain, so its result is
 # stored under a key over all of them and replayed when nothing changed:
 # the graalgo leg always runs live; only gc's answer to an unchanged question
 # is remembered. Never cached: a timed-out run (exit 124: host speed), a run
@@ -31,7 +31,8 @@
 #                    scratch path an output must not mention to be stored
 #   gc_oracle_key <moddir> <material...>
 #                    prints the key: sha256 over this file, `go version`,
-#                    the GO* run environment, every file under <moddir>
+#                    the GO* run environment, the ignored signals, every file
+#                    under <moddir>
 #                    (path and content) and <material...> (flags, args,
 #                    stdin file contents, the leg's function text —
 #                    whatever else the leg depends on)
@@ -62,6 +63,7 @@ gc_oracle_key() {
         sha256sum < "$GC_ORACLE_SELF"
         "$GO" version
         env | grep -E '^(GODEBUG|GOFLAGS|GOEXPERIMENT|GOAMD64|GOARCH|GOOS|CGO_ENABLED|GOMAXPROCS|GOTRACEBACK|GOTOOLCHAIN)=' | LC_ALL=C sort
+        grep '^SigIgn:' /proc/self/status
         printf '%s\n' "$@"
         (cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
     } | sha256sum | cut -c1-40
