@@ -652,7 +652,8 @@ failed compilations on every program):
    element in place), and re-materialize `&s[i]` as (slice, index) in the
    frame, never an object, until it escapes. Expected: `structs` 7.6× →
    ~2.5×, `nbody` 3.2× → ~2×, plus the hidden allocation in `sort` (10 MB
-   per round) and `bytesops` (23 MB per round).
+   per round) and `bytesops` (23 MB per round). First step (dead temporaries
+   cleared at the back-edge) and the plan for the rest: §8.8.
 4. **Call plumbing** (not top-3: measured gain is small). A/B with the entry
    poll and the stack-bound count removed through temporary system
    properties (reverted), `reqpipe` steady median, 2 interleaved reps,
@@ -797,3 +798,87 @@ implemented; there is no cheaper handoff than freeze and thaw on a carrier
 (the JDK has no continuation-to-continuation switch). The way to ≤ 2× is a
 single carrier-local context object replacing the three thread-locals
 (about the 9 % above) together with a smaller frozen stack.
+
+### 8.8 Lane perf-values (2026-12-08): dead temporaries at the loop back-edge
+
+**Cause.** JFR allocation samples of the compiled benchmarks: `structs`
+allocates `long[]` 41 %, `Ptr` 32 %, `Flat` 26 %, `nbody` `Ptr` 94 %. A probe
+per construct (bytes allocated per element, 100 passes over 4,096 particles
+after warm-up, `runtime.MemStats.TotalAlloc`) separates them: a value method's
+struct result stored into an element (`p.pos = p.pos.add(p.vel)`) 104 B, a
+composite literal stored the same way 32 B, a pointer-receiver call through
+`p := &ps[i]` 120 B, `for _, p := range ps` 104 B, two pointer locals into
+one slice across an inner loop (`nbody`'s `bi`, `bj`) 128 B; gc 0 for all.
+The struct temporaries were not escaping: a reference slot still held the
+previous iteration's object at the loop back-edge, so the loop header merged
+it with the new virtual object and partial escape analysis materialized
+both. Two kinds of slot did that, and neither was cleared:
+the factory's statement temporaries (a spilled or ordered operand, the
+`Flat` result of an inlined call; `NodeFactory.temp`), and the variables a
+go1.22 `range` declares per iteration (`deadAfter` clears locals only after
+the statement that declares them, here after the whole loop).
+
+**Change.** Both are cleared (`N.ClearRefs`) where they die: a statement's
+reference temporaries after the statement, merged into the `deadAfter` clear
+of the enclosing statement list (one node per statement); the per-iteration
+range variables in the loop's post statement, which `continue` also runs.
+`graalgo.go.keepDeadSlots` turns all of it off. Probe after: 0.06–0.15 B per
+element for every construct above except the two pointer locals (128 B,
+below) and the pointer-receiver call when its callee is shared by several
+call sites (88–120 B in some runs, 0.06 B in others: it follows which
+caller compiles first).
+
+| benchmark (ms, best of round; 3–5 interleaved reps, load 12–19) | gc | before | after |
+|---|---:|---:|---:|
+| `structs` best | 0.240 | 1.62–1.76 | 0.561–0.565 |
+| `structs` steady median | 0.29–0.38 | 1.95–2.46 | 0.63–0.95 |
+| `nbody` best | 4.77–4.82 | 10.45–11.65 | 9.95–11.48 |
+
+`structs` 7.0× → 2.3× gc (3.0× faster; the spread of the bests is under 1 %
+on both legs). `nbody` is unchanged within the noise (−5 % on the quieter
+reps). A one-rep sweep of the other 26 suite programs (load 15) moved none
+by more than the noise: best-of-round ratios after/before 0.91–1.04.
+
+**Guards.** [peguard](../../test/jit/peguard/main.go) `guardValues` (a
+value method's result stored into an element and a range over struct
+values) prints whether 100 compiled passes allocate under a byte an element
+(gc: none); [run_pe_guard.sh](../../test/jit/run_pe_guard.sh) also runs it
+with `graalgo.go.keepDeadSlots`, which must print `false` (the base build
+printed `false` as well). [value_aliasing.go](../../test/m1a/programs/value_aliasing.go)
+holds gc's semantics for copies, aliases and per-iteration variables
+(closures over range variables of every kind, labeled `continue`/`break`,
+defer, recover, goroutines, interfaces, switch on a struct tag); a premature
+clear of a range variable made it diverge.
+
+**Tried and dropped: split pointer locals.** A pointer local only ever
+dereferenced and defined by `p := &x` was held as (referent, offsets) in four
+frame slots, never a `Ptr` (about 300 lines). It made the two-pointer shape
+allocation-free (128 → 0.06 B) but bought no time: with the clearing in,
+`structs` 0.56 (clearing only) vs 0.62 ms (both), `nbody` 9.8 vs 12.1 ms; in
+a micro-variant of `nbody`'s loop the split inner pointer took 10.5 against
+7.6 µs per call with near-identical low-tier graphs (same reads, writes and
+bounds checks per iteration), so the difference is code layout, not work. No
+measured gain, so not kept.
+
+**Rest of the plan** (§8.4 item 3):
+
+1. *`Ptr` without the canonical branch.* `Ptr.make` returns the `Flat` itself
+   when all offsets are zero, so `&s[i]` with a dynamic `i` is
+   `phi(Flat, virtual Ptr)`, and escape analysis materializes the `Ptr` at that
+   merge: the 128 B of `nbody`'s `bj`. Allowing a non-canonical zero-offset
+   `Ptr` (`Ptr.same` and `hashPointer` compare by location already; the
+   consumers that need the canonical object, finalizers and weak pointers,
+   canonicalize) removes the branch for addresses, receivers and arguments
+   alike.
+2. *Result destinations.* A struct result written into a caller-provided
+   location (`p.pos = f()` stores into the element) instead of a fresh `Flat`.
+3. *Struct field classes.* A struct of ≤ 8 scalar fields as a generated class
+   with fields instead of `long[]` (§8.4), which removes the array bounds
+   checks that remain on every field access.
+4. *Statement temporaries of a statement left by a jump* (`if f(v.g()) {
+   continue }`) are not cleared before the back-edge (the clear follows the
+   statement), nor are a `for` condition's; clearing a loop body's
+   temporaries in its post statement too would cover them.
+5. *Boxed float arguments at a call boundary.* `nbody`'s JFR profile with
+   the `Ptr` gone (the split build above) shows `Double` (30 % of sampled bytes) from the `Object[]`
+   arguments of not-yet-inlined calls (`advance(bs, 0.01)`): §8.4 item 4.

@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"unsafe"
 )
@@ -62,6 +63,42 @@ func guardStruct(ps []point) int {
 		ps[i] = point{p.x, p.y + 1}
 	}
 	return ps[len(ps)-1].x
+}
+
+type vec3 struct{ x, y, z int }
+
+func (v vec3) add(w vec3) vec3 { return vec3{v.x + w.x, v.y + w.y, v.z + w.z} }
+func (v vec3) dot(w vec3) int  { return v.x*w.x + v.y*w.y + v.z*w.z }
+
+type particle struct{ pos, vel vec3 }
+
+// guardValues: struct values as temporaries — a value method's result stored
+// into an element, and a range variable copied out of every element.
+func guardValues(ps []particle) int {
+	for i := range ps {
+		p := &ps[i]
+		p.pos = p.pos.add(p.vel)
+	}
+	e := 0
+	for _, p := range ps {
+		e += p.pos.dot(p.vel)
+	}
+	return e
+}
+
+// allocFree: whether 100 runs of guardValues over ps allocate less than a
+// byte per element. gc's allocate nothing, and neither may graalgo's: a
+// temporary or range variable left set at the loop back-edge made escape
+// analysis allocate each iteration's struct, about 100 bytes an element
+// (docs/arch/performance.md §8.8).
+func allocFree(ps []particle) bool {
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	for r := 0; r < 100; r++ {
+		guardValues(ps)
+	}
+	runtime.ReadMemStats(&m1)
+	return m1.TotalAlloc-m0.TotalAlloc < uint64(100*len(ps))
 }
 
 // guardAppend: append, slices, strings.Builder.
@@ -159,6 +196,10 @@ func guardUnsafe(vals []int64, many []unsafe.Pointer) int64 {
 func main() {
 	shapes := []Shape{Sq{2}, &Rect{2, 3}, Sq{4}}
 	ps := make([]point, 64)
+	parts := make([]particle, 64)
+	for i := range parts {
+		parts[i] = particle{vec3{i, -i, 2 * i}, vec3{1, i & 3, -1}}
+	}
 	total := 0
 	vals := make([]int64, 16)
 	for i := range vals {
@@ -173,10 +214,12 @@ func main() {
 		total += guardLoop(200)
 		total += guardIface(shapes)
 		total += guardStruct(ps)
+		total += guardValues(parts)
 		total += guardAppend(40)
 		total += guardMap(40)
 		total += guardDefer(round)
 		total += int(guardUnsafe(vals, many))
 	}
 	fmt.Println(total)
+	fmt.Println("guardValues allocation-free:", allocFree(make([]particle, 4096)))
 }

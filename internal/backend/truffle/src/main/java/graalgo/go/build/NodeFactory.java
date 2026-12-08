@@ -129,6 +129,8 @@ public final class NodeFactory {
     private int impureAhead;
     /** The expression that may stay in place although gc would copy it: nothing follows it. */
     private Gir.Expr exempt;
+    /** The reference temporaries the statement being built allocated ({@link #temp}). */
+    private List<Integer> stmtTemps;
     /** The frame's scratch slots for the offsets of dynamic locations; null until needed. */
     private Mem.Aux aux;
     private final ArrayDeque<Target> targets = new ArrayDeque<>();
@@ -161,8 +163,9 @@ public final class NodeFactory {
      */
     private static final boolean FORCE_DEFER_CHAIN = Boolean.getBoolean("graalgo.go.forceDeferChain");
     /**
-     * {@code graalgo.go.keepDeadSlots}: no dead-slot clearing ({@link #deadAfter}), to measure
-     * what it costs and to show it is unobservable.
+     * {@code graalgo.go.keepDeadSlots}: no dead-slot clearing (locals: {@link #deadAfter};
+     * statement temporaries: {@link #temp}; per-iteration range variables:
+     * {@link #iterationRefs}), to measure what it costs and to show it is unobservable.
      */
     private static final boolean KEEP_DEAD_SLOTS = Boolean.getBoolean("graalgo.go.keepDeadSlots");
     private boolean inThunk;
@@ -590,8 +593,18 @@ public final class NodeFactory {
         return aux;
     }
 
+    /**
+     * A temporary of the statement being built (an ordered or spilled operand). One that holds a
+     * reference is cleared after its statement ({@link #stmt}): left set, it reaches the back-edge
+     * of an enclosing loop, where the merge with the next iteration's object makes escape
+     * analysis materialize it — a spilled struct result allocated every iteration.
+     */
     private int temp(GoType t) {
-        return fdb.addSlot(FrameSlotKind.Static, null, null);
+        int slot = fdb.addSlot(FrameSlotKind.Static, null, null);
+        if (stmtTemps != null && kind(t) == FrameSlotKind.Object) {
+            stmtTemps.add(slot);
+        }
+        return slot;
     }
 
     private int tempObject() {
@@ -2497,17 +2510,17 @@ public final class NodeFactory {
         Stmt[] out = new Stmt[ss.length];
         if (!labels) {
             int[][] dead = !scope || hasGoto || KEEP_DEAD_SLOTS ? null : deadAfter(ss);
-            if (dead == null) {
-                for (int i = 0; i < ss.length; i++) {
-                    out[i] = stmt(ss[i]);
-                }
-                return out.length == 1 ? out[0] : new Ctl.Block(out);
-            }
+            // After each statement, one clear of its temporaries and of the locals dead there.
             List<Stmt> withClears = new ArrayList<>(ss.length + 2);
+            List<Integer> clears = new ArrayList<>();
             for (int i = 0; i < ss.length; i++) {
-                withClears.add(stmt(ss[i]));
-                if (dead[i] != null) {
-                    withClears.add(new N.ClearRefs(dead[i]));
+                clears.clear();
+                withClears.add(stmt(ss[i], clears));
+                if (dead != null && dead[i] != null) {
+                    Arrays.stream(dead[i]).forEach(clears::add);
+                }
+                if (!clears.isEmpty()) {
+                    withClears.add(new N.ClearRefs(clears.stream().mapToInt(Integer::intValue).toArray()));
                 }
             }
             return seq(withClears);
@@ -2670,25 +2683,45 @@ public final class NodeFactory {
 
     /** One statement, with the operations gc evaluates ahead of it ({@link #hoist}). */
     private Stmt stmt(Gir.Stmt s) {
+        return stmt(s, null);
+    }
+
+    /**
+     * One statement; the reference temporaries it allocated ({@link #temp}) are dead once it
+     * completes: they go to {@code clears} (the caller clears them after it), or, when that is
+     * null, a clear follows the statement here.
+     */
+    private Stmt stmt(Gir.Stmt s, List<Integer> clears) {
         List<Stmt> savedHoist = hoist;
         int savedAhead = impureAhead;
         Gir.Expr savedExempt = exempt;
+        List<Integer> savedTemps = stmtTemps;
         int n = countImpure(s);
         hoist = n > 0 ? new ArrayList<>() : null;
         impureAhead = n;
         exempt = null;
+        stmtTemps = new ArrayList<>();
         Stmt body = stmt0(s);
         List<Stmt> ordered = hoist;
+        List<Integer> temps = stmtTemps;
         hoist = savedHoist;
         impureAhead = savedAhead;
         exempt = savedExempt;
+        stmtTemps = savedTemps;
         Stmt out = ordered == null || ordered.isEmpty() ? body : hoisted(ordered, body);
         // The statement's position (StatementTag, run-time error lines); a block or a label
         // is not a statement of its own, and a node that has one is a nested statement's.
         if (!(s instanceof Gir.Stmt.Block) && !(s instanceof Gir.Stmt.Labeled) && out.pos() == 0) {
             out.setPos(stmtPos(s));
         }
-        return out;
+        if (temps.isEmpty() || KEEP_DEAD_SLOTS) {
+            return out;
+        }
+        if (clears != null) {
+            clears.addAll(temps);
+            return out;
+        }
+        return new Ctl.Block(new Stmt[] {out, new N.ClearRefs(temps.stream().mapToInt(Integer::intValue).toArray())});
     }
 
     private static Stmt hoisted(List<Stmt> ordered, Stmt body) {
@@ -3414,6 +3447,31 @@ public final class NodeFactory {
         return new Ctl.For(cond, seq(prelude), post, target.brk, null, idx, limit);
     }
 
+    /**
+     * The reference slots of the variables a go1.22 range statement declares per iteration, or
+     * null: they are dead at the end of each iteration (the next one declares them afresh), and
+     * a slot still holding the last iteration's value at the back-edge makes the loop header
+     * merge two different objects — escape analysis then materializes every iteration's copy
+     * of a struct value ({@code for _, v := range structs}). {@link #deadAfter} clears them only
+     * after the whole loop; not applied with {@code goto}, as there.
+     */
+    private int[] iterationRefs(Gir.Stmt.Range r) {
+        if (!r.define() || !r.perIter() || hasGoto || KEEP_DEAD_SLOTS) {
+            return null;
+        }
+        int[] refs = Arrays.stream(r.fresh()).filter(this::isRefLocal).map(x -> slots[x]).toArray();
+        return refs.length == 0 ? null : refs;
+    }
+
+    /** {@code post} (null: none) preceded by clearing {@code refs} ({@link #iterationRefs}). */
+    private static Stmt afterIteration(int[] refs, Stmt post) {
+        if (refs == null) {
+            return post;
+        }
+        N.ClearRefs clear = new N.ClearRefs(refs);
+        return post == null ? clear : new Ctl.Block(new Stmt[] {clear, post});
+    }
+
     private Stmt rangeVar(Gir.Stmt.Range r, Gir.Expr target, Expr v) {
         return storeTo(target, r.define() && r.perIter() ? r.fresh() : null, v, null);
     }
@@ -3477,7 +3535,9 @@ public final class NodeFactory {
         List<Stmt> pre = new ArrayList<>();
         int idx = tempLong();
         Supplier<I64> readIdx = () -> new N.ReadI64(idx);
-        Stmt inc = new N.WriteI64(idx, ArithFactory.AddI64NodeGen.create(readIdx.get(), new N.ConstI64(1)));
+        int[] perIter = iterationRefs(r);
+        Supplier<Stmt> inc = () -> afterIteration(perIter,
+                new N.WriteI64(idx, ArithFactory.AddI64NodeGen.create(readIdx.get(), new N.ConstI64(1))));
         aux();
         switch (xt.kind) {
             case GoType.SLICE: {
@@ -3494,7 +3554,7 @@ public final class NodeFactory {
                     pre.add(rangeVar(r, r.value(), load(xt.elem, loc)));
                 }
                 out.add(loop(target, ArithFactory.LtI64NodeGen.create(readIdx.get(), new N.ReadI64(len)), pre,
-                        r.body(), inc, idx, new N.ReadI64(len)));
+                        r.body(), inc.get(), idx, new N.ReadI64(len)));
                 return seq(out);
             }
             case GoType.ARRAY, GoType.POINTER: {
@@ -3516,7 +3576,7 @@ public final class NodeFactory {
                     pre.add(rangeVar(r, r.value(), load(at.elem, loc)));
                 }
                 out.add(loop(target, ArithFactory.LtI64NodeGen.create(readIdx.get(), new N.ConstI64(at.len)), pre,
-                        r.body(), inc, idx, new N.ConstI64(at.len)));
+                        r.body(), inc.get(), idx, new N.ConstI64(at.len)));
                 return seq(out);
             }
             case GoType.STRING: {
@@ -3536,7 +3596,7 @@ public final class NodeFactory {
                 }
                 out.add(loop(target,
                         ArithFactory.LtI64NodeGen.create(readIdx.get(), new Data.StrLen(new N.ReadRef(s))), pre,
-                        r.body(), new N.WriteI64(idx, new N.ReadI64(next))));
+                        r.body(), afterIteration(perIter, new N.WriteI64(idx, new N.ReadI64(next)))));
                 return seq(out);
             }
             case GoType.MAP: {
@@ -3565,7 +3625,7 @@ public final class NodeFactory {
                     pre.add(rangeVar(r, r.value(),
                             load(xt.elem, new Mem.MapEntryLoc(new N.ReadRef(m), readIdx.get(), aux))));
                 }
-                out.add(loop(target, cond, pre, r.body(), null));
+                out.add(loop(target, cond, pre, r.body(), afterIteration(perIter, null)));
                 return seq(out);
             }
             case GoType.CHAN: {
@@ -3577,7 +3637,8 @@ public final class NodeFactory {
                     pre.add(rangeVar(r, r.key(),
                             xt.elem.carrier() == GoType.C_FLAT ? new Mem.Copy(e) : typed(xt.elem, e)));
                 }
-                out.add(loop(target, new Chans.RecvNext(new N.ReadRef(c), v), pre, r.body(), null));
+                out.add(loop(target, new Chans.RecvNext(new N.ReadRef(c), v), pre, r.body(),
+                        afterIteration(perIter, null)));
                 return seq(out);
             }
             case GoType.FUNC:
@@ -3593,7 +3654,7 @@ public final class NodeFactory {
                     pre.add(rangeVar(r, r.key(), readIdx.get()));
                 }
                 out.add(loop(target, ArithFactory.LtI64NodeGen.create(readIdx.get(), new N.ReadI64(n)), pre, r.body(),
-                        inc, xt.isUnsigned() ? -1 : idx, xt.isUnsigned() ? null : new N.ReadI64(n)));
+                        inc.get(), xt.isUnsigned() ? -1 : idx, xt.isUnsigned() ? null : new N.ReadI64(n)));
                 return seq(out);
             }
         }
