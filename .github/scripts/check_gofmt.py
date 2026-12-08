@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """check_gofmt.py [repo-root] — every Go file of the tree is gofmt-formatted.
 
-Covers tracked and not-yet-added files. Left alone: docs/archive (frozen),
-test/corpus (programs whose line numbers the recorded runs may hold) and
-what the go tool itself ignores for a leading `_` (planted broken input).
+Covers tracked and not-yet-added files. Left alone: test/corpus (programs
+whose line numbers the recorded runs may hold) and what the go tool itself
+ignores for a leading `_` (planted broken input).
 gofmt is the one on PATH.
 Exit 1 naming each unformatted or unparsable file.
 """
@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 
-EXEMPT = ('docs/archive/', 'test/corpus/')
+EXEMPT = ('test/corpus/',)
 
 
 def go_files(root):

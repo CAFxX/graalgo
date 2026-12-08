@@ -30,7 +30,6 @@ class T(unittest.TestCase):
     def test_formatted_and_exempt_pass(self):
         self.assertEqual(self.run_on({
             'a/ok.go': GOOD,
-            'docs/archive/old.go': UNFORMATTED,
             'test/corpus/p.go': UNFORMATTED,
             't/testdata/_broken/main.go': BROKEN,
         }), [])
