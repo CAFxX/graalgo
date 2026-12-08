@@ -45,12 +45,66 @@ TEMPLATES = {
 }
 
 
+# Raw bytes inside a parsed Go string are carried as private-use
+# surrogates U+DC80..U+DCFF (byte b <-> chr(0xDC00 + b)): a Go \xNN or
+# \ooo escape denotes one raw byte, while \uXXXX / \UXXXXXXXX denotes a
+# rune, and the two must never be confused on re-emission. A decoded
+# rune U+0080..U+FFFF is therefore re-emitted as \uXXXX (its UTF-8
+# encoding), never as \xNN (a lone byte 0x80..0xFF is not valid UTF-8
+# and denotes a different Go string); only a byte surrogate is ever
+# emitted as \xNN. See D-P1-2.
+_BYTE_SURROGATE_LO = 0xDC80
+_BYTE_SURROGATE_HI = 0xDCFF
+
+
+def _byte_to_char(b):
+    return chr(0xDC00 + b)
+
+
+def _go_string_to_bytes(s):
+    """The bytes of a parsed Go string: raw bytes verbatim, every other
+    rune UTF-8-encoded (Go []byte(string) / string-to-bytes semantics).
+    A lone surrogate that is not a byte surrogate (e.g. from a \uD800
+    escape, which Go never writes via %q) becomes U+FFFD, as Go does
+    for an invalid rune."""
+    out = bytearray()
+    for ch in s:
+        o = ord(ch)
+        if _BYTE_SURROGATE_LO <= o <= _BYTE_SURROGATE_HI:
+            out.append(o - 0xDC00)
+        elif o < 0x80:
+            out.append(o)
+        elif 0xD800 <= o <= 0xDFFF:
+            out.extend('\ufffd'.encode('utf-8'))
+        else:
+            out.extend(ch.encode('utf-8'))
+    return bytes(out)
+
+
 def go_quote_string(s):
     # Go double-quoted literal with escapes.
     out = ['"']
     for ch in s:
         o = ord(ch)
-        if ch == '"':
+        if _BYTE_SURROGATE_LO <= o <= _BYTE_SURROGATE_HI:
+            # A raw byte: emit the printable form for printable ASCII
+            # bytes (so \x41 round-trips as "A"), else \xNN.
+            b = o - 0xDC00
+            if b == 34:
+                out.append('\\"')
+            elif b == 92:
+                out.append('\\\\')
+            elif b == 10:
+                out.append('\\n')
+            elif b == 9:
+                out.append('\\t')
+            elif b == 13:
+                out.append('\\r')
+            elif 32 <= b < 127:
+                out.append(chr(b))
+            else:
+                out.append('\\x%02x' % b)
+        elif ch == '"':
             out.append('\\"')
         elif ch == '\\':
             out.append('\\\\')
@@ -62,7 +116,7 @@ def go_quote_string(s):
             out.append('\\r')
         elif 32 <= o < 127:
             out.append(ch)
-        elif o < 256:
+        elif o < 32:
             out.append('\\x%02x' % o)
         elif o < 65536:
             out.append('\\u%04x' % o)
@@ -104,7 +158,7 @@ def parse_go_literal(typ, lit):
         return unquote_go_string(lit)
     if typ == '[]byte':
         if lit.startswith('"'):
-            return unquote_go_string(lit).encode('latin1')
+            return _go_string_to_bytes(unquote_go_string(lit))
         inner = lit.strip('{}')
         return bytes(int(x) for x in inner.split(',') if x.strip())
     if typ in ('int', 'int64'):
@@ -112,13 +166,72 @@ def parse_go_literal(typ, lit):
     raise ValueError(f'unsupported corpus type {typ}')
 
 
+_SIMPLE_ESCAPES = {
+    'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r',
+    't': '\t', 'v': '\v', '\\': '\\', '"': '"', "'": "'",
+}
+
+
+def _read_hex(inner, i, n, lit):
+    chunk = inner[i:i + n]
+    if len(chunk) != n or any(c not in '0123456789abcdefABCDEF'
+                              for c in chunk):
+        raise ValueError(f'bad hex escape in {lit!r}')
+    return int(chunk, 16), i + n
+
+
 def unquote_go_string(lit):
-    # Use Python's literal parsing after translating Go escapes.
+    # Parse a Go interpreted string literal by hand. The old
+    # unicode_escape + latin1 dance decoded \uXXXX to the true code
+    # point and then re-encoded it as one latin1 byte, so "\u00a0"
+    # became the single byte 0xA0 (not the UTF-8 of U+00A0), and any
+    # rune above U+00FF raised UnicodeEncodeError. Here \uXXXX /
+    # \UXXXXXXXX yield the true rune, \xNN / \ooo yield one raw byte
+    # (a byte surrogate), and raw characters stay runes.
     if len(lit) >= 2 and lit[0] == '"' and lit[-1] == '"':
         inner = lit[1:-1]
-        # Translate Go-specific escapes Python doesn't know.
-        inner = inner.replace('\\x', '\\x')  # same syntax
-        return bytes(inner, 'utf-8').decode('unicode_escape').encode('latin1').decode('latin1')
+        out = []
+        i = 0
+        while i < len(inner):
+            c = inner[i]
+            if c != '\\':
+                out.append(c)
+                i += 1
+                continue
+            i += 1
+            if i >= len(inner):
+                raise ValueError(f'trailing backslash in {lit!r}')
+            e = inner[i]
+            i += 1
+            if e in _SIMPLE_ESCAPES:
+                out.append(_SIMPLE_ESCAPES[e])
+            elif e == 'x':
+                val, i = _read_hex(inner, i, 2, lit)
+                # Bytes below 0x80 are identical to the rune of the
+                # same value (ASCII is UTF-8-identical); only bytes
+                # 0x80..0xFF need the surrogate, where byte and rune
+                # denote different Go strings.
+                out.append(chr(val) if val < 0x80 else _byte_to_char(val))
+            elif e == 'u':
+                val, i = _read_hex(inner, i, 4, lit)
+                out.append(chr(val))
+            elif e == 'U':
+                val, i = _read_hex(inner, i, 8, lit)
+                if val > 0x10FFFF:
+                    raise ValueError(f'rune out of range in {lit!r}')
+                out.append(chr(val))
+            elif e in '01234567':
+                # Go octal escape: exactly three octal digits, one byte.
+                digits = e + inner[i:i + 2]
+                if len(digits) != 3 or any(
+                        d not in '01234567' for d in digits):
+                    raise ValueError(f'bad octal escape in {lit!r}')
+                val = int(digits, 8) & 0xFF
+                out.append(chr(val) if val < 0x80 else _byte_to_char(val))
+                i += 2
+            else:
+                raise ValueError(f'unknown escape \\{e} in {lit!r}')
+        return ''.join(out)
     if len(lit) >= 2 and lit[0] == '`' and lit[-1] == '`':
         return lit[1:-1]
     raise ValueError(f'cannot unquote {lit!r}')
@@ -154,6 +267,16 @@ def main():
                 continue
             try:
                 vals = parse_corpus_file(path)
+            except UnicodeEncodeError as e:
+                # A corpus entry the parser cannot represent is an
+                # oracle-fidelity failure, not a skippable entry:
+                # silently dropping it would replay a different
+                # (smaller) corpus than the fuzzer grew (D-P1-2).
+                # UnicodeEncodeError is a ValueError subclass, so this
+                # arm must precede the ValueError skip below.
+                print(f'FAIL {path}: {e} — refusing to skip a corpus '
+                      f'entry', file=sys.stderr)
+                sys.exit(1)
             except ValueError as e:
                 print(f'skip {path}: {e}')
                 continue
