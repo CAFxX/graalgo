@@ -81,7 +81,7 @@ architectures" — are the industry-wide summary `[VERIFIED]`.
 - **glibc.** Mutex elision is runtime opt-in through `glibc.elision.enable`
   (default off; the configure-time default-on switch was removed in 2017) and only
   on x86-64 with RTM, POWER and z `[VERIFIED]` ([manual](https://sourceware.org/glibc/manual/2.42/html_node/Elision-Tunables.html),
-  [2.42 x86 source](https://sources.debian.org/src/glibc/2.42-1/sysdeps/unix/sysv/linux/x86/elision-conf.c)).
+  [2.42 x86 source](https://github.com/bminor/glibc/blob/glibc-2.42/sysdeps/unix/sysv/linux/x86/elision-conf.c)).
   glibc also blacklists TSX on CPU models with the broken microcode
   ([patch](https://patchwork.sourceware.org/comment/118206/)) `[VERIFIED]`.
 - **Go.** No golang/go proposal or runtime work on HTM found `[UNVERIFIED]`
