@@ -149,9 +149,11 @@ check: main $(OUT_TEST)/.built
 	@echo "-- theUnsafe/reflective Unsafe: raw-address access outside barrier discipline"
 	@echo "-- sun.misc/jdk.internal imports + fully-qualified sun.misc.Unsafe:"
 	@echo "--   unvetted barrier-bypass surface (incl. Class.forName evasion)"
-	@# Vetted: Carriers' two jdk.internal.vm imports (Continuation,
-	@# ContinuationScope: carrier-mode goroutines, ADR-0018) — no memory access.
-	@if grep -rn --include='*.java' -E 'theUnsafe|import sun\.misc\.|import jdk\.internal|sun\.misc\.Unsafe|Class\.forName\("sun' src/ | grep -v -E '^src/main/java/graalgo/sched/Carriers\.java:[0-9]+:import jdk\.internal\.vm\.(Continuation|ContinuationScope);$$'; then \
+	@# Vetted, no memory access: the jdk.internal.vm imports of Carriers
+	@# (Continuation, ContinuationScope: carrier-mode goroutines, ADR-0018;
+	@# VMSupport: the launch options, BUG-0361) and of SchedulerCoreTest (the
+	@# continuations that step through the wake protocol).
+	@if grep -rn --include='*.java' -E 'theUnsafe|import sun\.misc\.|import jdk\.internal|sun\.misc\.Unsafe|Class\.forName\("sun' src/ | grep -v -E '^src/(main/java/graalgo/sched/Carriers|test/java/graalgo/sched/SchedulerCoreTest)\.java:[0-9]+:import jdk\.internal\.vm\.(Continuation|ContinuationScope|VMSupport);$$'; then \
 		echo "OFF-HEAP/BARRIER GATE FAILED"; exit 1; fi
 	@echo "off-heap/barrier gate clean"
 	@echo "== pin-surface grep gate (P2-M7, GG-0057) =="

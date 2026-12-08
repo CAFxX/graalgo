@@ -266,17 +266,42 @@ public final class CarriersTest {
             assertTrue(Carriers.isGraal(vendor, off + " " + on), "last flag on, " + vendor);
             assertTrue(!Carriers.isGraal(vendor, on + " " + off), "last flag off, " + vendor);
             assertTrue(!Carriers.isGraal(vendor, "-XX:-EnableJVMCI"), "no JVMCI, " + vendor);
+            // sun.jvm.flags (a flag file) is bare, and the command line after it wins.
+            assertTrue(!Carriers.isGraal(vendor, "+UnlockExperimentalVMOptions -UseJVMCICompiler "), "file off");
+            assertTrue(Carriers.isGraal(vendor, "-UseJVMCICompiler " + on), "command line over the file");
         }
         Carriers.requireGraalHostCompiler(); // the JDK graalgo runs on
 
-        ProcessBuilder child = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", off,
-                "-Xmx256m", "--add-exports", "java.base/jdk.internal.vm=ALL-UNNAMED",
-                "-cp", System.getProperty("java.class.path"), C2Host.class.getName()).redirectErrorStream(true);
-        Process p = child.start();
-        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(p.waitFor(60, TimeUnit.SECONDS) && p.exitValue() == 0, "C2 JVM: " + out);
-        assertTrue(out.contains("refused: graalgo.sched: carrier mode") && out.contains("goroutines=thread")
-                && out.contains("thread mode started"), "C2 JVM: " + out);
+        // Told to on the command line, and by a flag file.
+        java.nio.file.Path flags = java.nio.file.Files.createTempFile("c2", ".flags");
+        java.nio.file.Files.writeString(flags, "+UnlockExperimentalVMOptions\n-UseJVMCICompiler\n");
+        try {
+            refusesCarrierMode(off);
+            refusesCarrierMode("-XX:Flags=" + flags);
+        } finally {
+            java.nio.file.Files.delete(flags);
+        }
+    }
+
+    /** Runs {@link C2Host} in a JVM started with {@code compilerOption}. */
+    private static void refusesCarrierMode(String compilerOption) throws Exception {
+        java.nio.file.Path log = java.nio.file.Files.createTempFile("c2host", ".log");
+        try {
+            Process p = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", compilerOption,
+                    "-Xmx256m", "--add-exports", "java.base/jdk.internal.vm=ALL-UNNAMED",
+                    "-cp", System.getProperty("java.class.path"), C2Host.class.getName())
+                    .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+            if (!ended) {
+                p.destroyForcibly();
+            }
+            String out = java.nio.file.Files.readString(log);
+            assertTrue(ended && p.exitValue() == 0, compilerOption + ": " + out);
+            assertTrue(out.contains("refused: graalgo.sched: carrier mode") && out.contains("goroutines=thread")
+                    && out.contains("thread mode started"), compilerOption + ": " + out);
+        } finally {
+            java.nio.file.Files.delete(log);
+        }
     }
 
     /** The child JVM of {@link #testCarrierModeNeedsGraalAsHostCompiler}. */

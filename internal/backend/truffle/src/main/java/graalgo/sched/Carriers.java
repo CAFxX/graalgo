@@ -15,6 +15,7 @@ import graalgo.runtime.GoroutineState;
 import graalgo.runtime.sync.PinLock;
 import jdk.internal.vm.Continuation;
 import jdk.internal.vm.ContinuationScope;
+import jdk.internal.vm.VMSupport;
 
 /**
  * Goroutines as continuations on carrier threads (ADR-0018), the Ms of ADR-0024.
@@ -64,22 +65,23 @@ final class Carriers implements Procs.MStarter {
         private static String jvmOptions() {
             // The launch options, JAVA_TOOL_OPTIONS and flag files included; unlike the
             // diagnostic MXBean (about 10 ms to start), a fraction of a millisecond.
-            java.util.Properties p = jdk.internal.vm.VMSupport.getAgentProperties();
+            java.util.Properties p = VMSupport.getAgentProperties();
             return p.getProperty("sun.jvm.flags", "") + " " + p.getProperty("sun.jvm.args", "");
         }
     }
 
     /**
-     * Whether a JVM of {@code vendorVersion} started with {@code options} (space-separated, the
+     * Whether a JVM of {@code vendorVersion} started with {@code options} (blank-separated, the
      * last of a flag wins) compiles with Graal: a GraalVM distribution does unless told not to,
      * any other JDK only when told to.
      */
     static boolean isGraal(String vendorVersion, String options) {
         boolean graal = vendorVersion != null && vendorVersion.contains("GraalVM");
-        for (String option : options.split(" ")) {
-            switch (option) {
-                case "-XX:+UseJVMCICompiler" -> graal = true;
-                case "-XX:-UseJVMCICompiler", "-XX:-EnableJVMCI" -> graal = false;
+        for (String option : options.split("\\s+")) {
+            // A flag file's entries (-XX:Flags) come without the -XX: of the command line's.
+            switch (option.startsWith("-XX:") ? option.substring(4) : option) {
+                case "+UseJVMCICompiler" -> graal = true;
+                case "-UseJVMCICompiler", "-EnableJVMCI" -> graal = false;
                 default -> {
                     // Not about the compiler.
                 }

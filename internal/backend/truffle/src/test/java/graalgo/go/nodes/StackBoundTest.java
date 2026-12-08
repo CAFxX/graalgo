@@ -7,12 +7,14 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.IndirectCallNode;
 import graalgo.go.nodes.N.Stmt;
 import graalgo.go.runtime.G;
+import graalgo.go.runtime.GoProcess;
 import graalgo.go.runtime.Positions;
 import graalgo.language.GoLanguage;
 import graalgo.safepoint.Safepoint;
 import graalgo.sched.GoroutineHandle;
 import graalgo.sched.SchedulerCore;
 import graalgo.sched.StackExhausted;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -191,6 +193,7 @@ public final class StackBoundTest {
                 }
             }), language::threadSlot, true);
             SchedulerCore prev = SchedulerCore.install(sched);
+            List<Thread> stuck;
             try {
                 sched.start();
                 CompletableFuture<Void> done = new CompletableFuture<>();
@@ -209,8 +212,9 @@ public final class StackBoundTest {
                 done.get(WAIT_SECONDS, TimeUnit.SECONDS);
             } finally {
                 SchedulerCore.install(prev);
-                check(sched.terminate(10_000).isEmpty(), "scheduler stopped");
+                stuck = sched.terminate(10_000);
             }
+            check(stuck.isEmpty(), "scheduler stopped: " + stuck); // after the cases' own failure
         }
     }
 
@@ -257,7 +261,11 @@ public final class StackBoundTest {
             }
             Safepoint.forceFullPoll(language.threadSlot());
         }
-        f.getCallTarget().call();
+        try {
+            f.getCallTarget().call(GoProcess.NO_CALLER); // it moves inside: G1-calltarget
+        } finally {
+            moved.countDown(); // a failed call must not leave the holder waiting
+        }
         int after = estimate(language);
         returned.countDown();
         check(ranOn[0] != start, what + "it did not move");
