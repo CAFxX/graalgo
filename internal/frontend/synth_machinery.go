@@ -1275,6 +1275,40 @@ func (e *exporter) importSyntheticPackage(sp *syntheticPackage) error {
 		e.src = sp.srcForFile(sv.file)
 		for i, n := range sv.vs.Names {
 			if n.Name == "_" {
+				// Blank: no variable, but the initializer is evaluated
+				// for side effects (Go spec, Package initialization).
+				// Mirrors exportPackageVars; without this a blank
+				// initializer such as crypto/des's
+				// `var _ = initFeistelBox()` is silently dropped and the
+				// package runs with zero state (bug-107: DES encrypts
+				// key-independently with an all-zero feistelBox). The
+				// wire format already carries side-effect-only entries
+				// (Obj == -1). A multi-result function in value position
+				// has no side effect to evaluate (same skip as the named
+				// path below); the PKG-035 var link needs a named var and
+				// does not apply here.
+				if len(sv.vs.Values) > 0 {
+					initExpr := sv.vs.Values[i]
+					skip := false
+					if sel, ok := unparen(initExpr).(*ast.SelectorExpr); ok {
+						if _, isSel := e.info.Selections[sel]; !isSel {
+							if obj, ok := e.info.Uses[sel.Sel].(*types.Func); ok {
+								if obj.Pkg() != nil && e.synthFuncIDs != nil {
+									if _, ok := e.synthFuncIDs[obj.Pkg().Path()+"."+obj.Name()]; ok {
+										skip = true
+									}
+								}
+							}
+						}
+					}
+					if !skip {
+						x, err := e.exportExpr(initExpr)
+						if err != nil {
+							return err
+						}
+						varInits = append(varInits, ginit{oid: -1, init: x, expr: initExpr, pos: e.pos(n)})
+					}
+				}
 				continue
 			}
 			var init *Node

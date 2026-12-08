@@ -103,6 +103,7 @@ Package-level variables are listed in document order-independent
   declaration has none (the variable takes its zero value).
 - `obj: -1` marks a side-effect-only blank initializer (`var _ = ...`):
   the expression is evaluated for side effects and discarded.
+- Both synthetic and disk packages emit blank initializers this way: `importSyntheticPackage` mirrors `exportPackageVars` (bug-107: crypto/des's `var _ = initFeistelBox()` was dropped, leaving an all-zero feistelBox and key-independent ciphertext).
 - Entries appear in Go's initialization order (spec, Package
   initialization): a variable's initializer dependencies first,
   declaration order breaking ties; a dependency cycle is a build error.
