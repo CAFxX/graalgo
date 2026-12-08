@@ -189,7 +189,7 @@ public final class Spawn {
                     MemorySegment envp = vector(a, r.env);
                     int rc;
                     synchronized (Signals.SIGNALS) {
-                        buildAttr(r, attr, set, Signals.SIGNALS.childKeeps());
+                        buildAttr(r, attr, set, Signals.SIGNALS.childKeeps(), Signals.SIGNALS.childMask());
                         rc = (int) POSIX_SPAWN.invokeExact(pid, path, actions, attr, argv, envp);
                     }
                     return rc != 0 ? new long[] {0, rc} : new long[] {pid.get(I, 0), 0};
@@ -264,10 +264,11 @@ public final class Spawn {
     }
 
     /**
-     * No signal blocked, and every one back to its default except {@code keep}, whose ignore (if
-     * the parent has one) the child inherits, as upstream's child does.
+     * The signals of {@code mask} blocked, and every one back to its default except {@code keep},
+     * whose ignore (if the parent has one) the child inherits, as upstream's child does.
      */
-    private static void buildAttr(Request r, MemorySegment attr, MemorySegment set, long keep) throws Throwable {
+    private static void buildAttr(Request r, MemorySegment attr, MemorySegment set, long keep, long mask)
+            throws Throwable {
         short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
         if ((r.flags & SETSID) != 0) {
             flags |= POSIX_SPAWN_SETSID;
@@ -283,6 +284,7 @@ public final class Spawn {
         }
         check((int) ATTR_SETSIGDEFAULT.invokeExact(attr, set));
         check((int) SIGEMPTYSET.invokeExact(set));
+        set.set(ValueLayout.JAVA_LONG, 0, mask); // glibc's sigset_t: bit s - 1 of its first word
         check((int) ATTR_SETSIGMASK.invokeExact(attr, set));
     }
 

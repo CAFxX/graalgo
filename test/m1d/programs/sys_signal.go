@@ -12,7 +12,9 @@
 // are handed over too. SIGQUIT is the program's like any other: asked for, it
 // is handed over; nobody asking, it ends the program with gc's report and
 // status 2. A keyboard stop nobody asked for stops the process; once asked for
-// and let go, it is dropped.
+// and let go, it is dropped. A program started with signals blocked keeps
+// those gc keeps blocked until asked for, and its children start so. A
+// background job that reads its terminal or sets its modes is stopped.
 package main
 
 import (
@@ -28,6 +30,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func child() {
@@ -45,14 +48,15 @@ func child() {
 	dispositions()
 }
 
-// childIgnores is the set of signals a process spawned now starts with ignored.
-func childIgnores() uint64 {
+// childStatus is a signal set of a process spawned now: SigIgn, those it starts
+// with ignored, or SigBlk, those it starts with blocked.
+func childStatus(field string) uint64 {
 	out, err := exec.Command("/bin/cat", "/proc/self/status").Output()
-	_, rest, found := strings.Cut(string(out), "SigIgn:")
+	_, rest, found := strings.Cut(string(out), field+":")
 	line, _, _ := strings.Cut(rest, "\n")
 	set, perr := strconv.ParseUint(strings.TrimSpace(line), 16, 64)
 	if err != nil || !found || perr != nil {
-		panic(fmt.Sprint("SigIgn of a child: ", err, found, perr))
+		panic(fmt.Sprint(field, " of a child: ", err, found, perr))
 	}
 	return set
 }
@@ -60,14 +64,15 @@ func childIgnores() uint64 {
 // dispositions walks signals of every class through Notify, Stop, Ignore and
 // Reset, printing after each step what Ignored reports and what a child gets.
 // SIGBUS, SIGPROF and SIGKILL are ones Ignore leaves alone. SIGBUS, which
-// graalgo's JVM keeps from Notify, and SIGKILL are only ever ignored.
+// graalgo's JVM keeps from Notify, SIGTTIN, which it leaves to the kernel, and
+// SIGKILL are only ever ignored.
 func dispositions() {
 	notified := []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2,
 		syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGCONT, syscall.SIGTSTP, syscall.SIGPROF, syscall.Signal(40)}
-	all := append([]os.Signal{syscall.SIGBUS, syscall.SIGKILL}, notified...)
+	all := append([]os.Signal{syscall.SIGBUS, syscall.SIGKILL, syscall.SIGTTIN}, notified...)
 	c := make(chan os.Signal, 1)
 	show := func(step string) {
-		child := childIgnores()
+		child := childStatus("SigIgn")
 		fmt.Print(step, ":")
 		for _, s := range all {
 			n := s.(syscall.Signal)
@@ -184,7 +189,7 @@ func stopped() {
 	fmt.Println("stopped: got", <-c)
 	signal.Stop(c)
 	syscall.Kill(syscall.Getpid(), syscall.SIGTERM) // ends the process
-	time.Sleep(10 * time.Second)                    // only bounds a failure
+	time.Sleep(time.Hour)                           // the harness's timeout bounds a failure
 	fmt.Println("stopped: outlived SIGTERM")
 }
 
@@ -237,6 +242,86 @@ func selfExec() {
 	fmt.Print(said)
 	fmt.Println("quit: ended", crashed, strings.Contains(dump, "\ngoroutine 1 "), err)
 	keyboardStop(exe)
+	out, err = exec.Command("env", "--block-signal=USR1,TERM", exe, "masked").CombinedOutput()
+	fmt.Print(string(out))
+	fmt.Println("masked: ended", err)
+	backgroundTerminal(exe)
+}
+
+// masked starts with SIGUSR1 and SIGTERM blocked: a child starts so too, and
+// SIGUSR1 (which, unlike SIGTERM, gc leaves blocked) waits for being asked for.
+func masked() {
+	fmt.Printf("masked: child blocks %x\n", childStatus("SigBlk"))
+	usr1, usr2 := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	syscall.Kill(syscall.Getpid(), syscall.SIGUSR1)
+	signal.Notify(usr1, syscall.SIGUSR1)
+	signal.Notify(usr2, syscall.SIGUSR2)
+	syscall.Kill(syscall.Getpid(), syscall.SIGUSR2)
+	received(usr2) // the held SIGUSR1 was handed over as it was asked for
+	fmt.Println("masked: held", len(usr1))
+}
+
+// backgroundTerminal runs ttyJob in a session of its own whose controlling
+// terminal is a pseudo-terminal, which script(1) makes.
+func backgroundTerminal(exe string) {
+	report, err := os.CreateTemp("", "sys_signal")
+	if err != nil {
+		panic(err)
+	}
+	defer os.Remove(report.Name())
+	report.Close()
+	err = exec.Command("script", "-qec", exe+" ttyjob "+report.Name(), "/dev/null").Run()
+	got, rerr := os.ReadFile(report.Name())
+	fmt.Print(string(got))
+	fmt.Println("tty: ended", err, rerr)
+}
+
+// ttyJob starts two jobs in the background of its terminal: one reads it, one
+// sets its modes. Neither asked for SIGTTIN or SIGTTOU, so the kernel stops
+// them. Its report goes to a file: the terminal would rewrite line ends.
+func ttyJob(report string) {
+	f, err := os.Create(report)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	var jobs []*os.Process
+	for _, mode := range []string{"ttyread", "ttymodes"} {
+		p, err := os.StartProcess(exe, []string{exe, mode}, &os.ProcAttr{
+			Files: []*os.File{os.Stdin, os.Stdout, os.Stderr}, Sys: &syscall.SysProcAttr{Setpgid: true}})
+		if err != nil {
+			panic(err)
+		}
+		jobs = append(jobs, p)
+	}
+	for _, p := range jobs {
+		var ws syscall.WaitStatus
+		if _, err := syscall.Wait4(p.Pid, &ws, syscall.WUNTRACED, nil); err != nil {
+			panic(err)
+		}
+		if !ws.Stopped() {
+			fmt.Fprintln(f, "tty: a job exited", ws.ExitStatus())
+			continue
+		}
+		fmt.Fprintln(f, "tty: a job stopped by", int(ws.StopSignal()))
+		p.Kill()
+		p.Wait()
+	}
+}
+
+// terminalModes sets its terminal's modes to what they are.
+func terminalModes() {
+	var t syscall.Termios
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCGETS, uintptr(unsafe.Pointer(&t))); e != 0 {
+		os.Exit(4)
+	}
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, 0, syscall.TCSETS, uintptr(unsafe.Pointer(&t))); e != 0 {
+		os.Exit(5)
+	}
 }
 
 // fileTooLarge writes past a file size limit: the SIGXFSZ the kernel sends
@@ -347,6 +432,16 @@ func main() {
 			quit()
 		case "tstp":
 			tstp()
+		case "masked":
+			masked()
+		case "ttyjob":
+			ttyJob(os.Args[2])
+		case "ttyread":
+			os.Stdin.Read(make([]byte, 1))
+			os.Exit(3)
+		case "ttymodes":
+			terminalModes()
+			os.Exit(3)
 		}
 		return
 	}

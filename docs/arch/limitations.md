@@ -242,9 +242,12 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   thread-suspension signal to real-time signal 61) and the real-time signals
   included. A signal nobody asked for does what it does under gc: SIGHUP,
   SIGINT and SIGTERM end the program by the signal, SIGQUIT with gc's report
-  and status 2, a keyboard stop (SIGTSTP, SIGTTIN, SIGTTOU) stops it, and
-  those gc drops are dropped. A process started with SIGHUP or SIGINT ignored
-  (`nohup`) keeps them ignored until `Notify` asks, as under gc. A flight
+  and status 2, a keyboard stop (SIGTSTP) stops it, and those gc drops are
+  dropped; a background job that reads its terminal or sets its modes is
+  stopped (SIGTTIN, SIGTTOU). A process started with SIGHUP or SIGINT ignored
+  (`nohup`) keeps them ignored until `Notify` asks, and one started with
+  signals blocked keeps those gc keeps blocked until asked for, and starts its
+  children with them blocked, as under gc. A flight
   recording with a file name is written however the program ends (SIGKILL and
   the JVM's crashes apart). Dispositions are process-global, as under gc, so
   contexts that share a JVM (the batch gates) share them. Where this differs
@@ -257,10 +260,20 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
     report even after `Ignore`, and a SIGTRAP nobody ignored ends it by the
     signal (gc: its report, status 2); 62 does nothing, and a 61 does nothing
     but make the JVM print a warning on standard output.
+  - SIGTTIN and SIGTTOU are left to the kernel's terminal job control (it
+    takes a blocked one for an ignored one: a background read would fail with
+    EIO): `Notify` of one is a fatal error naming it (BUG-0389). `Ignore` and
+    `Reset` of them behave as under gc.
+  - A SIGCONT sent within a few instructions of the runtime stopping the
+    process for a SIGTSTP nobody asked for is lost, and the process stays
+    stopped (the kernel drops a pending SIGCONT when a stop signal is sent;
+    one sent earlier cancels the stop, as under gc).
   - SIGQUIT's report lists the goroutines without their stacks (as
-    `runtime.Stack` does); SIGABRT, SIGSTKFLT and SIGSYS nobody asked for end
-    the program with status 2 and the first line of gc's report, without its
-    goroutine dump.
+    `runtime.Stack` does), a running one as `[runnable]` (gc: `[running]`);
+    SIGABRT, SIGSTKFLT and SIGSYS sent by `kill` and nobody asked for end the
+    program with status 2 and the first line of gc's report, without its
+    goroutine dump. One the kernel raises for the program (a seccomp filter's
+    SIGSYS) ends it by the signal, with a core dump where gc reports.
   - The JVM has no attach listener (gc has none either): `jcmd` and `jstack`
     need `-XX:-DisableAttachMechanism` in `GRAALGO_JAVA_OPTS`.
   - An embedding host keeps its own dispositions and the JVM's handlers:

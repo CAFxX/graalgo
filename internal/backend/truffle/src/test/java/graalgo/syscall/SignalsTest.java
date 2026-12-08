@@ -149,32 +149,55 @@ public final class SignalsTest {
      * If the raise returns, the process still ends, with the status a shell reports for the signal:
      * the first process of a container ignores a signal with the default disposition (gc's
      * dieFromSignal exits so too). SIGWINCH's default, to do nothing, shows it without a container.
-     * The child JVM has -Xrs and the launcher's signals blocked but SIGUSR1: {@link
-     * Signals#ownProcess} refuses it, and the raise unblocks the signal, as the receiving thread of a
-     * process of its own needs.
+     * The child JVMs have -Xrs and the launcher's signals blocked, as graalgo-bundle-run starts
+     * them: one is a process of its own, and the raise unblocks the signal, as its receiving thread
+     * needs; the other leaves SIGUSR1 unblocked, and {@link Signals#ownProcess} refuses it.
      */
     public void testDeathBySignalEndsTheProcessEvenIfTheRaiseReturns() throws Exception {
-        StringBuilder blocked = new StringBuilder();
-        for (long rest = Signals.LAUNCHER_BLOCKED & ~(1L << (10 - 1)); rest != 0; rest &= rest - 1) {
-            blocked.append(blocked.isEmpty() ? "" : ",").append(Signals.lowest(rest));
+        Process own = launched(0, "own");
+        Process partial = launched(1L << (10 - 1), "partial");
+        for (Process p : new Process[] {own, partial}) {
+            check(p.waitFor(60, TimeUnit.SECONDS), "the child JVM ended");
+            check(p.exitValue() == 128 + 28, "exit status " + p.exitValue());
         }
-        Process p = new ProcessBuilder("env", "--block-signal=" + blocked,
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xrs",
-                "-Xmx64m", "-XX:TieredStopAtLevel=1", "--enable-native-access=ALL-UNNAMED",
-                "-cp", System.getProperty("java.class.path"), SignalsTest.class.getName()).inheritIO().start();
-        check(p.waitFor(60, TimeUnit.SECONDS), "the child JVM ended");
-        check(p.exitValue() == 128 + 28, "exit status " + p.exitValue());
     }
 
-    /** The child of the test above. */
+    /** A child JVM running {@link #main} with {@code mode}, started as the launcher would but with {@code unblocked}. */
+    private static Process launched(long unblocked, String mode) throws IOException {
+        StringBuilder blocked = new StringBuilder();
+        for (long rest = Signals.LAUNCHER_BLOCKED & ~unblocked; rest != 0; rest &= rest - 1) {
+            blocked.append(blocked.isEmpty() ? "" : ",").append(Signals.lowest(rest));
+        }
+        return new ProcessBuilder("env", "--block-signal=" + blocked,
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xrs",
+                "-Xmx64m", "-XX:TieredStopAtLevel=1", "--enable-native-access=ALL-UNNAMED",
+                "-cp", System.getProperty("java.class.path"), SignalsTest.class.getName(), mode).inheritIO().start();
+    }
+
+    /**
+     * The children of the test above. A process of its own refuses the signals it leaves to the
+     * JVM (SIGTRAP) and to the kernel (SIGTTIN, SIGTTOU), and takes the others.
+     */
     public static void main(String[] args) {
         try {
             Signals.ownProcess();
-            System.exit(3);
+            if (args[0].equals("partial")) {
+                System.exit(3);
+            }
         } catch (IllegalStateException e) {
-            if (!e.getMessage().endsWith("does not block signal 10 (SIGUSR1)")) {
+            if (args[0].equals("own") || !e.getMessage().endsWith("does not block signal 10 (SIGUSR1)")) {
                 e.printStackTrace();
                 System.exit(4);
+            }
+        }
+        if (args[0].equals("own")) {
+            String trap = Signals.enable(5);
+            String ttin = Signals.enable(21);
+            String ttou = Signals.enable(22);
+            if (trap == null || !trap.contains("reserved by the JVM") || ttin == null
+                    || !ttin.contains("terminal job control") || ttou == null || Signals.enable(10) != null) {
+                System.err.println("refusals: " + trap + " / " + ttin + " / " + ttou);
+                System.exit(5);
             }
         }
         Signals.dieOf(28);
