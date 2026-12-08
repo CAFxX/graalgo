@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/CAFxX/graalgo/internal/driver"
@@ -40,15 +41,16 @@ func cmdRun(root string, args []string) int {
 	if i >= len(args) {
 		rest = nil
 	}
-	// Validate build flags (reject unknown ones; -ldflags needs backend).
+	// Validate build flags (reject unknown ones and recognized but
+	// unimplemented ones, e.g. -ldflags and the -n dry run).
 	if len(flagArgs) > 0 {
 		bf, err := parseBuildFlags(flagArgs)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "graalgo run: %v\n", err)
 			return 2
 		}
-		if bf.ldflags != "" {
-			fmt.Fprintf(os.Stderr, "graalgo run: -ldflags: not yet supported\n")
+		if flag := bf.unsupported(); flag != "" {
+			fmt.Fprintf(os.Stderr, "graalgo run: %s: not yet supported\n", flag)
 			return 1
 		}
 		// -o is meaningless for `run` (no binary produced); reject
@@ -117,10 +119,32 @@ func cmdRun(root string, args []string) int {
 // Unrecognized flags are rejected; recognized-but-unsupported flags produce
 // a clear "not yet supported" error naming the flag.
 type buildFlags struct {
-	output  string   // -o: output binary path
-	ldflags string   // -ldflags: linker flags (forwarded; -X needs backend)
-	tags    string   // -tags: build tags (accepted; backend honors via go/build)
-	pkgs    []string // remaining package/file args
+	output    string   // -o: output binary path
+	ldflags   string   // -ldflags: linker flags (forwarded; -X needs backend)
+	tags      string   // -tags: build tags (accepted; backend honors via go/build)
+	dryRun    bool     // -n: print commands, do not run them (unimplemented)
+	printCmds bool     // -x: print commands as they run (unimplemented)
+	printWork bool     // -work: print the work directory (unimplemented)
+	pkgs      []string // remaining package/file args
+}
+
+// unsupported returns the first recognized-but-unimplemented flag that is
+// in effect (e.g. "-n"), or "" if every flag given is implemented.
+// Callers must reject it loudly before doing any work: silently ignoring
+// -n would execute a program the user asked only to dry-run, and
+// ignoring -x/-work would drop output scripts may parse.
+func (bf buildFlags) unsupported() string {
+	switch {
+	case bf.ldflags != "":
+		return "-ldflags"
+	case bf.dryRun:
+		return "-n"
+	case bf.printCmds:
+		return "-x"
+	case bf.printWork:
+		return "-work"
+	}
+	return ""
 }
 
 // parseBuildFlags separates build flags from package args, following `go`
@@ -165,9 +189,31 @@ func parseBuildFlags(args []string) (buildFlags, error) {
 			}
 			bf.tags = v
 		case "-a", "-x", "-work", "-n":
-			// Accepted and ignored: -a (rebuild all) is a no-op without
-			// a build cache; -x/-work/-n are go-command diagnostics that
-			// have no meaning for the Truffle backend.
+			// Boolean flags: bare means true, -flag=false disables,
+			// matching the go command. Anything else is an error,
+			// also matching the go command.
+			v := true
+			if hasVal {
+				parsed, err := strconv.ParseBool(val)
+				if err != nil {
+					return bf, fmt.Errorf("flag %s: invalid boolean value %q", name, val)
+				}
+				v = parsed
+			}
+			switch name {
+			case "-a":
+				// Accepted and ignored, and genuinely semantics-free:
+				// -a forces rebuilding of up-to-date packages, but
+				// graalgo has no build cache — every invocation
+				// already recompiles from source, so -a (true or
+				// false) cannot change observable behavior.
+			case "-n":
+				bf.dryRun = v
+			case "-x":
+				bf.printCmds = v
+			case "-work":
+				bf.printWork = v
+			}
 		default:
 			return bf, fmt.Errorf("unknown flag %q", a)
 		}
@@ -193,8 +239,8 @@ func cmdBuild(root string, args []string) int {
 		fmt.Fprintf(os.Stderr, "graalgo build: -o - is not supported: the artifact is a binary\n")
 		return 2
 	}
-	if bf.ldflags != "" {
-		fmt.Fprintf(os.Stderr, "graalgo build: -ldflags: not yet supported\n")
+	if flag := bf.unsupported(); flag != "" {
+		fmt.Fprintf(os.Stderr, "graalgo build: %s: not yet supported\n", flag)
 		return 1
 	}
 	files, err := resolveFiles(bf.pkgs)

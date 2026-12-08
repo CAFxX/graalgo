@@ -117,6 +117,9 @@ first file base name); -o names the output explicitly.
 Flags:
 	-o file		output artifact path
 	-ldflags=flags	linker flags (not yet supported)
+	-n		print commands, do not run them (not yet supported)
+	-x		print commands as they run (not yet supported)
+	-work		print the work directory (not yet supported)
 	-tags=tags	build tags
 `)
 	case "test":
