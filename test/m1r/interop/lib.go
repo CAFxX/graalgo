@@ -2,7 +2,9 @@
 // program a Java host loads under go.RunMain=false and calls into (ADR-0025
 // S2). main never runs there: it says so if it does. Each exported function
 // is one row of the probe's checks; the Echo* functions are the identity per
-// kind of the round-trip properties.
+// kind of the round-trip properties. graalgo.launcher.LifecycleProbe runs the
+// file as a program too (main with arguments) and as a library (Hold,
+// Background).
 package main
 
 import (
@@ -20,6 +22,9 @@ type Point struct {
 }
 
 type Celsius float64
+
+// Level is a named integer type: a range error names it.
+type Level int8
 
 type MyErr struct{ Code int }
 
@@ -83,7 +88,110 @@ func init() {
 	InitState = "initialized"
 }
 
-func main() { println("main ran") }
+// main says so, or with arguments STATE EVENT [TRIGGER] runs a row of the
+// lifecycle matrix (graalgo.launcher.LifecycleProbe): a goroutine holds STATE;
+// then the program exits or panics (EVENT exit, panic) once the host, having
+// seen the state held, writes a byte to the FIFO TRIGGER, or sleeps for the
+// host's event.
+func main() {
+	if len(os.Args) < 3 {
+		println("main ran")
+		return
+	}
+	state, event := os.Args[1], os.Args[2]
+	var trigger *os.File
+	if len(os.Args) > 3 {
+		// Read and write: the open does not wait for a writer, and the host's
+		// byte stays in the FIFO whenever it comes.
+		var err error
+		if trigger, err = os.OpenFile(os.Args[3], os.O_RDWR, 0); err != nil {
+			panic(err)
+		}
+	}
+	if state == "idle" {
+		ready(state)
+	} else {
+		go Hold(state)
+		<-readied
+	}
+	if trigger != nil {
+		if _, err := trigger.Read(make([]byte, 1)); err != nil {
+			panic(err)
+		}
+	}
+	switch event {
+	case "exit":
+		os.Exit(3)
+	case "panic":
+		panic("lifecycle boom")
+	}
+	time.Sleep(time.Hour)
+}
+
+// readied is told of each state Hold reached.
+var readied = make(chan struct{}, 1)
+
+func ready(state string) {
+	os.Stderr.WriteString("ready " + state + "\n")
+	select {
+	case readied <- struct{}{}:
+	default:
+	}
+}
+
+// Spins counts the loop of the "run" state.
+var Spins int
+
+// Hold puts its goroutine in a lifecycle state, says "ready STATE" on stderr
+// and never returns: run (spinning), park (parked), read (in a read of the
+// standard input), child (waiting for a cat on the standard descriptors),
+// host (parked after a child wrote more than a pipe holds to stdout).
+func Hold(state string) {
+	switch state {
+	case "run":
+		ready(state)
+		for {
+			Spins++
+		}
+	case "read":
+		ready(state)
+		ReadInput()
+	case "child":
+		p, err := os.StartProcess("/bin/cat", []string{"cat"},
+			&os.ProcAttr{Files: []*os.File{os.Stdin, os.Stdout, os.Stderr}})
+		if err != nil {
+			panic(err)
+		}
+		ready(state)
+		p.Wait()
+	case "host":
+		p, err := os.StartProcess("/bin/head", []string{"head", "-c", "300000", "/dev/zero"},
+			&os.ProcAttr{Files: []*os.File{nil, os.Stdout, os.Stderr}})
+		if err != nil {
+			panic(err)
+		}
+		p.Wait()
+		_, err = os.Stdout.WriteString("to a failing stream\n")
+		ready(state + " " + errText(err))
+	default:
+		ready(state)
+	}
+	select {}
+}
+
+// Background starts Hold(state) on a goroutine of its own and returns once
+// the state is reached: no call is under way while it holds.
+func Background(state string) {
+	go Hold(state)
+	<-readied
+}
+
+func errText(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	return err.Error()
+}
 
 func EchoBool(x bool) bool                      { return x }
 func EchoInt(x int) int                         { return x }
@@ -100,6 +208,7 @@ func EchoUintptr(x uintptr) uintptr             { return x }
 func EchoFloat32(x float32) float32             { return x }
 func EchoFloat64(x float64) float64             { return x }
 func EchoCelsius(x Celsius) Celsius             { return x }
+func EchoLevel(x Level) Level                   { return x }
 func EchoString(x string) string                { return x }
 func EchoBytes(x []byte) []byte                 { return x }
 func EchoInts(x []int) []int                    { return x }

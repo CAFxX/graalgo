@@ -148,9 +148,9 @@ public final class LifecycleTest {
     // ---------- the embedder's interrupt ----------
 
     /**
-     * A goroutine the context's interrupt ends is no crash. In a program the thread awaiting it
-     * is interrupted too and ends the run, so no exit code is decided here; a library has no
-     * such thread, so the loss of a goroutine exits it.
+     * A goroutine the context's interrupt ends is no crash, and ends the run, a program's or a
+     * library's: whoever waits for the run is interrupted too, so no exit code is decided here
+     * (one could reach a waiter first and turn its interrupt into an exit).
      */
     public void testAnInterruptedGoroutineIsNoCrash() throws Exception {
         class Interrupt extends RuntimeException {
@@ -182,8 +182,8 @@ public final class LifecycleTest {
                 System.setErr(oldErr);
             }
             assertTrue(err.size() == 0 && !sched.crashed(), "reported as a crash: " + err);
-            assertTrue(sched.exitRequested().isDone() != program, "program " + program + ": exit requested "
-                    + sched.exitRequested().isDone());
+            assertTrue(!sched.exitRequested().isDone() && sched.interrupted(), "program " + program
+                    + ": exit requested " + sched.exitRequested().isDone() + ", interrupted " + sched.interrupted());
         }
     }
 

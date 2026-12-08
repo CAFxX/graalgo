@@ -1,5 +1,6 @@
 package graalgo.syscall;
 
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import java.io.IOException;
 
 /**
@@ -18,12 +19,22 @@ public final class HostStream {
         int call() throws IOException;
     }
 
-    /** Runs {@code c} with this thread marked as inside it. */
+    /**
+     * Runs {@code c} with this thread marked as inside it. A stream that throws an unchecked
+     * exception failed as one that throws an {@code IOException} does — say a stream that called
+     * back into Go and let the refusal through — and is reported as one: the caller's error path
+     * (EIO, output dropped) is the only one. A guest exception (the context's interrupt) is not
+     * the stream's and goes on.
+     */
     public static int call(Call c) throws IOException {
         boolean outer = INSIDE.get();
         INSIDE.set(true);
         try {
             return c.call();
+        } catch (AbstractTruffleException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new IOException("the embedder's stream failed", e);
         } finally {
             INSIDE.set(outer);
         }

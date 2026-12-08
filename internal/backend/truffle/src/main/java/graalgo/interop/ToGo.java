@@ -101,7 +101,7 @@ final class ToGo {
                 case GoType.INT, GoType.INT8, GoType.INT16, GoType.INT32, GoType.INT64, GoType.UINT, GoType.UINT8,
                         GoType.UINT16, GoType.UINT32, GoType.UINT64, GoType.UINTPTR:
                     if (lib.isNumber(x)) {
-                        return integer(u, x, lib);
+                        return integer(t, x, lib);
                     }
                     break;
                 case GoType.FLOAT64:
@@ -149,6 +149,8 @@ final class ToGo {
                 default:
                     break;
             }
+        } catch (UnsupportedTypeException e) {
+            throw e; // a part's: already says which value and type, once (not once per level)
         } catch (InteropException e) {
             throw unsupported(x, t, e.getMessage());
         }
@@ -168,8 +170,9 @@ final class ToGo {
         }
     }
 
-    /** A number in the range of integer type {@code u}, or unsupported (never truncated). */
-    private static long integer(GoType u, Object x, InteropLibrary lib) throws InteropException {
+    /** A number in the range of integer type {@code t}, or unsupported (never truncated). */
+    private static long integer(GoType t, Object x, InteropLibrary lib) throws InteropException {
+        GoType u = t.u();
         int bits = u.bits();
         if (lib.fitsInLong(x)) {
             long v = lib.asLong(x);
@@ -184,7 +187,7 @@ final class ToGo {
                 return big.longValue();
             }
         }
-        throw unsupported(x, u, "out of range");
+        throw unsupported(x, t, "out of range"); // the type as declared: main.Celsius, not int8
     }
 
     /** Java text as a Go string: UTF-8, an unpaired surrogate as U+FFFD (Go's encoding of an invalid rune). */

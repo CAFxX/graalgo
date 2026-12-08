@@ -41,7 +41,8 @@ import org.graalvm.polyglot.proxy.ProxyHashMap;
  * arity and type errors, a panic that leaves the context usable, views that see the program's
  * writes and the program seeing the host's, Go funcs called back, a parking call, the hard exits
  * (os.Exit in a call, a panic in init), the one-library-per-context and one-program-per-process
- * rules, and a second context that starts fresh.
+ * rules, and a second context that starts fresh. Then the ADR's lifecycle matrix
+ * ({@link LifecycleProbe}).
  *
  * <p>Usage: {@code InteropProbe <linked executable>}; prints {@code interop probe: ok} on success.
  * The seed is {@code -Dgraalgo.test.seed} or the clock, and is printed on stderr.
@@ -137,6 +138,14 @@ public final class InteropProbe {
         concurrency(rnd);
         reentry();
         hostArrays();
+        com.sun.management.OperatingSystemMXBean os =
+                (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+        long lifecycleStart = System.nanoTime();
+        long lifecycleCpu = os.getProcessCpuTime();
+        int cells = LifecycleProbe.run(source, exe);
+        System.err.printf("interop probe: lifecycle matrix, %d cells in %d ms (%d ms CPU)%n", cells,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lifecycleStart),
+                TimeUnit.NANOSECONDS.toMillis(os.getProcessCpuTime() - lifecycleCpu));
 
         // Every exit released the process's program slot: the next library loads.
         try (Context c = library(new ByteArrayOutputStream(), Map.of())) {
@@ -248,7 +257,9 @@ public final class InteropProbe {
             };
             IllegalArgumentException deep = expect(IllegalArgumentException.class,
                     () -> m.getMember("DeepLen").execute(self[0]), "a host array that contains itself");
-            check(deep.getMessage().contains("nested"), () -> "self-containing array: " + deep.getMessage());
+            // Said once, by the level that gave up, not re-said by each of the 200 around it.
+            check(deep.getMessage().contains("nested") && deep.getMessage().indexOf("cannot use")
+                    == deep.getMessage().lastIndexOf("cannot use"), () -> "self-containing array: " + deep.getMessage());
             check(m.getMember("DeepLen").execute(ProxyArray.fromArray(ProxyArray.fromArray())).asInt() == 1, "a nest");
             // Shared parts: three small arrays that stand for 2^30 elements.
             Object shared = null;
@@ -353,6 +364,10 @@ public final class InteropProbe {
         }
         check(f32.execute(0.1).asDouble() == (double) 0.1f, "float32 rounds as Go's conversion");
         check(m.getMember("EchoCelsius").execute(21.5).asDouble() == 21.5, "a named float type");
+        IllegalArgumentException level = expect(IllegalArgumentException.class,
+                () -> m.getMember("EchoLevel").execute(128), "EchoLevel(128) is out of range");
+        check(level.getMessage().contains("as Go main.Level (out of range)"), () -> "a named integer type's range: "
+                + level.getMessage());
         check(m.getMember("EchoBool").execute(true).asBoolean() && !m.getMember("EchoBool").execute(false).asBoolean(), "bool");
         expect(IllegalArgumentException.class, () -> m.getMember("EchoBool").execute(1), "EchoBool(1)");
     }

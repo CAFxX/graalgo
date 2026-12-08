@@ -111,8 +111,7 @@ The three stages land separately, each green on `make pre-land`:
    (`graalgo.syscall.HostStream`) cannot call into Go (S2, Calls).
    A run ends the same way however it ends — exit, interrupt, cancellation or
    close: its goroutines stop first, then its streams are let go
-   (`GoContext.endRun`). `Context.interrupt` of a program is not a crash: the
-   `eval` is interrupted and the context takes the next one.
+   (`GoContext.endRun`; every event and state: Lifecycle below).
 6. **Words, not paths.** A descriptor word is read as the kernel reads it
    (32 bits), so no word reaches the process's 0–2. Opening a stream by
    path (`/dev/stdout`, `/proc/self/fd/1`) does (BUG-0314). A child's pump
@@ -266,19 +265,70 @@ Host access stays the embedder's policy (`HostAccess`, `allowHostClassLookup`);
 Truffle language are tested against a minimal test-only language registered
 from the test tree; the host (Java) side is real in the examples.
 
+### Lifecycle — every way a run ends (S1, S2)
+
+A run (a program's `eval`, a library's life) ends by one of five events.
+What its goroutines do then — running, parked, none live (every carrier
+idle), blocked in a read of the input, waiting for a child whose pumps are
+live, after the context's output stream failed — never changes the outcome,
+only the path to it. One rule makes that so: whatever ends a Go thread from
+outside — the polyglot layer's interrupt, cancellation or hard exit, on a
+goroutine or on an idle carrier — ends the run as an exit does (nothing is
+dispatched any more, `terminate` unwinds the rest:
+`SchedulerCore.endedByHost`) but decides no exit status: the same event ends
+every thread that waits for the run, so no status decided on a goroutine can
+race it, and a decided exit is never undone by an interrupt that follows it.
+A host call waits for that end too (`endedFromOutside`), so one never waits
+on a run that is over. Then the streams are let go (`Stdio.end`: by
+`GoContext.endRun` on the eval's thread, or, for a library's run with no call
+to wait for it, on a syscall-pool thread); the input pumps are over before it
+returns (one that is not, within its bound, is a loud graalgo error), and what they took and could not pass on is the input's
+again, in the input's order whatever order they ended in.
+
+| Event | Program (an `eval` under way) | Library (a call under way, or none) |
+|---|---|---|
+| `Context.interrupt` | the `eval` is interrupted; the context takes the next `eval`, a fresh run | a call under way is interrupted; the run is over: later calls are refused ("interrupted"), the context closes normally (a second `eval` is refused, as ever) |
+| `close()` | refused by the polyglot layer while the `eval` runs; the run goes on | refused while a call runs; with none under way the context closes, every goroutine stopped where it is (a running one at its next safepoint) |
+| `close(true)` | the `eval` is cancelled; the close returns once every Go thread has left | the call under way is cancelled; the same |
+| `os.Exit(n)` | the context's hard exit: the `eval` ends `isExit()` with `n`; closing reports it again | the hard exit: the exiting call and every call under way end `isExit()` with `n` (with none under way, the next call does); closing reports it again |
+| unrecovered panic | as `os.Exit(2)`, after gc's report on the context's `err` | a call's own panic is its `GoPanicException` (the library goes on); another goroutine's is `os.Exit(2)` |
+
+A failed stream is a failed descriptor in every state: a stream that throws
+an unchecked exception — one that called back into Go and let the refusal
+through included — failed as one that throws an `IOException`
+(`HostStream.call`; but a Truffle exception, the thread's own interrupt or
+cancellation, goes on up and leaves no error behind for the next reader): the write is `EIO`, a runtime report or a child's output
+is dropped, the pump drains on so a child is never stuck on a full pipe, and
+neither the run's end nor a hard exit's flush throws.
+
+`LifecycleProbe` (in `test/m1r/interop.sh`) runs the cells — 5 events × 6
+states × 2 modes, plus a library whose goroutine runs with no call under
+way, less a program's exit or panic with no Go running, and with one state
+standing for all where `close()` meets a run under way (the polyglot layer
+refuses it before Go sees it): 54, one context each — and compares the
+outcome under way, the event's, what follows (the next `eval`, the next
+call) and the close with the table, the polyglot layer's and graalgo's texts
+pinned. Every event comes once the state is held — a program's own exit or
+panic too: its `main` waits for a byte the probe writes to a FIFO then. In carrier mode (the default) a library
+always has a carrier for an interrupt to reach; in the opt-in thread mode it
+has no Go thread while no goroutine lives, and an interrupt then ends
+nothing (BUG-0346; the bundle probes run carrier mode only).
+
 ## Invariants
 
 | Invariant | Holds because | Test |
 |---|---|---|
 | In `process` mode nothing changes | the executor routes only when a `Stdio` exists | every differential gate (launchers set `process`) |
 | In `context` mode no call reaches the process's 0–2 | every descriptor word is an `fd` role; *stream* slots never become native words; spawn maps them to pipes; the poller refuses them; `SCM_RIGHTS` naming 0–2 is refused | `StdioTest` (each row of the emulation table), the `fd`-role table test (`go test ./syscalls`), `test/m1r/stdio.sh` |
-| The input is read only on demand, by one thread, and no pump outlives its child or its run | `ContextInput`; the pump waits in `poll(2)` for room, the child's exit and the run's end | `StdioTest` (pumps of a gone child and of an ended run; every byte once, in order) |
+| The input is read only on demand, by one thread, and no pump outlives its child or its run | `ContextInput`; the pump waits in `poll(2)` for room, the child's exit and the run's end, which awaits it | `StdioTest` (pumps of a gone child and of an ended run; every byte once, in order; what readers give back, in any order, is read in the input's) |
+| A run ends the same way in every state, and every wait for it ends | `SchedulerCore.endedByHost` (an outside end of any Go thread is the run's end, without a status), `GoContext.endRun` | `LifecycleProbe` (every cell of the Lifecycle table) |
+| A failed stream never escapes to the program, a pump or the teardown | `HostStream.call` reports an unchecked exception as an `IOException` | `StdioTest` (a throwing stream: `EIO`, a pump that drains on), `LifecycleProbe` (the failed-stream state) |
 | Output order is the program's | writes are synchronous under the slot lock; the runtime's reports use the same stream; pumps drain before each write | `test/m1r/stdio.sh` (interleaved `print`, stdout, stderr into one stream) |
 | A blocked stdin read never holds a P and is cancellable | off-pool read (`BlockingCall.runTask`), Truffle-blocked wait as every may-block call (ADR-0019) | `test/m1r/stdio.sh` (the read at EOF takes the off-pool path) |
 | Views are typed by the boundary, never by the value | `ToInterop(GoType, v)` | interop protocol tests, per kind |
 | Claimed capabilities are coherent | members never both modifiable and insertable; `isNull` values export nothing else; exact checked exceptions | interop protocol tests (one per message row) |
 | A host call never crashes the program with a panic | caught on its goroutine, thrown as `GoPanicException` | `test/m1r/interop.sh` (Go and runtime panics; the context stays usable) |
-| A host call always ends | the wait is for the call's result or the program's exit, and is cancellable; a `Goexit` is reported | `test/m1r/interop.sh` (`Goexit` in a call and in init, `os.Exit` and a crash with calls in flight, `close(true)`) |
+| A host call always ends | the wait is for the call's result or the program's exit, and is cancellable and interruptible; a `Goexit` is reported | `test/m1r/interop.sh` (`Goexit` in a call and in init, `os.Exit` and a crash with calls in flight, `close(true)`, `Context.interrupt`) |
 | No context state in views, nodes or the language | context via `GoContext.get` at message time | successive contexts in `test/m1r/interop.sh` |
 
 ## Test matrix
@@ -286,7 +336,7 @@ from the test tree; the host (Java) side is real in the examples.
 | Layer | S1 | S2 | S3 |
 |---|---|---|---|
 | unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | — (the views are typed by a loaded bundle) | — |
-| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report, an eval interrupted in a read | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
+| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report, an eval interrupted in a read | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits; `LifecycleProbe`, in the same JVM: the Lifecycle table, a program's and a library's cells | `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
 | example gate (`test-examples`) | `embed-go-in-java` captures the program's output | `embed-go-calls` | `embed-guest-language` |
 | modes | carrier (default) — the bundle tests run in the default mode only; thread mode is the `test-goroutine-modes` gate's | same | same |
 
@@ -301,4 +351,6 @@ The Polyglot TCK (`truffle-tck-tests`) is not pinned; adding it is BUG-0313.
 - Known gaps, each a bug row: `dup` of a stream descriptor (BUG-0310),
   standard streams opened by path (BUG-0314), type
   members of a package and instantiation (BUG-0311), channels/complex/other
-  pointers as opaque handles (BUG-0312), the TCK (BUG-0313).
+  pointers as opaque handles (BUG-0312), the TCK (BUG-0313), an
+  interrupt of an idle library in thread mode (BUG-0346), a stream that
+  re-enters the context and is interrupted inside (BUG-0347).

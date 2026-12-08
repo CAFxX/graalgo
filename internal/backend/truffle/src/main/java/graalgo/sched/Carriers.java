@@ -391,11 +391,14 @@ final class Carriers implements Procs.MStarter {
                 try {
                     run(c, g);
                 } catch (Throwable t) {
-                    if (t instanceof Error e && sched.isTornDown()) {
-                        // The context's cancellation or hard exit reached this carrier outside
-                        // the goroutine body: the carrier leaves, as every polyglot thread must.
+                    if (sched.endedByHost(t)) {
+                        // The context's interrupt, cancellation or hard exit reached this carrier
+                        // outside the goroutine body: the run is over and the carrier leaves.
                         stopFromTeardown();
-                        throw e;
+                        if (t instanceof Error e) {
+                            throw e;
+                        }
+                        throw (RuntimeException) t; // endedByHost: an Error or a RuntimeException
                     }
                     // The goroutine body catches everything; a throwable here means the
                     // scheduler's state is corrupt. Fail loud: never a silently lost carrier.
@@ -477,7 +480,15 @@ final class Carriers implements Procs.MStarter {
             try {
                 TruffleSafepoint.setBlockedThreadInterruptible(null, IDLE_PARK, c);
             } catch (RuntimeException | Error e) {
+                // The polyglot layer ends this carrier: the run is over (ADR-0025, Lifecycle) —
+                // an idle carrier's interrupt too, or a library would take its next call into a
+                // pool that no longer runs anything.
                 leaveIdle(c);
+                if (!sched.endedByHost(e)) {
+                    // Not the polyglot layer's (a tool's action that threw, a JVM error): the
+                    // pool stops all the same, so the run must not look alive — a loud exit.
+                    sched.reportServiceFailure("idle carrier", e);
+                }
                 stopFromTeardown();
                 throw e;
             }

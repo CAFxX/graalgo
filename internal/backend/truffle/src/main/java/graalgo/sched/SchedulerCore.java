@@ -150,6 +150,49 @@ public final class SchedulerCore {
         return tornDown.getAsBoolean();
     }
 
+    /** {@link #endedByHost} saw the context's interrupt. */
+    private volatile boolean interrupted;
+    /** Completed by {@link #endedByHost}: the run is over without an exit status. */
+    private final java.util.concurrent.CompletableFuture<Void> endedFromOutside =
+            new java.util.concurrent.CompletableFuture<>();
+
+    /**
+     * Whether {@code t}, which ended a goroutine or a carrier, is the polyglot layer's: the
+     * context's interrupt, or its cancellation or hard exit (ADR-0025, Lifecycle). Then the run is
+     * over, as on exit — nothing is dispatched any more, {@link #terminate} unwinds the rest — but
+     * no exit status is decided: the same event ends every thread that waits for the run (an
+     * {@code eval}, a host call), and an exit decided here could reach one of them first and
+     * turn its interrupt into an exit. Not a crash: nothing is reported.
+     */
+    boolean endedByHost(Throwable t) {
+        boolean isInterrupt = t instanceof RuntimeException e && interrupt.test(e);
+        if (!isInterrupt && !(t instanceof Error && tornDown.getAsBoolean())) {
+            return false;
+        }
+        if (isInterrupt && !exitCode.isDone()) {
+            interrupted = true; // a decided exit is the run's end, whatever follows it
+        }
+        markExiting();
+        endedFromOutside.complete(null); // after both: a waiter it wakes sees them
+        return true;
+    }
+
+    /**
+     * Whether the context's interrupt ended this run ({@link #endedByHost}): a run without an exit
+     * status, which a library's later calls cannot reach.
+     */
+    public boolean interrupted() {
+        return interrupted;
+    }
+
+    /**
+     * Completes once something outside ended the run ({@link #endedByHost}): a waiter for the run
+     * (a host call) waits for it too, as no exit status may ever come. A copy.
+     */
+    public java.util.concurrent.CompletableFuture<Void> endedFromOutside() {
+        return endedFromOutside.copy();
+    }
+
     /**
      * Whether the program is ending: process exit, scheduler teardown, or the owning context
      * being cancelled or hard-exited. Then a carrier that cannot be started (a closing context
@@ -1126,29 +1169,11 @@ public final class SchedulerCore {
                 } else {
                     recordCrash("internal error", e);
                 }
-            } catch (RuntimeException e) {
-                if (!interrupt.test(e)) {
-                    recordCrash("internal error", e);
-                } else if (mainSpawned) {
-                    // A program: the thread awaiting it is interrupted too and ends the run; an
-                    // exit requested here could reach it first and turn its interrupt into one.
-                    markExiting();
-                } else {
-                    // A library: no such thread, and it cannot go on without the goroutine.
-                    requestExit(1);
-                }
-            } catch (Error e) {
-                if (tornDown.getAsBoolean()) {
-                    // The polyglot layer cancels or hard-exits the context (Context.close(true)):
-                    // its exception ends this goroutine; the context's teardown stops the rest.
-                    // Not a crash, and it must not report one or request an exit. It can end a
-                    // goroutine anywhere — even waiting for a P (a Truffle-blocked park) — so
-                    // scheduling is over: nothing is dispatched until terminate() unwinds the rest.
-                    markExiting();
-                } else {
-                    // Any other JVM error (AssertionError, OutOfMemoryError,
-                    // ...): the program can no longer be trusted — loud exit,
-                    // never a silently dead goroutine and a hung process.
+            } catch (RuntimeException | Error e) {
+                if (!endedByHost(e)) {
+                    // Any other exception or JVM error (AssertionError, OutOfMemoryError, ...):
+                    // the program can no longer be trusted — loud exit, never a silently dead
+                    // goroutine and a hung process.
                     recordCrash("internal error", e);
                 }
             } finally {

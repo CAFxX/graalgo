@@ -2,8 +2,9 @@
 # test/m1r/interop.sh — Go values exported to a polyglot host (ADR-0025 S2,
 # BUG-0241): builds interop/lib.go through graalgo-tool and runs
 # graalgo.launcher.InteropProbe on it, which loads it under go.RunMain=false
-# and calls into it from Java (its Javadoc lists the checks). One JVM, one
-# build. Run by `make test-m1r`.
+# and calls into it from Java (its Javadoc lists the checks), then runs the
+# ADR's lifecycle matrix on the same file as a program and as a library
+# (graalgo.launcher.LifecycleProbe). One JVM, one build. Run by `make test-m1r`.
 #
 # Usage: test/m1r/interop.sh
 # Env:   as test/m1r/run.sh; -Dgraalgo.test.seed=N in GRAALGO_JAVA_OPTS replays

@@ -50,7 +50,11 @@ them reaches the JVM's own (`graalgo.launcher.StdioProbe`; ADR-0025 S1, BUG-0240
 (`go.RunMain=false`) and calls into it from Java (`graalgo.launcher.InteropProbe`:
 the interop protocol per kind, round trips over generated values (the seed is
 printed; `-Dgraalgo.test.seed` replays it), concurrent calls, cancellation and
-exits; ADR-0025 S2, BUG-0241).
+exits; ADR-0025 S2, BUG-0241), then, in the same JVM, the lifecycle matrix
+(`graalgo.launcher.LifecycleProbe`: interrupt, close, cancel, `os.Exit` and
+panic against the same file run as a program and as a library, its goroutine
+running, parked, absent, reading the input, waiting for a child, or its output
+stream failing; ADR-0025 Lifecycle).
 [leak.sh](leak.sh) builds [leak/cycle.go](leak/cycle.go) and runs it in 12
 successive contexts of one JVM per mode (`graalgo.launcher.ContextLeakProbe`):
 every run right, no thread left, live heap flat (≤ 2 MB per cycle; BUG-0052).

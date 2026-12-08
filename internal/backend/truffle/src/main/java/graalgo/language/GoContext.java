@@ -313,6 +313,12 @@ public final class GoContext {
             // The first and only run of this context: a library context refuses a second eval.
             library = true;
             graalgo.go.runtime.GoProcess p = newProcess(program, executable);
+            if (p.stdio != null) {
+                // A run ended from outside with no call under way: nobody waits for it, and its
+                // children must not go on taking the input and writing to the streams until the
+                // context closes (endRun; a program's eval does this on its own thread).
+                p.scheduler().endedFromOutside().thenRun(p.stdio::endSoon);
+            }
             installedBefore = SchedulerCore.install(p.scheduler());
             p.scheduler().start();
         }
@@ -337,6 +343,13 @@ public final class GoContext {
      * before, the context's hard exit follows ({@link #hardExit}). A thread that is running Go,
      * or is inside a call of one of the context's streams, is refused.
      */
+    /**
+     * How long a host call under way waits for its own thread's interrupt or cancellation once a
+     * Go thread ended the run with it ({@link #callFromHost}): the polyglot layer arms the threads
+     * one after another, so it is normally there already.
+     */
+    private static final long OWN_EVENT_MILLIS = 2_000;
+
     @TruffleBoundary
     public <T> T callFromHost(Node location, Function<graalgo.go.runtime.GoProcess, T> body) {
         if (!library) {
@@ -353,7 +366,9 @@ public final class GoContext {
         }
         java.util.concurrent.CompletableFuture<T> done = new java.util.concurrent.CompletableFuture<>();
         java.util.concurrent.CompletableFuture<Integer> exit = sched.exitRequested();
-        if (!sched.isExiting()) {
+        java.util.concurrent.CompletableFuture<Void> ended = sched.endedFromOutside();
+        boolean spawned = !sched.isExiting();
+        if (spawned) {
             sched.spawn(() -> p.run(() -> done.complete(body.apply(p))));
         }
         try {
@@ -361,17 +376,36 @@ public final class GoContext {
                 try {
                     f.get();
                 } catch (java.util.concurrent.ExecutionException e) {
-                    throw new IllegalStateException(e.getCause()); // neither future fails
+                    throw new IllegalStateException(e.getCause()); // no future fails
                 }
-            }, java.util.concurrent.CompletableFuture.anyOf(done, exit));
+            }, java.util.concurrent.CompletableFuture.anyOf(done, exit, ended));
         } catch (RuntimeException | Error e) {
             if (closing()) {
                 terminatePrevious();
             }
             throw e;
         }
-        if (exit.isDone()) {
-            hardExit(exit.join());
+        // A fresh look: the copy {@code exit} completes after the decision itself, which an
+        // interrupt that follows the exit may overtake (ADR-0025 Lifecycle: the exit wins).
+        java.util.concurrent.CompletableFuture<Integer> decided = sched.exitRequested();
+        if (decided.isDone()) {
+            hardExit(decided.join());
+        }
+        if (!done.isDone()) {
+            // The run was ended from outside (ended; its streams are let go on their own, see the
+            // eval). A call under way then is ended by the event itself — an interrupt or a
+            // cancellation, which reaches every thread in the context — but a Go thread may have
+            // ended the run before this thread's own action arrived: it is awaited, Truffle-blocked
+            // and bounded. A call that began after the end is refused.
+            if (spawned) {
+                TruffleSafepoint.setBlockedThreadInterruptible(location,
+                        l -> l.await(OWN_EVENT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS),
+                        new java.util.concurrent.CountDownLatch(1));
+            }
+            TruffleSafepoint.poll(location);
+            throw new IllegalStateException("the Go library's run was "
+                    + (sched.interrupted() ? "interrupted (Context.interrupt)" : "ended by its context's cancellation")
+                    + ": its goroutines are stopped; close the context");
         }
         if (p.stdio != null) {
             p.stdio.drain(); // what a child the call waited for wrote is the host's to read now
@@ -438,15 +472,18 @@ public final class GoContext {
      * calls do not run on exit.
      */
     void exitContext(boolean hard, int status) {
-        endRun(status); // children's output already read reaches the streams before the flush
         try {
-            graalgo.syscall.HostStream.call(() -> {
-                env.out().flush();
-                env.err().flush();
-                return 0;
-            });
-        } catch (java.io.IOException e) {
-            // Nothing to report to: the streams are the embedder's and are closing.
+            endRun(status); // children's output already read reaches the streams before the flush
+        } finally {
+            try {
+                graalgo.syscall.HostStream.call(() -> {
+                    env.out().flush();
+                    env.err().flush();
+                    return 0;
+                });
+            } catch (java.io.IOException e) {
+                // Nothing to report to: the streams are the embedder's and are closing.
+            }
         }
     }
 

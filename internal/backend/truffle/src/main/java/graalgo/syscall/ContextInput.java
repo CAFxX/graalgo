@@ -5,6 +5,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -33,8 +35,16 @@ public final class ContextInput {
     private byte[] held;
     private int taken;
     private long errno;
-    /** Input a reader took and could not use ({@link #giveBack}): the next to be read; or null. */
-    private byte[] returned;
+    /** Where {@link #held} starts in the input (a byte's position: how many bytes precede it). */
+    private long heldAt;
+    /** How many bytes the stream has given so far: the position the next read's start. */
+    private long readTo;
+    /**
+     * Input readers took and could not use ({@link #giveBack}), by position: read before anything
+     * else, in the input's order whatever the order they came back in (two pumps that end
+     * together).
+     */
+    private final TreeMap<Long, byte[]> returned = new TreeMap<>();
     /** A thread is reading the stream. */
     private boolean reading;
     /** Told of every new result and of {@link #wake}: pumps, which wait in {@code poll(2)}, not here. */
@@ -55,17 +65,22 @@ public final class ContextInput {
     /**
      * What a reader that wants up to {@code n > 0} bytes into {@code b} gets without touching the
      * stream: the count of the bytes held, 0 at its end (or once {@code over} holds) or
-     * {@code EIO}; null when nothing is known.
+     * {@code EIO}; null when nothing is known. A reader that may give bytes back passes
+     * {@code at}: {@code at[0]} is then the position of {@code b[0]} ({@link #giveBack}).
      */
-    synchronized Executor.Raw held(byte[] b, int n, BooleanSupplier over) {
+    synchronized Executor.Raw held(byte[] b, int n, BooleanSupplier over, long[] at) {
         if (over.getAsBoolean()) {
             return new Executor.Raw(0, 0);
         }
-        if (returned != null) {
-            int got = Math.min(n, returned.length);
-            System.arraycopy(returned, 0, b, 0, got);
-            returned = got == returned.length ? null : Arrays.copyOfRange(returned, got, returned.length);
-            return new Executor.Raw(got, 0);
+        if (!returned.isEmpty()) {
+            Map.Entry<Long, byte[]> first = returned.pollFirstEntry();
+            byte[] r = first.getValue();
+            int got = Math.min(n, r.length);
+            System.arraycopy(r, 0, b, 0, got);
+            if (got < r.length) {
+                returned.put(first.getKey() + got, Arrays.copyOfRange(r, got, r.length));
+            }
+            return taken(got, first.getKey(), at);
         }
         if (errno != 0) {
             long e = errno;
@@ -77,9 +92,17 @@ public final class ContextInput {
         }
         int got = Math.min(n, held.length - taken);
         System.arraycopy(held, taken, b, 0, got);
+        long from = heldAt + taken;
         taken += got;
         if (taken == held.length) {
             held = null;
+        }
+        return taken(got, from, at);
+    }
+
+    private static Executor.Raw taken(int got, long from, long[] at) {
+        if (at != null) {
+            at[0] = from;
         }
         return new Executor.Raw(got, 0);
     }
@@ -88,8 +111,8 @@ public final class ContextInput {
      * {@link #held}, and when that is nothing and no read is under way, one of the syscall pool is
      * started: its result is seen by the wakers. For an asker that waits elsewhere (a pump).
      */
-    synchronized Executor.Raw poll(byte[] b, int n, BooleanSupplier over) {
-        Executor.Raw r = held(b, n, over);
+    synchronized Executor.Raw poll(byte[] b, int n, BooleanSupplier over, long[] at) {
+        Executor.Raw r = held(b, n, over, at);
         if (r == null && !reading) {
             pool.execute(() -> fill(n, over));
             reading = true; // after it: a pool that refuses leaves no read under way
@@ -101,7 +124,7 @@ public final class ContextInput {
     Executor.Raw take(byte[] b, int n, BooleanSupplier over) throws InterruptedException {
         for (;;) {
             synchronized (this) {
-                Executor.Raw r = held(b, n, over);
+                Executor.Raw r = held(b, n, over, null);
                 if (r != null) {
                     return r;
                 }
@@ -115,18 +138,15 @@ public final class ContextInput {
         }
     }
 
-    /** {@code b[from:to]}, taken by a reader that cannot use it, is the next reader's. */
-    synchronized void giveBack(byte[] b, int from, int to) {
+    /**
+     * {@code b[from:to]}, taken by a reader that cannot use it, is read again before anything
+     * else; {@code at} is the position of {@code b[from]} ({@link #held}).
+     */
+    synchronized void giveBack(long at, byte[] b, int from, int to) {
         if (from == to) {
             return;
         }
-        int kept = returned == null ? 0 : returned.length;
-        byte[] all = new byte[kept + to - from];
-        if (returned != null) {
-            System.arraycopy(returned, 0, all, 0, kept);
-        }
-        System.arraycopy(b, from, all, kept, to - from);
-        returned = all;
+        returned.put(at, Arrays.copyOfRange(b, from, to));
         wake();
     }
 
@@ -160,17 +180,23 @@ public final class ContextInput {
             }
         }
         byte[] got = null;
+        boolean thrown = true;
         try {
             got = read(Math.min(n, CHUNK));
+            thrown = false;
         } finally {
             synchronized (this) {
                 reading = false;
-                if (got == null) {
-                    errno = Stdio.EIO;
-                } else {
+                if (got != null) {
                     held = got;
                     taken = 0;
+                    heldAt = readTo;
+                    readTo += got.length;
+                } else if (!thrown) {
+                    errno = Stdio.EIO;
                 }
+                // A throw is not the stream's failure (the thread's interrupt or cancellation goes
+                // on up): it leaves no error for the next reader, who reads again.
                 wake();
             }
         }
@@ -182,8 +208,8 @@ public final class ContextInput {
         try {
             int got = HostStream.call(() -> in.read(b, 0, want));
             return got < 0 ? new byte[0] : Arrays.copyOf(b, got);
-        } catch (IOException | RuntimeException e) {
-            return null; // the embedder's stream failed: the reader gets EIO
+        } catch (IOException e) {
+            return null; // the embedder's stream failed (HostStream.call): the reader gets EIO
         }
     }
 }

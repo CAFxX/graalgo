@@ -331,14 +331,25 @@ public final class StdioTest {
         ProcessStdio.close((int) fullEnd);
     }
 
-    /** What a stdin pump took and its child's pipe had no room for is still the program's. */
+    /**
+     * What a stdin pump took and its child's pipe had no room for is still the program's when the
+     * child exits; and when the run ends (the child lives on), it is the next run's — the end
+     * returns once its input pumps are over, so before that run reads.
+     */
     public void testAPumpGivesBackWhatItsChildHasNoRoomFor() throws Exception {
+        for (boolean runEnds : new boolean[] {false, true}) {
+            pumpGivesBack(runEnds);
+        }
+    }
+
+    private void pumpGivesBack(boolean runEnds) throws Exception {
         long setPipeSize = 1031;
         long fionread = 0x541B;
         long seed = Long.getLong("graalgo.test.seed", System.nanoTime());
         byte[] input = new byte[3 * ContextInput.CHUNK];
         new java.util.Random(seed).nextBytes(input);
-        Stdio s = Stdio.of(new ContextInput(new ByteArrayInputStream(input)), out, err);
+        ContextInput shared = new ContextInput(new ByteArrayInputStream(input));
+        Stdio s = Stdio.of(shared, out, err);
         List<Stdio.Pump> pending = new ArrayList<>();
         long end = s.childFile(0, new ArrayList<>(), pending, new long[1]);
         long room = Executor.invoke(Stdio.FCNTL, new long[] {end, setPipeSize, 4096, 0, 0, 0}).r1();
@@ -353,12 +364,19 @@ public final class StdioTest {
                 Executor.invoke(Stdio.IOCTL, new long[] {end, fionread, held.address(), 0, 0, 0});
             }
         }
-        ProcessStdio.close((int) end); // the child exits having read nothing
-        awaitOver(pending.get(0), "the pump of a child that is gone");
+        Stdio reader = s;
+        if (runEnds) {
+            s.end(); // the child lives on, unread
+            assertTrue(pending.get(0).done.getCount() == 0, "the run's end returned before its input pump ended");
+            reader = Stdio.of(shared, out, err);
+        } else {
+            ProcessStdio.close((int) end); // the child exits having read nothing
+            awaitOver(pending.get(0), "the pump of a child that is gone");
+        }
         java.io.ByteArrayOutputStream rest = new java.io.ByteArrayOutputStream();
         byte[] b = new byte[ContextInput.CHUNK];
         for (;;) {
-            Executor.Raw r = call(s, Stdio.READ, new long[] {0, 0, b.length, 0, 0, 0}, 1, b);
+            Executor.Raw r = call(reader, Stdio.READ, new long[] {0, 0, b.length, 0, 0, 0}, 1, b);
             assertTrue(r.errno() == 0, "read: " + r);
             if (r.r1() == 0) {
                 break;
@@ -366,9 +384,12 @@ public final class StdioTest {
             rest.write(b, 0, (int) r.r1());
         }
         assertTrue(java.util.Arrays.equals(rest.toByteArray(), java.util.Arrays.copyOfRange(input, (int) room, input.length)),
-                "all but what is in the pipe, in order: " + rest.size() + " of " + (input.length - room)
-                        + " bytes (seed " + seed + ")");
-        s.end();
+                "all but what is in the pipe, in order (run ends " + runEnds + "): " + rest.size() + " of "
+                        + (input.length - room) + " bytes (seed " + seed + ")");
+        reader.end();
+        if (runEnds) {
+            ProcessStdio.close((int) end);
+        }
     }
 
     /**
@@ -381,13 +402,13 @@ public final class StdioTest {
         List<Runnable> queued = new ArrayList<>();
         ContextInput input = new ContextInput(in, queued::add);
         java.util.concurrent.atomic.AtomicBoolean over = new java.util.concurrent.atomic.AtomicBoolean();
-        assertTrue(input.poll(new byte[16], 16, over::get) == null && queued.size() == 1, "one read is queued");
+        assertTrue(input.poll(new byte[16], 16, over::get, null) == null && queued.size() == 1, "one read is queued");
         over.set(true);
         queued.remove(0).run();
         assertTrue(in.reads.get() == 0, "the ended run's read reached the stream");
 
         over.set(false);
-        assertTrue(input.poll(new byte[16], 16, over::get) == null && queued.size() == 1, "the next run's read");
+        assertTrue(input.poll(new byte[16], 16, over::get, null) == null && queued.size() == 1, "the next run's read");
         byte[] b = new byte[16];
         Executor.Raw[] got = new Executor.Raw[1];
         Thread later = new Thread(() -> {
@@ -606,6 +627,135 @@ public final class StdioTest {
     }
 
     /**
+     * An output stream that throws an unchecked exception (a refusal it let through) failed as one
+     * that throws an {@code IOException}: the write is {@code EIO}, the runtime's report is lost,
+     * and a child's output pump drains on — dropping the output — so a child that writes more than
+     * a pipe holds is never stuck, and the run's end throws nothing.
+     */
+    public void testAThrowingOutputStreamIsAFailedStream() throws Exception {
+        java.io.OutputStream refusing = new java.io.OutputStream() {
+            @Override
+            public void write(int b) {
+                throw new IllegalStateException("refused");
+            }
+
+            @Override
+            public void flush() {
+                throw new IllegalStateException("refused");
+            }
+        };
+        Stdio s = Stdio.of(new ContextInput(new Fed()), refusing, err);
+        assertRaw(write(s, 1, "x"), -1, Stdio.EIO, "a write to a throwing stream");
+        List<Long> ends = new ArrayList<>();
+        List<Stdio.Pump> pending = new ArrayList<>();
+        s.childFile(1, ends, pending, new long[1]);
+        s.startPumps(pending);
+        byte[] more = new byte[4 << 16]; // four times what a pipe holds by default
+        Thread child = new Thread(() -> childWrites(ends.get(0), more));
+        child.setDaemon(true);
+        child.start();
+        child.join(20_000);
+        assertTrue(!child.isAlive(), "the child is stuck on a full pipe: its pump died");
+        ProcessStdio.close(ends.get(0).intValue());
+        awaitOver(pending.get(0), "the pump of a throwing stream");
+        s.end();
+        Stdio t = Stdio.of(new ContextInput(new Fed()), out, refusing);
+        try {
+            t.writeRuntime("report".getBytes(StandardCharsets.UTF_8));
+            throw new AssertionError("the runtime's report to a throwing stream did not fail");
+        } catch (java.io.IOException expected) {
+            // Lost, as a report to a failed descriptor 2.
+        }
+    }
+
+    /**
+     * Property, against a model of the input by position: takes and give-backs of a take's tail,
+     * interleaved in any order (pumps that take again from what was given back, and end together),
+     * always take the lowest position that is the input's, reporting it, and what is left reads in
+     * the input's order (seeded).
+     */
+    public void testGivenBackInputKeepsTheInputsOrder() {
+        long seed = Long.getLong("graalgo.test.seed", System.nanoTime());
+        Random rnd = new Random(seed);
+        record Take(long at, byte[] b, int n) {}
+        for (int round = 0; round < 200; round++) {
+            byte[] input = new byte[1 + rnd.nextInt(3 * ContextInput.CHUNK)];
+            rnd.nextBytes(input);
+            List<Runnable> queued = new ArrayList<>();
+            ContextInput in = new ContextInput(new ByteArrayInputStream(input), queued::add);
+            // The model: what is the input's again (by position), and where the stream goes on.
+            java.util.TreeMap<Long, Byte> back = new java.util.TreeMap<>();
+            long stream = 0;
+            List<Take> out = new ArrayList<>(); // taken, not yet (partly) given back
+            String where = " (seed " + seed + ", round " + round + ")";
+            // Takes (as a pump does: with their position) and give-backs of a take's tail, interleaved.
+            for (int step = rnd.nextInt(30); step > 0; step--) {
+                if (!out.isEmpty() && rnd.nextInt(3) == 0) {
+                    Take t = out.remove(rnd.nextInt(out.size()));
+                    int from = rnd.nextInt(t.n + 1);
+                    in.giveBack(t.at + from, t.b, from, t.n);
+                    for (int i = from; i < t.n; i++) {
+                        back.put(t.at + i, t.b[i]);
+                    }
+                    continue;
+                }
+                byte[] b = new byte[1 + rnd.nextInt(ContextInput.CHUNK)];
+                long[] at = {-1};
+                Executor.Raw r = in.poll(b, b.length, () -> false, at);
+                if (r == null) {
+                    queued.remove(0).run(); // the read the poll started
+                    r = in.poll(b, b.length, () -> false, at);
+                }
+                assertTrue(r != null && r.errno() == 0, "take " + r + where);
+                int n = (int) r.r1();
+                long want = back.isEmpty() ? stream : back.firstKey();
+                if (n == 0) {
+                    assertTrue(back.isEmpty() && stream == input.length, "end of input with "
+                            + back.size() + " given back, at " + stream + where);
+                    continue;
+                }
+                assertTrue(at[0] == want, "take at " + at[0] + ", want " + want + where);
+                for (int i = 0; i < n; i++) {
+                    Byte m = back.remove(want + i);
+                    if (m == null) {
+                        // Past what is given back, only the stream's next bytes, in one run.
+                        assertTrue(want + i == stream && stream < input.length, "take of " + n + " at " + want
+                                + " crosses into position " + (want + i) + " (stream at " + stream + ")" + where);
+                        m = input[(int) stream++];
+                    }
+                    assertTrue(b[i] == m, "byte " + (want + i) + where);
+                }
+                out.add(new Take(want, b, n));
+            }
+            for (Take t : out) {
+                in.giveBack(t.at, t.b, 0, t.n);
+                for (int i = 0; i < t.n; i++) {
+                    back.put(t.at + i, t.b[i]);
+                }
+            }
+            java.io.ByteArrayOutputStream want = new java.io.ByteArrayOutputStream();
+            back.values().forEach(want::write);
+            want.write(input, (int) stream, input.length - (int) stream);
+            java.io.ByteArrayOutputStream got = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[1 + rnd.nextInt(ContextInput.CHUNK)];
+            for (;;) {
+                Executor.Raw r;
+                try {
+                    r = in.take(b, b.length, () -> false);
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                if (r.r1() == 0) {
+                    break;
+                }
+                got.write(b, 0, (int) r.r1());
+            }
+            assertTrue(Arrays.equals(got.toByteArray(), want.toByteArray()), got.size() + " bytes, want "
+                    + want.size() + where);
+        }
+    }
+
+    /**
      * {@code poll} never calls the stream on the asker's thread: another context's read may hold
      * the stream's lock for as long as its input is silent ({@code System.in}: even
      * {@code available} blocks then).
@@ -627,9 +777,9 @@ public final class StdioTest {
         });
         ContextInput first = new ContextInput(shared);
         ContextInput second = new ContextInput(shared);
-        assertTrue(first.poll(new byte[4], 4, () -> false) == null, "the first read is under way");
+        assertTrue(first.poll(new byte[4], 4, () -> false, null) == null, "the first read is under way");
         reading.await();
-        Thread asker = new Thread(() -> second.poll(new byte[4], 4, () -> false));
+        Thread asker = new Thread(() -> second.poll(new byte[4], 4, () -> false, null));
         asker.setDaemon(true);
         asker.start();
         try {

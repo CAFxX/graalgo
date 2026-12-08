@@ -57,6 +57,10 @@ public final class Stdio {
     private final Object[] outLocks;
     /** Children's output pumps, per output stream; guarded by that stream's lock. */
     private final List<List<Pump>> pumps = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+    /** Children's input pumps not known to be over; guarded by {@link #slotLock}. */
+    private final List<Pump> feeders = new ArrayList<>();
+    /** How long {@link #end} waits for the input pumps, which a wake-up ends at once: a bound, not a delay. */
+    private static final long FEEDERS_END_MILLIS = 10_000;
     /** Set when the program's run ended: no input is taken and no pump output written afterwards. */
     private volatile boolean ended;
 
@@ -367,7 +371,7 @@ public final class Stdio {
         if (n == 0) {
             return ok(0);
         }
-        Executor.Raw now = input.held(b, n, () -> ended);
+        Executor.Raw now = input.held(b, n, () -> ended, null);
         if (now != null) {
             return now;
         }
@@ -427,6 +431,11 @@ public final class Stdio {
                 synchronized (outLocks[p.fd]) {
                     pumps.get(p.fd).add(p);
                 }
+            } else {
+                synchronized (slotLock) {
+                    feeders.removeIf(f -> f.done.getCount() == 0);
+                    feeders.add(p);
+                }
             }
             input.pool.execute(p);
         }
@@ -449,10 +458,27 @@ public final class Stdio {
         }
     }
 
+    /** {@link #end} on a thread of the syscall pool: for a thread that must not wait (a carrier). */
+    public void endSoon() {
+        input.pool.execute(() -> {
+            try {
+                end();
+            } catch (IllegalStateException e) {
+                // A graalgo bug (end's late pump): loud on the context's err, as nobody waits here.
+                try {
+                    writeRuntime((e.getMessage() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (IOException ignored) {
+                    // The err stream failed too: nothing is left to report to.
+                }
+            }
+        });
+    }
+
     /**
      * The run ended: every child's output already in its pipe reaches the stream, nothing read
      * later does (the embedder's stream is not the program's any more), and the pumps that feed
-     * children take no more input and end.
+     * children take no more input and end — before this returns, so what they took and gave back
+     * is the input's again before the next run reads it.
      */
     public void end() {
         // Both locks, so no pump write lands after the drains (the only place that nests them).
@@ -464,6 +490,36 @@ public final class Stdio {
             }
         }
         input.wake();
+        List<Pump> feeding;
+        synchronized (slotLock) {
+            // Not cleared: every caller (the eval's end, a close's, endSoon's) waits for them all.
+            feeders.removeIf(f -> f.done.getCount() == 0);
+            feeding = List.copyOf(feeders);
+        }
+        long deadline = System.nanoTime() + FEEDERS_END_MILLIS * 1_000_000L;
+        boolean interrupted = false;
+        int late = 0;
+        for (Pump p : feeding) {
+            for (;;) {
+                try {
+                    // Bounded: woken above, a pump only waits in poll(2) for that wake-up.
+                    if (!p.done.await(Math.max(0, deadline - System.nanoTime()), java.util.concurrent.TimeUnit.NANOSECONDS)) {
+                        late++;
+                    }
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true; // the teardown goes on; the interrupt is the caller's
+                }
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (late > 0) {
+            // A graalgo bug: what such a pump gives back could follow the next run's reads.
+            throw new IllegalStateException("graalgo: " + late + " child input pump(s) did not end with their run in "
+                    + FEEDERS_END_MILLIS + " ms");
+        }
     }
 
     private static Executor.Raw ok(long r) {
@@ -606,12 +662,13 @@ public final class Stdio {
             byte[] b = new byte[CHUNK];
             int off = 0;
             int len = 0;
+            long[] at = new long[1]; // the input position of b[0]
             try (Arena a = Arena.ofConfined()) {
                 MemorySegment buf = a.allocate(CHUNK);
                 MemorySegment polled = a.allocate(16, 4); // struct pollfd[2]
                 while (!stdio.ended) {
                     if (off == len) {
-                        Executor.Raw got = stdio.input.poll(b, CHUNK, () -> stdio.ended);
+                        Executor.Raw got = stdio.input.poll(b, CHUNK, () -> stdio.ended, at);
                         if (got != null) {
                             if (got.r1() <= 0) {
                                 return; // the input's end (the child's too), a failed read or the run's end
@@ -640,7 +697,7 @@ public final class Stdio {
                 }
             } finally {
                 stdio.input.unwatch(waker);
-                stdio.input.giveBack(b, off, len); // what the child's pipe had no room for
+                stdio.input.giveBack(at[0] + off, b, off, len); // what the child's pipe had no room for
                 Executor.invoke(CLOSE, new long[] {wake[0], 0, 0, 0, 0, 0});
                 Executor.invoke(CLOSE, new long[] {wake[1], 0, 0, 0, 0, 0});
             }
