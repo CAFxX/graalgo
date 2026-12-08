@@ -1,3 +1,10 @@
+# pinned third-party jars, fetched and checked by tools/jars/fetch_jars.py
+# (and its downloads in progress)
+/internal/backend/truffle/lib/*.jar
+/internal/backend/truffle/lib/*.part
+/tools/coverage/lib/*.jar
+/tools/coverage/lib/*.part
+
 # build outputs
 out/
 *.class

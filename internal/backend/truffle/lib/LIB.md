@@ -1,8 +1,18 @@
 # Pinned Java dependencies — graalgo Phase 1
 
-All jars fetched from Maven Central 2026-10-04, sha256 in [SHA256SUMS.txt](SHA256SUMS.txt)
-(each jar's sha1 verified against the `.jar.sha1` published on Central at
-download time).
+The jars are not in git.
+[tools/jars/fetch_jars.py](../../../../tools/jars/fetch_jars.py) fetches them
+into this directory (gitignored) before every build:
+[MAVEN.txt](MAVEN.txt) says where each comes from,
+[SHA256SUMS.txt](SHA256SUMS.txt) what its bytes must be (the trust anchor; no
+checksum is taken from the network), and a jar here that it does not list is
+deleted. When they are present and correct nothing is downloaded.
+`GRAALGO_MAVEN_MIRROR` replaces Maven Central's base URL (`https://`,
+`http://` or `file://`); `python3 tools/jars/fetch_jars.py` alone fetches
+every pinned jar of the repo (before going offline).
+
+The sums are of the jars from Maven Central of 2026-10-04, each one's sha1
+verified then against the `.jar.sha1` published there.
 
 **GraalVM pin (program-owner decision 2026-10-04): Oracle GraalVM 25.0.4.1.1,
 LTS line.** This closes the SPEC Appendix C `[OPEN]` (GraalVM pin version
@@ -46,8 +56,7 @@ need only `truffle-api` and `json`; `polyglot-tck` needs `polyglot` and
 TCK's own JUnit suites; nothing here uses JUnit yet. Add them (plus
 `junit:junit`) when the polyglot TCK run of TR-8 lands. The instruments
 register through `META-INF/services` and stay inactive unless enabled by an
-option. `make check` verifies every jar against
-[SHA256SUMS.txt](SHA256SUMS.txt) and that no jar is unlisted.
+option.
 
 **Build policy (standing directive 2026-10-04):** `javac` runs with
 `-Xlint:deprecation -Werror` — any use of a deprecated Truffle/JDK API is a
@@ -55,5 +64,6 @@ build break, not a warning. Rationale: 25.4 removed long-deprecated Truffle
 APIs; code written now must survive the Phase-5 upgrade to the Innovation
 line without rework.
 
-Upgrade rule: bump all jars in lockstep with the GraalVM pin; record the
-decision, date, and checksums here.
+Upgrade rule: bump all jars in lockstep with the GraalVM pin (MAVEN.txt and
+SHA256SUMS.txt, the sums computed from downloads checked against Central's
+published ones); record the decision and date here.

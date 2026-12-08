@@ -13,7 +13,9 @@ live and why, plus the [old → new mapping](#old--new-mapping) for contributors
 from the research era.
 
 Related: [Makefile](../Makefile) (root build entry point),
-[.github/workflows/](../.github/workflows/) (CI).
+[.github/workflows/](../.github/workflows/) (CI; their shared step that
+restores and fetches the pinned jars is
+[.github/actions/jars/](../.github/actions/jars/action.yml)).
 
 ## Directory tree
 
@@ -96,8 +98,9 @@ Related: [Makefile](../Makefile) (root build entry point),
       `graalgo.test.Bundles`) and `graalgo.sched.SchedTestRunner`
       (scheduler/runtime: also the pin-audit smoke's suite);
       `make test-java-fast`/`test-java-slow`/`test` run their classes (the
-      module Makefile has no `test` target). The Truffle jars live in
-      [lib/](../internal/backend/truffle/lib/); the runner script
+      module Makefile has no `test` target). The Truffle jars are pinned in
+      [lib/](../internal/backend/truffle/lib/) and fetched there
+      (gitignored) by the build; the runner script
       [graalgo-bundle-run](../internal/backend/graalgo-bundle-run) sits
       alongside.
       The node package (toolexec W4, decision D12):
@@ -492,6 +495,8 @@ Related: [Makefile](../Makefile) (root build entry point),
   [torture/](../tools/torture/) (scheduler torture),
   [coverage/](../tools/coverage/lib/LIB.md) (the pinned JaCoCo jars of
   the instrumented gate runs),
+  [jars/](../tools/jars/) (fetches and checks every pinned third-party
+  jar; none is in git),
   [godebug-diff/](../tools/godebug-diff/) (GODEBUG knob parity, gc vs the
   bundle runner),
   [land.sh](../tools/land.sh) (landing, gated on the `make pre-land`

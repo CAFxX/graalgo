@@ -300,7 +300,7 @@ def cmd_run(a):
         covered = name != t
         rc, wall, cpu = 2, 0.0, 0.0
         try:
-            env = coverage.unit_env(a.cover, t, os.environ) if covered else None
+            env = coverage.unit_env(a.cover, t, os.environ, a.dir) if covered else None
             rc, wall, cpu = run_target(t, a.make, a.dir, done, log, env)
             if covered and rc == 0:
                 coverage.mark(a.cover, t, a.dir)

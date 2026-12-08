@@ -33,6 +33,7 @@ def _load(name) -> Any:
 
 
 gates = _load("gates")
+plant_pins = _load("test_coverage").plant_pins
 
 MAKEFILE = """\
 all: generate build ok1 \\
@@ -324,7 +325,9 @@ class GatesTest(unittest.TestCase):
         self.assertEqual(rc, 2, out)
 
     def cover(self, *args):
-        """run_gates with --cover; the build's classes are planted."""
+        """run_gates with --cover; the build's classes and the pinned agent are
+        planted."""
+        plant_pins(self.d, "jacocoagent-0.jar")
         classes = os.path.join(self.d, os.path.relpath(gates.coverage.CLASSES, gates.coverage.ROOT))
         os.makedirs(classes, exist_ok=True)
         with open(os.path.join(classes, "A.class"), "w") as f:
@@ -354,6 +357,7 @@ class GatesTest(unittest.TestCase):
     def test_planted_instrumentation_error_fails_the_run(self):
         """Without the build's classes the unit cannot be marked: the run
         fails, not just the thread that ran it."""
+        plant_pins(self.d, "jacocoagent-0.jar")
         rc, out = self.run_gates("--cover", os.path.join(self.d, "raw"), "--ratchet", "off", "--no-setup",
                                  "test-m1a")
         self.assertEqual(rc, 1, out)

@@ -22,7 +22,8 @@
 #                test-gotest test-goroutine-modes:
 #     generate  rebuilds the GIR Go/Java codecs and the intrinsic and
 #               syscall tables
-#     build     compiles the backend (javac, -Werror)
+#     build     fetches the pinned jars (tools/jars/fetch_jars.py) and
+#               compiles the backend (javac, -Werror)
 #     snapshot-check
 #               behavior snapshots (SPEC 5.9): runs the differential
 #               corpus under graalgo and fails on any divergence from gc's
@@ -30,7 +31,7 @@
 #               that is not a reviewed, reason-coded expected divergence,
 #               and on stale expected-divergence entries.
 #     check     static gates: backend grep gates (placeholder, debug-leftover,
-#               java.net, off-heap/NIO, pin surface, pinned jars); dead
+#               java.net, off-heap/NIO, pin surface); dead
 #               paths; check-repo (tracked-file size/binary, doc paths,
 #               GG ids, this Makefile's .PHONY/header, generated-files
 #               list, placeholder + stub ratchets, the no-bridges gate (vs
@@ -252,7 +253,7 @@ check-repo:
 	# ##[error] annotation through setup-go's problem matcher (the top
 	# annotation of a red run pointed at test_check_ratchets.py's planted
 	# tools/b.go). A self-test's output is shown only when it fails.
-	@set -e; for t in .github/scripts/test_*.py test/java/test_*.py test/lib/test_*.py test/corpus/test_*.py test/gotest/test_*.py; do \
+	@set -e; for t in .github/scripts/test_*.py test/java/test_*.py test/lib/test_*.py test/corpus/test_*.py test/gotest/test_*.py tools/jars/test_*.py; do \
 	  if out=$$(PATH="$(dir $(GO)):$$PATH" python3 $$t 2>&1); then echo "== $$t: ok"; \
 	  else echo "== $$t: FAILED"; echo "$$out"; exit 1; fi; done
 	python3 .github/scripts/check_tracked_files.py
@@ -673,7 +674,7 @@ test-typeparam: build
 # caught by `java-test-lists-check` (every class registered in a runner must
 # be in exactly one list).
 JT_BK := $(CURDIR)/internal/backend
-JT_JARS := $(subst $(eval) ,:,$(strip $(wildcard $(JT_BK)/truffle/lib/*.jar)))
+JT_JARS := $(subst $(eval) ,:,$(strip $(addprefix $(JT_BK)/truffle/lib/,$(filter %.jar,$(file < $(JT_BK)/truffle/lib/SHA256SUMS.txt)))))
 JT_RUNNER := $(CURDIR)/test/java/out
 JT_TRUFFLE_CP := $(JT_RUNNER):$(JT_BK)/truffle/out/test-classes:$(JT_BK)/truffle/out/classes:$(JT_JARS)
 JT_JAVA := $(or $(GRAALVM_HOME),$(HOME)/tools/graalvm-jdk-25)/bin/java

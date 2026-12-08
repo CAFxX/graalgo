@@ -53,7 +53,7 @@ class T(unittest.TestCase):
     def make(self, module):
         env = {k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL')}
         p = subprocess.run(['make', '-C', os.path.join(self.root, module), MODULES[module][0],
-                            'JAVAC=' + self.javac], env=env, capture_output=True, text=True)
+                            'JAVAC=' + self.javac, 'FETCH_JARS=echo fetch-jars'], env=env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p.stdout
 
@@ -77,7 +77,10 @@ class T(unittest.TestCase):
         self.make(module)
         self.assertLessEqual({gone, kept}, self.classes(module))
         self.age(module)
-        self.assertNotIn('javac', self.make(module), 'an unchanged tree is not rebuilt')
+        unchanged = self.make(module)
+        self.assertNotIn('javac', unchanged, 'an unchanged tree is not rebuilt')
+        if module == 'truffle':
+            self.assertIn('fetch-jars lib', unchanged, 'yet its jars are checked on every build')
         full = os.path.join(self.root, path)
         (shutil.rmtree if os.path.isdir(full) else os.remove)(full)
         self.make(module)

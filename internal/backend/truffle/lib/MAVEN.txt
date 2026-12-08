@@ -1,0 +1,15 @@
+# <file name here>  <path in a Maven repository> (tools/jars/fetch_jars.py)
+chromeinspector-tool-25.0.4.1.1.jar  org/graalvm/tools/chromeinspector-tool/25.0.4.1.1/chromeinspector-tool-25.0.4.1.1.jar
+collections-25.0.4.1.1.jar  org/graalvm/sdk/collections/25.0.4.1.1/collections-25.0.4.1.1.jar
+coverage-tool-25.0.4.1.1.jar  org/graalvm/tools/coverage-tool/25.0.4.1.1/coverage-tool-25.0.4.1.1.jar
+dap-tool-25.0.4.1.1.jar  org/graalvm/tools/dap-tool/25.0.4.1.1/dap-tool-25.0.4.1.1.jar
+graal-sdk-25.0.4.1.1.jar  org/graalvm/sdk/graal-sdk/25.0.4.1.1/graal-sdk-25.0.4.1.1.jar
+insight-tool-25.0.4.1.1.jar  org/graalvm/tools/insight-tool/25.0.4.1.1/insight-tool-25.0.4.1.1.jar
+json-25.0.4.1.1.jar  org/graalvm/shadowed/json/25.0.4.1.1/json-25.0.4.1.1.jar
+nativeimage-25.0.4.1.1.jar  org/graalvm/sdk/nativeimage/25.0.4.1.1/nativeimage-25.0.4.1.1.jar
+polyglot-25.0.4.1.1.jar  org/graalvm/polyglot/polyglot/25.0.4.1.1/polyglot-25.0.4.1.1.jar
+polyglot-tck-25.0.4.1.1.jar  org/graalvm/sdk/polyglot-tck/25.0.4.1.1/polyglot-tck-25.0.4.1.1.jar
+profiler-tool-25.0.4.1.1.jar  org/graalvm/tools/profiler-tool/25.0.4.1.1/profiler-tool-25.0.4.1.1.jar
+truffle-api-25.0.4.1.1.jar  org/graalvm/truffle/truffle-api/25.0.4.1.1/truffle-api-25.0.4.1.1.jar
+truffle-dsl-processor-25.0.4.1.1.jar  org/graalvm/truffle/truffle-dsl-processor/25.0.4.1.1/truffle-dsl-processor-25.0.4.1.1.jar
+truffle-runtime-25.0.4.1.1.jar  org/graalvm/truffle/truffle-runtime/25.0.4.1.1/truffle-runtime-25.0.4.1.1.jar

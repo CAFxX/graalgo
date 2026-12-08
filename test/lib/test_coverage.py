@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of coverage.py: every gate it implements is shown a planted violation."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -38,6 +39,18 @@ FLOORS = {"slack": {"go-unit": 0.5},
 
 def measured(stmt, line=90.0):
     return {"stmt": stmt, "line": line, "stmt_total": 10, "stmt_missed": 1}
+
+
+def plant_pins(root, name):
+    """A stand-in for `root`'s pinned JaCoCo jars: no test fetches the real
+    ones. Returns the planted jar's path."""
+    lib = os.path.join(root, os.path.relpath(cov.LIB, cov.ROOT))
+    os.makedirs(lib, exist_ok=True)
+    for file, text in ((name, "stand-in"), ("MAVEN.txt", f"{name}  g/{name}\n"),
+                       ("SHA256SUMS.txt", f"{hashlib.sha256(b'stand-in').hexdigest()}  {name}\n")):
+        with open(os.path.join(lib, file), "w") as f:
+            f.write(text)
+    return os.path.join(lib, name)
 
 
 class Files(unittest.TestCase):
@@ -145,15 +158,17 @@ class Merge(Raw):
     def test_unit_environments(self):
         raw = os.path.join(self.dir.name, "raw")
         self.unit("test-m1a", "stale")
-        env = cov.unit_env(raw, "test-m1a", {"GRAALGO_JAVA_OPTS": "-Xmx2g"})
+        root = self.dir.name
+        plant_pins(root, "jacocoagent-0.jar")
+        env = cov.unit_env(raw, "test-m1a", {"GRAALGO_JAVA_OPTS": "-Xmx2g"}, root)
         self.assertEqual(env["GRAALGO_CDS"], "off")
         self.assertRegex(env["GRAALGO_JAVA_OPTS"], r"^-Xmx2g -javaagent:\S+jacocoagent\S+destfile=\S+/test-m1a\.exec")
         self.assertFalse(os.path.exists(cov.data_files(raw, "test-m1a")[0]), "stale data is dropped")
         self.assertFalse(os.path.exists(os.path.join(raw, "test-m1a.ok")), "and the stale marker")
-        env = cov.unit_env(raw, "test-java-fast", {})
+        env = cov.unit_env(raw, "test-java-fast", {}, root)
         self.assertIn("/test-java-fast.exec", env["COVERAGE_AGENT"])
         self.assertNotIn("GRAALGO_JAVA_OPTS", env)
-        self.assertEqual(cov.unit_env(raw, cov.GO_UNIT, {})["COVERAGE_GO_DIR"], os.path.join(raw, "go"))
+        self.assertEqual(cov.unit_env(raw, cov.GO_UNIT, {}, root)["COVERAGE_GO_DIR"], os.path.join(raw, "go"))
 
     def test_every_gate_unit_is_a_per_push_gate(self):
         """A renamed gate must not leave its coverage unit behind."""
@@ -162,12 +177,19 @@ class Merge(Raw):
         self.assertEqual(set(cov.UNITS) - set(per_push), {"coverage-java-unit"})
 
     def test_planted_tampered_jar(self):
-        lib = os.path.join(self.dir.name, "lib")
-        self.write("lib/jacocoagent-1.jar", "tampered")
-        self.write("lib/SHA256SUMS.txt", "0" * 64 + "  jacocoagent-1.jar\n")
-        with mock.patch.object(cov, "LIB", lib):
-            self.assertRaisesRegex(ValueError, "checksum mismatch", cov.jar, "jacocoagent")
-            self.assertRaisesRegex(ValueError, "not exactly one", cov.jar, "jacococli")
+        """jar() hands out only what the pins' checksums admit."""
+        path = plant_pins(self.dir.name, "jacocoagent-1.jar")
+        with open(path, "w") as f:
+            f.write("tampered")
+        nowhere = {cov.fetch_jars.MIRROR_VAR: "file://" + os.path.join(self.dir.name, "nowhere")}
+        with mock.patch.dict(os.environ, nowhere), mock.patch.object(cov.fetch_jars, "RETRY_DELAY", 0), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertRaisesRegex(ValueError, "cannot fetch jacocoagent-1.jar",
+                                   cov.jar, "jacocoagent", self.dir.name)
+        self.assertFalse(os.path.exists(path))
+        plant_pins(self.dir.name, "jacocoagent-1.jar")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertRaisesRegex(ValueError, "not exactly one jacococli", cov.jar, "jacococli", self.dir.name)
 
 
 class Report(Raw):
@@ -186,7 +208,8 @@ class Report(Raw):
             self.write(cmd[cmd.index("--xml") + 1], XML)
 
         with mock.patch.multiple(cov, CLASSES=os.path.join(self.dir.name, "classes"), FLOORS=floors), \
-                mock.patch.object(cov.subprocess, "run", cli):
+                mock.patch.object(cov.subprocess, "run", cli), \
+                mock.patch.object(cov, "jar", lambda name: f"/pins/{name}-0.jar"):
             return self.main("report", os.path.join(self.dir.name, "raw"), *extra)
 
     def test_report_checks_both_suites(self):

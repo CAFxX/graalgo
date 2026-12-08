@@ -1,9 +1,13 @@
 # Pinned coverage jars
 
-JaCoCo **0.8.16** (EPL-2.0, the license is in each jar's `about.html`),
-fetched from Maven Central 2026-12-04, each jar's sha1 verified against the
-`.jar.sha1` published there; sha256 in [SHA256SUMS.txt](SHA256SUMS.txt),
-verified before every use ([test/lib/coverage.py](../../../test/lib/coverage.py)).
+JaCoCo **0.8.16** (EPL-2.0, the license is in each jar's `about.html`). Not
+in git: fetched from [MAVEN.txt](MAVEN.txt)'s paths into this directory
+(gitignored) and checked against [SHA256SUMS.txt](SHA256SUMS.txt) before every
+use ([test/lib/coverage.py](../../../test/lib/coverage.py) through
+[tools/jars/fetch_jars.py](../../../tools/jars/fetch_jars.py); mirror and
+offline use as for the [backend's jars](../../../internal/backend/truffle/lib/LIB.md)).
+The sums are of Maven Central's jars of 2026-12-04, each one's sha1 verified
+then against the `.jar.sha1` published there.
 
 | File here | Maven artifact | Use |
 |---|---|---|

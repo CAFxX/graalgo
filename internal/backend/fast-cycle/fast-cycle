@@ -20,6 +20,7 @@ PORT=47321
 PORT_FILE="$HOME/.fastcycle.port"
 
 TRUFFLE="$BACKEND/truffle"
+python3 "$BACKEND/../../tools/jars/fetch_jars.py" "$TRUFFLE/lib"
 LIB_CP=$(ls "$TRUFFLE"/lib/*.jar | tr '\n' ':' | sed 's/:$//')
 TRUFFLE_CLASSES="$TRUFFLE/out/classes"
 SRC="$TRUFFLE/src/main/java"

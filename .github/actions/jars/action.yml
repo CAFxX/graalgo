@@ -1,0 +1,25 @@
+name: Pinned jars
+description: >-
+  Restore the pinned third-party jars (not in git) from the cache and fetch
+  what is missing; tools/jars/fetch_jars.py checks every jar against the
+  tracked SHA256SUMS.txt either way.
+runs:
+  using: composite
+  steps:
+    # restore/save split: saved as soon as fetched, so a red job seeds it too
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          internal/backend/truffle/lib/*.jar
+          tools/coverage/lib/*.jar
+        key: jars-${{ hashFiles('internal/backend/truffle/lib/SHA256SUMS.txt', 'tools/coverage/lib/SHA256SUMS.txt') }}
+    - run: python3 tools/jars/fetch_jars.py
+      shell: bash
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          internal/backend/truffle/lib/*.jar
+          tools/coverage/lib/*.jar
+        key: ${{ steps.cache.outputs.cache-primary-key }}

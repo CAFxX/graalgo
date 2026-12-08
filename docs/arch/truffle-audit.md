@@ -204,7 +204,7 @@ unseeded hashes are F-9.3.
 25.1+ except on the 25.0 LTS, and upgrades go one release at a time. Plan:
 25.0.4 → 25.0.5 (CPU) → 25.1 → … → current (25.5.x; 25.6 when verified), one
 commit per step: bump the toolchain JDK and all jars together
-(`SHA256SUMS.txt`), rebuild with `-Xlint:deprecation -Werror`, run
+(`MAVEN.txt`, `SHA256SUMS.txt`), rebuild with `-Xlint:deprecation -Werror`, run
 `make all` + the nightly matrix + `bench-suite` baseline. Unlocks: constant
 options, `InliningRoot`/`EarlyInline` for the poll and `Flat` accessors,
 Bytecode DSL maturity (threaded switch, tracing), `supportsCompilation`

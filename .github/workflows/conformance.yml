@@ -22,6 +22,8 @@ on:
       - 'stdlib/**'
       - 'test/differential/**'
       - 'test/lib/**'
+      - 'tools/jars/**'
+      - '.github/actions/**'
       - 'Makefile'
       - '.github/workflows/conformance.yml'
   pull_request:
@@ -32,6 +34,8 @@ on:
       - 'stdlib/**'
       - 'test/differential/**'
       - 'test/lib/**'
+      - 'tools/jars/**'
+      - '.github/actions/**'
       - 'Makefile'
       - '.github/workflows/conformance.yml'
   workflow_dispatch:
@@ -43,10 +47,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/jars
+
       - name: Set up GraalVM JDK 25
         uses: graalvm/setup-graalvm@v1
         with:
-          java-version: '25.0.4'  # pinned: docs/dev/ENV.md + lib/*-25.0.4.1.1.jar
+          java-version: '25.0.4'  # pinned: docs/dev/ENV.md + truffle/lib/SHA256SUMS.txt
           distribution: 'graalvm'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 

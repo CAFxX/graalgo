@@ -1,0 +1,3 @@
+# <file name here>  <path in a Maven repository> (tools/jars/fetch_jars.py)
+jacocoagent-0.8.16.jar  org/jacoco/org.jacoco.agent/0.8.16/org.jacoco.agent-0.8.16-runtime.jar
+jacococli-0.8.16.jar  org/jacoco/org.jacoco.cli/0.8.16/org.jacoco.cli-0.8.16-nodeps.jar

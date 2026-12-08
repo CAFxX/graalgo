@@ -45,7 +45,6 @@ sources).
 Exit: 0 ok, 1 a floor violated, 2 usage or unreadable input.
 """
 import argparse
-import glob
 import hashlib
 import json
 import math
@@ -61,6 +60,8 @@ FLOORS = os.path.join(ROOT, "test", "coverage-floors.json")
 CLASSES = os.path.join(ROOT, "internal", "backend", "truffle", "out", "classes")
 SOURCES = os.path.join(ROOT, "internal", "backend", "truffle", "src", "main", "java")
 LIB = os.path.join(ROOT, "tools", "coverage", "lib")
+sys.path.insert(0, os.path.join(ROOT, "tools", "jars"))
+import fetch_jars  # noqa: E402
 # The units: make targets that leave coverage data when gates.py runs them with
 # --cover. coverage-java-unit is the only one that exists for coverage alone
 # (the classes no per-push gate runs instrumented).
@@ -146,16 +147,12 @@ def classes_digest(directory):
     for rel, d in sorted(entries):
         h.update(f"{rel}\0{d}\n".encode())
     return h.hexdigest()
-def jar(name):
-    """The pinned JaCoCo jar `name`, checked against SHA256SUMS.txt."""
-    found = glob.glob(os.path.join(LIB, name + "-*.jar"))
-    with open(os.path.join(LIB, "SHA256SUMS.txt")) as f:
-        sums = {n.lstrip("*"): d for d, n in (line.split() for line in f if line.strip())}
+def jar(name, root=ROOT):
+    """`root`'s pinned JaCoCo jar `name`, fetched or checked (fetch_jars.fetch)."""
+    lib = os.path.join(root, os.path.relpath(LIB, ROOT))
+    found = [p for p in fetch_jars.fetch(lib) if os.path.basename(p).startswith(name + "-")]
     if len(found) != 1:
-        raise ValueError(f"not exactly one {name} jar in {LIB}")
-    with open(found[0], "rb") as f:
-        if hashlib.sha256(f.read()).hexdigest() != sums.get(os.path.basename(found[0])):
-            raise ValueError(f"checksum mismatch: {found[0]}")
+        raise ValueError(f"not exactly one {name} jar pinned in {lib}")
     return found[0]
 
 
@@ -165,9 +162,9 @@ def data_files(raw, unit):
     return [os.path.join(raw, "exec", unit + ".exec")]
 
 
-def unit_env(raw, unit, environ):
-    """The environment under which the make target `unit` leaves its coverage
-    data in raw; drops what an earlier run left there."""
+def unit_env(raw, unit, environ, root=ROOT):
+    """The environment under which the make target `unit` of `root` leaves its
+    coverage data in raw; drops what an earlier run left there."""
     raw = os.path.abspath(raw)
     for path in data_files(raw, unit) + [os.path.join(raw, unit + ".ok")]:  # stale
         if os.path.exists(path):
@@ -178,7 +175,7 @@ def unit_env(raw, unit, environ):
         os.makedirs(os.path.join(go, "covdata"))
         return dict(environ, COVERAGE_GO_DIR=go)
     os.makedirs(os.path.join(raw, "exec"), exist_ok=True)
-    agent = (f"-javaagent:{jar('jacocoagent')}=destfile={data_files(raw, unit)[0]},append=true,"
+    agent = (f"-javaagent:{jar('jacocoagent', root)}=destfile={data_files(raw, unit)[0]},append=true,"
              "includes=graalgo.* -Dgraalgo.coverage.dump=true")
     if unit in UNIT_TARGETS:
         # Not JAVA_TEST_OPTS: the classes that time code run without the agent.

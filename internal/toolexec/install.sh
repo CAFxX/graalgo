@@ -36,6 +36,6 @@ upstream="$("$GO" env GOROOT)"
   "$GO" build -ldflags="-buildid=$stub_id" -o "$OUT/libexec/graalgo-stub" ./cmd/graalgo-stub
   "$GO" run ./cmd/graalgo-goroot -stdlib "$ROOT/stdlib" -upstream "$upstream" -o "$OUT/goroot" )
 ln -sfn "$B/graalgo-bundle-run" "$OUT/libexec/graalgo-bundle-run"
-( cd "$B" && find truffle/out/truffle.jar truffle/lib -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum ) \
+( cd "$B" && find truffle/out/truffle.jar truffle/lib -type f -name '*.jar' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum ) \
     > "$OUT/lib/MANIFEST.sha256"
 echo "graalgo installed: $OUT/bin/graalgo"

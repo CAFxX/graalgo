@@ -25,6 +25,9 @@ duration); a whole test run under 1 minute is the goal — reshape the
 implementation for testability when that is what it takes. Coverage floors
 only rise.
 
+- The third-party jars are not in git: builds fetch them and check them
+  against the tracked `SHA256SUMS.txt`
+  ([lib/LIB.md](internal/backend/truffle/lib/LIB.md)).
 - `make all` — the per-push gate, in order: `generate` (the GIR Go/Java
   codecs and the intrinsic and syscall tables), `build` (the Truffle module),
   `snapshot-check`, `check`, `test-pin-smoke` (the scheduler/runtime suite in
@@ -122,8 +125,8 @@ only rise.
   raises floors (the minimum over the given runs, minus the suite's slack);
   lowering or removing one needs `--reason` and `check-repo` enforces that
   against the git base.
-- `make check` — the static gates: the Truffle module's pinned-jar checksums
-  and placeholder, debug-leftover, `java.net`, off-heap/NIO (only
+- `make check` — the static gates: the Truffle module's placeholder,
+  debug-leftover, `java.net`, off-heap/NIO (only
   `graalgo.syscall` may use `MemorySegment`/`Arena`/`java.nio.channels`) and
   pin-surface grep gates; dead-path; repo gates (`check-repo`: tracked-file
   size/binary gate, gofmt (`check_gofmt.py`), doc-path existence, GG-id existence, BUG-id uniqueness and

@@ -17,6 +17,7 @@
 #
 # Pinned toolchain: Oracle GraalVM 25.0.4.1.1 LTS (Truffle jars in lib/),
 # JDK 25.0.4+7.1 at ~/tools/graalvm-jdk-25 (see lib/LIB.md + lib/SHA256SUMS.txt).
+# The jars are not in git: `jars` fetches and checks them before every compile.
 # Plain javac; no Maven/Gradle.
 # Standing directive 2026-10-04: -Xlint:deprecation -Werror — any deprecated
 # API use is a build break (code must survive the Phase-5 Innovation upgrade).
@@ -28,7 +29,9 @@ JAR   := $(GRAALVM_HOME)/bin/jar
 GO    ?= $(HOME)/tools/go/bin/go
 GO_BIN_DIR := $(dir $(GO))
 
-LIB := $(wildcard lib/*.jar)
+# Named by the checksum file, not globbed: a fresh clone has none yet.
+LIB := $(addprefix lib/,$(filter %.jar,$(file < lib/SHA256SUMS.txt)))
+FETCH_JARS ?= python3 ../../../tools/jars/fetch_jars.py
 CP  := $(subst $(eval) ,:,$(strip $(LIB)))
 
 SRC_MAIN := $(shell find src/main/java -name '*.java')
@@ -58,12 +61,17 @@ JAVA_FLAGS := --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.int
 # only graalgo.syscall.Signals uses it.
 JAVAC_FLAGS := -Xlint:deprecation -Werror -XDignore.symbol.file --add-exports java.base/jdk.internal.vm=ALL-UNNAMED
 
-.PHONY: all main smoke-test clean check pin-smoke torture
+.PHONY: all main jars smoke-test clean check pin-smoke torture
 
 all: main
 
 main: $(OUT_MAIN)/.built $(OUT_JAR)
-$(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) $(DIRS_MAIN) lib/SHA256SUMS.txt
+
+# Order-only below: checked on every run, rebuilds nothing by itself (the
+# classes already depend on lib/SHA256SUMS.txt).
+jars:
+	@$(FETCH_JARS) lib
+$(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) $(DIRS_MAIN) lib/SHA256SUMS.txt | jars
 	rm -rf $(OUT_MAIN)
 	mkdir -p $(OUT_MAIN)
 	$(JAVAC) -version
@@ -85,7 +93,7 @@ $(OUT_JAR): $(OUT_MAIN)/.built
 smoke-test: $(OUT_SMOKE)/.built
 	$(JAVA) $(JAVA_FLAGS) -cp "$(OUT_SMOKE):$(CP)" Smoke
 	$(JAVA) $(JAVA_FLAGS) -cp "$(OUT_SMOKE):$(CP)" DslSmoke
-$(OUT_SMOKE)/.built: $(SRC_SMOKE) $(DIRS_SMOKE) lib/SHA256SUMS.txt
+$(OUT_SMOKE)/.built: $(SRC_SMOKE) $(DIRS_SMOKE) lib/SHA256SUMS.txt | jars
 	rm -rf $(OUT_SMOKE)
 	mkdir -p $(OUT_SMOKE)
 	$(JAVAC) $(JAVAC_FLAGS) -cp "$(CP)" -processorpath "$(CP)" -d $(OUT_SMOKE) $(SRC_SMOKE)
@@ -115,13 +123,7 @@ $(OUT_TEST)/.built: $(SRC_TEST) $(DIRS_TEST) $(OUT_MAIN)/.built
 # callback must be loud. PinAudit is a reporting tool. DeferPathTrace is
 # GG-0071's test hook (the defer-path trace of test/m1a/defer_path.sh, off
 # unless enabled).
-# verifies: GG-0027 (the Truffle jars of the pinned GraalVM release match their
-# recorded checksums; docs/dev/ENV.md is the pin record)
 check: main $(OUT_TEST)/.built
-	@echo "== pinned-jar checksum gate (lib/LIB.md) =="
-	@cd lib && sha256sum --quiet --strict -c SHA256SUMS.txt || { echo "PINNED-JAR GATE FAILED: checksum mismatch"; exit 1; }
-	@cd lib && for j in *.jar; do grep -q "  $$j\$$" SHA256SUMS.txt || { echo "PINNED-JAR GATE FAILED: $$j not in SHA256SUMS.txt"; exit 1; }; done
-	@echo "pinned-jar gate clean"
 	@echo "== placeholder grep gate =="
 	@if grep -rn --include='*.java' -E 'TODO|FIXME|XXX|panic\("not implemented"\)|throw new UnsupportedOperationException\("stub' src/; then \
 		echo "PLACEHOLDER GATE FAILED"; exit 1; fi
