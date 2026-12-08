@@ -57,34 +57,33 @@ done
 # part of the runtime's correctness, and an embedder must not copy them.
 # EXTRA_CLASSPATH goes after the runtime's: an embedder cannot shadow a runtime
 # class, and an archive of the runtime's class path still maps.
-MAIN=graalgo.launcher.BundleMain
 # A JVM that runs Go programs as its process takes their signals as gc does
-# (graalgo.syscall.Signals): -Xrs keeps HotSpot's handlers off SIGQUIT (thread
-# dumps, attach), SIGHUP, SIGINT and SIGTERM (shutdown), and env blocks in every
-# thread every signal but those nobody can catch, the JVM's (faults and SIGTRAP,
-# 62: NIO's interrupt), SIGPROF (the profiler's), SIGTTIN and SIGTTOU (the
-# terminal's job control: the kernel takes a blocked one for an ignored one) and
-# 32-34 (the C library's), for the runtime to take with sigwaitinfo
-# (Signals.LAUNCHER_BLOCKED; HotSpot unblocks its suspend signal itself). The
-# mask the program was started with goes along: gc keeps some of it, and its
-# children start with it. An embedding host (--host) keeps the JVM's own.
-# With -Xrs HotSpot would start its attach listener with the JVM, a socket in
-# /tmp that a death by signal leaves behind: off, as gc has none
-# (-XX:-DisableAttachMechanism in GRAALGO_JAVA_OPTS turns jcmd back on).
-# env needs --block-signal: GNU coreutils 8.31 or later, or uutils (docs/dev/ENV.md).
-OWN_SIGNALS=(env --block-signal=1,2,3,6,10,12,13,14,15,16,17,18,20,23,24,25,26,28,29,30,31,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,63,64)
-STARTED_BLOCKED=0
-while read -r key value; do
-  if [ "$key" = SigBlk: ]; then
-    STARTED_BLOCKED=$value
-    break
-  fi
-done < /proc/$$/status
-OWN_JVM=(-Xrs -XX:+DisableAttachMechanism -Dgraalgo.signals.blocked="$STARTED_BLOCKED")
+# (graalgo.syscall.Signals). Bash cannot block signals (and unblocks SIGCHLD),
+# so such a JVM is started by the launcher stub at the front of a linked program,
+# run under the name below: the stub blocks them and adds -Xrs and the other
+# flags that go with the block (internal/toolexec/cmd/graalgo-stub). The stub is
+# the program's own, or for a batch that of its first program. An embedding host
+# (--host) keeps the JVM's own signals.
+STUB_NAME=graalgo-stub:jvm
+# A stub that does not know the name runs its program instead, and so comes
+# back here with the name as the program's argv[0]: refuse, do not loop. (One
+# that records an older runner runs on that one: rebuild such programs.)
+[ "${2-}" != "$STUB_NAME" ] || {
+  echo "graalgo-bundle-run: $1 was linked by another graalgo: rebuild it" >&2
+  exit 2
+}
+MAIN=graalgo.launcher.BundleMain
+STUB=${1-}
+HOST=
 case "${1:-}" in
   --batch)
     MAIN=graalgo.launcher.BundleBatchMain
-    shift ;;
+    shift
+    CWD=
+    STUB=
+    # manifest fields: id, directory, argv[0], ... (test/lib/batchrun.sh)
+    IFS=$'\t' read -r _ CWD STUB _ < "${1-}" || true
+    [[ $STUB == /* || -z $STUB ]] || STUB=$CWD/$STUB ;;
   --classpath)
     echo "$CP"
     exit 0 ;;
@@ -92,10 +91,16 @@ case "${1:-}" in
     [ $# -ge 3 ] || { echo "usage: graalgo-bundle-run --host EXTRA_CLASSPATH MAIN [args...]" >&2; exit 2; }
     CP="$CP:$2"
     MAIN="$3"
-    OWN_SIGNALS=()
-    OWN_JVM=()
+    HOST=1
     shift 3 ;;
 esac
+START=()
+if [ -z "$HOST" ]; then
+  [ -n "$STUB" ] || { echo "usage: graalgo-bundle-run EXECUTABLE ARGV0 [args...] | --batch MANIFEST RESULTS" >&2; exit 2; }
+  # exec would read a leading dash as an option, and a bare name off PATH
+  [[ $STUB == /* ]] || STUB=./$STUB
+  START=(-a "$STUB_NAME" "$STUB")
+fi
 # HotSpot suspends threads (JFR's sampler) with SIGUSR2, which is a Go program's
 # to Notify or Ignore (graalgo.syscall.Signals): the JVM gets a real-time signal
 # instead. Only an environment variable says so; the language hides the one this
@@ -106,7 +111,7 @@ if [ -z "${_JAVA_SR_SIGNUM+set}" ]; then
   SR=(-Dgraalgo.srSignumAdded=true)
 fi
 # shellcheck disable=SC2086
-exec "${OWN_SIGNALS[@]}" "$GRAALVM_HOME/bin/java" "${OWN_JVM[@]}" --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData -XX:G1HeapRegionSize=32m \
+exec "${START[@]}" "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData -XX:G1HeapRegionSize=32m \
   -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 ${GRAALGO_JAVA_OPTS:-} \
   --sun-misc-unsafe-memory-access=allow "${SR[@]}" \
   -Djava.io.tmpdir="${TMPDIR:-/tmp}" \

@@ -575,6 +575,9 @@ baked at link time: `$GRAALGO_RUNNER` of the link, else the
 `graalgo-bundle-run` an installation ships next to graalgo-tool,
 [install.sh](../../internal/toolexec/install.sh)) with the bundle path;
 `argv[0]` is the executable's own path.
+The runner starts the JVM through the stub again, which blocks the
+program's signals first
+([graalgo-stub](../../internal/toolexec/cmd/graalgo-stub/README.md)).
 In JIT mode this is the only packaging step. For the AOT and hybrid modes
 (SPEC §3.9, track T3) the same bundle is the input to the image build; the
 recommended first AOT deliverable is a **generic runtime image** built once

@@ -25,10 +25,10 @@ import java.nio.file.Path;
  * receiving goroutine until one is, {@code signal_ignore}/{@code signal_disable} give the
  * default or "ignore" disposition back. A signal reaches {@link #deliver} one of two ways:
  * <ul>
- * <li>A JVM that runs Go programs as its process ({@link #ownProcess}) is started by
- * graalgo-bundle-run with {@code -Xrs} (the JVM then keeps no handler for QUIT, HUP, INT and TERM)
- * and with the signals of {@link #LAUNCHER_BLOCKED} blocked in every thread. A thread of this
- * class takes them with {@code sigwaitinfo}, as gc's signal-handling M takes them from its
+ * <li>A JVM that runs Go programs as its process ({@link #ownProcess}) is started by the launcher
+ * stub (graalgo-bundle-run runs it for that) with {@code -Xrs} (the JVM then keeps no handler for
+ * QUIT, HUP, INT and TERM) and with the signals of {@link #LAUNCHER_BLOCKED} blocked in every
+ * thread. A thread of this class takes them with {@code sigwaitinfo}, as gc's signal-handling M takes them from its
  * handler. A blocked signal arrives here whatever its disposition, and nothing runs native code:
  * this class only ever sets the default or ignore, which a child inherits (HotSpot's handlers of
  * PIPE and XFSZ, which only ignore, stay but never run). TTIN and TTOU are left to the kernel.
@@ -117,9 +117,9 @@ public final class Signals {
      */
     private static final long TERMINAL = bits(SIGTTIN, SIGTTOU);
     /**
-     * The signals graalgo-bundle-run blocks in every thread of a JVM it starts to run Go programs
-     * as its process (its {@code env --block-signal} list, which {@code SignalsTest} holds to
-     * this): every one but those nobody can catch, the JVM's, the profiler's, the terminal's and the
+     * The signals the launcher stub blocks in every thread of a JVM it starts to run Go programs
+     * as its process ({@code blockedSignals} of internal/toolexec/cmd/graalgo-stub, which {@code
+     * SignalsTest} holds to this): every one but those nobody can catch, the JVM's, the profiler's, the terminal's and the
      * C libraries'. It does not know the suspend signal: HotSpot unblocks that in its threads.
      */
     static final long LAUNCHER_BLOCKED = ~(bits(SIGKILL, SIGSTOP, SIGILL, SIGTRAP, SIGBUS, SIGFPE, SIGSEGV,
@@ -234,7 +234,7 @@ public final class Signals {
     private long stopIgnores;
     /** A process of its own: the signals whose kernel disposition this class set, or found, SIG_IGN. */
     private long kernelIgnored;
-    /** A process of its own: the signal mask it was started with (graalgo-bundle-run's {@code graalgo.signals.blocked}). */
+    /** A process of its own: the signal mask it was started with (the stub's {@code graalgo.signals.blocked}). */
     private long startedBlocked;
     /**
      * A process of its own: the signals of {@link #OWN} gc keeps blocked while nobody asks for them,
@@ -334,7 +334,7 @@ public final class Signals {
         long missing = OWN & ~procMask("SigBlk");
         if (!xrs || missing != 0) {
             throw new IllegalStateException("graalgo: a JVM that runs a Go program as its process is started by "
-                    + "graalgo-bundle-run, with -Xrs and the program's signals blocked; this one "
+                    + "the launcher stub, with -Xrs and the program's signals blocked; this one "
                     + (!xrs ? "has no -Xrs" : "does not block signal " + describe(lowest(missing))));
         }
         long started = startedBlocked();
@@ -360,7 +360,7 @@ public final class Signals {
         dropProfiling();
     }
 
-    /** The mask graalgo-bundle-run found the program started with: {@code /proc} status hex; none, if unset. */
+    /** The mask the launcher stub found the program started with: {@code /proc} status hex; none, if unset. */
     private static long startedBlocked() {
         String mask = System.getProperty("graalgo.signals.blocked", "0");
         try {

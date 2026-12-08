@@ -158,7 +158,7 @@ public final class SignalsTest {
      * If the raise returns, the process still ends, with the status a shell reports for the signal:
      * the first process of a container ignores a signal with the default disposition (gc's
      * dieFromSignal exits so too). SIGWINCH's default, to do nothing, shows it without a container.
-     * The child JVMs have -Xrs and the launcher's signals blocked, as graalgo-bundle-run starts
+     * The child JVMs have -Xrs and the launcher's signals blocked, as the launcher stub starts
      * them: one is a process of its own, and the raise unblocks the signal, as its receiving thread
      * needs; one leaves SIGUSR1 unblocked, and {@link Signals#ownProcess} refuses it; one stops for
      * a SIGTSTP held since its start and then asked for only if no SIGCONT came after it (a failure
@@ -288,33 +288,29 @@ public final class SignalsTest {
         throw new AssertionError("ownProcess accepted a JVM whose signals are not blocked");
     }
 
-    /** graalgo-bundle-run blocks exactly the signals a process of its own expects blocked. */
-    public void testTheLauncherBlocksWhatAProcessOfItsOwnTakes() throws Exception {
-        String script = Files.readString(launcher());
-        Matcher m = Pattern.compile("--block-signal=([0-9,]+)").matcher(script);
-        check(m.find(), "graalgo-bundle-run has no --block-signal list");
-        long set = 0;
-        for (String n : m.group(1).split(",")) {
-            set |= 1L << (Integer.parseInt(n) - 1);
-        }
-        check(set == Signals.LAUNCHER_BLOCKED, "the launcher blocks " + Long.toHexString(set) + ", Signals expects "
+    /** The launcher stub blocks exactly the signals a process of its own expects blocked. */
+    public void testTheStubBlocksWhatAProcessOfItsOwnTakes() throws Exception {
+        Matcher m = Pattern.compile("const blockedSignals uint64 = 0x([0-9a-f]+)\n")
+                .matcher(Files.readString(stubSource()));
+        check(m.find(), "graalgo-stub has no blockedSignals");
+        long set = Long.parseUnsignedLong(m.group(1), 16);
+        check(set == Signals.LAUNCHER_BLOCKED, "the stub blocks " + Long.toHexString(set) + ", Signals expects "
                 + Long.toHexString(Signals.LAUNCHER_BLOCKED));
-        check(!m.find(), "graalgo-bundle-run has a second --block-signal list");
     }
 
     /**
-     * graalgo-bundle-run, found above this class's class directory: every runner of the class (the
-     * module's, the pin audit's child JVM) runs it from the checkout it was compiled in.
+     * graalgo-stub's source, found above this class's class directory: every runner of the class
+     * (the module's, the pin audit's child JVM) runs it from the checkout it was compiled in.
      */
-    private static Path launcher() throws Exception {
+    private static Path stubSource() throws Exception {
         Path dir = Path.of(SignalsTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         for (; dir != null; dir = dir.getParent()) {
-            Path script = dir.resolve("internal/backend/graalgo-bundle-run");
-            if (Files.isRegularFile(script)) {
-                return script;
+            Path source = dir.resolve("internal/toolexec/cmd/graalgo-stub/main.go");
+            if (Files.isRegularFile(source)) {
+                return source;
             }
         }
-        throw new IllegalStateException("no internal/backend/graalgo-bundle-run above " + SignalsTest.class
+        throw new IllegalStateException("no internal/toolexec/cmd/graalgo-stub/main.go above " + SignalsTest.class
                 .getProtectionDomain().getCodeSource().getLocation());
     }
 

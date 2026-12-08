@@ -15,12 +15,12 @@ Pinned 2026-10-03; host layout updated 2026-11-18 for the current box.
 - Third-party jars: not in git. The first build downloads them from Maven
   Central (~23 MB per checkout) and every build checks them; a mirror and
   offline use: [LIB.md](../../internal/backend/truffle/lib/LIB.md).
-- OS: linux/amd64. Running programs needs an `env` with `--block-signal`
-  (GNU coreutils 8.31 or later, or uutils coreutils, 0.10 on the dev host):
-  graalgo-bundle-run starts the JVM through it with the program's signals
-  blocked ([limitations.md](../arch/limitations.md), Signals); with another
-  `env` every program fails at once with `env: unrecognized option`. The
-  `sys_signal` m1d program also needs util-linux's `script`.
+- OS: linux/amd64. Running a program needs bash 4.4 or later and coreutils'
+  `env`, `dirname` and `readlink`, any version
+  ([graalgo-bundle-run](../../internal/backend/graalgo-bundle-run)). The tests
+  need more: `SignalsTest` and the `sys_signal` m1d program an `env` with
+  `--block-signal` (GNU coreutils 8.31 or later, or uutils), and `sys_signal`
+  util-linux's `script`.
 - Repository: integration checkout `~/dev/graalgo` (`master`, fast-forward
   only); one worktree per lane inside it at `~/dev/graalgo/.worktrees/<lane>`
   (gitignored, local-only; [AGENTS.md](../../AGENTS.md) §4).

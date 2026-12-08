@@ -233,10 +233,10 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
 - **Signals:** `os/signal` takes the signals as gc does
   ([Signals.java](../../internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java),
   whose header lists what the JVM uses itself). A program run as its own
-  process (graalgo-bundle-run, so every linked executable) has its JVM
-  started with `-Xrs` and with the program's signals blocked in every thread
-  (`env --block-signal`, [ENV.md](../dev/ENV.md)); the runtime takes them with
-  `sigwaitinfo`. It starts with gc's dispositions, and `Notify`, `Stop`,
+  process (every linked executable) has its JVM started by the launcher stub
+  ([graalgo-stub](../../internal/toolexec/cmd/graalgo-stub/README.md)) with
+  `-Xrs` and with the program's signals blocked in every thread; the runtime
+  takes them with `sigwaitinfo`. It starts with gc's dispositions, and `Notify`, `Stop`,
   `Ignore`, `Reset` and `NotifyContext` behave as under gc for every signal but
   those below, SIGQUIT, SIGUSR2 (graalgo-bundle-run moves HotSpot's
   thread-suspension signal to real-time signal 61) and the real-time signals
