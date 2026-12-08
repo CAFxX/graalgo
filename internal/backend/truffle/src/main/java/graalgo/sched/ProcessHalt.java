@@ -1,46 +1,57 @@
 package graalgo.sched;
 
+import java.nio.charset.StandardCharsets;
 import jdk.jfr.FlightRecorder;
 import jdk.jfr.Recording;
 import jdk.jfr.RecordingState;
 
 /**
- * How a JVM that runs Go programs ends on its normal paths. {@link Runtime#halt} skips shutdown
- * hooks, so a tool that writes its results at exit would lose them: the coverage run
- * ({@code test/lib/coverage.py}) sets {@code -Dgraalgo.coverage.dump=true} next to the JaCoCo
- * agent, and the agent's execution data is dumped here, before the halt. Without the property
- * this is {@code Runtime.halt}. The fatal halts of a corrupt scheduler stay plain: nothing may
- * run in front of them.
+ * How a JVM that runs Go programs ends on its normal paths, and on death by a signal. Neither
+ * {@link Runtime#halt} nor a signal's default action runs shutdown hooks, so what a tool writes at
+ * exit is written here first ({@link #writeResults}): flight recordings with a destination (how a
+ * program is profiled), and for the coverage run ({@code test/lib/coverage.py}, which sets {@code
+ * -Dgraalgo.coverage.dump=true} next to the JaCoCo agent) the agent's execution data. The fatal
+ * halts of a corrupt scheduler stay plain: nothing may run in front of them.
  */
 public final class ProcessHalt {
     private static final boolean DUMP_COVERAGE = Boolean.getBoolean("graalgo.coverage.dump");
 
     private ProcessHalt() {}
 
-    /**
-     * What the JVM's own shutdown would have written, for a process about to die by a signal's
-     * default action ({@code graalgo.syscall.Signals}), which runs no shutdown hook: flight
-     * recordings with a destination (how a long-running server is profiled), and the coverage data.
-     * Synchronized: a second signal waits rather than kill the process half way through the first's.
-     */
-    public static synchronized void beforeSignalDeath() {
-        if (FlightRecorder.isInitialized()) {
-            for (Recording r : FlightRecorder.getFlightRecorder().getRecordings()) {
-                if (r.getState() == RecordingState.RUNNING) {
-                    r.stop();
-                }
-            }
-        }
+    public static void halt(int status) {
+        writeResults();
+        Runtime.getRuntime().halt(status);
+    }
+
+    /** Synchronized: a second end waits rather than kill the process half way through the first's. */
+    public static synchronized void writeResults() {
+        stopRecordings();
         if (DUMP_COVERAGE) {
             dumpCoverage();
         }
     }
 
-    public static void halt(int status) {
-        if (DUMP_COVERAGE) {
-            dumpCoverage();
+    /** Stopping a recording writes its destination; one that cannot be written changes no end. */
+    private static void stopRecordings() {
+        if (!FlightRecorder.isInitialized()) {
+            return;
         }
-        Runtime.getRuntime().halt(status);
+        for (Recording r : FlightRecorder.getFlightRecorder().getRecordings()) {
+            try {
+                if (r.getState() == RecordingState.RUNNING) {
+                    r.stop();
+                }
+            } catch (RuntimeException e) {
+                report("graalgo: flight recording " + r.getName() + " not written: " + e);
+            }
+        }
+    }
+
+    /** A line on the process's standard error, as the program's own end is reported. */
+    public static void report(String line) {
+        byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8);
+        System.err.write(bytes, 0, bytes.length);
+        System.err.flush();
     }
 
     /** {@code org.jacoco.agent.rt.RT.getAgent().dump(false)}, reflectively: the agent is not a

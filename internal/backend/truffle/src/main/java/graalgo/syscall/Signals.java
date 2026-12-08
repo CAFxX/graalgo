@@ -96,18 +96,16 @@ public final class Signals {
     private static final long INHERITABLE = bits(SIGHUP, SIGINT, SIGCONT, SIGTSTP, SIGTTIN, SIGTTOU);
     /** HUP, INT, TERM: the JDK keeps an ignore of these, and gc's default for them ends the program. */
     private static final long SHUTDOWN = bits(SIGHUP, SIGINT, SIGTERM);
+    /** Those gc crashes on, with a report and status 2, if the program did not ask for them. */
+    private static final long CRASHES = bits(SIGTRAP, SIGABRT, SIGSTKFLT, SIGSYS);
     /**
-     * The signals that end a gc program that did not ask for them: the shutdown ones and those it
-     * crashes on (TRAP, ABRT, STKFLT, SYS), here by the signal itself, without gc's report.
+     * The signals {@link #ownProcess} takes before the program asks: those of {@link #SHUTDOWN},
+     * which the JVM would answer with an exit status, those of {@link #CRASHES}, whose kernel
+     * default is another end than gc's, and those gc drops whose kernel default ends the process.
+     * (The JVM ignores PIPE and XFSZ itself.)
      */
-    private static final long ENDS_BY_DEFAULT = SHUTDOWN | bits(SIGTRAP, SIGABRT, SIGSTKFLT, SIGSYS);
-    /**
-     * The signals {@link #ownProcess} takes before the program asks: the shutdown ones, which the
-     * JVM would answer with an exit status, and those gc drops whose kernel default ends the
-     * process. (The JVM ignores PIPE and XFSZ itself.)
-     */
-    private static final int[] TAKEN_AT_START = {SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2, SIGALRM, SIGXCPU,
-        SIGVTALRM, SIGIO, SIGPWR};
+    private static final int[] TAKEN_AT_START = {SIGHUP, SIGINT, SIGTERM, SIGTRAP, SIGABRT, SIGSTKFLT, SIGSYS,
+        SIGUSR1, SIGUSR2, SIGALRM, SIGXCPU, SIGVTALRM, SIGIO, SIGPWR};
 
     /** {@code <signal.h>}'s two dispositions that are not handlers. */
     private static final long SIG_DFL = 0;
@@ -134,6 +132,8 @@ public final class Signals {
         }
     }
 
+    private record Receiver(SchedulerCore scheduler, GoroutineHandle goroutine) {}
+
     /** The process's one queue (signal dispositions are process-global); its state is guarded by its own monitor. */
     static final Signals SIGNALS = new Signals();
 
@@ -150,8 +150,8 @@ public final class Signals {
      * again (gc's {@code fwdSig}).
      */
     private long stopIgnores;
-    /** The goroutine parked in {@link #recv}, if any. */
-    private GoroutineHandle receiver;
+    /** The goroutine in {@link #recv} with nothing to take, if any; its program may have ended since. */
+    private Receiver receiver;
     /** A signal taken by {@link #recv} whose receiver has not asked for the next one yet. */
     private boolean handling;
 
@@ -169,12 +169,13 @@ public final class Signals {
 
     /** HotSpot's reading of {@code _JAVA_SR_SIGNUM} ({@code SR_initialize}): SIGUSR2 if unset or unfit. */
     static int suspendSignal(String variable) {
-        try {
-            int sig = variable == null ? SIGUSR2 : Integer.parseInt(variable);
-            return sig > SIGSEGV && sig < NSIG ? sig : SIGUSR2;
-        } catch (NumberFormatException e) {
+        // Digits, or 0x and hexadecimal digits; no sign, blank or unit.
+        if (variable == null || !variable.matches("[0-9]{1,9}|0[xX][0-9a-fA-F]{1,7}")) {
             return SIGUSR2;
         }
+        boolean hex = variable.startsWith("0x") || variable.startsWith("0X");
+        int sig = hex ? Integer.parseInt(variable.substring(2), 16) : Integer.parseInt(variable);
+        return sig > SIGSEGV && sig < NSIG ? sig : SIGUSR2;
     }
 
     /** The JVM's name of {@code sig}; null for numbers without one. */
@@ -200,7 +201,7 @@ public final class Signals {
     /**
      * gc's startup dispositions where the JVM's differ in what survives, for a JVM that runs Go
      * programs as its process: a signal gc drops does not end the program when nobody asked for
-     * it, and HUP, INT and TERM end it by the signal, not by an exit status. (An inherited ignore
+     * it, and one that ends a gc program ends this one the same way, where the JVM allows. (An inherited ignore
      * needs nothing here: the launcher stub is a gc binary, whose exec hands on only the {@link
      * #INHERITABLE} ones, and the JDK keeps an ignore of HUP and INT.)
      */
@@ -421,9 +422,11 @@ public final class Signals {
      * default disposition back, by libc (the JDK's own {@code Signal.raise} refuses a signal that
      * has no Java handler), and the signal re-sent.
      */
-    private static void dieOf(int sig) {
+    static void dieOf(int sig) {
         try {
-            ProcessHalt.beforeSignalDeath();
+            ProcessHalt.writeResults();
+        } catch (RuntimeException e) {
+            e.printStackTrace(); // the death must still happen
         } finally {
             raiseByDefault(sig);
         }
@@ -432,42 +435,60 @@ public final class Signals {
     private static void raiseByDefault(int sig) {
         setNative(sig, SIG_DFL);
         try {
-            int rc = (int) Libc.RAISE.invokeExact(sig);
-            throw new IllegalStateException("raise(" + sig + ") with the default disposition returned " + rc);
-        } catch (RuntimeException e) {
-            throw e;
+            int unused = (int) Libc.RAISE.invokeExact(sig);
         } catch (Throwable t) {
             throw new IllegalStateException("raise(" + sig + ") downcall failed", t);
         }
+        // Still here: the kernel drops a defaulted signal of a container's first process (or this
+        // thread blocks it). gc's dieFromSignal exits with this status then.
+        Runtime.getRuntime().halt(128 + sig);
+    }
+
+    /** gc's end for a signal of {@link #CRASHES}: its report's first line (no goroutine dump), status 2. */
+    private static void crash(int sig) {
+        ProcessHalt.report(switch (sig) {
+            case SIGTRAP -> "SIGTRAP: trace trap";
+            case SIGABRT -> "SIGABRT: abort";
+            case SIGSTKFLT -> "SIGSTKFLT: stack fault";
+            case SIGSYS -> "SIGSYS: bad system call";
+            default -> throw new IllegalStateException("gc does not crash on signal " + sig);
+        });
+        ProcessHalt.halt(2);
     }
 
     /**
      * The JVM handler: queue the signal and wake the receiver (dispatcher thread). A signal that
      * is not wanted (never asked for, or the handler was still installed when {@code
-     * signal_disable} ran) takes gc's default action: those of {@link #ENDS_BY_DEFAULT} end the
-     * program by their own signal unless ignored; the rest are dropped.
+     * signal_disable} ran) takes gc's default action unless ignored: those of {@link #SHUTDOWN}
+     * end the program by their own signal, those of {@link #CRASHES} with status 2; the rest are
+     * dropped.
      */
-    private void deliver(int sig) {
-        GoroutineHandle g;
-        boolean die;
+    void deliver(int sig) {
+        Receiver woken = null;
+        boolean unwanted;
         synchronized (this) {
-            if ((wanted & bit(sig)) == 0) {
-                // Stop may have put the ignore back after the signal was already on its way.
-                die = (ENDS_BY_DEFAULT & ~(ignored | stopIgnores) & bit(sig)) != 0;
-                g = null;
-            } else {
-                die = false;
+            // Stop may have put the ignore back after the signal was already on its way.
+            unwanted = ((wanted | ignored | stopIgnores) & bit(sig)) == 0;
+            if ((wanted & bit(sig)) != 0) {
                 pending |= bit(sig);
-                g = receiver;
+                woken = receiver;
                 receiver = null;
             }
         }
-        if (die) {
+        if (unwanted && (SHUTDOWN & bit(sig)) != 0) {
             dieOf(sig);
+        } else if (unwanted && (CRASHES & bit(sig)) != 0) {
+            crash(sig);
         }
-        if (g != null) {
-            SchedulerCore.current().unpark(g);
+        if (woken != null) {
+            // Its own scheduler: a program that has ended wakes nothing, and none may be installed.
+            woken.scheduler.unpark(woken.goroutine);
         }
+    }
+
+    /** Whether a goroutine of {@code scheduler} is the registered receiver (tests wait for it). */
+    synchronized boolean receives(SchedulerCore scheduler) {
+        return receiver != null && receiver.scheduler == scheduler;
     }
 
     /** {@code signal_recv}: the lowest pending signal, parking the goroutine until there is one. */
@@ -487,10 +508,11 @@ public final class Signals {
                     handling = true;
                     return sig;
                 }
-                if (receiver != null) {
+                // One left by a program that ended gives way (contexts share the queue).
+                if (receiver != null && receiver.scheduler == sched) {
                     throw new IllegalStateException("signal_recv: a second receiver");
                 }
-                receiver = sched.currentGoroutine();
+                receiver = new Receiver(sched, sched.currentGoroutine());
             }
             // A wake between the registration and the park is kept by the scheduler.
             sched.parkCurrent(null, ParkReason.NETPOLL, "signal wait");

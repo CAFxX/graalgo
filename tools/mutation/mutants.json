@@ -643,7 +643,7 @@
    "class": "lost wakeup (signals)",
    "file": "internal/backend/truffle/src/main/java/graalgo/syscall/Signals.java",
    "description": "A delivered signal is queued but the goroutine parked in signal_recv is never unparked: signal.Notify never sends.",
-   "old": "        if (g != null) {\n            SchedulerCore.current().unpark(g);\n        }",
+   "old": "            woken.scheduler.unpark(woken.goroutine);",
    "new": "",
    "kill": [
     "m1d:test/m1d/programs/sys_signal.go"

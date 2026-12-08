@@ -243,21 +243,25 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
     of a real-time signal (BUG-0255). `Ignore` of SIGILL, SIGBUS, SIGFPE or
     SIGSEGV is recorded, but one sent by `kill` still crashes the JVM.
   - A SIGQUIT nobody ignored prints the JVM's thread dump on standard output
-    and the program goes on (gc: goroutine dump, exit 2). SIGILL, SIGTRAP,
-    SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSTKFLT and SIGSYS sent by `kill` and
-    not asked for end the program by the signal or with the JVM's crash
-    report, without gc's report and status 2.
+    and the program goes on (gc: goroutine dump, exit 2). SIGILL, SIGBUS,
+    SIGFPE and SIGSEGV sent by `kill` end the program with the JVM's crash
+    report; SIGTRAP, SIGABRT, SIGSTKFLT and SIGSYS not asked for end it with
+    status 2 and the first line of gc's report, without its goroutine dump.
   - A real-time signal nobody asked for ends the program (BUG-0285). 61 and
     62 are the JVM's: 62 does nothing, and a 61 sent by `kill` does nothing
     but make the JVM print a warning on standard output.
   - An embedding host keeps its own dispositions: nothing is taken before the
     program asks, and `Notify` of SIGUSR2 is a fatal error unless the host's
     JVM was started with `_JAVA_SR_SIGNUM=61` (as
-    `graalgo-bundle-run --host` does).
+    `graalgo-bundle-run --host` does). A handler of the host's that the
+    program took is not put back by `Stop` or `Reset`: the signal then has
+    gc's default, which for SIGHUP, SIGINT, SIGTERM, SIGTRAP, SIGABRT,
+    SIGSTKFLT and SIGSYS ends the host process.
 
   A program run as its own process starts with gc's dispositions: a signal gc
-  drops is dropped, and SIGHUP, SIGINT and SIGTERM end it by the signal (a
-  flight recording with a file name is written first). A process started with
+  drops is dropped, and SIGHUP, SIGINT and SIGTERM end it by the signal. A
+  flight recording with a file name is written however the program ends
+  (SIGKILL and the JVM's crashes apart). A process started with
   SIGHUP or SIGINT ignored (`nohup`) keeps them ignored until `Notify` asks,
   as under gc.
 - **`runtime.LockOSThread`** has no effect: no Go-visible state is

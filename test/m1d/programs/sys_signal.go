@@ -87,14 +87,10 @@ func dispositions() {
 	}
 }
 
-// received is the number of the signal c is handed.
+// received is the number of the signal c is handed (a lost one hangs the run:
+// the harness's timeout bounds it).
 func received(c chan os.Signal) int {
-	select {
-	case s := <-c:
-		return int(s.(syscall.Signal))
-	case <-time.After(10 * time.Second): // only bounds a failure
-		return -1
-	}
+	return int((<-c).(syscall.Signal))
 }
 
 // delivered sends each signal a program can take to itself: asked for, it is
@@ -142,12 +138,12 @@ func profiled() {
 	signal.Stop(c)
 	fmt.Println("profiled: unsent SIGUSR2", len(c), len(keep))
 	syscall.Kill(syscall.Getpid(), syscall.SIGINT)
-	time.Sleep(10 * time.Second) // only bounds a failure
+	time.Sleep(time.Hour) // the harness's timeout bounds a failure
 	fmt.Println("profiled: outlived SIGINT")
 }
 
-// brokenPipe has a standard output nobody reads. It ends by a SIGTRAP let go
-// again by Stop.
+// brokenPipe has a standard output nobody reads. It ends by a SIGABRT nobody
+// asked for, with status 2.
 func brokenPipe() {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, syscall.SIGPIPE)
@@ -157,11 +153,9 @@ func brokenPipe() {
 	signal.Ignore(syscall.SIGPIPE)
 	_, err = os.Stdout.WriteString("lost\n")
 	fmt.Fprintln(os.Stderr, "pipe: ignored,", err)
-	signal.Notify(c, syscall.SIGTRAP)
-	signal.Stop(c)
-	syscall.Kill(syscall.Getpid(), syscall.SIGTRAP)
-	time.Sleep(10 * time.Second) // only bounds a failure
-	fmt.Fprintln(os.Stderr, "pipe: outlived SIGTRAP")
+	syscall.Kill(syscall.Getpid(), syscall.SIGABRT)
+	time.Sleep(time.Hour) // the harness's timeout bounds a failure
+	fmt.Fprintln(os.Stderr, "pipe: outlived SIGABRT")
 }
 
 // stopped asks for SIGTERM and lets it go again.
@@ -194,28 +188,29 @@ func selfExec() {
 	exe, err := os.Executable()
 	st, serr := os.Stat(exe)
 	fmt.Println("executable", filepath.Base(exe), filepath.IsAbs(exe), err, serr == nil && st.Mode().IsRegular())
-	out, err := exec.Command("/bin/sh", "-c", `trap '' HUP INT QUIT USR1 PIPE TERM CONT TSTP; exec "$0" child`, exe).CombinedOutput()
-	fmt.Print(string(out))
-	fmt.Println("self exec", err)
-	out, err = exec.Command(exe, "stopped").CombinedOutput()
-	fmt.Print(string(out))
-	fmt.Println("self exec", err)
-
-	// A flight recording for graalgo's JVM; gc reads no such variable.
 	dir, err := os.MkdirTemp("", "sys_signal")
 	if err != nil {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
-	recording := filepath.Join(dir, "profiled.jfr")
-	cmd := exec.Command(exe, "profiled")
-	cmd.Env = append(os.Environ(), "GRAALGO_JAVA_OPTS="+os.Getenv("GRAALGO_JAVA_OPTS")+
-		" -Xlog:jfr*=off -XX:StartFlightRecording=settings=profile,filename="+recording)
-	out, err = cmd.CombinedOutput()
+	// recorded runs cmd under a flight recording of graalgo's JVM (gc reads no
+	// such variable) and reports that one which was written survived the end.
+	recorded := func(name string, cmd *exec.Cmd) {
+		recording := filepath.Join(dir, name+".jfr")
+		cmd.Env = append(os.Environ(), "GRAALGO_JAVA_OPTS="+os.Getenv("GRAALGO_JAVA_OPTS")+
+			" -Xlog:jfr*=off -XX:StartFlightRecording=settings=profile,filename="+recording)
+		out, err := cmd.CombinedOutput()
+		fmt.Print(string(out))
+		fmt.Println("self exec", err)
+		st, serr := os.Stat(recording)
+		fmt.Println("recording kept", errors.Is(serr, os.ErrNotExist) || serr == nil && st.Size() > 0)
+	}
+	// One that ends by returning, one by a signal.
+	recorded("child", exec.Command("/bin/sh", "-c", `trap '' HUP INT QUIT USR1 PIPE TERM CONT TSTP; exec "$0" child`, exe))
+	out, err := exec.Command(exe, "stopped").CombinedOutput()
 	fmt.Print(string(out))
 	fmt.Println("self exec", err)
-	st, serr = os.Stat(recording)
-	fmt.Println("recording kept", errors.Is(serr, os.ErrNotExist) || serr == nil && st.Size() > 0)
+	recorded("profiled", exec.Command(exe, "profiled"))
 
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -223,13 +218,13 @@ func selfExec() {
 	}
 	r.Close()
 	var report strings.Builder
-	cmd = exec.Command(exe, "pipe")
+	cmd := exec.Command(exe, "pipe")
 	cmd.Stdout, cmd.Stderr = w, &report
 	err = cmd.Run()
 	w.Close()
-	said, _, _ := strings.Cut(report.String(), "SIGTRAP: trace trap") // gc's crash report
+	said, _, crashed := strings.Cut(report.String(), "SIGABRT: abort") // then gc's goroutine dump
 	fmt.Print(said)
-	fmt.Println("pipe: ended", err != nil)
+	fmt.Println("pipe: ended", crashed, err)
 }
 
 func main() {
