@@ -1,5 +1,5 @@
 // reflect_probe.go — the reflect API surface, one check per line (the abi-spike
-// probe test/spikes/abi/reflectprobe, 126 checks): types, method tables,
+// probe reflectprobe, 126 checks): types, method tables,
 // run-time-made types, fields, sets, maps, channels, Value.Call, MakeFunc,
 // method values, Select, DeepEqual. panic.unexported-set's message names the
 // calling reflect method through runtime.Callers (BUG-0047, fixed by

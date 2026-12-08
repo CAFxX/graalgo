@@ -67,7 +67,6 @@ FINE = [
     ('test/lib/x.py', 'subprocess.run("go test -count=1 ./a", shell=True)\n'),
     ('test/lib/test_x.py', 'run([go, "test"])\n'),
     ('tools/blob', 'go test ./a\n'),
-    ('docs/archive/x.sh', 'go test ./...\n'),
     ('README.md', 'go test ./...\n'),
 ]
 

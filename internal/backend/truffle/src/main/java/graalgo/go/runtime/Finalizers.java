@@ -20,7 +20,7 @@ import java.util.WeakHashMap;
 
 /**
  * Finalizers and cleanups of one process (gc's {@code mfinal.go}, {@code mcleanup.go}; G3 of
- * docs/archive/m3-plan.md): {@code runtime.SetFinalizer}, {@code runtime.AddCleanup},
+ * the M3 plan): {@code runtime.SetFinalizer}, {@code runtime.AddCleanup},
  * {@code Cleanup.Stop} and what {@code runtime.GC} owes them.
  *
  * <p><b>Detection.</b> Go objects are JVM objects and the JVM collector is the Go collector

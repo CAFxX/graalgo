@@ -3,7 +3,10 @@
 **Date:** 2026-11-20
 **Status:** **PROPOSED** (lane `docs-map`, `wt/docs/map`); stage 1
 accepted by the coordinator and done 2026-11-25 (m3-plan D0); the later
-stages are still for the owner's decision.
+stages are still for the owner's decision. Amended 2026-12-08: the
+archived trees of stage 1, the Phase-5 survey (stage 4) and the ABI spike
+prototypes were deleted, not kept or moved
+([where they live](../../REPO_STRUCTURE.md#removed-material)).
 **Scope:** every top-level and second-level directory;
 [REPO_STRUCTURE.md](../../REPO_STRUCTURE.md), [MAP.md](../../MAP.md),
 [toolexec-design.md](../../arch/toolexec-design.md) §9.1 (M3 delete
@@ -32,7 +35,7 @@ The owner: "it's always difficult to know where things are". Measured on
    v1-era `test/corpus` holds the stderr normalizer every new-path gate
    uses (`lifecycle/normalize.py`).
 4. **docs/arch mixes current design with history**: of 609 files, 9 are
-   current; `phases/`, `reviews/` (254 files), `spikes/` (317), `research/`,
+   current; `phases/`, `reviews/` (254 files), `spikes/` (317), research/,
    FEASIBILITY, PHASES, frontend-v1/v2 are archive.
 5. **§9.1 misses v1-driven pieces outside the deleted directories** (found
    by grepping for `graalgo-sync-run`, `graalgo-run`, `P3SyncMain`,
@@ -92,7 +95,7 @@ refer to the migration table below; "=" means unchanged):
 | internal/backend/interop, graalgo-run, graalgo-sync-run | deleted | 2 |
 | internal/frontend, the v1 driver and vet packages | deleted (driver, vet: done) | 2 |
 | requirements | = | — |
-| research/phase5-opt-survey | docs/archive/research | 4 |
+| research/phase5-opt-survey | deleted 2026-12-08 | 4 |
 | stdlib/fork, stdlib/patches | = | — |
 | test/m1a, test/m1r, test/m1c, test/m1w13, test/imgcheck | test/lang, test/std, test/sys, test/unsafe, test/descriptors | 3c |
 | test/differential, test/snapshots | test/conformance (harness, registers, snapshots) | 2 (re-point), 3c |
@@ -100,7 +103,7 @@ refer to the migration table below; "=" means unchanged):
 | test/jit | test/pe (re-pointed to bundles at m3-plan D3) | 2, 3c |
 | test/e2e | = (re-pointed to the launcher) | 2 |
 | test/fuzz, test/bench, test/regression, test/java, test/lib | = (bench `run.sh` deleted at m3-plan D3) | 2 |
-| test/spikes | docs/archive/spikes-abi once abi-spike residual risks close | 4 |
+| test/spikes | deleted 2026-12-08 | 4 |
 | tools/gate1, tools/fuzz | deleted (tools/fuzz superseded by test/fuzz) | 2 |
 | tools/fuzz-soak, tools/mutation, tools/godebug-diff, tools/run_stdlib_gate.sh | m3-plan D3: tools/mutation, tools/godebug-diff re-pointed to the new path; tools/fuzz-soak, run_stdlib_gate.sh deleted | 2 |
 | tools/stdlib-fork, stdlib-vendor, stdlib-linkdiff, stdlib-excl | kept if the upgrade runbook (WP-UPG1/2) uses them, else archived | 2 |
@@ -114,12 +117,12 @@ churn, low value; reconsider only after M3 if `graalgo.go` reads oddly.
 | Stage | When | What | Breaks (must be fixed in the same commit) | Verify |
 |---|---|---|---|---|
 | 0 | **done now** (this lane) | [MAP.md](../../MAP.md), README with status per directory, status labels in REPO_STRUCTURE | nothing | `make check-repo` |
-| 1 | **done** 2026-11-25 (m3-plan D0; accepted by the coordinator) | `git mv` the archive docs (`phases/`, `reviews/`, `spikes/`, `research/`, FEASIBILITY, PHASES, frontend-v1/v2, and `docs/spec`, now moved) into [docs/archive/](../../archive/); the lifecycle corpus's `normalize.py` → [test/lib/](../../../test/lib/normalize.py) (moved) | links in live docs (SPEC, toolexec-design, abi-spike, ADR-0003/0011/0013, freeze-stub); `ARCHIVED` in [check_doc_paths.py](../../../.github/scripts/check_doc_paths.py); `HISTORICAL` in [check_gg_ids.py](../../../.github/scripts/check_gg_ids.py); normalize.py's 6 callers (test/m1a,m1r,m1c,m1w13 `run.sh`, test/fuzz/setup.sh, girinterp `harness_test.go`) | `make check-repo`; `make test-m1a test-m1r`; `git diff -M --stat` = pure renames + path edits |
+| 1 | **done** 2026-11-25 (m3-plan D0; accepted by the coordinator) | `git mv` the archive docs (`phases/`, `reviews/`, `spikes/`, `research/`, FEASIBILITY, PHASES, frontend-v1/v2, and `docs/spec`, now moved) into docs/archive/; the lifecycle corpus's `normalize.py` → [test/lib/](../../../test/lib/normalize.py) (moved) | links in live docs (SPEC, toolexec-design, abi-spike, ADR-0003/0011/0013, freeze-stub); `ARCHIVED` in [check_doc_paths.py](../../../.github/scripts/check_doc_paths.py); `HISTORICAL` in [check_gg_ids.py](../../../.github/scripts/check_gg_ids.py); normalize.py's 6 callers (test/m1a,m1r,m1c,m1w13 `run.sh`, test/fuzz/setup.sh, girinterp `harness_test.go`) | `make check-repo`; `make test-m1a test-m1r`; `git diff -M --stat` = pure renames + path edits |
 | 2 | **at M3 (W11)** | §9.1 deletions **plus** the item-5 gaps above (re-point or delete each); the launcher replaces the v1 driver (done, m3-plan D4: built from internal/toolexec until stage 3a moves it) | Makefile targets `gen-synth`, `test-v2`, `test-p3frontend`, `gate1*`, `graalgo`, `test-ci`/`test-jit`, `bench`, `fast-run`, `snapshot-check` (backend config); workflows `fuzz-soak.yml`, `stdlib-gate.yml`, `mutation.yml`, `conformance.yml` (path filters); allowlists and budgets of §9.1 | `make all` green; the M3 gate of toolexec-design §8 |
 | 3a | right after M3 | `internal/toolexec` → `compiler/` + `cmd/` | ~40 code files name `internal/toolexec` (Makefile, `test/lib/toolexec.sh`, every `test/*/run.sh`, `go generate` output paths, check_layering.py, `conformance.yml`), the module path `graalgo-toolexec` | `make all`; `git status` clean after it |
 | 3b | after 3a | `internal/backend/{truffle,gir}` + `graalgo-bundle-run` → `runtime/` | ~22 code files (Makefile, the stub's runner lookup, `intrinsics/gen` and `syscalls/gen` output paths, `check_offheap`/`check_duplicate_fqn`/layering scripts, `large_files_allowlist.txt`, `ratchet_budget.json` keys, pinned-jar checksum gate) | `make all`; ratchet budgets unchanged after `--update` |
 | 3c | after 3b | test renames (table above) | Makefile targets (`test-m1a` → `test-lang` …, old names kept one release as aliases), `M1A_PROGRAMS`-style variables, AGENTS.md §2, `known.txt`/exclusion paths, `.github/workflows/ci.yml` | same pass counts per gate before and after |
-| 4 | later | `research/` → archive when Phase-5 work closes; drop `internal/` if empty | doc links | `make check-repo` |
+| 4 | later | drop `internal/` if empty (the `research/` move was superseded by its deletion, 2026-12-08) | doc links | `make check-repo` |
 
 Each stage is one lane, rebased on a master with no other lane mid-flight
 in the touched paths; the first commit of a stage is the `git mv` only, the

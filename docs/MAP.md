@@ -72,7 +72,7 @@ compiled from upstream's source on graalgo's runtime fork.
 
 | Name | Meaning | Defined in |
 |---|---|---|
-| M0–M5 | toolexec milestones; **M3** = cutover to the one pipeline ([m3-plan.md](archive/m3-plan.md)) | [toolexec-design.md](arch/toolexec-design.md) §8 |
+| M0–M5 | toolexec milestones; **M3** = cutover to the one pipeline (the M3 plan, [removed](REPO_STRUCTURE.md#removed-material)) | [toolexec-design.md](arch/toolexec-design.md) §8 |
 | `test/m1a` | gate of M1a: the whole language, programs that import nothing | [test/m1a/](../test/m1a/README.md) |
 | `test/m1r` | gate of M1r: the runtime floor (registry, pointers, descriptors, first syscalls) — upstream std source | [test/m1r/](../test/m1r/README.md) |
 | `test/m1c` | gate of M1c: `sync` semaphores, `internal/bytealg`, `time`, syscall executor | [test/m1c/](../test/m1c/README.md) |
@@ -89,7 +89,7 @@ compiled from upstream's source on graalgo's runtime fork.
 | `ADR-NNNN` | architecture decision records | [docs/dev/adr/](dev/adr/) |
 | DV1–DV6 | launcher deviations with retirement triggers | [ADR-0010](dev/adr/ADR-0010-launcher-deviations.md) |
 | `wt/<area>/<lane>` | lane branch, worktree `<repo>/.worktrees/<lane>` (gitignored) | [AGENTS.md](../AGENTS.md) §4 |
-| `phase1/`, `phase2/`, `wave1/`… | research-era names of [test/corpus/](../test/corpus/README.md) directories | [REPO_STRUCTURE.md](REPO_STRUCTURE.md) |
+| `phase1/`, `phase2/` | research-era names of [test/corpus/](../test/corpus/README.md) directories | [REPO_STRUCTURE.md](REPO_STRUCTURE.md) |
 
 ## Docs: what is current
 
@@ -103,12 +103,8 @@ packages, test matrix), [abi-spike.md](arch/abi-spike.md),
 [tstring-bytecode-study.md](arch/tstring-bytecode-study.md) (WP-TR-AUDIT-12:
 TruffleString and Bytecode DSL go/no-go, ADR-0021/0022 proposed),
 [dev/](dev/).
-History (read for context only), all under [docs/archive/](archive/)
-(ADR-0017 stage 1): [FEASIBILITY.md](archive/FEASIBILITY.md),
-[PHASES.md](archive/PHASES.md), [phases/](archive/phases/), [reviews/](archive/reviews/),
-[spikes/](archive/spikes/), [research/](archive/research/), [spec/](archive/spec/),
-[frontend-v1.md](archive/frontend-v1.md), [frontend-v2.md](archive/frontend-v2.md),
-[m3-plan.md](archive/m3-plan.md) (M3 readiness and deletion steps),
-[non-scalar-specialization-audit.md](archive/non-scalar-specialization-audit.md);
+Proposals and design notes (not what is built):
 [build-artifact-native-image.md](arch/build-artifact-native-image.md),
-[research/](../research/) (Phase-5 survey).
+[htm-lock-elision.md](arch/htm-lock-elision.md).
+History (the research-era docs, spikes and survey) is not in the tree:
+[REPO_STRUCTURE.md](REPO_STRUCTURE.md#removed-material) says where it lives.

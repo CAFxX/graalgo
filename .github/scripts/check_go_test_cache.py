@@ -45,8 +45,6 @@ def language(path, text):
     """'shell', 'python', or None when the file at repo path `path` holds no
     gate's invocation."""
     name = os.path.basename(path)
-    if path.startswith('docs/archive/'):
-        return None
     if name == 'Makefile' or name.endswith(('.mk', '.sh')):
         return 'shell'
     if path.startswith('.github/') and name.endswith(('.yml', '.yaml')):

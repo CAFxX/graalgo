@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Doc-path existence gate (make check-repo).
 
-Every repo path written in a live (non-archived) markdown doc must exist.
+Every repo path written in a tracked markdown doc must exist.
 check_markdown_links.py already checks [links](...); this gate checks the
 *backticked* paths (`internal/foo/bar.go`) that links do not cover — the
 kind of claim that silently rots when code moves ("the IR lives in
@@ -22,11 +22,6 @@ is "(planned)", or that it was removed/deleted/renamed/moved/retired/
 superseded (historical mentions are legitimate; claims of existence are
 not).
 
-EXEMPT lists (doc, token) pairs in docs this lane may not edit (owned by
-another lane); each names its owner and is removed when fixed there.
-
-Archived trees (history, not claims about today) are skipped: see ARCHIVED.
-
 Requirements too: the statement, rationale and verification_plan of every
 live requirement (requirements/*.yaml whose status is not superseded or
 retired: those are history) name test files and scripts as bare tokens
@@ -45,14 +40,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-ARCHIVED = (
-    "docs/archive/", "research/",
-    "test/corpus/",  # per-wave run logs of the research era
-)
-EXEMPT = {
-    # owner: spec-reconcile lane (SPEC.md); should read docs/archive/research/T1-*.md
-    ("docs/arch/SPEC.md", "research/T1"),
-}
 TOP = ("cmd/", "internal/", "docs/", "test/", "tools/", "stdlib/",
        "requirements/", "research/", ".github/")
 ROOT_FILES = ("Makefile", "README.md", "AGENTS.md", "go.mod")
@@ -102,11 +89,11 @@ def candidate(tok):
     return None
 
 
-def live_docs(root):
+def tracked_docs(root):
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "*.md"],
                          check=True, capture_output=True).stdout.decode()
     for rel in out.split("\0"):
-        if rel and not rel.startswith(ARCHIVED):
+        if rel:
             yield rel
 
 
@@ -128,8 +115,6 @@ def check_doc(root, rel, text):
             if (root / clean).exists() or (base / clean).exists():
                 continue
             if not tok.startswith(("./", "../")) and is_std(tok):
-                continue
-            if (rel, tok) in EXEMPT:
                 continue
             errors.append(f"{rel}:{n}: `{tok}` does not exist (mark it \"(planned)\" if it is)")
     return errors
@@ -187,7 +172,7 @@ def requirement_files(root):
 def scan(root, docs=None):
     root = Path(root)
     errors = []
-    for rel in (docs if docs is not None else live_docs(root)):
+    for rel in (docs if docs is not None else tracked_docs(root)):
         p = root / rel
         if p.is_file():
             check = check_requirement if rel.endswith(".yaml") else check_doc

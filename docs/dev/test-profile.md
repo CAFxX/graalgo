@@ -277,7 +277,7 @@ The other gates moved with the host's load. `make pre-land` as a whole took
 1154 s (conformance 271 s, since the change touches its paths, and
 `coverage` included). Weekly: `test-java-slow` is 5 classes, 46 s wall /
 68 s CPU, none quarantined; v1's slow classes (most of the 437 s of
-[m3-plan.md §4](../archive/m3-plan.md)) are gone. The CI file keeps its
+m3-plan.md §4) are gone. The CI file keeps its
 numbers, less the deleted gates' rows, until a green run re-records it.
 
 ## test-examples (2026-12-07, lane fix-gate-cost)

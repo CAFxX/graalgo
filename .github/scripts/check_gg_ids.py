@@ -13,10 +13,10 @@ Second rule (a recurring error class): a SUPERSEDED or RETIRED id
 the citation is marked as history — the line or an adjacent line says
 supersede(d)/retired/history/re-issued/formerly/"now GG-…" — or the file is
 a historical record (HISTORICAL: the registry itself, ADRs,
-the SPEC's own amendment trail; the archived dated SPEC extract is skipped).
+the SPEC's own amendment trail).
 
-Skipped: test fixtures that cite fake ids on purpose (FIXTURES), the archived research-era trees (ARCHIVED), which cite ids that
-were renumbered before the registry was frozen, and binary files. An id
+Skipped: test fixtures that cite fake ids on purpose (FIXTURES) and binary
+files. An id
 inside a range ("GG-0039–0043") is checked only at its literal endpoints.
 
 Usage: check_gg_ids.py [repo-root]
@@ -31,7 +31,6 @@ ID = re.compile(r"\bGG-(?:[A-Z]+-)?\d{4}\b")
 # Test fixtures that cite fake ids on purpose (the req CLI's own tests
 # and this gate's test).
 FIXTURES = re.compile(r"^(tools/req/.*_test\.go|\.github/scripts/test_check_gg_ids\.py)$")
-ARCHIVED = ("docs/archive/", "research/")
 
 
 HISTORICAL = ("requirements/", "docs/dev/adr/", "docs/arch/SPEC.md")
@@ -52,7 +51,7 @@ def tracked(root):
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
                          check=True, capture_output=True).stdout.decode()
     return [p for p in out.split("\0")
-            if p and not p.startswith(ARCHIVED) and not FIXTURES.match(p)]
+            if p and not FIXTURES.match(p)]
 
 
 def scan(root, files=None):

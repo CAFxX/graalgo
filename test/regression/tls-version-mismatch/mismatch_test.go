@@ -6,7 +6,7 @@
 // A TLS 1.3-only client against a TLS 1.2-only server, over net.Pipe: the
 // backend has no sockets yet (m3-plan G7). A reintroduced hang is a deadlock
 // or runs into test-regression's -timeout.
-// Cert fixtures copied verbatim from test/corpus/wave3/crypto/tls/01_handshake.go.
+// The certificate fixtures are test-only, self-signed values.
 package tlsversionmismatch
 
 import (

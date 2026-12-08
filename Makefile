@@ -39,8 +39,7 @@
 #               stdlib fork's exclusion list (tools/stdlib-excl), every
 #               gate directory's test_*.py, no gate `go test` under cmd/go's
 #               result cache, markdown links, `tools/req`'s
-#               tests + `lint`); vet-spikes (go vet of the test/spikes/abi
-#               probe modules)
+#               tests + `lint`)
 #     test-pin-smoke
 #               the pin-audit smoke (P2-M7, GG-0057; ~1.5 min): the whole
 #               scheduler/runtime suite (SchedTestRunner, fast and slow
@@ -157,7 +156,7 @@
 #   `make mutation` — the new path's mutation oracle (tools/mutation, m3-plan G6):
 #   each mutant of tools/mutation/mutants.json must turn the per-push
 #   differential gates red; nightly (mutation.yml). `make stdlib-gate` —
-#   the 468 test/corpus programs with imports vs gc against
+#   the test/corpus programs with imports vs gc against
 #   test/corpus/std-register.tsv; manual (stdlib-gate.yml, BUG-0033).
 #
 
@@ -206,7 +205,7 @@ GENERATED_EXTERNAL := test/imgcheck/corpus.go
 
 GO ?= $(HOME)/tools/go/bin/go
 
-.PHONY: all generate build graalgo check check-repo vet-spikes test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-m1d-slow test-java-timing java-test-classes java-test-lists-check test-regression test-examples test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-report coverage-java-unit
+.PHONY: all generate build graalgo check check-repo test-pin-smoke test-ci test-jit bench test-java-fast test-java-slow test-typeparam test-m1d-slow test-java-timing java-test-classes java-test-lists-check test-regression test-examples test-toolexec test-gir test-m1a bench-m1a bench-suite bench-realistic bench-goroutines bench-spawn-flat pe-report pe-check-m1a test-m1r test-m1c test-m1d test-gotest test-gotest-std test-goroutine-modes test-m1w13 fuzz-newpath check-links-external test-diffharness test-conformance test-conformance-affected pre-land goroot test clean snapshot snapshot-check mutation stdlib-gate fast-build fast-test test-imgcheck test-times quick coverage coverage-report coverage-java-unit
 
 all: generate build snapshot-check check test-pin-smoke test-toolexec test-gir test-ci test-java-fast test-regression test-examples test-m1a pe-check-m1a test-m1w13 test-imgcheck test-m1r test-m1c test-m1d test-gotest test-goroutine-modes
 
@@ -237,7 +236,6 @@ check: java-test-classes
 	python3 .github/scripts/test_check_no_dead_paths.py
 	python3 .github/scripts/check_no_dead_paths.py
 	$(MAKE) check-repo
-	$(MAKE) vet-spikes
 
 # The pin-audit smoke (Makefile header; internal/backend/truffle's
 # pin-smoke): the scheduler/runtime suite in thread mode under
@@ -245,15 +243,6 @@ check: java-test-classes
 # test-java-fast (gates.py never runs them at once).
 test-pin-smoke: build java-test-classes
 	$(MAKE) -C internal/backend/truffle pin-smoke
-
-# The ABI spike's probe modules (test/spikes/abi/*, abi-spike.md) are built
-# by no other target and would rot silently: vet (which type-checks and
-# compiles) each one here, in `make check`.
-SPIKE_MODULES := $(sort $(dir $(wildcard test/spikes/abi/*/go.mod)))
-vet-spikes:
-	@set -e; test -n "$(SPIKE_MODULES)" || { echo "vet-spikes: no modules found"; exit 1; }; \
-	for m in $(SPIKE_MODULES); do echo "== vet $$m"; \
-	  (cd $$m && GOTOOLCHAIN=local PATH="$(dir $(GO)):$$PATH" $(GO) vet ./...); done
 
 # Repo-wide static gates (no build needed). Each check_*.py has a
 # test_*.py that plants the violation it guards; every test_*.py runs here.
@@ -873,11 +862,11 @@ mutation: build
 
 # The standard-library corpus gate (SPEC §5.3 layer 3; manual:
 # .github/workflows/stdlib-gate.yml): every
-# test/corpus program that imports a package (468; the import-free ones run
+# test/corpus program that imports a package (the import-free ones run
 # per push in test-m1a) through test/m1r/run.sh against gc, judged by
 # test/corpus/std_gate.py against the reviewed register
 # test/corpus/std-register.tsv (DRIFT, STALE and malformed entries fail).
-# ~10 min on one job. STDLIB_GATE_REPORT is the per-program report.
+# ~3 min on one job. STDLIB_GATE_REPORT is the per-program report.
 STDLIB_GATE_REPORT ?= $(CURDIR)/.tmp/stdlib-gate.report
 stdlib-gate: build
 	mkdir -p $(dir $(STDLIB_GATE_REPORT)) && : > $(STDLIB_GATE_REPORT)

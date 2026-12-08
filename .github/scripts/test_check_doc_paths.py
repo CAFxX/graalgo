@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for check_doc_paths.py: a planted backticked path that does not
-exist must fail; existing paths, "(planned)" / historical lines, archived
-docs, fenced code and Go std package names must pass. In a live
+exist must fail; existing paths, "(planned)" / historical lines, fenced code
+and Go std package names must pass. In a live
 requirement (requirements/*.yaml) a bare path in the statement, rationale or
 verification plan that does not exist must fail; superseded/retired records
 (history) and the history list are not checked.

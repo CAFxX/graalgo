@@ -36,7 +36,7 @@ func TestRuleCCreditsOnlyTrackedSources(t *testing.T) {
 		{"README.md", true, false},
 		{"a/notes.txt", true, false},
 		{"a/x.yaml", true, false},
-		{"docs/archive/X.java", true, false},
+		{"docs/arch/X.java", true, false},
 		{"tools/req/x_test.go", true, false},
 		{"requirements/x.go", true, false},
 		{"ESCAPES.md", true, false},

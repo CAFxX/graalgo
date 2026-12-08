@@ -6,7 +6,7 @@
 #   program (caseNN/main.go). Each case is built with gc's `go build` and with
 #   `graalgo build` (the installed launcher), both run at GOMAXPROCS=1 and 4:
 #   byte-identical stdout and equal exit codes. Panic programs: the first
-#   stderr line is compared (wave3 convention).
+#   stderr line is compared.
 #
 # Environment (set by caller or defaults; see test/lib/infra.sh):
 #   GO                gc toolchain (default ~/tools/go/bin/go)
@@ -68,7 +68,7 @@ for c in "${cases[@]}"; do
         infra_check_run "$c@gmp$gmp" "$gr_exit" "$TMPDIR/$c.gr.err"
         cmp -s "$TMPDIR/$c.gc.out" "$TMPDIR/$c.gr.out" || { ok=0; why="$why stdout@gmp$gmp;"; }
         [ "$gr_exit" = "$gc_exit" ] || { ok=0; why="$why exit@gmp$gmp($gr_exit!=$gc_exit);"; }
-        # panic programs: compare first stderr line (wave3 convention)
+        # panic programs: compare first stderr line
         if [ "$gc_exit" -ne 0 ]; then
             gc_line="$(filter_stderr < "$TMPDIR/$c.gc.err" | head -1)"
             gr_line="$(filter_stderr < "$TMPDIR/$c.gr.err" | head -1)"

@@ -22,9 +22,6 @@ from pathlib import Path
 CMD_TARGET = re.compile(r"^[a-z][a-z0-9-]*$")
 RULE = re.compile(r"^([^\s#=:][^=:]*?)\s*:(?![=:])\s*(.*)$")
 MARKER = re.compile(r"^(//|#) Code generated .*DO NOT EDIT")
-# Vendored upstream / archived trees whose generated files are not ours.
-NOT_OURS = ("docs/archive/spikes/",)
-
 
 def logical_lines(text):
     buf = ""
@@ -115,7 +112,7 @@ def check(text, tracked, ignored, file_head):
         if p not in tracked and not ignored(p):
             errors.append(f"generated-files list names '{p}', which is neither tracked nor gitignored (stale)")
     for p in sorted(tracked):
-        if p.startswith(NOT_OURS) or p in gen or p in ext:
+        if p in gen or p in ext:
             continue
         if any(MARKER.match(l) for l in file_head(p)):
             errors.append(f"'{p}' has a 'Code generated ... DO NOT EDIT' header but is not in GENERATED/GENERATED_EXTERNAL")

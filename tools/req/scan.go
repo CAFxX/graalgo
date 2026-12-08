@@ -124,8 +124,8 @@ func isCheckout(root string) bool {
 // verifiesSource reports whether a `verifies:` annotation in rel (a
 // root-relative path) can stand for a verification: only source and test
 // code can. Prose never does — a requirement's own record and history, the
-// docs (the archive's source snapshots included) — and neither do this
-// tool's fixtures.
+// docs (any source kept there included) — and neither do this tool's
+// fixtures.
 func (c *workCtx) verifiesSource(rel string) bool {
 	slash := filepath.ToSlash(rel)
 	for _, prefix := range []string{"docs/", "tools/req/"} {

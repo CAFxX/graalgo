@@ -19,7 +19,7 @@ import (
 
 // Site is one raw system call in the standard library's source, with the
 // argument roles derived from the typed call (abi-spike §2.1; ported from
-// the measurement prototype test/spikes/abi/sysscan).
+// that spike's measurement prototype, sysscan).
 type Site struct {
 	Pos  string // file:line
 	Func string // enclosing function

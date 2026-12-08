@@ -19,9 +19,9 @@ For graalgo, this means GraalVM native-image with Truffle runtime
 compilation embedded, so guest (Go) code still JIT-compiles at run time
 with speculation and deoptimization.
 
-The T6 optimization inventory
-([docs/archive/research/T6-optimization-inventory.md](../archive/research/T6-optimization-inventory.md))
-documents that this is real and shipping:
+The research-era T6 optimization inventory
+([removed](../REPO_STRUCTURE.md#removed-material), as are T7 and FEASIBILITY
+cited below) documents that this is real and shipping:
 
 - Truffle runtime compilation inside a Native Image is demonstrated (Protos
   project, Sept 2026: "native executable with Truffle guest compilation").
@@ -38,7 +38,7 @@ documents that this is real and shipping:
      guest-language node classes.
    - `--enable-native-access` at build time (FFM support is on by default
      since GraalVM 25).
-   - Closed-world-friendly code: no runtime reflection scanning (see T7).
+   - Closed-world-friendly code: no runtime reflection scanning (T7).
 
 2. **Truffle language registration** for native-image:
    - The language must be registered via `TruffleLanguage.Registration`
@@ -52,13 +52,13 @@ documents that this is real and shipping:
      `native-image` on the backend + embedded program, producing a
      self-contained ELF binary.
    - Build time is minutes-scale (vs `go build`'s seconds); a build
-     cache is required for the drop-in story (see T6 §5).
+     cache is required for the drop-in story.
 
 4. **Isolates** (Phase 5 `graalgo/x`):
    - Isolates are native-image-only. In pure-JIT mode the fallback is
      polyglot `Context`s in one shared heap (weaker isolation).
    - See [docs/arch/SPEC.md](SPEC.md) §583 and
-     [docs/archive/research/T7-jvm-integration.md](../archive/research/T7-jvm-integration.md).
+     the T7 JVM-integration study.
 
 ### Non-goals for the launcher binary
 
@@ -74,10 +74,5 @@ not grow into a poor man's native-image:
 
 ## References
 
-- [T6 optimization inventory](../archive/research/T6-optimization-inventory.md) —
-  hybrid mode existence proof, build-time costs.
-- [T7 JVM integration](../archive/research/T7-jvm-integration.md) — isolates,
-  native-access, JFR in native-image mode.
 - [SPEC.md](SPEC.md) §583, §637, §990 — isolates native-image-only,
   reflection scanning, closure decision.
-- [FEASIBILITY.md](../archive/FEASIBILITY.md) §187, §404 — isolate containment modes.

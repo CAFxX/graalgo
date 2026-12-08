@@ -10,11 +10,11 @@ freeze changes.
 (its reflection check, deleted) no longer exist; the intrinsic registry and its generated
 dispatch table (`internal/toolexec/intrinsics`) are the versioned surface (GG-0020, WP-FRZ).
 Kept as the record of the v1 → v2 change.
-**Scope:** [phases/phase1/INTERFACE_FREEZE.md](../../archive/spec/INTERFACE_FREEZE.md) v1 → v2;
-[phases/phase1/docs/freeze-stub.md](../../archive/spec/freeze-stub.md) GG-0020 rows;
+**Scope:** phases/phase1/INTERFACE_FREEZE.md v1 → v2;
+phases/phase1/docs/freeze-stub.md GG-0020 rows;
 `FreezeSignatureTest` frozen list → v2 signatures.
-**Normative basis:** [phases/phase1/INTERFACE_FREEZE.md](../../archive/spec/INTERFACE_FREEZE.md) (v1, in force)
-§§1, 3.4, 5; [phases/phase1/docs/freeze-stub.md](../../archive/spec/freeze-stub.md) §"GG-0020 intrinsic
+**Normative basis:** phases/phase1/INTERFACE_FREEZE.md (v1, in force)
+§§1, 3.4, 5; phases/phase1/docs/freeze-stub.md §"GG-0020 intrinsic
 surface"; P3-M9 compress commit `f4915c2`
 (`f4915c24cff912b577c998f153968d639284ab8a`, 2026-10-11).
 
@@ -59,7 +59,7 @@ surface"; P3-M9 compress commit `f4915c2`
 
 - `INTERFACE_FREEZE.md`: version v1 → v2; §3.4 names the two v2
   signatures explicitly; §5 version table updated.
-- [docs/freeze-stub.md](../../archive/spec/freeze-stub.md): the two GG-0020 rows updated to the v2
+- docs/freeze-stub.md: the two GG-0020 rows updated to the v2
   signatures (historical "freeze v1 (frozen 2026-10-04)" line kept;
   v2 amendment noted).
 - `FreezeSignatureTest`: the two `FROZEN` entries updated to the v2

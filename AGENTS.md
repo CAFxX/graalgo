@@ -138,8 +138,7 @@ only rise.
   subprocesses read, so every invocation is `-count=1`, `-c` or `-fuzz`, or
   says why it is cached; BUG-0210), every `test_*.py` of the gate
   directories (each gate has a planted-violation test), markdown links,
-  `tools/req`'s tests and `lint` (rules (a)–(f))); and `vet-spikes` (the ABI
-  spike's probe modules).
+  `tools/req`'s tests and `lint` (rules (a)–(f))).
 - **Forward-only gates** compare against a base: `$GATE_BASE` (CI: the
   push's `before` sha or the PR base), else the merge-base with
   `origin/master`. The no-bridges gate inspects every commit since the
@@ -175,9 +174,9 @@ only rise.
   fuzz-newpath`, the differential fuzzer — and
   `compile-health.yml` — `make pe-report`, failed compilations and deopt
   churn of the realistic programs; the layer-3 `stdlib-gate.yml` — `make
-  stdlib-gate`, the 468 `test/corpus` programs with imports vs gc against
+  stdlib-gate`, the `test/corpus` programs with imports vs gc against
   the register `test/corpus/std-register.tsv` — is manual-only until
-  BUG-0033 is triaged.)
+  BUG-0033 closes.)
 - Per-module Go tests: `go test -count=1 ./...` inside the module's own
   directory (each of `internal/toolexec`, `test/differential`, `tools/*`, …
   has its own `go.mod`); without `-count=1` a `(cached)` pass proves
@@ -338,7 +337,7 @@ only rise.
 
 [docs/REPO_STRUCTURE.md](docs/REPO_STRUCTURE.md) is the authoritative map.
 Docs are part of the change: add/move a directory → update the map in the
-same commit. Every repo path written in a non-archived doc must exist
+same commit. Every repo path written in a doc must exist
 (links checked by
 [check_markdown_links.py](.github/scripts/check_markdown_links.py),
 backticked paths by `check_doc_paths.py` in `make check`); mark a path that

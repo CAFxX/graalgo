@@ -65,7 +65,7 @@ from pathlib import Path
 BUDGET = Path(".github/scripts/ratchet_budget.json")
 DURATION = re.compile(r"^test/duration-baseline[\w-]*\.json$")
 FLOORS = "test/coverage-floors.json"
-SKIP = ("docs/arch/", "docs/archive/", "research/")
+SKIP = ("docs/arch/",)
 
 COUNTERS = {
     "placeholder": {

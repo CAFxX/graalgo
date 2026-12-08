@@ -53,7 +53,7 @@ The short version:
 - [test/](test/) — `corpus/`, `differential/` (run vs `gc`, byte-compare),
   `e2e/` (real published modules), `snapshots/` (gc behavior baselines),
   `regression/`, `jit/`, `java/`, the `m1*/` differential gates.
-- [docs/](docs/) — `arch/`, `dev/`, `archive/`, and the map itself.
+- [docs/](docs/) — `arch/`, `dev/`, and the map itself.
 
 Build and test with [Makefile](Makefile) (`make all`); the agent operating
 manual is [AGENTS.md](AGENTS.md).

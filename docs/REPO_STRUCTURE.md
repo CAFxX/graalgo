@@ -4,8 +4,7 @@
 > place, data flow, names). This file is the full annotated tree.
 
 graalgo is organized by **function**, not by research phase. New code never
-gets a phase name; the remaining phase-named paths are history: the archived
-[docs/archive/phases/](archive/phases/) records and the
+gets a phase name; the remaining phase-named paths are the
 [test/corpus/phase1/](../test/corpus/phase1/) and
 [test/corpus/phase2/](../test/corpus/phase2/) corpora. What graalgo is and how
 to run it lives in [README.md](../README.md); how agents work in this repo
@@ -196,16 +195,15 @@ Related: [Makefile](../Makefile) (root build entry point),
   wrote it.
   - [corpus/](../test/corpus/) — differential corpus programs (moved here
     from `phases/phase3/corpus/`, 2026-10-13).
-    `phase1/`, `phase2/` (language and scheduler corpora), `wave1/`–`wave3/`
-    (stdlib wave corpora), and topic corpora (`atomic/`, `iface/`, `map/`,
+    `phase1/`, `phase2/` (language and scheduler corpora) and topic corpora (`atomic/`, `iface/`, `map/`,
     `slice/`, `sync/`, `timectx/`, `traceback/`, `fastrand/`). Every
-    program that imports a package (468) runs in `make stdlib-gate`
+    program that imports a package runs in `make stdlib-gate`
     (manual [stdlib-gate.yml](../.github/workflows/stdlib-gate.yml)):
     test/m1r's runner against gc, judged by
     [std_gate.py](../test/corpus/std_gate.py) (tested by
     [test_std_gate.py](../test/corpus/test_std_gate.py)) against the
     reviewed register [std-register.tsv](../test/corpus/std-register.tsv)
-    (BUG-0033's triage list); `make test-m1r` runs the importing programs of
+    (BUG-0033); `make test-m1r` runs the importing programs of
     `phase1/` per push.
     - [lifecycle/](../test/corpus/lifecycle/) — program lifecycle and
       panic model vs gc (exit on main return, fatal goroutine panics,
@@ -462,28 +460,13 @@ Related: [Makefile](../Makefile) (root build entry point),
     spawn-scaling check of ADR-0018 (spawn cost flat in the live count; a
     wall-clock ratio compared with gc's output by the m1r runner): `make
     bench-spawn-flat`, weekly in ci.yml's full-suite job, never per-push.
-  - [spikes/abi/](../test/spikes/abi/) — prototypes behind
-    [abi-spike.md](arch/abi-spike.md) (not part of any gate; each has a
-    `run.sh` or is a `go run` tool):
-    [unsafescan/](../test/spikes/abi/unsafescan/) inventories `unsafe` and
-    descriptor-layout patterns in std from typed source;
-    [reflectprobe/](../test/spikes/abi/reflectprobe/) measures how much of
-    the reflect API agrees with gc under the current backend;
-    [descview/](../test/spikes/abi/descview/) synthesizes gc-layout type
-    descriptors in Java and has gc's own reflect judge them;
-    [sysscan/](../test/spikes/abi/sysscan/) inventories the raw system
-    calls std issues and types their arguments;
-    [sysexec/](../test/spikes/abi/sysexec/) executes Go-shaped raw syscalls
-    through a role table and one Panama downcall (compiled together with
-    descview's Java sources).
 - [docs/](../docs/)
   - [REPO_STRUCTURE.md](../docs/REPO_STRUCTURE.md) — this map.
   - [MAP.md](../docs/MAP.md) — the task-oriented entry point (task →
     place, data flow, naming).
   - [arch/](../docs/arch/) — current architecture documentation:
     [SPEC.md](arch/SPEC.md) (authoritative), consolidated from the
-    research-era [PHASES.md](archive/PHASES.md) and
-    [FEASIBILITY.md](archive/FEASIBILITY.md).
+    research-era PHASES.md and FEASIBILITY.md ([removed](#removed-material)).
     [RECOVERY.md](arch/RECOVERY.md) is the 2026-11-17 recovery plan;
     [abi-spike.md](arch/abi-spike.md) reports the two de-risking prototypes
     of that design (verbatim reflect on descriptor views; the syscall table);
@@ -492,20 +475,12 @@ Related: [Makefile](../Makefile) (root build entry point),
     stdlib fork boundary, measured intrinsic surface, milestones).
     [traceback-normalization.md](arch/traceback-normalization.md) defines
     what "same caller frames and tracebacks as gc" compares (GG-0070).
+    [htm-lock-elision.md](arch/htm-lock-elision.md) is the research note and
+    experimental design behind WP-TMELIDE.
   - [dev/](../docs/dev/) — the test standards and coverage baseline
     ([test-standards.md](dev/test-standards.md)), environment ([ENV.md](dev/ENV.md)), the bug
     register cited by exclusions and quarantines ([bugs.md](dev/bugs.md)),
     and architecture decision records ([adr/](../docs/dev/adr/)).
-  - [archive/](../docs/archive/) — history, not claims about today
-    (ADR-0017 stage 1; skipped by the doc-path and GG-id gates):
-    [phases/](archive/phases/), [reviews/](archive/reviews/),
-    [spikes/](archive/spikes/), [research/](archive/research/),
-    [spec/](archive/spec/) (the research-era conformance notes, interface
-    freeze and spec extract), [FEASIBILITY.md](archive/FEASIBILITY.md),
-    [PHASES.md](archive/PHASES.md), [frontend-v1.md](archive/frontend-v1.md),
-    [frontend-v2.md](archive/frontend-v2.md), the finished
-    [M3 plan](archive/m3-plan.md) and the pre-M3
-    [non-scalar specialization audit](archive/non-scalar-specialization-audit.md).
 - [tools/](../tools/) — developer tooling (not the product):
   [stdlib-fork/](../tools/stdlib-fork/) (the pinned release, vendor manifest
   and exclusion list),
@@ -531,17 +506,23 @@ Related: [Makefile](../Makefile) (root build entry point),
 - [requirements/](../requirements/) — live requirements registry
   (`GG-*.yaml`); the [req](../tools/req/) CLI walks up to find it. Moves
   deferred (see the old → new mapping).
-- [research/](../research/) — active research tracks:
-  [phase5-opt-survey/](../research/phase5-opt-survey/) (Phase-5 work).
-  Finished studies are archived under
-  [docs/archive/research/](archive/research/).
 
-> Migration complete (2026-10-14): the `phases/` directories have been
-> removed from the tracked tree. All active code, docs, and tooling now
-> live in the new layout. Historical phase documents are archived under
-> [docs/archive/phases/](archive/phases/). Gitignored local build debris (e.g.
-> stale `phases/*/out/` on a developer's disk) is not part of the repo and
-> is safe to delete.
+## Removed material
+
+The research-era records were removed from the tree on 2026-12-08 and live in
+history, at the git tag `archive/pre-prune-2026-12-08` (not pushed: in
+another clone use its commit, `fb68b0cd`, which is on `master`):
+
+| Removed path | What it held |
+|---|---|
+| docs/archive/ | FEASIBILITY, PHASES, the phase records, reviews, spike reports, study tracks T1–T8, the v1 front-end docs, the M3 plan |
+| research/phase5-opt-survey/ | the Phase-5 optimization survey (its lock-elision design is now [htm-lock-elision.md](arch/htm-lock-elision.md)) |
+| test/spikes/abi/ | the prototypes behind [abi-spike.md](arch/abi-spike.md) |
+| test/corpus/wave1/–wave3/ | per-package stdlib programs that only the manual `make stdlib-gate` ran |
+
+Read a file with `git show archive/pre-prune-2026-12-08:<path>`. Text that
+cites them by name ("M3 plan", "m3-plan G7", "PHASES §7", "spike 5") means
+these copies.
 
 ## Old → new mapping
 
@@ -565,11 +546,9 @@ new locations.
 | `modprobe/` | [test/e2e/](../test/e2e/) (landed 2026-10-14; harness, uuid cases, bug log) |
 | `SPEC.md`, `PHASES.md`, `FEASIBILITY.md` | [docs/arch/](../docs/arch/) (one consolidated arch doc) |
 | `adr/` | [docs/dev/adr/](../docs/dev/adr/) (landed 2026-10-14) |
-| `spikes/` | [docs/archive/spikes/](archive/spikes/) (landed 2026-10-14; cited by the archived phase docs) |
-| `reviews/` | [docs/archive/reviews/](archive/reviews/) (landed 2026-10-14; cited by the archived phase docs) |
-| `research/` study tracks (`T1`–`T8`, OUTLINEs) | [docs/archive/research/](archive/research/) (landed 2026-10-14); `research/phase5-opt-survey/` stays — active Phase-5 work |
+| `spikes/`, `reviews/`, `research/` study tracks (`T1`–`T8`) | [removed](#removed-material) with the archived docs |
 | `requirements/` | still at root — live registry, `tools/req/` walks up to find it; move deferred |
-| `spec/` | removed 2026-10-14 — was outline drafts and rework scratch, not curated spec content (which lives in [docs/archive/spec/](archive/spec/)) |
+| `spec/` | removed 2026-10-14 — was outline drafts and rework scratch, not curated spec content (which went with the [archived docs](#removed-material)) |
 | `hidden_files/` | removed — evidence lives in commit messages |
 | `phases/*/out/`, `*.err`, compiled binaries | removed — build artifacts, covered by [.gitignore](../.gitignore) |
 | `phases/` (all) | **removed 2026-10-14** — migration complete, zero tracked files remain |

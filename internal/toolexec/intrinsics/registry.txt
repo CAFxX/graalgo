@@ -416,7 +416,7 @@ intrinsic syscall.runtimeUnsetenv              GodebugIntrinsics func(string)
 intrinsic weak.runtime_registerWeakPointer WeakIntrinsics func(unsafe.Pointer) unsafe.Pointer
 intrinsic weak.runtime_makeStrongFromWeak  WeakIntrinsics func(unsafe.Pointer) unsafe.Pointer
 
-# --- the runtime surface M3's gaps G1-G3 add (docs/archive/m3-plan.md §3) ------
+# --- the runtime surface M3's gaps G1-G3 add (M3 plan §3) ------
 # Finalizers and cleanups (stdlib/fork/runtime/mfinal.go; graalgo.go.runtime.
 # Finalizers), memory statistics (mstats.go).
 intrinsic runtime.SetFinalizer RuntimeIntrinsics func(interface {}, interface {})

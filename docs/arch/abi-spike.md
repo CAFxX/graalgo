@@ -12,6 +12,15 @@ of its §10. [SPEC.md](SPEC.md) is authoritative; this document proposes
 amendments (§4) and decides nothing by itself. All numbers were measured on
 go1.27.1 linux/amd64 on this box; anything else is labelled an estimate.
 
+**Prototype sources.** The prototypes named below (`unsafescan`,
+`reflectprobe`, `descview`, `sysscan`, `sysexec`, under test/spikes/abi/)
+were removed from the tree; read or rerun them (each has a `run.sh` or is a
+`go run` tool) at git tag `archive/pre-prune-2026-12-08`. What gates run
+today: `make test-imgcheck` (descriptor images),
+[internal/toolexec/syscalls/](../../internal/toolexec/syscalls/) (the role
+table checked against std's call sites) and
+[reflect_probe.go](../../test/m1d/programs/reflect_probe.go).
+
 | | Verdict | Mechanism | Effort (agent-days, estimate) |
 |---|---|---|---|
 | **P1** | **Go** for verbatim `internal/abi` + `internal/reflectlite` + `reflect`. The fallback (150–200 patched functions) is not needed. | Byte-exact gc-layout descriptor images + a layout-addressed pointer model (§1.3) | 14–20 for W9 (was "37–200 intrinsics", unsized) |
@@ -21,7 +30,7 @@ go1.27.1 linux/amd64 on this box; anything else is labelled an estimate.
 
 ### 1.1 What the source actually does (static inventory)
 
-Tool: [unsafescan](../../test/spikes/abi/unsafescan/main.go) type-checks the
+Tool: unsafescan type-checks the
 packages from `GOROOT/src` and assigns every occurrence to exactly one
 pattern (type-directed, not textual). Columns: `internal/abi`,
 `internal/reflectlite`, `reflect`, `sync`, `internal/sync`, `sync/atomic`,
@@ -107,13 +116,13 @@ and each kind of `unsafe` reinterpretation got a view rule
 (`PrefixView.java`, `HeaderView.java`, `UnsafeToPtrNode.java`).
 About 11,400 lines of Java lived in `p3reflect/` and `p3unsafe/`.
 
-[reflectprobe](../../test/spikes/abi/reflectprobe/main.go) asks 126
+reflectprobe asks 126
 questions across the reflect API (type headers, names, navigation, methods,
 relations, constructors, value reads and writes, maps, calls, package
 algorithms), one process per check, gc as oracle
-([run.sh](../../test/spikes/abi/reflectprobe/run.sh)). Result on the
+(run.sh). Result on the
 integrated tree `8792d9b1`
-([recorded output](../../test/spikes/abi/reflectprobe/testdata/v1-result-8792d9b1.txt)):
+(recorded output):
 
 **76 of 126 checks (60 %) agree with gc.** The 50 failures:
 
@@ -176,19 +185,19 @@ Why this and not the two alternatives:
 
 ### 1.4 Prototype
 
-[test/spikes/abi/descview/](../../test/spikes/abi/descview/) (standalone
+test/spikes/abi/descview/ (standalone
 Java + Go; no Truffle, no JVM flags; `run.sh` takes about a minute):
 
 | Piece | Role |
 |---|---|
-| [fixture/fixture.go](../../test/spikes/abi/descview/fixture/fixture.go) | 25 root types (58 with their closure): structs with tags, embedding, unexported fields, methods on value and pointer receivers; pointers, slices, maps, arrays, directional channels, variadic funcs, anonymous structs, named and unnamed interfaces, basic types |
-| [typetab](../../test/spikes/abi/descview/typetab/main.go) | the frontend's role: `go/types` + `types.SizesFor("gc","amd64")` → type table (kind, size, alignment, pointer bitmap, gc type string and link string, fields, method sets, flags) and the layout of `internal/abi`'s own structs. Never looks at compiler output |
-| [Images.java](../../test/spikes/abi/descview/java/abispike/Images.java) | builds the descriptor images (205 blobs, 6,179 bytes for the 58 types) |
-| [Mem.java](../../test/spikes/abi/descview/java/abispike/Mem.java), [Values.java](../../test/spikes/abi/descview/java/abispike/Values.java) | the pointer model; flat values (`long[]` + `Object[]`, SPEC §3.4) addressable by gc offset; interface/string/slice header views |
-| [Abi.java](../../test/spikes/abi/descview/java/abispike/Abi.java), [Reflect.java](../../test/spikes/abi/descview/java/abispike/Reflect.java) | go1.27.1 `internal/abi` and `reflect` functions transliterated statement by statement onto the pointer model, each quoting its Go source: `Kind`, `Size`, `Elem`, `Key`, `Len`, `ChanDir`, `Uncommon`, `ExportedMethods`, `InSlice/OutSlice`, `Name.ReadVarint/Name/Tag/IsExported/IsEmbedded`, `rtype.String/Name/PkgPath/NumMethod`, `unpackEface`, `Value.Elem/Field/Index/Int/Uint/Float/Bool/String/Len/SetInt/SetFloat` |
-| [imgcheck](../../test/spikes/abi/descview/imgcheck/main.go) | **gc's own unmodified reflect as the judge**: loads the Java-built images into real (mmap'd) memory, relocates pointers and registers offsets through `reflect.addReflectOff`, wraps each descriptor as a `reflect.Type`, and compares reflect's answers with its answers for the compiler-emitted descriptor of the same type; values are read through `reflect.NewAt(synthesizedType, &realValue)` |
+| fixture/fixture.go | 25 root types (58 with their closure): structs with tags, embedding, unexported fields, methods on value and pointer receivers; pointers, slices, maps, arrays, directional channels, variadic funcs, anonymous structs, named and unnamed interfaces, basic types |
+| typetab | the frontend's role: `go/types` + `types.SizesFor("gc","amd64")` → type table (kind, size, alignment, pointer bitmap, gc type string and link string, fields, method sets, flags) and the layout of `internal/abi`'s own structs. Never looks at compiler output |
+| Images.java | builds the descriptor images (205 blobs, 6,179 bytes for the 58 types) |
+| Mem.java, Values.java | the pointer model; flat values (`long[]` + `Object[]`, SPEC §3.4) addressable by gc offset; interface/string/slice header views |
+| Abi.java, Reflect.java | go1.27.1 `internal/abi` and `reflect` functions transliterated statement by statement onto the pointer model, each quoting its Go source: `Kind`, `Size`, `Elem`, `Key`, `Len`, `ChanDir`, `Uncommon`, `ExportedMethods`, `InSlice/OutSlice`, `Name.ReadVarint/Name/Tag/IsExported/IsEmbedded`, `rtype.String/Name/PkgPath/NumMethod`, `unpackEface`, `Value.Elem/Field/Index/Int/Uint/Float/Bool/String/Len/SetInt/SetFloat` |
+| imgcheck | **gc's own unmodified reflect as the judge**: loads the Java-built images into real (mmap'd) memory, relocates pointers and registers offsets through `reflect.addReflectOff`, wraps each descriptor as a `reflect.Type`, and compares reflect's answers with its answers for the compiler-emitted descriptor of the same type; values are read through `reflect.NewAt(synthesizedType, &realValue)` |
 
-Results ([run.sh](../../test/spikes/abi/descview/run.sh)):
+Results (run.sh):
 
 - **607 / 607** answers of gc's reflect are identical on synthesized and on
   compiler-emitted descriptors: kind, size, alignments, `String`, `Name`,
@@ -288,20 +297,11 @@ This replaces the "15–30" of milestone M1d's reflect share and removes the
 150–200-function fallback from the plan. The pointer-model item is shared
 with W8 (P2 marshals the same handles) and with `sync`/`strings`.
 
-### 1.7 How to rerun
-
-```
-export PATH=~/tools/go/bin:~/tools/graalvm-jdk-25/bin:$PATH JAVA_HOME=~/tools/graalvm-jdk-25
-(cd test/spikes/abi/unsafescan && go run . [-funcs] [pkg ...])     # §1.1 tables, ~40 s
-test/spikes/abi/descview/run.sh /some/scratch/dir                   # §1.4, ~1 min
-make build graalgo && test/spikes/abi/reflectprobe/run.sh /some/scratch/dir   # §1.2, ~10 min, one JVM at a time
-```
-
 ## 2. P2 — the syscall boundary
 
 ### 2.1 What std asks the kernel for (static inventory)
 
-Tool: [sysscan](../../test/spikes/abi/sysscan/main.go) type-checks the
+Tool: sysscan type-checks the
 dependency closure of `os`, `net` and `os/exec` (`CGO_ENABLED=0`,
 linux/amd64), finds every call of the eight raw entry points
 (`syscall.Syscall/Syscall6/RawSyscall/RawSyscall6/rawSyscallNoError/
@@ -364,7 +364,7 @@ table (new or re-typed syscalls show up as a table-vs-source mismatch).
 ### 2.3 The role table
 
 One entry per syscall number: name, "may block", and up to six roles
-([SyscallTable.java](../../test/spikes/abi/sysexec/java/abispike/SyscallTable.java)):
+(SyscallTable.java):
 
 | Role | Meaning | Examples |
 |---|---|---|
@@ -380,7 +380,7 @@ Two properties keep the table small and checkable:
 - **A role names a Go type; it never states a size or an offset.** Sizes,
   field offsets and which leaves are pointers come from the same type table
   as P1 (the fixture for the prototype is
-  [fixture.go](../../test/spikes/abi/sysexec/fixture/fixture.go): go/types'
+  fixture.go: go/types'
   view of package `syscall`). The marshaller walks the leaf table: scalar
   leaves are copied by width, pointer leaves must have a nested rule or the
   call traps.
@@ -395,7 +395,7 @@ The skeleton of all 148 entries can be generated from sysscan's output
 
 Pointers arrive as integers (`uintptr(unsafe.Pointer(p))`), so the executor
 needs integer → pointer.
-[HandleTable.java](../../test/spikes/abi/sysexec/java/abispike/HandleTable.java)
+HandleTable.java
 gives every object whose address is taken a range in a private address
 space above any real user address: the integer is `base + offset`, stable
 per object, and `uintptr(p) + n` converts back to `(object, offset + n)` by
@@ -406,18 +406,18 @@ kernel.
 
 ### 2.4 Prototype
 
-[test/spikes/abi/sysexec/](../../test/spikes/abi/sysexec/): 17 syscalls
+test/spikes/abi/sysexec/: 17 syscalls
 (`read`, `write`, `close`, `fstat`, `readv`, `writev`, `getpid`, `sendmsg`,
 `recvmsg`, `socketpair`, `getdents64`, `clock_gettime`, `epoll_wait`,
 `epoll_ctl`, `openat`, `epoll_create1`, `pipe2`), called in Go's shape —
 `syscall6(trap, a1..a6)` with handle integers — from
-[SysMain.java](../../test/spikes/abi/sysexec/java/abispike/SysMain.java),
+SysMain.java,
 executed by
-[Syscalls.java](../../test/spikes/abi/sysexec/java/abispike/Syscalls.java)
+Syscalls.java
 (270 lines). Go-side values are P1's flat values (`long[]` + `Object[]`);
 no Go object is pinned and no native address outlives a call.
 
-**48 / 48 checks pass** ([run.sh](../../test/spikes/abi/sysexec/run.sh)),
+**48 / 48 checks pass** (run.sh),
 expected values taken from the JDK's file APIs or from data the test wrote:
 
 - `write(1)`; `openat`/`read`/`close` of a file, with the unfilled buffer
@@ -519,13 +519,6 @@ release, `EINTR`, errno, `AllThreads*` 2–3; raw-fd poller (§2.5 option 1)
 `mmap`, signals glue 1–2. **Total 10–15**; M1c needs the first two items
 and none of `net`: **5–7**.
 
-### 2.7 How to rerun
-
-```
-(cd test/spikes/abi/sysscan && go run . [-sites] [root ...])      # §2.1, ~20 s
-test/spikes/abi/sysexec/run.sh /some/scratch/dir [bench]            # §2.4, ~30 s; run from a scratch cwd
-```
-
 ## 3. Proposed amendments to toolexec-design.md
 
 1. **§0 D8, §5.1, §5.6 (reflect row), §10 R1, §12 P1:** P1 is answered:
@@ -543,7 +536,7 @@ test/spikes/abi/sysexec/run.sh /some/scratch/dir [bench]            # §2.4, ~30
    alignments, pointer bitmap, comparable / regular-memory / direct-iface
    flags, struct package path, field tags/embedded/exported, and complete
    sorted method sets with the receiver-less signature type of each method
-   ([typetab](../../test/spikes/abi/descview/typetab/main.go) is the
+   (typetab is the
    reference). The layout of `internal/abi`'s own structs is taken from the
    same table; the backend hard-codes no descriptor offset.
 4. **§3.4 last bullet, §5.6 `unsafe` row:** specify the pointer model:
