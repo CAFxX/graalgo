@@ -49,6 +49,27 @@ final class ChanWire {
     }
 
     /**
+     * The element {@link GoKind} of a send node / send select case,
+     * from its {@code "elem"} field (element type-table id). Required:
+     * a send without it would silently alias struct/array values
+     * (rev1208-a-p1-1), so stale wire fails fast at build.
+     */
+    static GoKind sendElemKind(Json.Object f, NodeFactory.BuildCtx ctx, String path) {
+        return kindOf(ctx, requireElemId(f, path), path);
+    }
+
+    /**
+     * The send-time value copy (gc semantics): struct/array/interface
+     * elements are copied when the send value is evaluated, before any
+     * park, so neither a later sender mutation (buffered channel) nor
+     * a concurrent mutation while the sender is parked (unbuffered /
+     * select) can alias into the delivered value.
+     */
+    static Object copyForSend(GoKind elemKind, Object value) {
+        return graalgo.frontend.Boxing.copyForAssign(elemKind, value);
+    }
+
+    /**
      * The optional {@code "size"} field of {@code "makechan"} as an
      * int-valued expression: a literal number (buffer capacity) or an
      * expression node. Null when absent (unbuffered).

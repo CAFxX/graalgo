@@ -468,8 +468,11 @@ def check_node(ctx, path, node, expr):
         type_ref("type")
     elif kind == "send":
         # P3-M5 (WS E, ADR-0005 App C): ch <- v (statement).
+        # rev1208-a-p1-1: "elem" (element type id) is required — the
+        # backend value-copies struct/array elements at send time.
         expr_node("chan")
         expr_node("value")
+        type_ref("elem")
     elif kind == "recv":
         # P3-M5 (WS E, ADR-0005 App C): <-ch. The exporter NEVER emits
         # commaOk on recv (the v, ok := <-ch shape desugars to a
@@ -506,6 +509,7 @@ def check_node(ctx, path, node, expr):
         elif ck == "send":
             expr_node("chan")
             expr_node("value")
+            type_ref("elem")
         elif ck != "default":
             ctx.err(fp, f"selectcase: unknown kind {ck!r}")
         if f.get("body") is not None:

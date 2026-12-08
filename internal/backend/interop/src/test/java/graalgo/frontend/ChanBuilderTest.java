@@ -95,16 +95,20 @@ public final class ChanBuilderTest {
     private static final int T_STRUCT = 2;
     private static final int T_CHAN_STRUCT = 3;
     private static final int T_BOOL = 4;
+    private static final int T_ARRAY = 5;
+    private static final int T_CHAN_ARRAY = 6;
 
     private static final String TYPES_JSON = "["
             + "{\"kind\":\"basic\",\"detail\":{\"class\":\"int\",\"name\":\"int\"}},"
             + "{\"kind\":\"chan\",\"detail\":{\"elem\":0}},"
             + "{\"kind\":\"struct\",\"detail\":{\"fields\":[{\"name\":\"x\",\"type\":0}]}},"
             + "{\"kind\":\"chan\",\"detail\":{\"elem\":2}},"
-            + "{\"kind\":\"basic\",\"detail\":{\"class\":\"bool\",\"name\":\"bool\"}}"
+            + "{\"kind\":\"basic\",\"detail\":{\"class\":\"bool\",\"name\":\"bool\"}},"
+            + "{\"kind\":\"array\",\"detail\":{\"len\":2,\"elem\":0}},"
+            + "{\"kind\":\"chan\",\"detail\":{\"elem\":5}}"
             + "]";
 
-    private static final String POS = "{\"line\":1,\"col\":1,\"len\":1}";
+    private static final String POS = "{\"file\":0,\"line\":1,\"col\":1,\"len\":1}";
 
     private NodeFactory factory;
     private NodeFactory.BuildCtx ctx;
@@ -169,9 +173,10 @@ public final class ChanBuilderTest {
                 + ",\"fields\":{\"elem\":" + elemId + size + "}}");
     }
 
-    private GoStmtNode send(String chanJson, String valueJson) {
+    private GoStmtNode send(String chanJson, String valueJson, int elemId) {
         return buildStmt("{\"kind\":\"send\",\"pos\":" + POS
-                + ",\"fields\":{\"chan\":" + chanJson + ",\"value\":" + valueJson + "}}");
+                + ",\"fields\":{\"chan\":" + chanJson + ",\"value\":" + valueJson
+                + ",\"elem\":" + elemId + "}}");
     }
 
     private GoExprNode recv(String chanJson, int typeId) {
@@ -331,7 +336,7 @@ public final class ChanBuilderTest {
             int chObj = declareObj("ch", T_CHAN_INT, FrameSlotKind.Object);
             String chId = ident(chObj, "ch", T_CHAN_INT);
             GoExprNode mk = makechan(1, T_INT);
-            GoStmtNode snd = send(chId, basiclit("42", T_INT));
+            GoStmtNode snd = send(chId, basiclit("42", T_INT), T_INT);
             GoExprNode rcv = recv(chId, T_INT);
             VirtualFrame f = newFrame();
             f.setObject(slotOf(chObj), mk.executeObject(f));
@@ -349,7 +354,7 @@ public final class ChanBuilderTest {
             f.setObject(slotOf(chObj), makechan(1, T_INT).executeObject(f));
             chanclose(chId).executeVoid(f);
             try {
-                send(chId, basiclit("1", T_INT)).executeVoid(f);
+                send(chId, basiclit("1", T_INT), T_INT).executeVoid(f);
                 assertTrue(false, "send on closed must panic");
             } catch (PanicException pe) {
                 assertEqObj("send on closed channel", pe.goValue().toString(), "panic message");
@@ -397,7 +402,7 @@ public final class ChanBuilderTest {
             String chId = ident(chObj, "ch", T_CHAN_INT);
             VirtualFrame f = newFrame();
             f.setObject(slotOf(chObj), makechan(1, T_INT).executeObject(f));
-            send(chId, basiclit("5", T_INT)).executeVoid(f);
+            send(chId, basiclit("5", T_INT), T_INT).executeVoid(f);
             chanclose(chId).executeVoid(f);
             GoExprNode rcv = recv(chId, T_INT);
             assertEq(5L, ((Number) rcv.executeObject(f)).longValue(), "drained value first");
@@ -419,6 +424,101 @@ public final class ChanBuilderTest {
         });
     }
 
+    /**
+     * rev1208-a-p1-1: a buffered struct send stores the copy taken at
+     * send time — mutating the sender afterwards must not alias into
+     * the buffer (gc value semantics). RED pre-fix: recv yielded 9.
+     */
+    public void testSendStructValueCopy() throws Exception {
+        withScheduler(() -> {
+            newBuild();
+            int chObj = declareObj("ch", T_CHAN_STRUCT, FrameSlotKind.Object);
+            int sObj = declareObj("s", T_STRUCT, FrameSlotKind.Object);
+            String chId = ident(chObj, "ch", T_CHAN_STRUCT);
+            VirtualFrame f = newFrame();
+            f.setObject(slotOf(chObj), makechan(1, T_STRUCT).executeObject(f));
+            GoStruct s = GoStruct.zero(
+                    NodeFactory.structDescriptorFor(ctx, T_STRUCT, "test"));
+            s.setLong(0, 1L);
+            f.setObject(slotOf(sObj), s);
+            send(chId, ident(sObj, "s", T_STRUCT), T_STRUCT).executeVoid(f);
+            s.setLong(0, 9L);
+            Object v = recv(chId, T_STRUCT).executeObject(f);
+            assertTrue(v instanceof GoStruct && v != s,
+                    "buffered struct must be a copy, not the sender's value");
+            assertEq(1L, ((GoStruct) v).getLong(0), "send-time struct value");
+        });
+    }
+
+    /** rev1208-a-p1-1: same value-copy rule for array elements. */
+    public void testSendArrayValueCopy() throws Exception {
+        withScheduler(() -> {
+            newBuild();
+            int chObj = declareObj("ch", T_CHAN_ARRAY, FrameSlotKind.Object);
+            int aObj = declareObj("a", T_ARRAY, FrameSlotKind.Object);
+            String chId = ident(chObj, "ch", T_CHAN_ARRAY);
+            VirtualFrame f = newFrame();
+            f.setObject(slotOf(chObj), makechan(1, T_ARRAY).executeObject(f));
+            long[] a = {4L, 5L};
+            f.setObject(slotOf(aObj), a);
+            send(chId, ident(aObj, "a", T_ARRAY), T_ARRAY).executeVoid(f);
+            a[0] = 9L;
+            Object v = recv(chId, T_ARRAY).executeObject(f);
+            assertTrue(v instanceof long[] && v != a,
+                    "buffered array must be a copy, not the sender's value");
+            assertEq(4L, ((long[]) v)[0], "send-time array value");
+            assertEq(5L, ((long[]) v)[1], "send-time array value [1]");
+        });
+    }
+
+    /** rev1208-a-p1-1: select send cases copy at operand evaluation. */
+    public void testSelectSendStructValueCopy() throws Exception {
+        withScheduler(() -> {
+            newBuild();
+            int chObj = declareObj("ch", T_CHAN_STRUCT, FrameSlotKind.Object);
+            int sObj = declareObj("s", T_STRUCT, FrameSlotKind.Object);
+            GoStmtNode sel = buildStmt(selectStmt(
+                    selectCase("send", ",\"chan\":" + ident(chObj, "ch", T_CHAN_STRUCT)
+                            + ",\"value\":" + ident(sObj, "s", T_STRUCT)
+                            + ",\"elem\":" + T_STRUCT
+                            + ",\"body\":" + blockNode()),
+                    selectCase("default", ",\"body\":" + blockNode())));
+            FrameDescriptor fd = ctx.frames.build();
+            int chSlot = slotOf(chObj), sSlot = slotOf(sObj);
+            GoChan ch = (GoChan) makechan(1, T_STRUCT).executeObject(newFrame());
+            GoStruct s = GoStruct.zero(
+                    NodeFactory.structDescriptorFor(ctx, T_STRUCT, "test"));
+            s.setLong(0, 11L);
+            inGoroutineFrame(fd, f -> {
+                f.setObject(chSlot, ch);
+                f.setObject(sSlot, s);
+                sel.executeVoid(f);
+                s.setLong(0, 99L);
+                Object v = ChanOps.recv(ch);
+                assertTrue(v instanceof GoStruct && v != s,
+                        "select-sent struct must be a copy");
+                assertEq(11L, ((GoStruct) v).getLong(0), "select send-time value");
+            });
+        });
+    }
+
+    /** A send node without "elem" is stale wire: fail fast, never alias. */
+    public void testSendMissingElemFailsFast() throws Exception {
+        withScheduler(() -> {
+            newBuild();
+            int chObj = declareObj("ch", T_CHAN_INT, FrameSlotKind.Object);
+            try {
+                buildStmt("{\"kind\":\"send\",\"pos\":" + POS
+                        + ",\"fields\":{\"chan\":" + ident(chObj, "ch", T_CHAN_INT)
+                        + ",\"value\":" + basiclit("1", T_INT) + "}}");
+                assertTrue(false, "send without elem must be rejected");
+            } catch (FrontendException fe) {
+                assertTrue(fe.getMessage().contains("elem"),
+                        "rejection names elem: " + fe.getMessage());
+            }
+        });
+    }
+
     // ---------- chanlen / chancap ----------
 
     /** len/cap of a buffered channel: len tracks sends/recvs, cap is fixed. */
@@ -433,8 +533,8 @@ public final class ChanBuilderTest {
             GoExprNode capNode = chancap(chId);
             assertEq(0L, lenNode.executeLong(f), "empty len");
             assertEq(3L, capNode.executeLong(f), "buffered cap");
-            send(chId, basiclit("1", T_INT)).executeVoid(f);
-            send(chId, basiclit("2", T_INT)).executeVoid(f);
+            send(chId, basiclit("1", T_INT), T_INT).executeVoid(f);
+            send(chId, basiclit("2", T_INT), T_INT).executeVoid(f);
             assertEq(2L, lenNode.executeLong(f), "len after two sends");
             assertEq(3L, capNode.executeLong(f), "cap unchanged");
             recv(chId, T_INT).executeObject(f);
@@ -570,7 +670,7 @@ public final class ChanBuilderTest {
                     + "\"rhs\":[" + basiclit("1", T_INT) + "]}}";
             GoStmtNode sel = buildStmt(selectStmt(
                     selectCase("send", ",\"chan\":" + ident(chObj, "ch", T_CHAN_INT)
-                            + ",\"value\":" + basiclit("99", T_INT)
+                            + ",\"value\":" + basiclit("99", T_INT) + ",\"elem\":" + T_INT
                             + ",\"body\":" + blockNode(setMarker)),
                     selectCase("default", ",\"body\":" + blockNode())));
             FrameDescriptor fd = ctx.frames.build();
@@ -593,7 +693,7 @@ public final class ChanBuilderTest {
             int chObj = declareObj("ch", T_CHAN_INT, FrameSlotKind.Object);
             GoStmtNode sel = buildStmt(selectStmt(
                     selectCase("send", ",\"chan\":" + ident(chObj, "ch", T_CHAN_INT)
-                            + ",\"value\":" + basiclit("1", T_INT)
+                            + ",\"value\":" + basiclit("1", T_INT) + ",\"elem\":" + T_INT
                             + ",\"body\":" + blockNode()),
                     selectCase("default", ",\"body\":" + blockNode())));
             FrameDescriptor fd = ctx.frames.build();
@@ -709,6 +809,7 @@ public final class ChanBuilderTest {
             buildStmt(selectStmt(
                     selectCase("send", ",\"chan\":" + ident(chObj, "ch", T_CHAN_INT)
                             + ",\"value\":" + basiclit("1", T_INT)
+                            + ",\"elem\":" + T_INT
                             + ",\"targets\":[1]"
                             + ",\"body\":" + blockNode())));
             assertTrue(false, "send case with targets must be rejected");

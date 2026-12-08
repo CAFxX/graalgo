@@ -87,13 +87,18 @@ public final class Boxing {
     }
 
     /**
-     * Go's value-copy rule for assignments, container stores, and
-     * interface box/unbox (M4): struct values deep-copy, array values
-     * deep-copy (struct elements are copied, not aliased — a shallow
-     * array clone would let {@code b := a; b[i].f = x} observably mutate
-     * {@code a}), everything else is already a reference or immutable.
+     * Go's value-copy rule for assignments, container stores, channel
+     * sends, and interface box/unbox (M4): struct values deep-copy,
+     * array values deep-copy (struct elements are copied, not aliased —
+     * a shallow array clone would let {@code b := a; b[i].f = x}
+     * observably mutate {@code a}), everything else is already a
+     * reference or immutable. Public for the channel/reflect send
+     * nodes in the interop module (rev1208-a-p1-1: a buffered send
+     * must store the copy taken at send time, not the sender's live
+     * struct/array, or a later sender mutation aliases into the
+     * channel buffer — gc copies at send).
      */
-    static Object copyForAssign(GoKind kind, Object value) {
+    public static Object copyForAssign(GoKind kind, Object value) {
         if (value instanceof GoStruct gs && kind == GoKind.STRUCT) {
             return gs.deepCopy();
         }

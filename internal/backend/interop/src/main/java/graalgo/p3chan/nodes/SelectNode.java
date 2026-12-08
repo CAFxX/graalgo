@@ -67,10 +67,11 @@ public final class SelectNode extends GoStmtNode {
         @Child GoStmtNode okAssign;     // null unless an ok target
         final boolean isDefault;
         final boolean isSend;
+        final GoKind sendElemKind; // null unless send case
 
         SelectCaseNode(GoExprNode chanExpr, GoExprNode valueExpr, GoStmtNode body,
                        GoStmtNode valueAssign, GoStmtNode okAssign,
-                       boolean isDefault, boolean isSend) {
+                       boolean isDefault, boolean isSend, GoKind sendElemKind) {
             this.chanExpr = chanExpr;
             this.valueExpr = valueExpr;
             this.body = body;
@@ -78,6 +79,7 @@ public final class SelectNode extends GoStmtNode {
             this.okAssign = okAssign;
             this.isDefault = isDefault;
             this.isSend = isSend;
+            this.sendElemKind = sendElemKind;
         }
     }
 
@@ -103,8 +105,13 @@ public final class SelectNode extends GoStmtNode {
             chans[i] = (ChanOps.Chan) chObj; // null = nil channel (dropped below)
             if (c.isSend) {
                 // Kind-aware: a primitive-kind value (e.g. int literal)
-                // does not carry its value in executeObject.
-                sendVals[i] = ChanWire.evalBoxed(c.valueExpr, frame);
+                // does not carry its value in executeObject. The
+                // value copy happens here, at operand evaluation
+                // (rev1208-a-p1-1): gc evaluates send values on select
+                // entry, so a mutation while parked must not alias
+                // into the eventually chosen send.
+                sendVals[i] = ChanWire.copyForSend(c.sendElemKind,
+                        ChanWire.evalBoxed(c.valueExpr, frame));
             }
         }
         // Phase 2: drop nil-channel cases (gc-exact — never ready); remap
@@ -180,6 +187,7 @@ public final class SelectNode extends GoStmtNode {
         GoStmtNode okAssign = null;
         boolean isDefault = false;
         boolean isSend = false;
+        GoKind sendElemKind = null;
         switch (kind) {
             case "default" -> isDefault = true;
             case "recv" -> {
@@ -192,6 +200,7 @@ public final class SelectNode extends GoStmtNode {
                 isSend = true;
                 chanExpr = ChanWire.exprField(c, "chan", "selectcase", factory, ctx);
                 valueExpr = ChanWire.exprField(c, "value", "selectcase", factory, ctx);
+                sendElemKind = ChanWire.sendElemKind(c, ctx, cpath);
                 if (c.opt("targets") != null) {
                     throw new FrontendException(cpath + ": send case takes no targets");
                 }
@@ -209,7 +218,8 @@ public final class SelectNode extends GoStmtNode {
         if (!(body instanceof BlockNode)) {
             throw new FrontendException(cpath + ": body must be a \"block\" node");
         }
-        return new SelectCaseNode(chanExpr, valueExpr, body, valueAssign, okAssign, isDefault, isSend);
+        return new SelectCaseNode(chanExpr, valueExpr, body, valueAssign, okAssign, isDefault, isSend,
+                sendElemKind);
     }
 
     /**

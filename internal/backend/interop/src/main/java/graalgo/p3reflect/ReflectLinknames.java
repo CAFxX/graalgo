@@ -384,10 +384,43 @@ public final class ReflectLinknames {
         storePointerValue(dst, targetTok, iface, "reflect.ifaceE2I");
     }
 
+    /**
+     * Send-time value copy by runtime shape (rev1208-a-p1-1):
+     * {@code chansend0} carries no element type, but the only values
+     * that can alias are struct/array/interface values, recognizable
+     * by shape. Atomic struct carriers (AtomicLong/AtomicInteger and
+     * the GoAtomic wrappers) are struct values too and clone like
+     * {@code Boxing.copyForAssign}'s STRUCT arm.
+     */
+    private static Object sendCopyByShape(Object val) {
+        if (val instanceof GoStruct gs) {
+            return gs.deepCopy();
+        }
+        if (val instanceof GoInterface gi) {
+            return graalgo.frontend.Boxing.copyForAssign(GoKind.INTERFACE, gi);
+        }
+        if (val != null && val.getClass().isArray()) {
+            return GoStruct.deepCopyArray(val);
+        }
+        if (val instanceof graalgo.runtime.sync.GoAtomicInt64 gi64) {
+            return new graalgo.runtime.sync.GoAtomicInt64(gi64.get());
+        }
+        if (val instanceof graalgo.runtime.sync.GoAtomicInt32 gi32) {
+            return new graalgo.runtime.sync.GoAtomicInt32(gi32.get());
+        }
+        if (val instanceof java.util.concurrent.atomic.AtomicLong al) {
+            return new java.util.concurrent.atomic.AtomicLong(al.get());
+        }
+        if (val instanceof java.util.concurrent.atomic.AtomicInteger ai) {
+            return new java.util.concurrent.atomic.AtomicInteger(ai.get());
+        }
+        return val;
+    }
+
     /** {@code chansend0(ch, val, nb)}: send the value at val on ch. */
     private static Object chanSend0(Object chPtr, Object valPtr, Object nbArg) {
         ChanOps.Chan ch = asChan(chPtr, "reflect.chansend0");
-        Object val = loadRawPointer(valPtr, "reflect.chansend0");
+        Object val = sendCopyByShape(loadRawPointer(valPtr, "reflect.chansend0"));
         boolean nb = nbArg instanceof Boolean b ? b : num(nbArg) != 0;
         if (!nb) {
             ChanOps.send(ch, val);

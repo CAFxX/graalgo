@@ -7,6 +7,7 @@ import graalgo.frontend.GoStmtNode;
 import graalgo.frontend.Json;
 import graalgo.frontend.NodeFactory;
 import graalgo.jfr.ChannelOp;
+import graalgo.values.GoKind;
 import graalgo.runtime.ChanOps;
 
 /**
@@ -30,10 +31,12 @@ public final class ChanSendNode extends GoStmtNode {
     private GoExprNode chanNode;
     @Child
     private GoExprNode valueNode;
+    private final GoKind elemKind;
 
-    private ChanSendNode(GoExprNode chanNode, GoExprNode valueNode) {
+    private ChanSendNode(GoExprNode chanNode, GoExprNode valueNode, GoKind elemKind) {
         this.chanNode = chanNode;
         this.valueNode = valueNode;
+        this.elemKind = elemKind;
     }
 
     @Override
@@ -42,7 +45,9 @@ public final class ChanSendNode extends GoStmtNode {
         // kind-aware: a primitive-kind value node (e.g. an int literal)
         // does not carry its value in executeObject.
         Object ch = chanNode.executeObject(frame);
-        Object v = ChanWire.evalBoxed(valueNode, frame);
+        // Value-copy at evaluation time (rev1208-a-p1-1): gc copies
+        // struct/array elements into the send slot before blocking.
+        Object v = ChanWire.copyForSend(elemKind, ChanWire.evalBoxed(valueNode, frame));
         if (ch == null) {
             ChanWire.parkForeverNilChannel(ChannelOp.SEND);
         }
@@ -51,7 +56,9 @@ public final class ChanSendNode extends GoStmtNode {
 
     /**
      * Builds the node from the {@code "send"} wire node. Fields:
-     * {@code chan} (channel expression), {@code value} (sent expression).
+     * {@code chan} (channel expression), {@code value} (sent
+     * expression), {@code elem} (element type-table id, for the
+     * send-time value copy).
      */
     public static GoStmtNode build(Json.Object node, NodeFactory.BuildCtx ctx,
             NodeFactory factory) {
@@ -59,6 +66,7 @@ public final class ChanSendNode extends GoStmtNode {
         String path = "send.fields";
         GoExprNode chanNode = ChanWire.exprField(f, "chan", "send", factory, ctx);
         GoExprNode valueNode = ChanWire.exprField(f, "value", "send", factory, ctx);
-        return new ChanSendNode(chanNode, valueNode);
+        GoKind elemKind = ChanWire.sendElemKind(f, ctx, path);
+        return new ChanSendNode(chanNode, valueNode, elemKind);
     }
 }

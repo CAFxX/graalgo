@@ -22,7 +22,11 @@ import (
 //     expression, from make(chan T) / make(chan T, n). Emitted INSTEAD OF
 //     the generic make call node: the frozen builtin make path rejects
 //     chan types, so we never send it one.
-//   - "send": {chan, value} — statement, from ch <- v (SendStmt).
+//   - "send": {chan, value, elem: elem-type-id} — statement, from
+//     ch <- v (SendStmt). "elem" is the channel element type: the
+//     backend value-copies struct/array/interface elements at send
+//     time (rev1208-a-p1-1), which needs the element kind, not the
+//     value expression's kind (they differ under assignability).
 //   - "recv": {x, type: elem-type-id} — expression, from <-ch. "type"
 //     is always the element type. The v, ok := <-ch shape desugars to a
 //     single-case, no-default select (ADR-0005 App C, reconciled
@@ -34,7 +38,9 @@ import (
 //     intercepted).
 //   - "select": {cases} — statement, from select. Cases are "selectcase"
 //     nodes: {kind: "recv", chan, targets?: [obj ids], body},
-//     {kind: "send", chan, value, body}, {kind: "default", body}.
+//     {kind: "send", chan, value, elem: elem-type-id, body},
+//     {kind: "default", body}. Send cases carry "elem" for the same
+//     send-time value copy as the plain "send" node.
 //     Channel/value expressions are case sub-nodes (the Java builder
 //     evaluates them once up front, gc semantics); recv values are
 //     assigned to the target slots via selectRecvValue/selectRecvOk.
@@ -70,7 +76,21 @@ func (e *exporter) exportSend(s *ast.SendStmt) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	return e.node("send", s, map[string]any{"chan": ch, "value": v}), nil
+	elem, err := e.sendElemTypeID(s.Chan)
+	if err != nil {
+		return nil, err
+	}
+	return e.node("send", s, map[string]any{"chan": ch, "value": v, "elem": elem}), nil
+}
+
+// sendElemTypeID returns the wire type id of the element type of the
+// channel denoted by chanExpr, for the "elem" field of send nodes.
+func (e *exporter) sendElemTypeID(chanExpr ast.Expr) (int, error) {
+	elem, err := chanElemType(e.info, chanExpr)
+	if err != nil {
+		return 0, err
+	}
+	return e.typeID(elem)
 }
 
 // exportChanCloseCall lowers close(ch) to the "chanclose" statement node.
@@ -255,7 +275,11 @@ func (e *exporter) exportSelect(s *ast.SelectStmt) (*Node, error) {
 				if err != nil {
 					return nil, err
 				}
-				fields = map[string]any{"kind": "send", "chan": ch, "value": v}
+				elem, err := e.sendElemTypeID(comm.Chan)
+				if err != nil {
+					return nil, err
+				}
+				fields = map[string]any{"kind": "send", "chan": ch, "value": v, "elem": elem}
 			case *ast.ExprStmt:
 				// case <-ch:
 				ch, err := e.selectRecvChan(comm.X)

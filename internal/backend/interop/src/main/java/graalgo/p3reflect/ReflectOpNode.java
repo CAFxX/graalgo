@@ -1611,10 +1611,27 @@ public final class ReflectOpNode extends GoExprNode {
         return (graalgo.runtime.ChanOps.Chan) d5;
     }
 
+    /**
+     * The send-time value copy for a reflect send (rev1208-a-p1-1):
+     * {@code unboxValue} denotes the sender's live struct/array for an
+     * addressable Value, so copy by the Value's kind exactly as the
+     * plain send node copies by the wire element kind. An invalid
+     * (zero) Value has no kind; the synthetic caller panics on it
+     * before reaching a send, so it passes through uncopied.
+     */
+    private static Object sendCopy(GoStruct x) {
+        Object d5x = unboxValue(x);
+        long typ = ReflectValues.parts(x).typ();
+        if (typ == 0) {
+            return d5x;
+        }
+        GoKind kind = ReflectTypes.table().info(typ).kind;
+        return graalgo.frontend.Boxing.copyForAssign(kind, d5x);
+    }
+
     private static void chanSend(GoStruct v, GoStruct x) {
         graalgo.runtime.ChanOps.Chan ch = asChan(v);
-        Object d5x = unboxValue(x);
-        graalgo.runtime.ChanOps.send(ch, d5x);
+        graalgo.runtime.ChanOps.send(ch, sendCopy(x));
     }
 
     /** __reflect_recv: returns a reflectValueBoolPair struct. */
@@ -1627,7 +1644,7 @@ public final class ReflectOpNode extends GoExprNode {
 
     private static boolean chanTrySend(GoStruct v, GoStruct x) {
         graalgo.runtime.ChanOps.Chan ch = asChan(v);
-        Object d5x = unboxValue(x);
+        Object d5x = sendCopy(x);
         // Non-blocking send via select with a default case.
         graalgo.runtime.ChanOps.SelectCase[] cases = {
                 new graalgo.runtime.ChanOps.SelectCase(ch, true, d5x),
@@ -1707,7 +1724,7 @@ public final class ReflectOpNode extends GoExprNode {
                     continue; // nil channel: never ready (gc-exact)
                 }
                 wire.add(new graalgo.runtime.ChanOps.SelectCase(
-                        ch, true, unboxValue(sendVal)));
+                        ch, true, sendCopy(sendVal)));
                 origIndex.add(i);
             } else { // SelectRecv
                 graalgo.runtime.ChanOps.Chan ch = asChan(chanVal);

@@ -503,7 +503,11 @@ func main() {
 		case "send":
 			if _, ok := n.fields["chan"]; ok {
 				if _, ok := n.fields["value"]; ok {
-					sendCase = true
+					// rev1208-a-p1-1: send cases carry the element
+					// type id for the backend's send-time value copy.
+					if _, ok := n.fields["elem"]; ok {
+						sendCase = true
+					}
 				}
 			}
 		case "default":
@@ -512,6 +516,17 @@ func main() {
 	}
 	if !recvCase || !sendCase || !defaultCase {
 		t.Errorf("want recv/send/default selectcases (recv=%v send=%v default=%v)", recvCase, sendCase, defaultCase)
+	}
+	// rev1208-a-p1-1: every plain send node carries "elem" (element
+	// type id) so the backend can value-copy struct/array elements.
+	for _, n := range nodes {
+		// fields["chan"] distinguishes a real send node from a
+		// selectcase fields map (kind "send", collected field-less).
+		if n.kind == "send" && n.fields["chan"] != nil {
+			if _, ok := n.fields["elem"]; !ok {
+				t.Errorf("send node missing elem")
+			}
+		}
 	}
 	// P1-1 shape pin: every gostmt must be a zero-arg funclit call (the
 	// Java GoStatementNode rejects args>0 at build time). `go close(a)`
