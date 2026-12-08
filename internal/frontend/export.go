@@ -3278,6 +3278,10 @@ func writeSubstString(sb *strings.Builder, t types.Type, s *typeSubst) {
 		sb.WriteString(":")
 		writeSubstString(sb, t.Elem(), s)
 	case *types.Signature:
+		// Receiver deliberately not rendered: signature identity
+		// ignores it, and an interface method's signature carries
+		// the interface itself as Recv — rendering it recurses
+		// forever (interface -> method sig -> recv interface).
 		sb.WriteString("sig:(")
 		writeSubstTuple(sb, t.Params(), s)
 		sb.WriteString("):(")
@@ -3286,12 +3290,88 @@ func writeSubstString(sb *strings.Builder, t types.Type, s *typeSubst) {
 		if t.Variadic() {
 			sb.WriteString(":variadic")
 		}
+	case *types.Struct:
+		// bug-108 fixup (REJECT 500c3f08): struct/interface/union
+		// results of a generic func value carry substitutable type
+		// parameters (struct{X T}); rendering them via t.String()
+		// left T unsubstituted, so pairInfoForSig's cache key
+		// collided across instantiations. Recurse structurally with
+		// substitution applied. Field identity follows gc: an
+		// unexported field is identified by package path + name, an
+		// exported field by name alone; tags and embeddedness are
+		// part of identity.
+		sb.WriteString("struct{")
+		for i := 0; i < t.NumFields(); i++ {
+			if i > 0 {
+				sb.WriteString(";")
+			}
+			f := t.Field(i)
+			if f.Embedded() {
+				sb.WriteString("embed:")
+			}
+			if !f.Exported() && f.Pkg() != nil {
+				sb.WriteString(f.Pkg().Path())
+				sb.WriteString(".")
+			}
+			sb.WriteString(f.Name())
+			sb.WriteString(":")
+			writeSubstString(sb, f.Type(), s)
+			if tag := t.Tag(i); tag != "" {
+				sb.WriteString("`")
+				sb.WriteString(tag)
+				sb.WriteString("`")
+			}
+		}
+		sb.WriteString("}")
+	case *types.Interface:
+		// Explicit methods + embedded types, substitution applied.
+		// Two spellings of the same method/type set may render
+		// differently (interface{M()} vs interface{interface{M()}});
+		// that only splits a dedup key, never conflates distinct
+		// types — the safe direction. Unexported method names are
+		// package-path qualified, as in implKeyOf.
+		sb.WriteString("interface{")
+		for i := 0; i < t.NumExplicitMethods(); i++ {
+			if i > 0 {
+				sb.WriteString(";")
+			}
+			m := t.ExplicitMethod(i)
+			if !m.Exported() && m.Pkg() != nil {
+				sb.WriteString(m.Pkg().Path())
+				sb.WriteString(".")
+			}
+			sb.WriteString(m.Name())
+			sb.WriteString(":")
+			writeSubstString(sb, m.Type(), s)
+		}
+		for i := 0; i < t.NumEmbeddeds(); i++ {
+			if i > 0 || t.NumExplicitMethods() > 0 {
+				sb.WriteString(";")
+			}
+			sb.WriteString("embed:")
+			writeSubstString(sb, t.EmbeddedType(i), s)
+		}
+		sb.WriteString("}")
+	case *types.Union:
+		sb.WriteString("union{")
+		for i := 0; i < t.Len(); i++ {
+			if i > 0 {
+				sb.WriteString("|")
+			}
+			term := t.Term(i)
+			if term.Tilde() {
+				sb.WriteString("~")
+			}
+			writeSubstString(sb, term.Type(), s)
+		}
+		sb.WriteString("}")
 	case *types.Basic:
 		sb.WriteString("basic:" + t.Name())
 	default:
-		// Interfaces, unions, aliases: go/types rendering is deterministic
-		// and these never carry substitutable type params in v1 scope.
-		sb.WriteString("other:" + t.String())
+		// No go/types type kind should reach here; keep a
+		// deterministic, kind-tagged rendering rather than a bare
+		// t.String() that could collide across kinds.
+		sb.WriteString(fmt.Sprintf("other:%T:%s", t, t.String()))
 	}
 }
 
@@ -3562,11 +3642,127 @@ func substCanonKey(t types.Type) string {
 		return "m:" + substCanonKey(t.Key()) + ":" + substCanonKey(t.Elem())
 	case *types.Chan:
 		return "c:" + strconv.Itoa(int(t.Dir())) + ":" + substCanonKey(t.Elem())
+	case *types.Signature:
+		// bug-108 fixup: signature/struct/interface/union/alias
+		// previously fell to TypeString(t, nil), which renders
+		// package NAMES only — struct{x a.T} from two different
+		// packages named a collided, and canonSubst could return
+		// the wrong minted object. Render structurally with
+		// package paths, mirroring writeSubstString.
+		var sb strings.Builder
+		sb.WriteString("f:")
+		if recv := t.Recv(); recv != nil {
+			// Canon must not return a signature minted for a
+			// different receiver. Interface method sigs carry the
+			// interface itself as Recv (rendering it recurses);
+			// substType's Interface case strips that recv when
+			// rebuilding, so a constant marker is exact there.
+			if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
+				sb.WriteString("(irecv)")
+			} else {
+				sb.WriteString("(" + substCanonKey(recv.Type()) + ")")
+			}
+		}
+		writeCanonTuple(&sb, t.Params())
+		sb.WriteString("->")
+		writeCanonTuple(&sb, t.Results())
+		if t.Variadic() {
+			sb.WriteString("...")
+		}
+		return sb.String()
+	case *types.Struct:
+		var sb strings.Builder
+		sb.WriteString("st{")
+		for i := 0; i < t.NumFields(); i++ {
+			if i > 0 {
+				sb.WriteByte(';')
+			}
+			f := t.Field(i)
+			if f.Embedded() {
+				sb.WriteString("embed:")
+			}
+			if !f.Exported() && f.Pkg() != nil {
+				sb.WriteString(f.Pkg().Path() + ".")
+			}
+			sb.WriteString(f.Name() + ":" + substCanonKey(f.Type()))
+			if tag := t.Tag(i); tag != "" {
+				sb.WriteString("`" + tag + "`")
+			}
+		}
+		sb.WriteByte('}')
+		return sb.String()
+	case *types.Interface:
+		var sb strings.Builder
+		sb.WriteString("i{")
+		for i := 0; i < t.NumExplicitMethods(); i++ {
+			if i > 0 {
+				sb.WriteByte(';')
+			}
+			m := t.ExplicitMethod(i)
+			if !m.Exported() && m.Pkg() != nil {
+				sb.WriteString(m.Pkg().Path() + ".")
+			}
+			sb.WriteString(m.Name() + ":" + substCanonKey(m.Type()))
+		}
+		for i := 0; i < t.NumEmbeddeds(); i++ {
+			if i > 0 || t.NumExplicitMethods() > 0 {
+				sb.WriteByte(';')
+			}
+			sb.WriteString("embed:" + substCanonKey(t.EmbeddedType(i)))
+		}
+		sb.WriteByte('}')
+		return sb.String()
+	case *types.Union:
+		var sb strings.Builder
+		sb.WriteString("u{")
+		for i := 0; i < t.Len(); i++ {
+			if i > 0 {
+				sb.WriteByte('|')
+			}
+			term := t.Term(i)
+			if term.Tilde() {
+				sb.WriteByte('~')
+			}
+			sb.WriteString(substCanonKey(term.Type()))
+		}
+		sb.WriteByte('}')
+		return sb.String()
+	case *types.Alias:
+		var sb strings.Builder
+		sb.WriteString("al:")
+		sb.WriteString(qualifiedName(t.Obj()))
+		if targs := t.TypeArgs(); targs != nil && targs.Len() > 0 {
+			sb.WriteByte('[')
+			for i := 0; i < targs.Len(); i++ {
+				if i > 0 {
+					sb.WriteByte(',')
+				}
+				sb.WriteString(substCanonKey(targs.At(i)))
+			}
+			sb.WriteByte(']')
+		}
+		return sb.String()
 	case *types.TypeParam:
 		return fmt.Sprintf("tp:%p", t.Obj())
 	default:
-		return "x:" + types.TypeString(t, nil)
+		return fmt.Sprintf("x:%T:%s", t, types.TypeString(t, nil))
 	}
+}
+
+// writeCanonTuple renders a signature tuple for substCanonKey. Names are
+// included: identity ignores them, but the wire tuple list emits them, so
+// canonicalizing two signatures that differ only in parameter names to one
+// object would silently rename the second's parameters.
+func writeCanonTuple(sb *strings.Builder, tup *types.Tuple) {
+	sb.WriteByte('(')
+	for i := 0; i < tup.Len(); i++ {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		v := tup.At(i)
+		sb.WriteString(v.Name() + ":" + substCanonKey(v.Type()))
+	}
+	sb.WriteByte(')')
 }
 
 // canonSubst canonicalizes a freshly-minted substituted type: the identical
@@ -3668,12 +3864,106 @@ func (e *exporter) substType(t types.Type) types.Type {
 				newResults[i] = v
 			}
 		}
+		// Substitute a named receiver (Box[T] -> Box[int]). An
+		// interface receiver is the enclosing interface itself
+		// (interface method sigs); substituting it would recurse
+		// interface -> method sig -> recv interface, and the
+		// Interface case below strips it when rebuilding.
+		recv := t.Recv()
+		if recv != nil {
+			if _, isIface := recv.Type().Underlying().(*types.Interface); !isIface {
+				if nt := e.substType(recv.Type()); nt != recv.Type() {
+					changed = true
+					recv = types.NewVar(recv.Pos(), recv.Pkg(), recv.Name(), nt)
+				}
+			}
+		}
 		if !changed {
 			return t
 		}
-		return types.NewSignatureType(t.Recv(), typeParamSlice(t.RecvTypeParams()),
+		return e.canonSubst(types.NewSignatureType(recv, typeParamSlice(t.RecvTypeParams()),
 			typeParamSlice(t.TypeParams()), types.NewTuple(newParams...),
-			types.NewTuple(newResults...), t.Variadic())
+			types.NewTuple(newResults...), t.Variadic()))
+	case *types.Interface:
+		// bug-108 fixup (REJECT 500c3f08): interface results of a
+		// generic func value (interface{M() T}) leaked the
+		// unsubstituted type parameter into pair fields. Substitute
+		// explicit method signatures and embedded types.
+		changed := false
+		methods := make([]*types.Func, t.NumExplicitMethods())
+		for i := 0; i < t.NumExplicitMethods(); i++ {
+			m := t.ExplicitMethod(i)
+			if nt := e.substType(m.Type()); nt != m.Type() {
+				changed = true
+				if sig, ok := nt.(*types.Signature); ok {
+					// Strip the receiver: it still points at the
+					// unsubstituted interface. NewInterfaceType
+					// method signatures carry no receiver;
+					// Complete() installs the new interface.
+					sig = types.NewSignatureType(nil, nil, nil,
+						sig.Params(), sig.Results(), sig.Variadic())
+					methods[i] = types.NewFunc(m.Pos(), m.Pkg(), m.Name(), sig)
+					continue
+				}
+			}
+			methods[i] = m
+		}
+		embeddeds := make([]types.Type, t.NumEmbeddeds())
+		for i := 0; i < t.NumEmbeddeds(); i++ {
+			embeddeds[i] = e.substType(t.EmbeddedType(i))
+			if embeddeds[i] != t.EmbeddedType(i) {
+				changed = true
+			}
+		}
+		if !changed {
+			return t
+		}
+		return e.canonSubst(types.NewInterfaceType(methods, embeddeds).Complete())
+	case *types.Union:
+		changed := false
+		terms := make([]*types.Term, t.Len())
+		for i := 0; i < t.Len(); i++ {
+			term := t.Term(i)
+			if nt := e.substType(term.Type()); nt != term.Type() {
+				changed = true
+				terms[i] = types.NewTerm(term.Tilde(), nt)
+			} else {
+				terms[i] = term
+			}
+		}
+		if !changed {
+			return t
+		}
+		return e.canonSubst(types.NewUnion(terms))
+	case *types.Alias:
+		if targs := t.TypeArgs(); targs != nil && targs.Len() > 0 {
+			changed := false
+			newArgs := make([]types.Type, targs.Len())
+			for i := 0; i < targs.Len(); i++ {
+				newArgs[i] = e.substType(targs.At(i))
+				if newArgs[i] != targs.At(i) {
+					changed = true
+				}
+			}
+			if !changed {
+				return t
+			}
+			inst, err := types.Instantiate(nil, t.Origin(), newArgs, false)
+			if err != nil {
+				return t // defensive; describeType fails loudly on bad types
+			}
+			return e.canonSubst(inst)
+		}
+		// Non-generic alias whose RHS mentions a bound type
+		// parameter (local alias inside a generic function): alias
+		// identity is not type identity, so the substituted RHS is
+		// the correct result.
+		if rhs := types.Unalias(t); rhs != t {
+			if nt := e.substType(rhs); nt != rhs {
+				return nt
+			}
+		}
+		return t
 	case *types.Struct:
 		changed := false
 		fields := make([]*types.Var, t.NumFields())
@@ -3691,7 +3981,7 @@ func (e *exporter) substType(t types.Type) types.Type {
 		if !changed {
 			return t
 		}
-		return types.NewStruct(fields, tags)
+		return e.canonSubst(types.NewStruct(fields, tags))
 	default:
 		return t
 	}
@@ -3923,7 +4213,11 @@ func qualifiedNameForType(t types.Type) string {
 	if b, ok := t.(*types.Basic); ok {
 		return b.Name()
 	}
-	return types.TypeString(t, nil)
+	// bug-108 fixup: qualify with package PATH, not name — a composite
+	// type argument mentioning same-named packages at different paths
+	// (struct{X a.T} vs struct{X a.T} from two a packages) must not
+	// collapse to one named-type dedup key.
+	return types.TypeString(t, func(p *types.Package) string { return p.Path() })
 }
 
 func (e *exporter) tupleList(t *types.Tuple) ([]any, error) {
@@ -10525,6 +10819,15 @@ func typeKeyOf(t types.Type) string {
 				sb.WriteString(";")
 			}
 			f := t.Field(i)
+			// bug-108 fixup: unexported field identity is package
+			// path + name (gc); name alone conflates struct{x int}
+			// from two packages.
+			if f.Embedded() {
+				sb.WriteString("embed:")
+			}
+			if !f.Exported() && f.Pkg() != nil {
+				sb.WriteString(f.Pkg().Path() + ".")
+			}
 			sb.WriteString(f.Name() + ":" + typeKeyOf(f.Type()))
 			if tag := t.Tag(i); tag != "" {
 				sb.WriteString("`" + tag + "`")
@@ -10551,6 +10854,18 @@ func typeKeyOf(t types.Type) string {
 			keys = append(keys, implKeyOf(mo, msig))
 		}
 		sort.Strings(keys)
+		// bug-108 fixup: the method set alone does not identify an
+		// interface — embedded type-set terms (interface{~int} vs
+		// interface{~string}, both methodless) are part of identity.
+		// Append embedded types structurally. (Embedded named
+		// interfaces render by qualified name; their method sets are
+		// already in keys.)
+		embeds := make([]string, 0, t.NumEmbeddeds())
+		for i := 0; i < t.NumEmbeddeds(); i++ {
+			embeds = append(embeds, "embed:"+typeKeyOf(t.EmbeddedType(i)))
+		}
+		sort.Strings(embeds)
+		keys = append(keys, embeds...)
 		return "interface(" + strings.Join(keys, ";") + ")"
 	case *types.Union:
 		var sb strings.Builder
