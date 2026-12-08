@@ -69,6 +69,53 @@ public final class GoPointer {
         }
     }
 
+    /**
+     * fix-redmaster-r91 (bi21): intern hook, registered by the unsafe
+     * runtime (interop) — the inverse of {@link #handleResolveHook}.
+     * A word load ({@code *(*unsafe.Pointer)(p)}, an unsafe.Pointer
+     * field read) whose stored D5 value is pointer-shaped (a GoMap,
+     * GoPointer, channel, func value — reflect's copyVal direct-iface
+     * path loads exactly such a word for map elements of map type)
+     * must yield the value's intern handle, the guest representation
+     * of an unsafe.Pointer; the raw object dies in Boxing.toLong.
+     * Unset (pure-frontend tests) it yields null and the caller keeps
+     * its previous behavior. Set once at class-load of the unsafe
+     * table; never cleared.
+     */
+    public static java.util.function.Function<Object, Long> internHook;
+
+    /** Interns a pointer-shaped value via {@link #internHook}, or null. */
+    public static Long internWord(Object o) {
+        if (internHook == null || o == null) {
+            return null;
+        }
+        try {
+            return internHook.apply(o);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The unsafe.Pointer word for a stored D5 value, or null when the
+     * value is not pointer-shaped (fix-redmaster-r91, bi21): numbers
+     * already are words, null is the nil word (callers decode it),
+     * and the one-word reference carriers (pointer, map, channel,
+     * func) intern to their handle. Multi-word values (struct,
+     * slice, string, interface) are NOT words — returning null keeps
+     * the caller's loud failure instead of inventing an address.
+     */
+    public static Long wordValue(Object o) {
+        if (o instanceof Number n) {
+            return n.longValue();
+        }
+        if (o instanceof GoPointer || o instanceof GoMap || o instanceof GoFunc
+                || o instanceof graalgo.runtime.ChanOps.Chan) {
+            return internWord(o);
+        }
+        return null;
+    }
+
     /** Creates a pointer to the storage behind a {@link GoCell} (&x, &s.f). */
     public GoPointer(GoCell cell) {
         this.cell = cell;

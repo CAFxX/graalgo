@@ -43,6 +43,7 @@ public final class SectionClampTest {
      */
     private static final String DOC_OUT_OF_RANGE = "{"
             + "\"frontend\":\"v1\","
+            + "\"package\":{\"name\":\"main\",\"files\":[\"clamp.go\"],\"lang\":\"go\"},"
             + "\"types\":" + TYPES + ","
             + "\"objects\":" + OBJECTS + ","
             + "\"funcs\":[{"

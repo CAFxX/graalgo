@@ -809,6 +809,111 @@ public final class UnsafeToPtrNode extends GoExprNode {
     }
 
     /**
+     * Struct-field interior descent (fix-redmaster-r91, bi20). When a
+     * byte offset lands strictly inside a struct-typed field, the
+     * pointer denotes storage inside that field — recurse into the
+     * field's struct with the remainder, mirroring
+     * {@code ReflectRefs.readStructFieldAt} (which already descends
+     * for READS; this is the pointer-producing half for
+     * {@code unsafe.Pointer} conversions). A byte offset landing
+     * exactly on a nested field resolves through {@code structFieldAt}
+     * (token-matched only — a mismatched field type is a
+     * reinterpretation D5 forbids) and the array rules; an offset
+     * exactly on a struct-typed field also descends with remainder 0
+     * (gc prefix identity: a struct and its field 0 share an address).
+     * An offset inside an array field resolves through
+     * {@code derivedPointer} on the field's array. Offsets inside
+     * non-aggregate fields, and unresolvable layouts, return null so
+     * the caller keeps its loud derivation failure. Recursion is
+     * bounded (depth 8, matching {@code continuedFieldPointer}'s
+     * prefix-parent loop); struct nesting is a finite tree, so the
+     * bound is a guard, not the termination argument.
+     */
+    private Object structInteriorPointer(GoStruct gs, long byteOffset, int depth) {
+        if (depth > 8 || targetElemWireId < 0) {
+            return null;
+        }
+        ReflectTypes.TypeInfo info;
+        try {
+            info = ReflectTypes.infoForName(gs.descriptor().typeName());
+            if (info == null) {
+                info = ReflectTypes.infoForStructString(gs.descriptor().typeName());
+            }
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (info == null || info.fields == null || info.kind != GoKind.STRUCT) {
+            return null;
+        }
+        for (ReflectTypes.FieldInfo f : info.fields) {
+            if (f.type == null || f.index.length != 1) {
+                continue;
+            }
+            boolean exact = byteOffset == f.offset;
+            boolean inside = f.type.size > 0 && byteOffset > f.offset
+                    && byteOffset < f.offset + f.type.size;
+            if (!exact && !inside) {
+                continue;
+            }
+            int ord = f.index[0];
+            if (ord < 0 || ord >= gs.descriptor().fields().size()
+                    || !gs.descriptor().field(ord).name().equals(f.name)) {
+                return null;
+            }
+            if (exact) {
+                FieldHit hit = structFieldAt(gs, byteOffset);
+                if (hit != null && hit.fieldTok() == hit.targetTok()) {
+                    return UnsafeTable.pointerFor(hit.cell());
+                }
+                Object p = arrayElemPointer(gs, byteOffset);
+                if (p != null) {
+                    return p;
+                }
+                p = arrayFieldPointer(gs, byteOffset);
+                if (p != null) {
+                    return p;
+                }
+                if (f.type.kind == GoKind.STRUCT) {
+                    Object fv = structFieldValue(gs, ord);
+                    if (fv instanceof GoStruct nested) {
+                        return structInteriorPointer(nested, 0, depth + 1);
+                    }
+                }
+                return null;
+            }
+            Object fv = structFieldValue(gs, ord);
+            long rem = byteOffset - f.offset;
+            if (fv instanceof GoStruct nested) {
+                return structInteriorPointer(nested, rem, depth + 1);
+            }
+            if (fv != null && fv.getClass().isArray()) {
+                try {
+                    return derivedPointer(fv, rem);
+                } catch (RuntimeException e) {
+                    return null;
+                }
+            }
+            return null;
+        }
+        return null;
+    }
+
+    /** A struct field's stored value, unwrapping storage cells (mirror of arrayElemPointer's unwrap). */
+    private static Object structFieldValue(GoStruct gs, int ord) {
+        Object v = new GoFieldCell(gs, ord, gs.descriptor().field(ord).kind()).get();
+        if (v instanceof UnsafeTable.ArrayRef ref) {
+            v = ref.array();
+        }
+        while (v instanceof GoCell cell) {
+            v = cell.get();
+        }
+        while (v instanceof graalgo.p3reflect.ReflectRefs.Cell rc) {
+            v = rc.value;
+        }
+        return v;
+    }
+
+    /**
      * Field-pointer resolution across prefix parents (fix-redmaster-r43).
      * A byte-offset derivation may start from a struct that is itself
      * at offset 0 of a larger allocation — the canonical case is
@@ -839,6 +944,10 @@ public final class UnsafeToPtrNode extends GoExprNode {
                 return p;
             }
             p = arrayFieldPointer(cur, byteOffset);
+            if (p != null) {
+                return p;
+            }
+            p = structInteriorPointer(gs, byteOffset, 0);
             if (p != null) {
                 return p;
             }

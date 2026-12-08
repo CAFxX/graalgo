@@ -69,6 +69,32 @@ public final class NodeFactory {
      */
     private static final int MAX_TYPE_CHAIN_STEPS = 10_000;
 
+    /**
+     * Functions the runtime provides instead of their Go bodies
+     * (fix-redmaster-r91, bi21), keyed by qualified name
+     * ({@code pkgpath.name}, the same form the linkname registry and
+     * {@code LinknameIntrinsics.bindGoFuncs} use). A bodied Go function
+     * lands here only when its body cannot execute under D5 at all:
+     * {@code reflect.mapIterStart}/{@code reflect.mapIterNext} drive
+     * {@code internal/runtime/maps.Iter} over gc's Swiss-table
+     * {@code maps.Map} layout, but graalgo represents maps as
+     * {@code GoMap} host objects — there is no {@code used/dirPtr/
+     * dirLen/globalDepth} storage for the body to read, so the body
+     * cannot run, only be replaced. The replacement is the same
+     * runtime-provision seam as the bodyless {@code //go:linkname}
+     * helpers (a {@code LinknameRootNode} dispatching to a registered
+     * intrinsic, driven by the same {@code MapIterState} snapshot
+     * machinery as the synthetic reflect path) — not a synthetic
+     * stdlib package and not a SelectorNode special-case (both were
+     * verified dead ends: a synthetic {@code maps} package is a new
+     * bridge, and a field adapter cannot carry {@code Iter.Next}'s
+     * table walk). A future entry needs the same justification: the
+     * body must be unexecutable under D5, never merely inconvenient.
+     */
+    private static final Set<String> RUNTIME_PROVIDED = Set.of(
+            "reflect.mapIterStart",
+            "reflect.mapIterNext");
+
     /** Builds an expression node for one registered expression kind. WS D hook. */
     public interface ExprBuilder {
         GoExprNode build(Json.Object node, BuildCtx ctx);
@@ -553,6 +579,48 @@ public final class NodeFactory {
         return document;
     }
 
+    /**
+     * The runtime-provided symbol for a funcdecl, or null when the
+     * function builds normally. The qualified name comes from the
+     * funcdecl's additive {@code "pkgpath"} field, falling back to the
+     * document package name (the same rule as
+     * {@code LinknameIntrinsics.bindGoFuncs}); a document with neither
+     * yields null, never a throw — old fixtures predate both fields.
+     */
+    private static String runtimeProvidedSymbol(Json.Object fields, Json.Object doc, String name) {
+        String pkgPath = fields.opt("pkgpath") instanceof Json.Str pp ? pp.value() : null;
+        if (pkgPath == null || pkgPath.isEmpty()) {
+            Json.Value pkg = doc.opt("package");
+            if (pkg instanceof Json.Object pkgObj && pkgObj.opt("name") instanceof Json.Str ns) {
+                pkgPath = ns.value();
+            }
+        }
+        if (pkgPath == null || pkgPath.isEmpty()) {
+            return null;
+        }
+        String qualified = pkgPath + "." + name;
+        return RUNTIME_PROVIDED.contains(qualified) ? qualified : null;
+    }
+
+    /**
+     * Whether a linkname dispatch result must be boxed into a
+     * {@code GoInterface}: true when the declared first result type is
+     * an interface (P3-M4), as a Go-bodied function would.
+     */
+    private boolean linknameBoxResult(Json.Object fields, BuildCtx ctx) {
+        Json.Value results = fields.opt("results");
+        if (results instanceof Json.Array rarr && rarr.size() > 0
+                && rarr.get(0) instanceof Json.Object r0) {
+            Json.Object rf = r0.object("fields", "funcdecl.fields.results[0]");
+            String rp = "funcdecl.fields.results[0].fields";
+            if (rf.opt("type") instanceof Json.Num) {
+                int resultTid = rf.intValue("type", rp);
+                return kindOf(ctx, resultTid, rp) == GoKind.INTERFACE;
+            }
+        }
+        return false;
+    }
+
     public Program buildProgram(String jsonText) {
         Json.Value v = Json.parse(jsonText);
         if (!(v instanceof Json.Object doc)) {
@@ -655,22 +723,22 @@ public final class NodeFactory {
                 Json.Value linkname = fields.opt("linkname");
                 Json.Value unimplemented = fields.opt("unimplemented");
                 RootCallTarget target;
-                if (linkname instanceof Json.Str sym) {
+                String runtimeProvided = runtimeProvidedSymbol(fields, doc, name);
+                if (runtimeProvided != null) {
+                    // fix-redmaster-r91 (bi21): a runtime-provided
+                    // function builds a LinknameRootNode dispatching by
+                    // symbol name, exactly like a //go:linkname
+                    // declaration — its Go body is never built.
+                    LinknameRootNode root = new LinknameRootNode(
+                            runtimeProvided, name, linknameBoxResult(fields, ctx));
+                    root.setSourceSection(sectionFor(fn, "funcdecl"));
+                    target = root.getCallTarget();
+                } else if (linkname instanceof Json.Str sym) {
                     // P3-M4: the declared result type decides whether the
                     // D5 dispatch result is boxed into a GoInterface
                     // (interface result, like a Go-bodied function).
-                    boolean boxResult = false;
-                    Json.Value results = fields.opt("results");
-                    if (results instanceof Json.Array rarr && rarr.size() > 0
-                            && rarr.get(0) instanceof Json.Object r0) {
-                        Json.Object rf = r0.object("fields", "funcdecl.fields.results[0]");
-                        String rp = "funcdecl.fields.results[0].fields";
-                        if (rf.opt("type") instanceof Json.Num) {
-                            int resultTid = rf.intValue("type", rp);
-                            boxResult = kindOf(ctx, resultTid, rp) == GoKind.INTERFACE;
-                        }
-                    }
-                    LinknameRootNode root = new LinknameRootNode(sym.value(), name, boxResult);
+                    LinknameRootNode root = new LinknameRootNode(
+                            sym.value(), name, linknameBoxResult(fields, ctx));
                     root.setSourceSection(sectionFor(fn, "funcdecl"));
                     target = root.getCallTarget();
                 } else if (unimplemented instanceof Json.Bool b && b.value()) {

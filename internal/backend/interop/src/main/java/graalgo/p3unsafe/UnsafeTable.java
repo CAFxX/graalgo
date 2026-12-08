@@ -233,6 +233,12 @@ public final class UnsafeTable {
         // frontend's word-store branch. This class loads before
         // any handle exists, so the hook is always set in time.
         graalgo.values.GoPointer.handleResolveHook = UnsafeTable::resolveHandleStatic;
+        // fix-redmaster-r91 (bi21): inverse hook — a word load of a
+        // pointer-shaped D5 value yields its intern handle (a
+        // GoPointer by storage identity, anything else by identity).
+        graalgo.values.GoPointer.internHook = o -> o instanceof GoPointer gp
+                ? handleForPointer(gp)
+                : current().intern(o);
     }
 
     /** Hook implementation: the referent for a handle, or null. */
@@ -419,6 +425,19 @@ public final class UnsafeTable {
      * {@code Long}→{@code long[1]}, {@code Float}→{@code float[1]},
      * {@code Double}→{@code double[1]}, {@code Boolean}→{@code boolean[1]}).
      * Everything else passes through unchanged.
+     *
+     * <p><b>Carrier contract (fix-redmaster-r91, bi17):</b> the carrier's
+     * component type is the BOX's kind, not the value's kind — a
+     * {@code uint8} scalar is an {@code Integer} box, so it normalizes
+     * to {@code int[1]} and its {@code UINT8} kind is recoverable only
+     * from the value, never from the carrier alone. Readers that know
+     * the value's kind must therefore read carrier-aware:
+     * {@code ReflectValues.arrayGet} treats a length-1 integer-carrier
+     * array read with a different integer kind as a carrier, reads with
+     * the carrier's kind, and converts (narrowing with sign/zero
+     * extension). Genuine narrow arrays use {@code byte[]}/{@code short[]}
+     * backing and are never carriers; genuine {@code int[]} arrays are
+     * always read with an int32/uint32 kind.
      *
      * <p>P1-3: idempotent via the {@link #normalized} cache — the same box
      * object always yields the same carrier array, so identity interning

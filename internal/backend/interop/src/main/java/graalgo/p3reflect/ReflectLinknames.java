@@ -1,7 +1,9 @@
 package graalgo.p3reflect;
 
+import graalgo.p3unsafe.UnsafeTable;
 import graalgo.runtime.ChanOps;
 import graalgo.runtime.Linknames;
+import graalgo.values.GoCell;
 import graalgo.values.GoInterface;
 import graalgo.values.GoKind;
 import graalgo.values.GoMap;
@@ -11,6 +13,8 @@ import graalgo.values.GoStruct;
 import graalgo.values.GoStructDescriptor;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The runtime-provided half of {@code reflect} (and
@@ -78,7 +82,7 @@ public final class ReflectLinknames {
             Linknames.register(pkg + ".resolveTypeOff",
                     args -> resolveTypeOff(args[1]), 2);
             Linknames.register(pkg + ".chanlen",
-                    args -> (long) ChanOps.len(asChan(args[0], pkg + ".chanlen")), 1);
+                    args -> chanLen(args[0], pkg + ".chanlen"), 1);
             Linknames.register(pkg + ".maplen",
                     args -> (long) asMap(args[0], pkg + ".maplen").size(), 1);
             Linknames.register(pkg + ".ifaceE2I", args -> {
@@ -96,7 +100,7 @@ public final class ReflectLinknames {
             Linknames.register("reflect.addReflectOff",
                     args -> AbiTypes.addReflectOff(args[0]), 1);
             Linknames.register("reflect.chancap",
-                    args -> (long) ChanOps.cap(asChan(args[0], "reflect.chancap")), 1);
+                    args -> chanCap(args[0], "reflect.chancap"), 1);
             Linknames.register("reflect.chanclose", args -> {
                 ChanOps.close(asChan(args[0], "reflect.chanclose"));
                 return null;
@@ -151,6 +155,18 @@ public final class ReflectLinknames {
             Linknames.register("reflect.makemap", args -> {
                 tokForTypeArg(args[0], "reflect.makemap");
                 return ReflectRefs.intern(new GoMap());
+            }, 1);
+            // fix-redmaster-r91 (bi21): reflect's map iteration over
+            // GoMap (see mapIterStart/mapIterNext below). NodeFactory
+            // builds a LinknameRootNode for these two symbols instead
+            // of their Go bodies, so calls dispatch here.
+            Linknames.register("reflect.mapIterStart", args -> {
+                mapIterStart(args[0], args[1], args[2]);
+                return null;
+            }, 3);
+            Linknames.register("reflect.mapIterNext", args -> {
+                mapIterNext(args[0]);
+                return null;
             }, 1);
         }
     }
@@ -1293,10 +1309,266 @@ public final class ReflectLinknames {
         Object ref = ptr instanceof Number n
                 ? ReflectRefs.denotedValue(n.longValue(), GoKind.MAP)
                 : ptr instanceof GoPointer p ? p.referent() : ptr;
+        if (ref == null) {
+            // gc: a nil map is an empty map for len/clear — len(nil) == 0,
+            // clear(nil) is a no-op. A nil map word (handle 0) denotes
+            // null here; answer an empty map instead of failing the
+            // "not a map" check (bi22: fmt of a nil map via reflect.maplen).
+            return new GoMap();
+        }
         if (ref instanceof GoMap m) {
             return m;
         }
         throw new IllegalStateException(symbol + ": not a map: " + describe(ptr));
+    }
+
+    /**
+     * Like {@link #asChan} but returns null for a nil channel word, for
+     * the len/cap query path only: gc reports len/cap of a nil channel
+     * as 0 (it is not a blocking operation — the language path in
+     * {@code ChanLenCapNode} already does this). Send/recv/close keep
+     * the strict {@link #asChan} (nil blocks, close panics); a fresh
+     * Chan must never be returned here, it would change close/send
+     * semantics. Non-channel, non-nil values still fail loudly.
+     */
+    private static ChanOps.Chan asChanOrNull(Object ptr, String symbol) {
+        Object ref = ptr instanceof Number n
+                ? ReflectRefs.denotedValue(n.longValue(), GoKind.CHAN)
+                : ptr instanceof GoPointer p ? p.referent() : ptr;
+        if (ref == null) {
+            return null;
+        }
+        if (ref instanceof ChanOps.Chan ch) {
+            return ch;
+        }
+        throw new IllegalStateException(symbol + ": not a channel: " + describe(ptr));
+    }
+
+    /** {@code len} of a channel word, 0 for a nil channel (gc parity). */
+    private static long chanLen(Object ptr, String symbol) {
+        ChanOps.Chan ch = asChanOrNull(ptr, symbol);
+        return ch == null ? 0L : ChanOps.len(ch);
+    }
+
+    /** {@code cap} of a channel word, 0 for a nil channel (gc parity). */
+    private static long chanCap(Object ptr, String symbol) {
+        ChanOps.Chan ch = asChanOrNull(ptr, symbol);
+        return ch == null ? 0L : ChanOps.cap(ch);
+    }
+
+    // ------------------------------------------------------------------
+    // Map iteration (reflect.MapRange / reflect.Value.MapKeys).
+    // ------------------------------------------------------------------
+
+    /**
+     * Iteration state for one {@code maps.Iter} (fix-redmaster-r91,
+     * bi21): the snapshot is taken once at start (the same rule as the
+     * synthetic reflect path's {@code MapIterState} and the
+     * {@code range} statement's {@code RangeMapNode}), so entries
+     * deleted mid-iteration are not produced and the order is stable
+     * for the life of the iteration; values are looked up from the
+     * live map at each advance, so an entry updated mid-iteration is
+     * observed at its new value.
+     */
+    private static final class MapRangeState {
+        final GoMap map;
+        final Object[] snapshot;
+        int index;
+
+        MapRangeState(GoMap map) {
+            this.map = map;
+            this.snapshot = map.keysSnapshot();
+            this.index = 0;
+        }
+    }
+
+    /**
+     * Live iterations, keyed by the {@code maps.Iter} struct's storage
+     * identity (see {@link #iterKey}). The entry is dropped at
+     * exhaustion; breaking out of a {@code MapRange} loop early leaks
+     * one small entry, the same as the synthetic path's interned
+     * {@code MapIterState}.
+     */
+    private static final Map<Object, MapRangeState> ITER_STATES = new ConcurrentHashMap<>();
+
+    /**
+     * {@code reflect.mapIterStart(t, m, it)} (Go 1.27
+     * {@code reflect/map.go:220}): initialize {@code it} for iteration
+     * over the GoMap {@code m} and advance to the first entry. The real
+     * body drives {@code maps.Iter.Init} over gc's Swiss-table layout,
+     * which does not exist under D5 (maps are {@code GoMap} host
+     * objects); the runtime provides this function instead (see
+     * {@code NodeFactory.RUNTIME_PROVIDED}). {@code it.typ}/{@code it.m}
+     * are set from the arguments as-is, so {@code Initialized()} and
+     * {@code Map()} observe the same values as the real {@code Init};
+     * the remaining {@code Iter} fields belong to the real table walk,
+     * which never runs. A nil map iterates zero entries (gc:
+     * {@code MapRange} over a nil map yields no entries).
+     */
+    private static void mapIterStart(Object typeArg, Object mapArg, Object iterArg) {
+        String symbol = "reflect.mapIterStart";
+        GoMap m = asMap(mapArg, symbol);
+        GoStruct it = iterStruct(iterArg, symbol);
+        Object key = iterKey(iterArg, symbol);
+        MapRangeState st = new MapRangeState(m);
+        ITER_STATES.put(key, st);
+        setIterField(it, "typ", typeArg, symbol);
+        setIterField(it, "m", mapArg, symbol);
+        advanceIter(it, st, key, symbol);
+    }
+
+    /**
+     * {@code reflect.mapIterNext(it)} (Go 1.27
+     * {@code reflect/map.go:233}): advance {@code it} to the next
+     * entry. Only ever called with live state (the Go side's
+     * {@code Next} routes uninitialized iterators to
+     * {@code mapIterStart} and panics on exhausted ones before
+     * calling here); a missing entry fails loudly.
+     */
+    private static void mapIterNext(Object iterArg) {
+        String symbol = "reflect.mapIterNext";
+        GoStruct it = iterStruct(iterArg, symbol);
+        Object key = iterKey(iterArg, symbol);
+        MapRangeState st = ITER_STATES.get(key);
+        if (st == null) {
+            throw new IllegalStateException(symbol
+                    + ": no live iteration for this maps.Iter (mapIterStart not called)");
+        }
+        advanceIter(it, st, key, symbol);
+    }
+
+    /**
+     * Advances {@code it} to the next entry in {@code st}'s snapshot:
+     * {@code it.key}/{@code it.elem} become handles to fresh cells
+     * holding the entry (the Go side's {@code copyVal} reads through
+     * them exactly as it reads gc's bucket pointers; fresh cells per
+     * advance keep a {@code Value} returned by {@code Key()}/{@code
+     * Value()} denoting the entry it was read from). The fields are
+     * {@code unsafe.Pointer}, whose guest representation is a Long
+     * UnsafeTable handle (SelectorNode decodes the field via
+     * executeLong) — a raw GoPointer here dies in that decode with a
+     * ClassCastException, so intern a {@link ReflectRefs.Cell} (the
+     * same shape {@code unsafe_New} produces) and store its handle.
+     * Entries deleted
+     * since the snapshot are skipped. At exhaustion both fields are
+     * set nil (gc writes nil to indicate iteration end — see
+     * {@code maps.Iter} in {@code internal/runtime/maps/table.go})
+     * and the state is dropped.
+     */
+    private static void advanceIter(GoStruct it, MapRangeState st, Object key, String symbol) {
+        while (st.index < st.snapshot.length) {
+            Object k = st.snapshot[st.index++];
+            if (!st.map.containsKey(k)) {
+                continue;
+            }
+            setIterField(it, "key",
+                    ReflectRefs.intern(new ReflectRefs.Cell(k)), symbol);
+            setIterField(it, "elem",
+                    ReflectRefs.intern(new ReflectRefs.Cell(st.map.get(k))), symbol);
+            return;
+        }
+        setIterField(it, "key", null, symbol);
+        setIterField(it, "elem", null, symbol);
+        ITER_STATES.remove(key);
+    }
+
+    /** The {@code maps.Iter} struct denoted by a guest pointer argument. */
+    private static GoStruct iterStruct(Object ptr, String symbol) {
+        Object ref;
+        if (ptr instanceof GoPointer p) {
+            if (p.isNil()) {
+                throw new IllegalStateException(symbol + ": nil maps.Iter pointer");
+            }
+            ref = p.referent();
+        } else if (ptr instanceof Number n) {
+            long h = n.longValue();
+            if (h == 0) {
+                throw new IllegalStateException(symbol + ": nil maps.Iter pointer");
+            }
+            ref = tryResolve(h);
+            if (ref == null) {
+                UnsafeTable.ResolvedView view = UnsafeTable.current().resolveView(h);
+                if (view.byteOffset() != 0) {
+                    throw new IllegalStateException(symbol
+                            + ": byte-offset view of a maps.Iter is not an Iter");
+                }
+                ref = view.root();
+            }
+        } else {
+            throw new IllegalStateException(symbol
+                    + ": cannot resolve maps.Iter pointer: " + describe(ptr));
+        }
+        while (ref instanceof GoCell gc) {
+            ref = gc.get();
+        }
+        while (ref instanceof ReflectRefs.Cell rc) {
+            ref = rc.value;
+        }
+        if (ref instanceof GoStruct gs) {
+            return gs;
+        }
+        throw new IllegalStateException(symbol + ": not a maps.Iter struct: " + describe(ptr));
+    }
+
+    /**
+     * Canonical storage-identity key for a {@code maps.Iter} pointer
+     * (fix-redmaster-r91, bi21): {@code &iter.hiter} and {@code &it}
+     * allocate a fresh cell per evaluation, so Java object identity
+     * is the wrong equivalence — the key is the storage identity
+     * ({@code GoPointer.storageKey}, stable across evaluations of
+     * the same {@code &} expression), canonicalized so the GoPointer
+     * and handle spellings of one pointer key equal (a bare referent
+     * is wrapped in an identity-based {@code StorageKey}; a
+     * {@code StorageKey} is already canonical).
+     */
+    private static Object iterKey(Object ptr, String symbol) {
+        Object raw;
+        if (ptr instanceof GoPointer p) {
+            if (p.isNil()) {
+                throw new IllegalStateException(symbol + ": nil maps.Iter pointer");
+            }
+            raw = p.storageKey();
+        } else if (ptr instanceof Number n) {
+            long h = n.longValue();
+            if (h == 0) {
+                throw new IllegalStateException(symbol + ": nil maps.Iter pointer");
+            }
+            Object ref = tryResolve(h);
+            if (ref == null) {
+                UnsafeTable.ResolvedView view = UnsafeTable.current().resolveView(h);
+                if (view.byteOffset() != 0) {
+                    throw new IllegalStateException(symbol
+                            + ": byte-offset view of a maps.Iter is not an Iter");
+                }
+                ref = view.root();
+            }
+            if (ref instanceof GoCell gc) {
+                raw = gc.storageKey();
+            } else if (ref instanceof GoPointer gp) {
+                raw = gp.storageKey();
+            } else {
+                raw = ref;
+            }
+        } else {
+            throw new IllegalStateException(symbol
+                    + ": cannot key maps.Iter pointer: " + describe(ptr));
+        }
+        if (raw instanceof GoCell.StorageKey) {
+            return raw;
+        }
+        return new GoCell.StorageKey(raw, 0);
+    }
+
+    /** Writes one {@code maps.Iter} field by name (pointer fields). */
+    private static void setIterField(GoStruct it, String name, Object value, String symbol) {
+        GoStructDescriptor desc = it.descriptor();
+        for (int i = 0; i < desc.fields().size(); i++) {
+            if (desc.field(i).name().equals(name)) {
+                ReflectValues.structFieldSet(it, i, GoKind.POINTER, value);
+                return;
+            }
+        }
+        throw new IllegalStateException(symbol + ": maps.Iter has no field " + name);
     }
 
     // ------------------------------------------------------------------
