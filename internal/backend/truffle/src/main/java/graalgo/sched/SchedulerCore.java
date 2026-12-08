@@ -1315,12 +1315,12 @@ public final class SchedulerCore {
     /** No {@link #setCrashFd crash descriptor}: {@code ^uintptr(0)} to {@code runtime/debug}. */
     public static final int NO_CRASH_FD = -1;
 
-    /** Written under {@link #lifecycleLock}; read by whoever reports. */
+    /** Written under {@link #lifecycleLock} until a report is claimed; then the reporter's. */
     private volatile int crashFd = NO_CRASH_FD;
 
     /**
      * {@code runtime/debug.SetCrashOutput}: fatal reports are copied to {@code fd} too. Returns
-     * the previous descriptor, which the caller closes. As in gc, a report in progress keeps its
+     * the previous descriptor, which the caller closes. As in gc, a claimed report keeps its
      * descriptor: nothing changes and there is nothing to close.
      */
     public int setCrashFd(int fd) {
@@ -1331,20 +1331,29 @@ public final class SchedulerCore {
             int old = crashFd;
             crashFd = fd;
             if (fd != NO_CRASH_FD) {
-                // Loads the writer now: a crash may leave no descriptor or stack to load it with.
+                // Loads the writer now (ProcessStdio.write), not in the middle of a crash.
                 ProcessStdio.write(fd, new byte[0]);
             }
             return old;
         }
     }
 
-    /** Teardown: the descriptor is the runtime's own, which gc's process exit would close. */
-    private void closeCrashFd() {
-        int fd;
+    /**
+     * Teardown: the descriptor is the runtime's own, which gc's process exit would close. A
+     * claimed report owns it ({@link #copyToCrashOutput}): closed under the reporter, the number
+     * could be another context's file by the time of the write.
+     */
+    private void closeUnclaimedCrashFd() {
         synchronized (lifecycleLock) {
-            fd = crashFd;
-            crashFd = NO_CRASH_FD;
+            if (!fatal.get()) {
+                closeCrashFd();
+            }
         }
+    }
+
+    private void closeCrashFd() {
+        int fd = crashFd;
+        crashFd = NO_CRASH_FD;
         if (fd == NO_CRASH_FD) {
             return;
         }
@@ -1356,14 +1365,17 @@ public final class SchedulerCore {
     }
 
     /**
-     * Copies {@code body}, already on standard error, to the crash descriptor. As gc, the copy
-     * starts where the runtime starts dying: a whole panic or signal report, but not the
+     * Copies {@code body}, already on standard error, to the crash descriptor and closes it: the
+     * {@link #claimFatalReport claimant} calls this once, as the end of its report. As gc, the
+     * copy starts where the runtime starts dying: a whole panic or signal report, but not the
      * {@code fatal error:} lines of a throw, which callers therefore leave out.
      */
     public void copyToCrashOutput(String body) {
+        assert fatal.get() : "no fatal report was claimed";
         int fd = crashFd;
-        if (fd != NO_CRASH_FD && !body.isEmpty()) {
+        if (fd != NO_CRASH_FD) {
             ProcessStdio.write(fd, body.getBytes(StandardCharsets.UTF_8));
+            closeCrashFd();
         }
     }
 
@@ -1396,10 +1408,13 @@ public final class SchedulerCore {
     }
 
     /**
-     * A runtime service thread (the timer thread) failed at {@code t} while acting for the
-     * program: a graalgo bug, reported like a goroutine's internal error (loud exit 1). While the
-     * scheduler is being torn down or the program exits, a failure is expected (a closing
-     * context refuses new carriers) and dropped. The service thread itself carries on.
+     * The runtime's own machinery failed with {@code t} outside any goroutine's body:
+     * {@code service} names it (a timer's fire, a carrier start, an idle carrier's park). While
+     * the program is {@link #ending} such a failure is expected (a closing context refuses new
+     * carriers) and dropped. Otherwise it is recorded as a goroutine's internal error is:
+     * counted, and, if it wins the one fatal report, printed with its stack (or named as fd
+     * exhaustion) before exit 1. This only reports: what the failing thread does next is the
+     * caller's business.
      */
     public void reportServiceFailure(String service, Throwable t) {
         if (ending()) {
@@ -1862,7 +1877,7 @@ public final class SchedulerCore {
             threads.forEach(LockSupport::unpark);
             return join(threads, deadline);
         } finally {
-            closeCrashFd();
+            closeUnclaimedCrashFd();
         }
     }
 

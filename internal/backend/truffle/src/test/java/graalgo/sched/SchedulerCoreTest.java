@@ -1,5 +1,6 @@
 package graalgo.sched;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -44,8 +45,8 @@ public final class SchedulerCoreTest {
 
     /**
      * The descriptor of {@code runtime/debug.SetCrashOutput}: setting it returns the previous
-     * one, a report in progress keeps its own, and teardown closes it (an embedder's reader of a
-     * pipe must see it end).
+     * one and writes to it once, so that no later crash is the first to need the writer; teardown
+     * closes it (an embedder's reader of a pipe must see it end).
      */
     public void testCrashDescriptor() throws Exception {
         Path first = Files.createTempFile("crash", "first");
@@ -54,24 +55,62 @@ public final class SchedulerCoreTest {
             int a = ProcessStdio.open(first.toString(), ProcessStdio.O_WRITE_TRUNC);
             int b = ProcessStdio.open(second.toString(), ProcessStdio.O_WRITE_TRUNC);
             SchedulerCore sched = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
-            assertEquals(SchedulerCore.NO_CRASH_FD, sched.setCrashFd(1 << 30), "none at first");
-            sched.copyToCrashOutput("a descriptor that is not open loses the copy, silently");
-            assertEquals(1 << 30, sched.setCrashFd(b), "previous");
+            assertEquals(SchedulerCore.NO_CRASH_FD, sched.setCrashFd(b), "none at first");
+            long writes = writeCalls();
             assertEquals(b, sched.setCrashFd(a), "previous");
-            assertTrue(sched.claimFatalReport(), "claim");
-            assertEquals(SchedulerCore.NO_CRASH_FD, sched.setCrashFd(b), "nothing to close during a report");
-            sched.copyToCrashOutput("report");
-            assertTrue(Files.readString(first).equals("report") && Files.size(second) == 0,
-                    "the report keeps its descriptor");
+            assertTrue(writeCalls() > writes, "no write(2) at set time");
             sched.terminate(1_000);
-            // The number may be reused at once: closed means it no longer names the file.
-            Path link = Path.of("/proc/self/fd/" + a);
-            assertTrue(!Files.exists(link) || !Files.isSameFile(link, first), "closed at teardown");
+            assertTrue(!names(a, first), "closed at teardown");
+            assertTrue(names(b, second), "the replaced descriptor is the caller's");
             ProcessStdio.close(b);
         } finally {
             Files.delete(first);
             Files.delete(second);
         }
+    }
+
+    /**
+     * From the claim of the fatal report the descriptor is the reporter's: it cannot be replaced,
+     * a teardown in mid-report leaves it open (the number could be another context's file by the
+     * time of the write), and the reporter closes it behind its copy.
+     */
+    public void testCrashDescriptorBelongsToTheReporter() throws Exception {
+        Path file = Files.createTempFile("crash", "report");
+        try {
+            int fd = ProcessStdio.open(file.toString(), ProcessStdio.O_WRITE_TRUNC);
+            SchedulerCore sched = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+            sched.setCrashFd(fd);
+            assertTrue(sched.claimFatalReport(), "claim");
+            assertEquals(SchedulerCore.NO_CRASH_FD, sched.setCrashFd(1 << 30), "nothing to close");
+            sched.terminate(1_000);
+            assertTrue(names(fd, file), "closed under the reporter");
+            sched.copyToCrashOutput("report");
+            assertTrue(Files.readString(file).equals("report"), "the copy");
+            assertTrue(!names(fd, file), "the reporter closes it");
+
+            SchedulerCore broken = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+            broken.setCrashFd(1 << 30);
+            assertTrue(broken.claimFatalReport(), "claim");
+            broken.copyToCrashOutput("a descriptor that is not open loses the copy, silently");
+        } finally {
+            Files.delete(file);
+        }
+    }
+
+    /** Whether {@code fd} is open on {@code file}; a closed number may be reused at once. */
+    private static boolean names(int fd, Path file) throws IOException {
+        Path link = Path.of("/proc/self/fd/" + fd);
+        return Files.exists(link) && Files.isSameFile(link, file);
+    }
+
+    /** The calling thread's {@code write(2)} calls so far, those of no bytes included. */
+    private static long writeCalls() throws IOException {
+        for (String line : Files.readAllLines(Path.of("/proc/thread-self/io"))) {
+            if (line.startsWith("syscw: ")) {
+                return Long.parseLong(line.substring("syscw: ".length()));
+            }
+        }
+        throw new AssertionError("/proc/thread-self/io has no syscw");
     }
 
     // ---------- spawn / join / quiescence ----------

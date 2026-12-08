@@ -101,17 +101,20 @@ public final class ProcessStdio {
      * Writes {@code bytes} to {@code fd}, best effort: for a crash report (gc {@code write1}),
      * which has nobody to tell about a failure. Stops at the first write that makes no progress
      * and throws nothing, since the reporter holds the one fatal report and still has to exit.
+     * At least one {@code write(2)} is made, of nothing for no bytes: that loads the downcall
+     * while there is still a descriptor and a stack to load it with.
      */
     public static void write(int fd, byte[] bytes) {
         try (Arena a = Arena.ofConfined()) {
             MemorySegment buffer = a.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
-            for (long done = 0; done < bytes.length;) {
+            long done = 0;
+            do {
                 long n = (long) WRITE.invokeExact(fd, buffer.asSlice(done), bytes.length - done);
                 if (n <= 0) {
                     return;
                 }
                 done += n;
-            }
+            } while (done < bytes.length);
         } catch (Throwable lost) {
             // Out of native memory or stack in a dying program: the copy is dropped.
         }
