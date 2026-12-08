@@ -166,38 +166,40 @@ public final class SignalsTest {
      */
     public void testDeathBySignalEndsTheProcessEvenIfTheRaiseReturns() throws Exception {
         List<Process> children = new ArrayList<>();
+        // The stop child is a background job: on a terminal with tostop its output would stop it.
+        Path stopLog = Files.createTempFile("signals-stop", ".log");
         try {
-            children.add(launched(0, "own"));
-            children.add(launched(1L << (10 - 1), "partial"));
-            children.add(launched(0, "stop"));
+            children.add(launched(0, "own").inheritIO().start());
+            children.add(launched(1L << (10 - 1), "partial").inheritIO().start());
+            children.add(launched(0, "stop").redirectErrorStream(true).redirectOutput(stopLog.toFile()).start());
             for (Process p : children) {
-                check(p.waitFor(60, TimeUnit.SECONDS), "the child JVM ended");
-                check(p.exitValue() == 128 + 28, "exit status " + p.exitValue());
+                boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+                String log = p == children.get(2) ? "; its output: " + Files.readString(stopLog) : "";
+                check(ended, "the child JVM ended" + log);
+                check(p.exitValue() == 128 + 28, "exit status " + p.exitValue() + log);
             }
         } finally {
             for (Process p : children) {
-                p.destroyForcibly(); // a stopped one too: SIGKILL ends it, and its output with it
+                p.destroyForcibly(); // a stopped one too: SIGKILL ends it
             }
+            Files.delete(stopLog);
         }
     }
 
     /**
-     * A child JVM running {@link #main} with {@code mode}, started as the launcher would but with
+     * A child JVM running {@link #main} with {@code mode}, to start as the launcher would but with
      * {@code unblocked}; the program counts as started with SIGTSTP and SIGPIPE blocked.
      */
-    private static Process launched(long unblocked, String mode) throws IOException {
+    private static ProcessBuilder launched(long unblocked, String mode) {
         StringBuilder blocked = new StringBuilder();
         for (long rest = Signals.LAUNCHER_BLOCKED & ~unblocked; rest != 0; rest &= rest - 1) {
             blocked.append(blocked.isEmpty() ? "" : ",").append(Signals.lowest(rest));
         }
-        ProcessBuilder b = new ProcessBuilder("env", "--block-signal=" + blocked,
+        return new ProcessBuilder("env", "--block-signal=" + blocked,
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xrs",
                 "-Xmx64m", "-XX:TieredStopAtLevel=1", "--enable-native-access=ALL-UNNAMED",
                 "-Dgraalgo.signals.blocked=" + Long.toHexString(1L << (SIGTSTP - 1) | 1L << (SIGPIPE - 1)),
                 "-cp", System.getProperty("java.class.path"), SignalsTest.class.getName(), mode);
-        // The stop child is a background job: on a terminal with tostop its output would stop it.
-        return (mode.equals("stop") ? b.redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD) : b.inheritIO()).start();
     }
 
     /** libc's {@code name}, of {@code fd}. */

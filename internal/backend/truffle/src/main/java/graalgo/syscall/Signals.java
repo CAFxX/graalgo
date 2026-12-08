@@ -423,19 +423,12 @@ public final class Signals {
     }
 
     private void takeFromThisThread(int sig) {
-        // No monitor until the signal is taken: a virtual thread blocked on one may resume on
-        // another carrier, the OS thread the signal is pending on. (held is final once own is set.)
-        if ((held & bit(sig)) == 0) {
-            if (takePending(sig)) {
-                deliver(sig);
-            }
-            return;
-        }
-        // One the program started with blocked stays pending on this thread under gc, which
-        // unblocks it only in the thread that waits for asked-for signals: dropped here. Not one
-        // sent to the process (the call may have raised none: EPIPE with MSG_NOSIGNAL).
-        if ((procMask("SigPnd") & bit(sig)) != 0) {
-            takePending(sig);
+        // One the program started with blocked stays pending on this thread, as under gc, which
+        // unblocks it only in the thread that waits for asked-for signals. (No monitor until the
+        // signal is taken: a virtual thread blocked on one may resume on another carrier, away
+        // from the OS thread the signal is pending on; held is final once own is set.)
+        if ((held & bit(sig)) == 0 && takePending(sig)) {
+            deliver(sig);
         }
     }
 

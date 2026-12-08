@@ -253,7 +253,8 @@ func selfExec() {
 // for being asked for, then takes the disposition it had while it waited:
 // handed over, or dropped if ignored or (SIGCONT) gc had no handler for it. A
 // SIGCONT drops a waiting SIGTSTP, and a SIGPIPE the kernel sends the writing
-// thread stays there, but for a write to standard output.
+// thread stays there; a write to standard output hands one over anyway (os's
+// epipecheck).
 func masked() {
 	fmt.Printf("masked: child blocks %x\n", childStatus("SigBlk"))
 	// SIGWINCH, unblocked and above the others, is taken after any sent
