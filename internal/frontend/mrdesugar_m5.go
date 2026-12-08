@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"hash/fnv"
 	"strings"
 )
 
@@ -1587,7 +1588,12 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 					return plan
 				}
 			}
-			return nil
+			// bug-108: no tracked provenance (parameter, closure
+			// returned by a generic instantiation such as
+			// sync.OnceValues, method value, ...). The value is
+			// pair-returning by construction; desugar via the
+			// canonical signature pair.
+			return e.classifyGeneralFuncValue(c)
 		}
 		if obj, ok := e.info.Uses[id].(*types.Func); ok {
 			if mrInfo, ok := e.userMRFuncs[obj]; ok {
@@ -1633,7 +1639,9 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 	}
 	sel, ok := unwrapSelector(c.Fun)
 	if !ok {
-		return nil
+		// bug-108: computed func value (returned closure invoked
+		// immediately, slice/map element, func literal).
+		return e.classifyGeneralFuncValue(c)
 	}
 	ctxPkg := getSyntheticPackage("context").pkg
 	timePkg := getSyntheticPackage("time").pkg
@@ -1924,7 +1932,13 @@ func (e *exporter) classifyMultiResultCall(c *ast.CallExpr) *mrPlan {
 			}
 		}
 	}
-	return nil
+	// bug-108: computed func values (a returned closure invoked
+	// immediately, a slice/map element, a func literal) have no
+	// selector/ident plan above; the canonical signature pair
+	// covers them. Named functions/methods/package functions are
+	// excluded inside classifyGeneralFuncValue, so the table
+	// fail-fasts are unchanged.
+	return e.classifyGeneralFuncValue(c)
 }
 
 // mrPlanForFuncValue resolves the pair-desugar plan for a multi-result
@@ -2112,58 +2126,75 @@ func (e *exporter) classifyGeneralFuncField(selection *types.Selection, v *types
 	// As in classifyMultiResultCall's func-field arm: the field type
 	// may be a named func type (bufio.SplitFunc), so unwrap it.
 	sig, ok := v.Type().Underlying().(*types.Signature)
-	if !ok {
+	if !ok || sig.Results().Len() <= 1 {
 		return nil
 	}
-	n := sig.Results().Len()
-	if n <= 1 {
-		return nil
-	}
-	// Get struct and field names for the pair type name.
-	recv := selection.Recv()
-	if recv == nil {
-		return nil
-	}
-	rt := recv
-	if pt, ok := rt.(*types.Pointer); ok {
-		rt = pt.Elem()
-	}
-	nt, ok := rt.(*types.Named)
-	if !ok || nt.Obj() == nil {
-		return nil
-	}
-	structName := nt.Obj().Name()
-	fieldName := v.Name()
-
-	// Synthesize the pair type.
-	pairNt, fieldNames := e.synthesizeFuncFieldPairType(sig, structName, fieldName)
-	if pairNt == nil {
+	// bug-108: the receiver may be an anonymous struct (the d struct
+	// inside sync.OnceValues: struct{ f func() (T1, T2); ... }), a
+	// pointer to one, or a generic instantiation whose field results
+	// are type parameters. None of that changes the pair shape: it
+	// is a function of the substituted result types alone, so the
+	// canonical signature pair is the plan. (The previous
+	// implementation required a *types.Named receiver and
+	// synthesized an unsubstituted per-(struct, field) pair on every
+	// classify call.)
+	info := e.pairInfoForSig(sig)
+	if info == nil {
 		return nil
 	}
 	return &mrPlan{
 		kind:       mrFuncField,
-		tmpType:    pairNt,
-		pairFields: fieldNames,
+		tmpType:    info.pairType,
+		pairFields: info.pairFields,
 	}
 }
 
-// synthesizeFuncFieldPairType creates a named struct type for a
-// func-typed field's multi-result signature (fix-funcfield-mr). Fields
-// are f0, f1, ... with the result types in order. The name is unique per
-// (struct, field): __wsd_pair_<struct>_<field>.
-func (e *exporter) synthesizeFuncFieldPairType(sig *types.Signature, structName, fieldName string) (*types.Named, []string) {
+// pairInfoForSig returns the canonical pair info for a multi-result
+// signature: a struct type with fields f0, f1, ... carrying the
+// signature's result types after instantiation substitution. The pair
+// shape depends only on the result types, so every func-value call
+// site with the same substituted results shares one pair type
+// (cached on the exporter), regardless of the value's provenance —
+// variable, parameter, field, returned closure, or literal. This is
+// the general mechanism behind bug-108: a multi-result func value is
+// pair-returning by construction (transformed literal/named
+// function/generic instantiation/table helper), so a call site needs
+// only the pair shape, never the provenance link that userMRVars
+// tracks for the definition-site cases.
+//
+// Returns nil for single-result signatures.
+func (e *exporter) pairInfoForSig(sig *types.Signature) *userMRInfo {
+	if sig == nil || sig.Results().Len() <= 1 || e.pkg == nil {
+		return nil
+	}
 	n := sig.Results().Len()
+	var key strings.Builder
+	key.WriteString(e.pkg.Path())
+	key.WriteByte('|')
+	resultTypes := make([]types.Type, n)
+	for i := 0; i < n; i++ {
+		rt := sig.Results().At(i).Type()
+		key.WriteString(substString(rt, e.subst))
+		key.WriteByte(';')
+		resultTypes[i] = e.substType(rt)
+	}
+	if e.sigMRPairs == nil {
+		e.sigMRPairs = make(map[string]*userMRInfo)
+	}
+	if info, ok := e.sigMRPairs[key.String()]; ok {
+		return info
+	}
 	fields := make([]*types.Var, n)
 	fieldNames := make([]string, n)
 	for i := 0; i < n; i++ {
 		fname := fmt.Sprintf("f%d", i)
 		fieldNames[i] = fname
-		rt := sig.Results().At(i).Type()
-		fields[i] = types.NewField(token.NoPos, e.pkg, fname, rt, false)
+		fields[i] = types.NewField(token.NoPos, e.pkg, fname, resultTypes[i], false)
 	}
 	st := types.NewStruct(fields, nil)
-	// Unique name per (struct, field).
-	base := fmt.Sprintf("__wsd_pair_%s_%s", structName, fieldName)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(key.String()))
+	base := fmt.Sprintf("__wsd_pair_sig_%016x", h.Sum64())
 	name := base
 	for i := 1; ; i++ {
 		if e.pkg.Scope().Lookup(name) == nil {
@@ -2174,7 +2205,85 @@ func (e *exporter) synthesizeFuncFieldPairType(sig *types.Signature, structName,
 	tname := types.NewTypeName(token.NoPos, e.pkg, name, nil)
 	named := types.NewNamed(tname, st, nil)
 	e.pkg.Scope().Insert(tname)
-	return named, fieldNames
+	info := &userMRInfo{
+		pairType:   named,
+		pairFields: fieldNames,
+		origSig:    sig,
+	}
+	e.sigMRPairs[key.String()] = info
+	return info
+}
+
+// classifyGeneralFuncValue returns the desugar plan for a multi-result
+// call through a func VALUE with no tracked provenance (bug-108):
+// a parameter, a closure returned by a (generic) function such as
+// sync.OnceValues, a method value, a slice/map element, a directly
+// invoked returned closure or func literal. The plan is the canonical
+// signature pair (pairInfoForSig) under kind mrUser, so assignment,
+// return/argument hoist, and bare/defer/go positions all reuse the
+// existing pair machinery.
+//
+// Named functions, methods, package-qualified functions, builtins,
+// and type conversions are excluded: their plans (or pinned
+// fail-fasts) come from the existing classifier arms and tables, and
+// widening them here would silently change those boundaries. A
+// generic instantiation of a named function is likewise excluded —
+// instMRInfoForCall owns it.
+func (e *exporter) classifyGeneralFuncValue(c *ast.CallExpr) *mrPlan {
+	fun := unparen(c.Fun)
+	switch f := fun.(type) {
+	case *ast.Ident:
+		switch e.info.Uses[f].(type) {
+		case *types.Func, *types.Builtin, *types.TypeName, *types.PkgName:
+			return nil
+		}
+	case *ast.SelectorExpr:
+		if selection, ok := e.info.Selections[f]; ok && selection.Kind() != types.FieldVal {
+			return nil
+		}
+		if id, ok := f.X.(*ast.Ident); ok {
+			if _, isPkg := e.info.Uses[id].(*types.PkgName); isPkg {
+				return nil
+			}
+		}
+	case *ast.IndexExpr, *ast.IndexListExpr:
+		// Generic instantiation of a named function/method/package
+		// function: the instantiation arm owns it. Indexing a
+		// slice/map/array of func values is a value and falls
+		// through to the signature plan.
+		if id := callTargetIdent(fun); id != nil {
+			if _, isFunc := e.info.Uses[id].(*types.Func); isFunc {
+				return nil
+			}
+		}
+		if sel, ok := unwrapSelector(fun); ok {
+			if selection, ok := e.info.Selections[sel]; ok && selection.Kind() != types.FieldVal {
+				return nil
+			}
+			if id, ok := sel.X.(*ast.Ident); ok {
+				if _, isPkg := e.info.Uses[id].(*types.PkgName); isPkg {
+					return nil
+				}
+			}
+		}
+	}
+	tv, ok := e.info.Types[fun]
+	if !ok || tv.Type == nil || tv.IsType() {
+		return nil
+	}
+	sig, ok := tv.Type.Underlying().(*types.Signature)
+	if !ok || sig.Results().Len() <= 1 {
+		return nil
+	}
+	info := e.pairInfoForSig(sig)
+	if info == nil {
+		return nil
+	}
+	return &mrPlan{
+		kind:       mrUser,
+		tmpType:    info.pairType,
+		pairFields: info.pairFields,
+	}
 }
 
 func isXmlTokenMethod(f *types.Func) (string, bool) {

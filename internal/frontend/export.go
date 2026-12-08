@@ -1001,6 +1001,7 @@ func ExportFiles(paths []string, testPackageDir string) (string, error) {
 		// P4 (generic MR): Maps *instantiation -> pair info for generic
 		// instantiations of multi-result templates.
 		instMRInfos: make(map[*instantiation]*userMRInfo),
+		sigMRPairs:  make(map[string]*userMRInfo),
 	}
 	// fileBases lists the input files in order; position "file" indices
 	// index into this array (frontend/v1 wire format).
@@ -3082,6 +3083,12 @@ type exporter struct {
 	// skipped (isTemplate), but each instantiation gets its own pair
 	// type synthesized from the substituted result types.
 	instMRInfos map[*instantiation]*userMRInfo
+	// bug-108: canonical pair info per multi-result signature, for
+	// calls through func values with no tracked provenance (a
+	// parameter, a generic instantiation's returned closure, an
+	// anonymous-struct field, ...). Keyed by package path + the
+	// substituted result types; see pairInfoForSig.
+	sigMRPairs map[string]*userMRInfo
 	// P3-M9 (driver-harden): name-based fallback for synthetic MR funcs.
 	// Synthetic packages are type-checked separately from their callers,
 	// P3-M9 (WS D): the userMRInfo for the function whose body is
@@ -5896,7 +5903,12 @@ func (e *exporter) synthesizePairTypeForSig(sig *types.Signature, nameHint strin
 	for i := 0; i < n; i++ {
 		fname := fmt.Sprintf("f%d", i)
 		fieldNames[i] = fname
-		rt := sig.Results().At(i).Type()
+		// bug-108: inside a generic instantiation the signature's
+		// results are type parameters (the returned literal of
+		// sync.OnceValues[T1, T2]); the pair fields must carry the
+		// substituted concrete types, or "typeparam" nodes leak
+		// into the wire type table.
+		rt := e.substType(sig.Results().At(i).Type())
 		fields[i] = types.NewField(token.NoPos, e.pkg, fname, rt, false)
 	}
 	st := types.NewStruct(fields, nil)
@@ -9037,6 +9049,32 @@ func (e *exporter) exportCall(c *ast.CallExpr) (*Node, error) {
 		return e.exportTypeConversion(c, tn)
 	}
 	if v, ok := e.info.Uses[funIdent].(*types.Var); ok {
+		// bug-108: the identifier may only be the container of a
+		// computed func value (fs[0](), m[k]()) — callTargetIdent
+		// unwraps the index to fs/m, which is not itself callable.
+		// Export the whole target expression as the fun value,
+		// mirroring the selector-field computed branch above.
+		if _, isIdent := unparen(c.Fun).(*ast.Ident); !isIdent {
+			if tv, ok := e.info.Types[unparen(c.Fun)]; ok && tv.Type != nil && !tv.IsType() {
+				if sig, ok := tv.Type.Underlying().(*types.Signature); ok {
+					fun, err := e.exportExpr(c.Fun)
+					if err != nil {
+						return nil, err
+					}
+					args, err := e.exportCallArgsPacked(c, sig)
+					if err != nil {
+						return nil, err
+					}
+					typ, err := e.callType(c)
+					if err != nil {
+						return nil, err
+					}
+					return e.node("call", c, map[string]any{
+						"fun": fun, "args": args, "type": typ,
+					}), nil
+				}
+			}
+		}
 		// M5 (WS F): call through a func-valued variable (recursion,
 		// `defer f()`). The variable's signature type is already in the
 		// type table; the factory builds a func-value call node.
@@ -11450,6 +11488,22 @@ func (e *exporter) callType(c *ast.CallExpr) (any, error) {
 			// info via info.Instances.
 			if mrInfo := e.instMRInfoForCall(c); mrInfo != nil {
 				tid, err := e.typeID(mrInfo.pairType)
+				if err != nil {
+					return nil, err
+				}
+				return tid, nil
+			}
+			// bug-108: a call through a func value with no tracked
+			// provenance (parameter, returned closure, computed value)
+			// desugars via the canonical signature pair — the same plan
+			// classifyMultiResultCall returns, so the emitted call node
+			// is pair-typed exactly like a linked closure-var call.
+			// Restricted to the func-value kinds: table-driven calls
+			// (mrM7 & friends) keep their pinned fail-fast outside
+			// desugar positions.
+			if plan := e.classifyMultiResultCall(c); plan != nil &&
+				(plan.kind == mrUser || plan.kind == mrFuncField) {
+				tid, err := e.typeID(plan.tmpType)
 				if err != nil {
 					return nil, err
 				}
