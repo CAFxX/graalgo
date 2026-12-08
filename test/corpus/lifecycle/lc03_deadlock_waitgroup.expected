@@ -1,8 +1,0 @@
--- stdout --
-waiting
-
--- stderr (normalized) --
-fatal error: all goroutines are asleep - deadlock!
-
-goroutine N [sync.WaitGroup.Wait]:
--- exit 2 --

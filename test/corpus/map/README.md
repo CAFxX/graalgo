@@ -18,10 +18,3 @@ gc 1.27.1.
 - Iteration order is unspecified in Go: the corpus never asserts an
   order. `mp01`/`mp02` assert order-independent properties (counts,
   sums, set membership).
-- `mp03`/`mp04` are panic programs: `.panic` (graalgo's expected
-  normalized stderr) and `.panic.gc` (gc's normalized stderr) hold the
-  full tracebacks. The runner compares the FULL normalized stderr —
-  gc vs graalgo live, plus graalgo vs the checked-in `.panic` anchor
-  (P3-M4 remediation P2-4: first-line-only comparison could not catch
-  a wrong innermost frame line, cf. P1-2). Stdout (printed before the
-  panic) is compared byte-identical.

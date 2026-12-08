@@ -24,17 +24,14 @@ lane T0.A and SPEC §3.5 ([docs/arch/SPEC.md](../../../docs/arch/SPEC.md)).
 | `lc31` | main returns while a goroutine's panic report is still rendering: exit 0, no partial report |
 | `lc32`–`lc34` | finalizers run on a goroutine: a queued finalizer is a waker (no false deadlock) and may block; a panicking finalizer is fatal; a live finalizable object does not mask a deadlock |
 
-## Files and comparison
+## Comparison
 
-- [regen.sh](regen.sh) records `<prog>.expected` from gc: stdout, the
-  stderr normalized by [normalize.py](../../lib/normalize.py), and the exit code.
-- The import-free programs run in `make test-m1a` (gc vs graalgo,
-  `GOMAXPROCS=1`, stdin at `/dev/null`).
-
-The normalization keeps what the lifecycle owns — fatal/panic message
-lines, the panic chain, and `goroutine N [reason]:` headers (also in the
+The import-free programs run in `make test-m1a` (gc vs graalgo,
+`GOMAXPROCS=1`, stdin at `/dev/null`), the others in `make stdlib-gate`;
+stderr is normalized by [normalize.py](../../lib/normalize.py). The
+normalization keeps what the lifecycle owns — fatal/panic message lines,
+the panic chain, and `goroutine N [reason]:` headers (also in the
 `gp=… m=…` form a gc `fatal error` throw prints) — and drops frame lines,
 `created by` trailers, and the gc runtime's own goroutines (`created by
-runtime.*`) that a throw dumps: stack-trace fidelity (frame names,
-paths, inlining, `+0x` offsets) is the [traceback corpus](../traceback/)'s
-subject and a known divergence there.
+runtime.*`) that a throw dumps: stack-trace fidelity (frame names, paths,
+inlining, `+0x` offsets) is the [traceback corpus](../traceback/)'s subject.

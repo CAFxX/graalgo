@@ -1,8 +1,0 @@
--- stdout --
-locked once
-
--- stderr (normalized) --
-fatal error: all goroutines are asleep - deadlock!
-
-goroutine N [sync.Mutex.Lock]:
--- exit 2 --

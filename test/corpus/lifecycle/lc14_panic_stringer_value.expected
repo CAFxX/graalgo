@@ -1,7 +1,0 @@
--- stdout --
-
--- stderr (normalized) --
-panic: stringer!
-
-goroutine N [running]:
--- exit 2 --

@@ -26,4 +26,4 @@ Go programs exercising the `time` and `context` packages
 | `tc16_timer_reset_expired.go` | `Reset` on expired timer |
 
 Timing-sensitive programs print fixed strings only, never measured
-durations. The import-free programs run in `make test-m1a`.
+durations.
