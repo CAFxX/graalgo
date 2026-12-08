@@ -6,9 +6,11 @@ Not per-push: `make fuzz-newpath N=200 SEED=1`, nightly in
 - [run.py](run.py) — builds each program with gc and through graalgo-tool
   ([setup.sh](setup.sh)), classifies it (match, diverge, gg-crash, gg-build,
   timeout, bad-program, gc-split: gc built with `-N -l` agrees with graalgo
-  against default gc, which points at gc — BUG-0330), dedups signatures,
-  delta-debugs with `--minimize`
-- [gen.py](gen.py) — seeded program generator
+  against default gc, which points at gc — BUG-0330; over-budget: either
+  leg passed the per-run memory or output bound, which fails by name —
+  BUG-0370), dedups signatures, delta-debugs with `--minimize`
+- [gen.py](gen.py) — seeded program generator; its programs stay small
+  however their loops nest
 - [corpus/](corpus/) — hand-written adversarial programs by area and round
 - [repro/](repro/) + [known.txt](known.txt) — minimal reproducers of open
   bugs with their pinned signatures (known.txt also lists the corpus programs

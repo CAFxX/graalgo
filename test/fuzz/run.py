@@ -16,6 +16,10 @@ status. Each program is classified:
                 exception or an internal error on stderr)
   gg-build      graalgo-tool rejected a program gc builds
   timeout       the graalgo leg timed out where gc finished
+  over-budget   a leg's run passed the memory or output bound and was killed
+                (the signature names the leg and the bound). It fails whichever
+                the leg: gc over budget is a generator or corpus bug that would
+                otherwise take the host down with it
   bad-program   gc rejects the program or itself times out (a generator or
                 corpus bug, never a graalgo finding)
   gc-split      the oracle contradicts itself: gc's build without
@@ -41,6 +45,8 @@ same class and signature key, written to OUT_DIR.
 Usage:
   run.py [--gen N --seed S] [--corpus] [--minimize DIR] [--report FILE]
          [--keep DIR] [-v] [PROGRAM.go | MODULE_DIR]...
+Every program run is bounded in time (FUZZ_TIMEOUT), resident memory of its
+process group (MAX_RSS) and captured output (MAX_OUTPUT).
 Env: GO, GRAALGO_JAVA_OPTS, FUZZ_TIMEOUT (seconds, default 60),
      GRAALGO_TMP (scratch root, default <repo>/.tmp).
 """
@@ -50,7 +56,9 @@ import importlib.util
 import io
 import os
 import re
+import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -59,6 +67,12 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 INFRA_EXIT = 3
+# Bounds of one program run. The JVM of the graalgo leg (-Xmx2g) peaks below
+# 1 GiB on the corpus; runs are sequential, so 4 GiB leaves a 16 GB runner room.
+MAX_RSS = 4 << 30
+MAX_OUTPUT = 16 << 20  # stdout plus stderr, all held in this process
+RSS_SAMPLE = 0.1  # seconds between two looks at a running program's memory
+OVER_BUDGET = ('memory', 'output')
 
 JAVA_CRASH = re.compile(
     r'(Exception in thread|^\s+at (graalgo|com\.oracle|java|jdk|org\.graalvm)\.|'
@@ -69,6 +83,76 @@ INFRA = re.compile(
     r'Could not find or load main class|ClassNotFoundException|'
     r'NoClassDefFoundError|Could not create the Java Virtual Machine|'
     r'Error occurred during initialization of VM|OutOfMemoryError: unable to create native thread')
+
+
+def group_rss(pgid):
+    """Resident bytes of the processes of group pgid."""
+    pages = 0
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            with open('/proc/%s/stat' % pid, 'rb') as f:
+                # proc(5): the fields after the parenthesized command name
+                # start at 3 (state); 5 is pgrp, 24 is rss.
+                fields = f.read().rpartition(b')')[2].split()
+        except OSError:
+            continue  # gone between the listing and the read
+        if int(fields[2]) == pgid:
+            pages += int(fields[21])
+    return pages * os.sysconf('SC_PAGE_SIZE')
+
+
+def bounded_run(cmd, timeout, max_rss, max_output, **popen):
+    """Runs cmd in its own process group, which is killed when the run ends,
+    for whatever reason. Returns (outcome, stdout, stderr): the outcome is the
+    exit status, or 'timeout', 'memory' or 'output' for the bound passed."""
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, start_new_session=True, **popen)
+    assert p.stdout is not None and p.stderr is not None
+    out, err = bytearray(), bytearray()
+    now = time.monotonic()
+    deadline, sample = now + timeout, now + RSS_SAMPLE
+    over = None
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout, selectors.EVENT_READ, out)
+            sel.register(p.stderr, selectors.EVENT_READ, err)
+            while sel.get_map() or p.poll() is None:
+                now = time.monotonic()
+                if now >= deadline:
+                    over = 'timeout'
+                    break
+                if now >= sample:
+                    if group_rss(p.pid) > max_rss:
+                        over = 'memory'
+                        break
+                    sample = now + RSS_SAMPLE
+                wait = min(sample, deadline) - now
+                if not sel.get_map():  # both streams closed, still running
+                    try:
+                        p.wait(wait)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    continue
+                for key, _ in sel.select(wait):
+                    chunk = os.read(key.fd, 1 << 16)
+                    if chunk:
+                        key.data.extend(chunk)
+                    else:
+                        sel.unregister(key.fileobj)
+                if len(out) + len(err) > max_output:
+                    over = 'output'
+                    break
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.wait()
+        p.stdout.close()
+        p.stderr.close()
+    return p.returncode if over is None else over, bytes(out), bytes(err)
 
 
 class Toolchain:
@@ -108,13 +192,9 @@ class Toolchain:
 
     def _run(self, exe, gg):
         cmd = ['nice', '-n', '19', exe] if gg else [exe]
-        try:
-            p = subprocess.run(cmd, cwd=os.path.dirname(exe), env=self.run_env,
-                               stdin=subprocess.DEVNULL, capture_output=True,
-                               timeout=self.timeout)
-            return p.returncode, p.stdout, p.stderr.decode('utf-8', 'replace')
-        except subprocess.TimeoutExpired as e:
-            return 'timeout', e.stdout or b'', (e.stderr or b'').decode('utf-8', 'replace')
+        rc, out, err = bounded_run(cmd, self.timeout, MAX_RSS, MAX_OUTPUT,
+                                   cwd=os.path.dirname(exe), env=self.run_env)
+        return rc, out, err.decode('utf-8', 'replace')
 
     def build_gc(self, moddir, exe, *flags):
         return subprocess.run([self.go, 'build', *flags, '-o', exe, '.'], cwd=moddir,
@@ -147,9 +227,13 @@ class Toolchain:
             msg = [l for l in b.stderr.splitlines() if not l.startswith('#')]
             return 'gg-build', sig_text(msg[0] if msg else 'no output'), b.stderr[:4000]
         gc_rc, gc_out, gc_err = self._run(gc_bin, False)
+        if gc_rc in OVER_BUDGET:
+            return 'over-budget', 'gc ' + gc_rc, ''
         if gc_rc == 'timeout':
             return 'bad-program', 'gc timeout', ''
         gg_rc, gg_out, gg_err = self._run(gg_bin, True)
+        if gg_rc in OVER_BUDGET:
+            return 'over-budget', 'graalgo ' + gg_rc, ''
         if gg_rc != 'timeout' and gg_rc != 0 and INFRA.search(gg_err):
             print('INFRA: graalgo leg failed to start:\n' + gg_err[:2000], file=sys.stderr)
             sys.exit(INFRA_EXIT)
@@ -218,6 +302,8 @@ def sig_key(cls, sig):
     """What minimization preserves: the class and the kind of divergence."""
     if cls == 'diverge':
         return cls, sig.split(':')[0].split(' ')[0]
+    if cls == 'over-budget':
+        return cls, sig  # the leg and the bound
     if cls in ('gg-crash', 'gg-build'):
         return cls, re.sub(r':.*', '', sig)[:80]
     return cls, ''
@@ -228,9 +314,16 @@ def materialize(src, dst):
     if os.path.isdir(src):
         shutil.copytree(src, dst, dirs_exist_ok=True)
     else:
-        shutil.copy(src, os.path.join(dst, 'main.go'))
-        with open(os.path.join(dst, 'go.mod'), 'w') as f:
-            f.write('module fuzzprog\n\ngo 1.27\n')
+        with open(src) as f:
+            materialize_source(f.read(), dst)
+
+
+def materialize_source(text, dst):
+    """The one-file module of the program `text` in the existing directory dst."""
+    with open(os.path.join(dst, 'main.go'), 'w') as f:
+        f.write(text)
+    with open(os.path.join(dst, 'go.mod'), 'w') as f:
+        f.write('module fuzzprog\n\ngo 1.27\n')
 
 
 # --- minimization -----------------------------------------------------------
@@ -269,10 +362,7 @@ def minimize(tc, src_text, key, workdir, log):
         tries[0] += 1
         d = os.path.join(workdir, 'm%d' % tries[0])
         os.makedirs(d)
-        with open(os.path.join(d, 'main.go'), 'w') as f:
-            f.write(text)
-        with open(os.path.join(d, 'go.mod'), 'w') as f:
-            f.write('module fuzzprog\n\ngo 1.27\n')
+        materialize_source(text, d)
         cls, sig, _ = tc.evaluate(d)
         shutil.rmtree(d, ignore_errors=True)
         seen[text] = ok = sig_key(cls, sig) == key

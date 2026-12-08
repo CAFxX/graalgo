@@ -4,15 +4,20 @@ before the run): the generator is seeded, the minimizer keeps the failure
 and drops the rest, the known-divergence register refuses an id that
 docs/dev/bugs.md does not have, signatures collapse run-specific numbers, and
 a divergence is gc's (gc-split) only when its unoptimized build behaves as
-graalgo.
+graalgo; a run past a time, memory or output bound is killed, and a run past
+the last two fails under the program's name; generated programs stay within
+them (built by $GO, else `go`).
 """
+import argparse
 import contextlib
 import importlib.util
 import io
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -92,6 +97,64 @@ class FuzzTest(unittest.TestCase):
         self.assertEqual(gen.generate(7), gen.generate(7))
         self.assertNotEqual(gen.generate(7), gen.generate(8))
         self.assertIn('package main', gen.generate(1))
+
+    def test_generated_programs_stay_small(self):
+        """gen:20795011 appended to a slice inside nested ranges over it: 3^20
+        elements, which took gc, and the CI runner, past 16 GiB. gc's own
+        build of it runs in a few MiB."""
+        with tempfile.TemporaryDirectory() as d:
+            run.materialize_source(gen.generate(20795011), d)
+            exe = os.path.join(d, 'gc.bin')
+            subprocess.run([os.environ.get('GO') or 'go', 'build', '-o', exe, '.'], cwd=d,
+                           env=dict(os.environ, GOFLAGS='', CGO_ENABLED='0', GOTOOLCHAIN='local'),
+                           check=True)
+            rc, _, err = run.bounded_run([exe], 60, 256 << 20, 1 << 20)
+        self.assertEqual(rc, 0, err[-2000:])
+
+    def test_bounded_run(self):
+        mib = 1 << 20
+        hold = 'import time; b = b"x" * (128 << 20); time.sleep(600)'
+        for script, want in (
+                ('import sys; print("o"); print("e", file=sys.stderr); sys.exit(3)', 3),
+                (hold, 'memory'),
+                # the group's memory counts, not only the direct child's
+                ('import subprocess, sys; subprocess.run([sys.executable, "-c", %r])' % hold,
+                 'memory'),
+                ('while True: print("x" * 4096)', 'output'),
+                ('import sys\nwhile True: sys.stderr.write("x" * 4096)', 'output')):
+            rc, out, err = run.bounded_run([sys.executable, '-c', script], 60, 64 * mib, mib)
+            self.assertEqual(rc, want, (script, err[-500:]))
+            self.assertLess(len(out) + len(err), 2 * mib, script)
+            if want == 3:
+                self.assertEqual((out, err), (b'o\n', b'e\n'))
+        # what was written before a timeout is kept, streams closed or not
+        for script in ('import time; print("o", flush=True); time.sleep(600)',
+                       'import os, time; os.write(1, b"o\\n"); os.close(1); os.close(2); time.sleep(600)'):
+            self.assertEqual(run.bounded_run([sys.executable, '-c', script], 1, 64 * mib, mib)[:2],
+                             ('timeout', b'o\n'), script)
+
+    def test_over_budget_fails_by_name(self):
+        ok = (0, b'', '')
+        for gc, gg, sig in ((('memory', b'', ''), None, 'gc memory'),
+                            (('output', b'', ''), None, 'gc output'),
+                            (ok, ('memory', b'', ''), 'graalgo memory'),
+                            (ok, ('output', b'', ''), 'graalgo output')):
+            # gg None: graalgo's leg must not run once gc is over budget
+            tc = ScriptedToolchain(gc=gc, gg=gg or ())
+            if gg is None:
+                del tc.legs['gg.bin']
+                tc.build_gg = lambda *_: subprocess.CompletedProcess([], 0, '', '')
+            self.assertEqual(tc.evaluate('m')[:2], ('over-budget', sig))
+            self.assertEqual(run.sig_key('over-budget', sig), ('over-budget', sig))
+        out = io.StringIO()
+        args = argparse.Namespace(corpus=False, programs=[__file__], gen=0, seed=1,
+                                  minimize=None, report=None, keep=None, v=True)
+        tc = ScriptedToolchain(gc=('memory', b'', ''))
+        tc.build_gg = lambda *_: subprocess.CompletedProcess([], 0, '', '')
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(out), \
+                mock.patch.object(run, 'Toolchain', lambda _: tc):
+            self.assertEqual(run.run(args, d), 1)
+        self.assertIn('NEW test/fuzz/test_fuzz.py [over-budget] gc memory', out.getvalue())
 
     def test_one_panic_per_statement(self):
         """Which of two panics of one statement comes first is unspecified, and gc's choice

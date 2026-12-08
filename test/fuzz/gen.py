@@ -37,6 +37,7 @@ import sys
 INT_TYPES = ['int', 'int8', 'int16', 'int32', 'int64', 'uint', 'uint8',
              'uint16', 'uint32', 'uint64', 'uintptr']
 FLOAT_TYPES = ['float32', 'float64']
+MAX_APPEND_LEN = 64  # no append statement runs on a slice this long
 SCALARS = INT_TYPES + FLOAT_TYPES + ['bool', 'string']
 BITS = {'int': 64, 'int8': 8, 'int16': 16, 'int32': 32, 'int64': 64,
         'uint': 64, 'uint8': 8, 'uint16': 16, 'uint32': 32, 'uint64': 64,
@@ -460,12 +461,15 @@ class Gen:
             else '(any(%s) == any(%s))' % (self.expr('int', d + 1), self.expr('int64', d + 1))
 
     def string_expr(self, d):
+        """A string expression. What can be longer than its operands is clipped,
+        so no variable or element grows without bound however often loops
+        assign it from itself (gc needs gigabytes too: not a finding)."""
         r = self.r
         k = r.random()
         if k < 0.2:
             return self.opaque('string')
         if k < 0.4:
-            return '(%s + %s)' % (self.expr('string', d + 1), self.expr('string', d + 1))
+            return 'clip(%s + %s)' % (self.expr('string', d + 1), self.expr('string', d + 1))
         if k < 0.5:
             return 'strconv.Itoa(int(%s))' % self.expr(r.choice(INT_TYPES), d + 1)
         if k < 0.55:
@@ -484,13 +488,13 @@ class Gen:
                            'strings.Title', 'strconv.QuoteToASCII'])
             if fn == 'strings.Title':
                 fn = 'strings.ToTitle'
-            return '%s(%s)' % (fn, self.expr('string', d + 1))
+            return 'clip(%s(%s))' % (fn, self.expr('string', d + 1))
         if k < 0.85:
-            return 'strings.Repeat(%s, %d)' % (self.expr('string', d + 1), r.randint(0, 3))
+            return 'clip(strings.Repeat(%s, %d))' % (self.expr('string', d + 1), r.randint(0, 3))
         if k < 0.9:
-            return 'describe(%s)' % self.expr(r.choice(['int', 'string', 'float64', 'MyInt', 'Rect', '*Circle', 'bool', 'uint8']), d + 1)
+            return 'clip(describe(%s))' % self.expr(r.choice(['int', 'string', 'float64', 'MyInt', 'Rect', '*Circle', 'bool', 'uint8']), d + 1)
         if k < 0.95:
-            return 'strings.Join(%s, %s)' % (self.expr('[]string', d + 1), self.literal('string'))
+            return 'clip(strings.Join(%s, %s))' % (self.expr('[]string', d + 1), self.literal('string'))
         return 'string(%s)' % self.expr('[]byte' if False else '[]uint8', d + 1) if self.vars(lambda x: x == '[]uint8') \
             else self.opaque('string')
 
@@ -657,11 +661,9 @@ class Gen:
                 return [p + '%s %s %s' % (n, op, r.randint(0, 70))]
             return [p + '%s %s %s' % (n, op, self.expr(t))]
         if t == 'string':
-            # clip: a string assigned from itself in nested loops grows
-            # geometrically (gc needs gigabytes too); a generator issue, not a finding.
             if r.random() < 0.3:
                 return [p + '%s = clip(%s + %s)' % (n, n, self.expr('string'))]
-            return [p + '%s = clip(%s)' % (n, self.expr('string'))]
+            return [p + '%s = %s' % (n, self.expr(t))]
         if r.random() < 0.15:
             vs2 = [v for v in vs if v[1] == t and v[0] != n]
             if vs2:
@@ -765,7 +767,11 @@ class Gen:
             el = t[2:]
             k = r.random()
             if k < 0.4:
-                return [p + '%s = append(%s, %s)' % (n, n, ', '.join(self.expr(el) for _ in range(r.randint(1, 3))))]
+                # Guarded: in nested loops over itself an unguarded append
+                # grows geometrically (gc needs gigabytes too).
+                es = ', '.join(self.expr(el) for _ in range(r.randint(1, 3)))
+                return [p + 'if len(%s) < %d {' % (n, MAX_APPEND_LEN),
+                        p + '\t%s = append(%s, %s)' % (n, n, es), p + '}']
             if k < 0.55:
                 self.risk()  # the statement's first claim: its operands cannot panic
                 return [p + '%s[%s] = %s' % (n, self.index_expr(0, n), self.expr(el))]

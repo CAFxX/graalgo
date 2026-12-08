@@ -581,7 +581,7 @@ test-gotest: build
 # test/fuzz/known.txt fails. FUZZ_ARGS adds run.py flags (e.g. --minimize DIR,
 # --keep DIR, -v); FUZZ_CORPUS=0 runs only the generated programs.
 fuzz-newpath: build
-	python3 test/fuzz/test_fuzz.py
+	GO="$(GO)" python3 test/fuzz/test_fuzz.py
 	GO="$(GO)" python3 test/fuzz/run.py $(if $(filter 0,$(FUZZ_CORPUS)),,--corpus) --gen $(N) --seed $(SEED) $(FUZZ_ARGS)
 N ?= 200
 SEED ?= 1
