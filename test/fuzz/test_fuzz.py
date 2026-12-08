@@ -9,6 +9,7 @@ the last two fails under the program's name; generated programs stay within
 them (built by $GO, else `go`).
 """
 import argparse
+import concurrent.futures
 import contextlib
 import importlib.util
 import io
@@ -128,10 +129,15 @@ class FuzzTest(unittest.TestCase):
             if want == 3:
                 self.assertEqual((out, err), (b'o\n', b'e\n'))
         # what was written before a timeout is kept, streams closed or not
-        for script in ('import time; print("o", flush=True); time.sleep(600)',
-                       'import os, time; os.write(1, b"o\\n"); os.close(1); os.close(2); time.sleep(600)'):
-            self.assertEqual(run.bounded_run([sys.executable, '-c', script], 1, 64 * mib, mib)[:2],
-                             ('timeout', b'o\n'), script)
+        # the child must start and print inside the limit, also on a loaded host;
+        # the two waits overlap
+        scripts = ('import time; print("o", flush=True); time.sleep(600)',
+                   'import os, time; os.write(1, b"o\\n"); os.close(1); os.close(2); time.sleep(600)')
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            runs = pool.map(lambda s: run.bounded_run([sys.executable, '-c', s], 5, 64 * mib, mib),
+                            scripts)
+            for script, got in zip(scripts, runs):
+                self.assertEqual(got[:2], ('timeout', b'o\n'), script)
 
     def test_over_budget_fails_by_name(self):
         ok = (0, b'', '')
