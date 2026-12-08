@@ -201,53 +201,50 @@ public final class Calls {
                 runBody(frame);
                 return result(frame);
             }
-            GoThreadSlot slot = pollEntry();
-            int below = pushCall(slot);
+            G g = pollEntry(CompilerDirectives.inInterpreter() || CompilerDirectives.inCompilationRoot());
+            int below = countCall(g);
             enter(frame);
             runBody(frame);
             Object r = result(frame);
-            popCall(slot, below);
+            popCall(g, below);
             return r;
         }
 
-        /** The safepoint poll of a function's entry; the thread's slot, null outside a context. */
-        final GoThreadSlot pollEntry() {
+        /**
+         * The safepoint poll of a function's entry; the calling goroutine when the call is
+         * {@code counted} against its stack bound, else null (also outside a context). The
+         * goroutine is read before the poll, which may park it and resume it on another carrier:
+         * nothing carrier-local outlives the poll or the body (BUG-0360).
+         */
+        final G pollEntry(boolean counted) {
             GoLanguage language = getLanguage(GoLanguage.class);
             if (language == null) {
                 Safepoint.poll(this);
                 return null;
             }
             GoThreadSlot slot = language.threadSlot();
+            G g = counted ? G.of(slot) : null;
             Safepoint.poll(slot);
-            return slot;
+            return g;
         }
 
         /**
-         * Counts this call against the goroutine's bound, unless compiled code inlined it; the
-         * estimate to restore when it returns, or -1.
+         * Counts this call against {@code g}'s bound; the estimate to restore when it returns, or
+         * -1 for an uncounted call (null). A deferring function counts, inlined or not: an
+         * unwinding panic leaves the estimate high, and the frame that recovers it restores its
+         * own.
          */
-        final int pushCall(GoThreadSlot slot) {
-            if (!(CompilerDirectives.inInterpreter() || CompilerDirectives.inCompilationRoot())) {
+        final int countCall(G g) {
+            if (g == null) {
                 return -1;
             }
-            return countCall(slot);
-        }
-
-        /**
-         * Counts this call, inlined or not. A deferring function does: an unwinding panic leaves
-         * the estimate high, and the frame that recovers it restores its own.
-         */
-        final int countCall(GoThreadSlot slot) {
-            if (slot == null) {
-                return -1;
-            }
-            int below = slot.stackBytes;
+            int below = g.stackBytes;
             if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY,
                     below >= SchedulerCore.GOROUTINE_STACK_BYTES)) {
                 CompilerDirectives.transferToInterpreter();
                 throw SchedulerCore.stackExhausted();
             }
-            slot.stackBytes = below + charge();
+            g.stackBytes = below + charge();
             return below;
         }
 
@@ -256,15 +253,15 @@ public final class Calls {
         }
 
         /** The estimate while this call is the innermost one again (a panic caught here). */
-        final void resumeCall(GoThreadSlot slot, int below) {
+        final void resumeCall(G g, int below) {
             if (below >= 0) {
-                slot.stackBytes = below + charge();
+                g.stackBytes = below + charge();
             }
         }
 
-        static void popCall(GoThreadSlot slot, int below) {
+        static void popCall(G g, int below) {
             if (below >= 0) {
-                slot.stackBytes = below;
+                g.stackBytes = below;
             }
         }
 
@@ -469,9 +466,8 @@ public final class Calls {
 
         @Override
         public Object execute(VirtualFrame frame) {
-            GoThreadSlot slot = pollEntry();
-            int below = countCall(slot);
-            G g = G.current(this);
+            G g = pollEntry(true);
+            int below = countCall(g);
             G.Defer mark = g.defers;
             RuntimeException cur = null;
             try {
@@ -480,7 +476,7 @@ public final class Calls {
             } catch (GoPanic | Goexit p) {
                 panicked.enter();
                 cur = p;
-                resumeCall(slot, below);
+                resumeCall(g, below);
             }
             while (g.defers != mark) {
                 G.Defer d = g.defers;
@@ -500,7 +496,7 @@ public final class Calls {
                 throw cur;
             }
             Object r = result(frame);
-            popCall(slot, below);
+            popCall(g, below);
             return r;
         }
     }
@@ -533,8 +529,8 @@ public final class Calls {
 
         @Override
         public Object execute(VirtualFrame frame) {
-            GoThreadSlot slot = pollEntry();
-            int below = countCall(slot);
+            G g = pollEntry(true);
+            int below = countCall(g);
             frame.setIntStatic(bitsSlot, 0);
             RuntimeException cur = null;
             try {
@@ -543,14 +539,14 @@ public final class Calls {
             } catch (GoPanic | Goexit p) {
                 panicked.enter();
                 cur = p;
-                resumeCall(slot, below);
+                resumeCall(g, below);
             }
             cur = runDefers(frame, cur);
             if (cur != null) {
                 throw cur;
             }
             Object r = result(frame);
-            popCall(slot, below);
+            popCall(g, below);
             return r;
         }
 

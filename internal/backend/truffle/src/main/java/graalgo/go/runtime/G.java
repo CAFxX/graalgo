@@ -1,5 +1,6 @@
 package graalgo.go.runtime;
 
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.nodes.Node;
 import graalgo.language.GoLanguage;
 import graalgo.language.GoThreadSlot;
@@ -56,11 +57,22 @@ public final class G {
     public byte fipsIndicator;
     public boolean panicOnFault;
 
+    /** The estimated stack bytes of the goroutine ({@code graalgo.go.nodes.Calls}' bound). */
+    public int stackBytes;
+
     /** The goroutine running on the current thread. */
     public static G current(Node node) {
-        GoThreadSlot slot = GoLanguage.get(node).threadSlot();
+        return of(GoLanguage.get(node).threadSlot());
+    }
+
+    /**
+     * The goroutine running on {@code slot}'s thread, the calling one. It follows the goroutine
+     * to other carriers; the slot does not, so a caller keeps this and never the slot across
+     * anything that can park or yield (BUG-0360).
+     */
+    public static G of(GoThreadSlot slot) {
         G g = slot.g;
-        if (g == null) {
+        if (CompilerDirectives.injectBranchProbability(CompilerDirectives.SLOWPATH_PROBABILITY, g == null)) {
             g = new G();
             slot.g = g;
         }

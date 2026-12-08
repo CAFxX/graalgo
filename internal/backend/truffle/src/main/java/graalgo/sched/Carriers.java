@@ -43,6 +43,51 @@ final class Carriers implements Procs.MStarter {
     private static final long YIELD_RETRY_MIN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     private static final long YIELD_RETRY_MAX_NANOS = TimeUnit.SECONDS.toNanos(30);
 
+    /**
+     * Carrier mode needs Graal as the host JIT (BUG-0361): a goroutine's continuation moves
+     * between platform threads, so {@code Thread.currentThread()} — and with it every {@code
+     * ThreadLocal} — changes across a yield. C2 reuses the value it read before the yield,
+     * which is sound only for virtual threads; Graal reads it again.
+     */
+    static void requireGraalHostCompiler() {
+        if (!HostCompiler.GRAAL) {
+            throw new IllegalStateException("graalgo.sched: carrier mode (the default) needs Graal as "
+                    + "the JVM's JIT compiler: run on a GraalVM JDK without -XX:-UseJVMCICompiler, or "
+                    + "select one thread per goroutine with -Dgraalgo.sched.goroutines=thread");
+        }
+    }
+
+    /** Read once, on first use: the options the JVM was started with do not change. */
+    private static final class HostCompiler {
+        static final boolean GRAAL = isGraal(System.getProperty("java.vendor.version"), jvmOptions());
+
+        private static String jvmOptions() {
+            // The launch options, JAVA_TOOL_OPTIONS and flag files included; unlike the
+            // diagnostic MXBean (about 10 ms to start), a fraction of a millisecond.
+            java.util.Properties p = jdk.internal.vm.VMSupport.getAgentProperties();
+            return p.getProperty("sun.jvm.flags", "") + " " + p.getProperty("sun.jvm.args", "");
+        }
+    }
+
+    /**
+     * Whether a JVM of {@code vendorVersion} started with {@code options} (space-separated, the
+     * last of a flag wins) compiles with Graal: a GraalVM distribution does unless told not to,
+     * any other JDK only when told to.
+     */
+    static boolean isGraal(String vendorVersion, String options) {
+        boolean graal = vendorVersion != null && vendorVersion.contains("GraalVM");
+        for (String option : options.split(" ")) {
+            switch (option) {
+                case "-XX:+UseJVMCICompiler" -> graal = true;
+                case "-XX:-UseJVMCICompiler", "-XX:-EnableJVMCI" -> graal = false;
+                default -> {
+                    // Not about the compiler.
+                }
+            }
+        }
+        return graal;
+    }
+
     /** How long an idle carrier above the processor count waits before it retires. */
     private static final long SPARE_IDLE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
@@ -205,10 +250,9 @@ final class Carriers implements Procs.MStarter {
             // sections are short and never park (SchedulerCore defers quantum parks past them).
             throw new IllegalStateException("graalgo.sched: goroutine " + h.id + " parks inside a pin section");
         }
-        if (h.takePermit()) {
+        if (!h.beginPark(GoroutineHandle.NO_PAUSE)) {
             return;
         }
-        h.setStatus(GoroutineHandle.PARKING);
         if (tryYield(h)) {
             return; // resumed by a carrier (possibly another one): its wake was claimed
         }
@@ -568,8 +612,7 @@ final class Carriers implements Procs.MStarter {
             return;
         }
         // A park: parked unless a permit arrived meanwhile (the waker saw PARKING and left it).
-        h.setStatus(GoroutineHandle.WAITING);
-        if (h.claimWake(GoroutineHandle.RUNNABLE)) {
+        if (h.publishAndClaim(GoroutineHandle.RUNNABLE, GoroutineHandle.NO_PAUSE)) {
             procs.ready(c.p, h, true);
         }
     }
@@ -586,15 +629,12 @@ final class Carriers implements Procs.MStarter {
     /** Puts {@code h}'s per-goroutine values into its carrier's context thread-local. */
     static void load(GoThreadSlot s, GoroutineHandle h) {
         s.g = h.savedG;
-        s.stackBytes = h.savedStackBytes;
     }
 
     /** Takes {@code h}'s per-goroutine values back out ({@code state} is the holder's). */
     static void store(GoThreadSlot s, GoroutineHandle h) {
         h.savedG = s.g;
-        h.savedStackBytes = s.stackBytes;
         s.g = null;
-        s.stackBytes = 0;
     }
 
     /** Saves the carrier's goroutine-local values into {@code h}. */

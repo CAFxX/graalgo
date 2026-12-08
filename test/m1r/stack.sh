@@ -10,7 +10,10 @@
 #    counted. The bound is lowered to 8 MB, so the run takes seconds; the message is gc's first
 #    two lines, with that figure.
 #
-# 3. runtime.Goexit in the Error() of an uncaught panic's value, in a goroutine while main
+# 3. A goroutine that yields inside calls 20,000 times, resuming on other carriers, stays
+#    within a 1 MB bound: a call's estimate follows its goroutine (BUG-0360).
+#
+# 4. runtime.Goexit in the Error() of an uncaught panic's value, in a goroutine while main
 #    blocks: still fatal, exit status 2, the cause named (gc crashes there with "fatal error:
 #    unknown pc", so no differential program can hold it).
 #
@@ -64,6 +67,8 @@ runtime: goroutine stack exceeds 8000000-byte limit
 fatal error: stack overflow
 
 goroutine 1 [running]:"
+run migrate "-Dgraalgo.sched.maxStackBytes=1048576" migrate
+check migrate 0 "migrated 20000"
 run goexit "" goexit-in-panic-report
 check goexit 2 "fatal error: panic while printing panic value: runtime.Goexit called
 

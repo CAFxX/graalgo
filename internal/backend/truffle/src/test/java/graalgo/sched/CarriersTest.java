@@ -223,13 +223,14 @@ public final class CarriersTest {
     }
 
     /**
-     * Goroutines sharing carriers keep their own stack estimate: over random interleavings of
-     * mounts, calls and unmounts, a goroutine finds what it left, and an idle slot holds nothing.
+     * Goroutines sharing carriers keep their own state (its defer chain, panic and stack
+     * estimate): over random interleavings of mounts and unmounts, a goroutine finds the state
+     * it left, and an idle slot holds none.
      */
-    public void testStackEstimateBelongsToTheGoroutine() {
+    public void testGoroutineStateBelongsToTheGoroutine() {
         java.util.Random r = new java.util.Random(2);
         GoroutineHandle[] hs = new GoroutineHandle[5];
-        int[] model = new int[hs.length];
+        graalgo.go.runtime.G[] model = new graalgo.go.runtime.G[hs.length];
         for (int i = 0; i < hs.length; i++) {
             hs[i] = new GoroutineHandle();
         }
@@ -239,11 +240,58 @@ public final class CarriersTest {
             graalgo.language.GoThreadSlot slot = slots[r.nextInt(slots.length)];
             int g = r.nextInt(hs.length);
             Carriers.load(slot, hs[g]);
-            assertTrue(slot.stackBytes == model[g], "goroutine " + g + " step " + step);
-            model[g] = r.nextInt(1_000_000_000);
-            slot.stackBytes = model[g];
+            assertTrue(slot.g == model[g], "goroutine " + g + " step " + step);
+            if (r.nextBoolean()) {
+                model[g] = graalgo.go.runtime.G.of(slot);
+                assertTrue(model[g] != null && slot.g == model[g], "first use");
+            }
             Carriers.store(slot, hs[g]);
-            assertTrue(slot.stackBytes == 0 && slot.g == null, "idle slot");
+            assertTrue(slot.g == null, "idle slot");
+        }
+    }
+
+    /**
+     * BUG-0361: carrier mode runs only where Graal is the JVM's compiler. Which JVMs those are,
+     * over distributions and flag orders; this one is; and one told to use C2 refuses to start a
+     * scheduler in carrier mode, naming the way out, while thread mode still starts.
+     */
+    public void testCarrierModeNeedsGraalAsHostCompiler() throws Exception {
+        String graalvm = "Oracle GraalVM 25.0.4+7.1";
+        String on = "-XX:+UseJVMCICompiler";
+        String off = "-XX:-UseJVMCICompiler";
+        for (String vendor : new String[] {graalvm, "GraalVM CE 25.0.1+8.1", "Temurin-25+36", null}) {
+            boolean byDefault = vendor != null && vendor.contains("GraalVM");
+            assertTrue(Carriers.isGraal(vendor, "") == byDefault, "default of " + vendor);
+            assertTrue(Carriers.isGraal(vendor, " -Xmx2g -XX:+EnableJVMCI") == byDefault, "other flags");
+            assertTrue(Carriers.isGraal(vendor, off + " " + on), "last flag on, " + vendor);
+            assertTrue(!Carriers.isGraal(vendor, on + " " + off), "last flag off, " + vendor);
+            assertTrue(!Carriers.isGraal(vendor, "-XX:-EnableJVMCI"), "no JVMCI, " + vendor);
+        }
+        Carriers.requireGraalHostCompiler(); // the JDK graalgo runs on
+
+        ProcessBuilder child = new ProcessBuilder(System.getProperty("java.home") + "/bin/java", off,
+                "-Xmx256m", "--add-exports", "java.base/jdk.internal.vm=ALL-UNNAMED",
+                "-cp", System.getProperty("java.class.path"), C2Host.class.getName()).redirectErrorStream(true);
+        Process p = child.start();
+        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(p.waitFor(60, TimeUnit.SECONDS) && p.exitValue() == 0, "C2 JVM: " + out);
+        assertTrue(out.contains("refused: graalgo.sched: carrier mode") && out.contains("goroutines=thread")
+                && out.contains("thread mode started"), "C2 JVM: " + out);
+    }
+
+    /** The child JVM of {@link #testCarrierModeNeedsGraalAsHostCompiler}. */
+    static final class C2Host {
+        public static void main(String[] args) throws InterruptedException {
+            try {
+                carrierScheduler(1);
+            } catch (IllegalStateException refused) {
+                System.out.println("refused: " + refused.getMessage());
+            }
+            System.setProperty("graalgo.sched.goroutines", "thread");
+            SchedulerCore threads = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+            threads.start();
+            System.out.println("thread mode started");
+            threads.terminate(10_000);
         }
     }
 

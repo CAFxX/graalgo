@@ -415,8 +415,8 @@ Decisions:
    `GG-0073`, which superseded `GG-0017` on 2026-11-23) makes it the
    default; items 2 and 5 remain only as the explicit opt-in thread mode,
    never an automatic fallback: carrier mode without `Continuation` (no
-   `--add-exports java.base/jdk.internal.vm`) fails at scheduler creation,
-   and native images select no mode — unsupported until P-F verifies
+   `--add-exports java.base/jdk.internal.vm`) or with a JIT other than Graal
+   (BUG-0361) fails at scheduler creation, and native images select no mode — unsupported until P-F verifies
    `Continuation` there (§7.4).
 
 Upstream status `[DOC]`, changelog 24.1 (GR-40931): "Virtual threads with a

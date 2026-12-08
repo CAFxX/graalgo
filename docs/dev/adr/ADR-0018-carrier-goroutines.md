@@ -78,12 +78,14 @@ Options weighed:
    mode).
 3. **Goroutine-local state moves with the goroutine.** The carrier swaps,
    on every mount and unmount, the values that were per thread: the
-   language's `ContextThreadLocal` slot (`GoThreadSlot.state`, `.g`: the
-   carrier is the polyglot thread, the slot is the `M` of truffle-design
-   §2.5), the host `GoroutineState` holder, the scheduler's current-handle
+   language's `ContextThreadLocal` slot (`GoThreadSlot.g`, the goroutine's
+   state, its stack estimate included: the carrier is the polyglot thread,
+   the slot is the `M` of truffle-design §2.5), the host `GoroutineState`
+   holder, the scheduler's current-handle
    and own-scheduler thread-locals. The select result (`ChanOps`) moves into
    `GoroutineState`. Rule for runtime code: nothing per goroutine in a host
-   `ThreadLocal`, and nothing thread-confined held across a park.
+   `ThreadLocal`, and nothing thread-confined held across a park (the slot
+   included, BUG-0360).
 4. **Pinned parks and blocking calls keep the pool alive.** A park that
    cannot yield (a monitor or native frame pins the continuation) blocks its
    carrier until unparked; a goroutine in a blocking system call
@@ -106,7 +108,10 @@ Options weighed:
    explicit opt-in. Every launcher passes `--add-exports
    java.base/jdk.internal.vm=ALL-UNNAMED`; a JVM without it fails at
    scheduler creation with a clear error naming both remedies, rather than
-   falling back to the quadratic mode unnoticed.
+   falling back to the quadratic mode unnoticed. So does a JVM whose JIT is
+   not Graal (BUG-0361): C2 reuses `Thread.currentThread()`, and with it
+   every `ThreadLocal`, across a yield that resumes on another platform
+   thread, which is sound only for virtual threads.
 
 ## Measurements
 

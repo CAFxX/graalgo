@@ -442,6 +442,9 @@ public final class SchedulerCore {
                     + "option --add-exports java.base/jdk.internal.vm=ALL-UNNAMED; "
                     + "-Dgraalgo.sched.goroutines=thread selects one thread per goroutine instead");
         }
+        if (carrierMode) {
+            Carriers.requireGraalHostCompiler();
+        }
         this.carriers = carrierMode ? new Carriers(this, threads, threadSlots) : null;
         this.quantumNanos = quantumNanos;
         // Effective cap = min(GOMAXPROCS, carrier parallelism): one P per processor.
@@ -796,14 +799,15 @@ public final class SchedulerCore {
      * exactly once per registered wait ({@link #parkCurrent(Runnable)}'s contract).
      */
     public void unpark(GoroutineHandle g) {
-        if (g.offerPermit()) {
+        GoroutineHandle.Wake wake = g.offerAndClaim(GoroutineHandle.NO_PAUSE);
+        if (wake == GoroutineHandle.Wake.TWICE) {
             if (terminated) {
                 return; // terminate() wakes every goroutine, whatever it waits for
             }
             throw new AssertionError("graalgo.sched: goroutine " + g.id
                     + " unparked twice for one wait (the first wake's permit is still pending)");
         }
-        if (!g.claimWake(GoroutineHandle.RUNNABLE)) {
+        if (wake == GoroutineHandle.Wake.LEFT) {
             // The goroutine is not parked yet: it sees the permit at its park (or its carrier
             // does, after the yield). Or its parker's re-check claimed the wake first.
             return;
@@ -936,8 +940,7 @@ public final class SchedulerCore {
      */
     void boundPark(GoroutineHandle h) {
         markBound(h);
-        h.setStatus(GoroutineHandle.WAITING);
-        if (h.claimWake(GoroutineHandle.RUNNING)) {
+        if (h.publishAndClaim(GoroutineHandle.RUNNING, GoroutineHandle.NO_PAUSE)) {
             // Woken before it let go of its P: it keeps it.
             unbind(h);
             return;
@@ -1700,7 +1703,7 @@ public final class SchedulerCore {
             }
             synchronized (quiescenceLock) {
                 for (GoroutineHandle h = liveList; h != null; h = h.liveNext) {
-                    if (h.status() != GoroutineHandle.WAITING || h.externalWake || h.hasPermit()) {
+                    if (!h.parkedUnwoken() || h.externalWake) {
                         return; // in a system call, on the netpoller, or still in transit
                     }
                     parked.add(h);

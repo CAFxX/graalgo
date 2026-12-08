@@ -13,7 +13,9 @@ import java.lang.invoke.VarHandle;
  * CAS from {@code WAITING} with the permit to {@link #RUNNABLE}, which consumes the permit) and
  * enqueues it — the CAS decides who enqueues, so a goroutine is in at most one queue. A parker
  * publishes {@link #PARKING} or {@link #WAITING} before it reads the permit again (both sides
- * sequentially consistent), so a wake is never lost.
+ * sequentially consistent), so a wake is never lost. The protocol's multi-step moves are {@link
+ * #offerAndClaim}, {@link #beginPark} and {@link #publishAndClaim}, each with a pause between its
+ * steps through which a test explores every interleaving.
  *
  * <p>One word, not two, because {@code WAITING} recurs: with the permit in a word of its own, a
  * waker (or the parker's carrier) that read "permit pending" and then lost the CPU could win the
@@ -108,7 +110,6 @@ public final class GoroutineHandle {
     /** Goroutine-local values swapped on mount/unmount. */
     graalgo.runtime.GoroutineState savedState;
     graalgo.go.runtime.G savedG;
-    int savedStackBytes;
     /** Live-list links (SchedulerCore#liveList, quiescence lock). */
     GoroutineHandle liveNext;
     GoroutineHandle livePrev;
@@ -157,13 +158,59 @@ public final class GoroutineHandle {
         } while (!STATE.compareAndSet(this, old, s | (old & PERMIT)));
     }
 
-    /** Leaves the wake permit; true when one was already pending. */
-    boolean offerPermit() {
-        return ((int) STATE.getAndBitwiseOr(this, PERMIT) & PERMIT) != 0;
+    /** The pause between the two steps of a half of the wake protocol, outside tests. */
+    static final Runnable NO_PAUSE = () -> { };
+
+    /** What {@link #offerAndClaim} did with a wake. */
+    enum Wake {
+        /** Claimed: the goroutine was parked, and the caller enqueues it. */
+        ENQUEUE,
+        /** Left as a permit: not parked yet, or its parker's re-check claimed it first. */
+        LEFT,
+        /** A permit was already pending: two wakes of one wait. */
+        TWICE
+    }
+
+    /**
+     * The waker's half: leaves the wake permit, then claims the wake of a parked goroutine.
+     * {@code pause} runs between the two.
+     */
+    Wake offerAndClaim(Runnable pause) {
+        if (((int) STATE.getAndBitwiseOr(this, PERMIT) & PERMIT) != 0) {
+            return Wake.TWICE;
+        }
+        pause.run();
+        return claimWake(RUNNABLE) ? Wake.ENQUEUE : Wake.LEFT;
+    }
+
+    /**
+     * The start of a carrier-mode park: false when a permit left before it is taken (nothing to
+     * wait for), else publishes {@link #PARKING}. {@code pause} runs between the two.
+     */
+    boolean beginPark(Runnable pause) {
+        if (takePermit()) {
+            return false;
+        }
+        pause.run();
+        setStatus(PARKING);
+        return true;
+    }
+
+    /**
+     * The parker's half, run by whoever parks it (its carrier once it is unmounted, or its own
+     * thread in a bound wait): publishes {@link #WAITING}, then claims a wake that arrived on
+     * the way, to {@code next} as {@link #claimWake}. {@code pause} runs between the two: from
+     * then on a waker may claim the wake, and the goroutine run and park again, before this
+     * claim is made.
+     */
+    boolean publishAndClaim(int next, Runnable pause) {
+        setStatus(WAITING);
+        pause.run();
+        return claimWake(next);
     }
 
     /** Consumes the wake permit; true when one was pending. */
-    boolean takePermit() {
+    private boolean takePermit() {
         return ((int) STATE.getAndBitwiseAnd(this, ~PERMIT) & PERMIT) != 0;
     }
 
@@ -172,12 +219,20 @@ public final class GoroutineHandle {
     }
 
     /**
+     * Parked with no wake pending. One read of the word: with the status and the permit read in
+     * turn, a waker's claim between the two shows a goroutine it has just woken as parked.
+     */
+    boolean parkedUnwoken() {
+        return (int) STATE.getVolatile(this) == WAITING;
+    }
+
+    /**
      * Claims the wake of a parked goroutine: {@link #WAITING} with a pending permit moves to
      * {@code next} ({@link #RUNNABLE}: the caller enqueues it; {@link #RUNNING}: a bound parker
      * keeps its P), the permit consumed. False when the goroutine is not parked or no wake is
      * pending — or another thread claimed it first.
      */
-    boolean claimWake(int next) {
+    private boolean claimWake(int next) {
         return STATE.compareAndSet(this, WAITING | PERMIT, next);
     }
 
