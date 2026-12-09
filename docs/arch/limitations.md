@@ -346,10 +346,16 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   values the embedder or a language put in the polyglot bindings, and what
   those return. Guest contexts (`polyglot.NewGuest`, `Eval`) are S3.2, and the
   GraalJS pin with its example S3.3.
-- **No callbacks yet.** Java calling a Go func that Go handed it, during the
-  call (`ArrayList.forEach`) or later, gets the refusal of a host call from a
-  thread that runs Go; Go sees it as an `*polyglot.Error` and the Java call
-  ends. S3.1b runs such a callback on the calling goroutine. `As` into a func
+- **No callbacks yet.** Java calling a Go func that Go handed it is refused
+  (a `GoRefusal`, which Go sees as an `*polyglot.Error` ending the Java
+  call), in two ways:
+  - in a program (`go.RunMain=true`: every standalone launch, `go test`
+    included), from any thread, during the call (`ArrayList.forEach`) or
+    later: a program's funcs cannot be called from the host yet;
+  - in a Go library (`go.RunMain=false`), during the call: the calling
+    thread runs Go. A host thread may call the func later (ADR-0025 S2).
+
+  S3.1b runs such a callback on the calling goroutine. `As` into a func
   type is S3.1b too (`ErrType` until then).
 - **Every foreign call gives up its P** (the eager bracket, as a blocking
   system call), even a short `Get` or `Len`; S3.1b keeps the P unless the

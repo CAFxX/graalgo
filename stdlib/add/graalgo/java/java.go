@@ -9,6 +9,7 @@ package java
 
 import (
 	"graalgo/polyglot"
+	"strconv"
 	"unsafe"
 )
 
@@ -19,7 +20,7 @@ import (
 // last two apart).
 func Class(name string) (polyglot.Value, error) {
 	r, f := class(name)
-	return handleResult("Class "+name, r, f)
+	return handleResult("Class "+strconv.Quote(name), r, f)
 }
 
 //go:linkname class graalgo/java.class

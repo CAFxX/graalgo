@@ -436,8 +436,10 @@ public final class GoContext {
     @TruffleBoundary
     public <T> T callFromHost(Node location, Function<graalgo.go.runtime.GoProcess, T> body) {
         if (!library) {
-            throw new graalgo.interop.GoRefusal("no Go library in this context: Go values are called "
-                    + "through the module object of an eval under go.RunMain=false");
+            // A running program (go.RunMain=true): its funcs reach the host only through
+            // graalgo/polyglot, and calling one back is ADR-0026 S3.1b.
+            throw new graalgo.interop.GoRefusal("a Go program's functions cannot be called from the host yet "
+                    + "(callbacks: ADR-0026 S3.1b); only a Go library's can (an eval under go.RunMain=false)");
         }
         graalgo.go.runtime.GoProcess p = process();
         SchedulerCore sched = p.scheduler();

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"graalgo/java"
 	"graalgo/polyglot"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -33,8 +34,11 @@ func TestClass(t *testing.T) {
 		t.Errorf("SimpleEntry.getKey() = %v, %v", k, err)
 	}
 	for _, name := range []string{"java.util.NoSuchClass", "javafx.scene.Node", ""} {
-		if _, err := java.Class(name); !errors.Is(err, polyglot.ErrAccess) {
+		_, err := java.Class(name)
+		if !errors.Is(err, polyglot.ErrAccess) {
 			t.Errorf("Class(%q): %v, want ErrAccess", name, err)
+		} else if want := "polyglot: Class " + strconv.Quote(name) + ": "; !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("Class(%q): %q, want the prefix %q", name, err, want)
 		}
 	}
 }

@@ -373,7 +373,9 @@ func TestGoFuncRefused(t *testing.T) {
 	if !errors.As(err, &e) || called {
 		t.Fatalf("forEach(func): %v, called %v; want an *Error and no call", err, called)
 	}
-	if !strings.Contains(e.Message, "Go") {
-		t.Errorf("the refusal's message: %q", e.Message)
+	// A test binary is a program (go.RunMain=true), not a library: the
+	// refusal is the program's, whichever thread calls.
+	if want := "a Go program's functions cannot be called from the host yet"; !strings.HasPrefix(e.Message, want) {
+		t.Errorf("the refusal's message: %q, want the prefix %q", e.Message, want)
 	}
 }
