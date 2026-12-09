@@ -220,10 +220,10 @@ func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAcce
   `graalgo.go.intrinsics.PolyglotIntrinsics` (planned) over
   `graalgo.interop`. Gates that `go vet` or `go test` the packages use the
   assembled GOROOT through the installed launcher.
-- **Capabilities, not names.** Each registry entry of these packages
-  carries a capability tag (`polyglot`, `java`), which extends the
-  registry's grammar. The linker writes the capabilities of the intrinsics
-  it linked into the bundle manifest. The launcher stub adds the guest jars
+- **Capabilities, not names.** The registry entries of these packages that
+  need a grant carry a capability tag (`polyglot`, `java`), which extends the
+  registry's grammar. The linker writes the capabilities of the bound
+  intrinsics the program reaches into the bundle manifest. The launcher stub adds the guest jars
   to the class path only for a bundle with `polyglot`, and `GoPolyglot`
   grants access by the capabilities (§7). So other programs start exactly
   as today. Nothing in the tool, the linker or the launcher names the

@@ -277,6 +277,7 @@ func (in *Interp) skipKeyCheck(t ir.Type) bool {
 	return false
 }
 
+// qualified is pkg.name, or name when pkg is empty (exported, or no package).
 func qualified(pkg, name string) string {
 	if pkg == "" {
 		return name
