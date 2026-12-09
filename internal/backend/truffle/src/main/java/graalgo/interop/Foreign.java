@@ -51,8 +51,22 @@ import java.util.function.Predicate;
 public final class Foreign {
     private Foreign() {}
 
-    /** What a {@code polyglot.Value} holds: one foreign object (S3.2 adds the guest it came from). */
-    record Handle(Object value) {}
+    /**
+     * What a {@code polyglot.Value} holds: one foreign object (S3.2 adds the guest it came
+     * from). Compared and hashed by identity, never by the foreign object's own methods
+     * (guest code, which may throw or have effects).
+     */
+    record Handle(Object value) {
+        @Override
+        public boolean equals(Object o) {
+            return this == o;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(this);
+        }
+    }
 
     /** The failure kinds; {@code graalgo/polyglot}'s {@code fail*} constants are the same numbers. */
     public static final int EXCEPTION = 1;

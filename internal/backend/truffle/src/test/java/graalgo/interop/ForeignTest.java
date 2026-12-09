@@ -170,4 +170,28 @@ public final class ForeignTest {
             }
         }
     }
+
+    /**
+     * A handle is compared by identity: equality and hashing never call the foreign
+     * object's own (a guest method, which may throw or have effects), and two handles
+     * of one object are distinct (sameness is {@code Value.Same}'s question).
+     */
+    public void testHandleIdentity() {
+        Object hostile = new Object() {
+            @Override
+            public boolean equals(Object o) {
+                throw new AssertionError("the foreign object's equals was called");
+            }
+
+            @Override
+            public int hashCode() {
+                throw new AssertionError("the foreign object's hashCode was called");
+            }
+        };
+        Foreign.Handle a = new Foreign.Handle(hostile);
+        Foreign.Handle b = new Foreign.Handle(hostile);
+        if (!a.equals(a) || a.equals(b) || a.hashCode() != System.identityHashCode(a)) {
+            throw new AssertionError("a handle is not compared by identity");
+        }
+    }
 }
