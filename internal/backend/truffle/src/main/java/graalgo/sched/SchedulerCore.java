@@ -1531,15 +1531,39 @@ public final class SchedulerCore {
      * deadline at its first poll after each tick: quantum expiry is noticed at most one tick
      * late (the tick is at most a quarter of the smallest quantum, GG-SCHED-0007); and (b) in
      * {@link #markExiting}, together with {@link #exitEpoch}, so a pending exit still freezes a
-     * running goroutine at its very next poll. Volatile so that a compiled loop re-reads it on
-     * every back-edge (a plain read could be hoisted out of a loop whose full-poll branch was
-     * never taken) and so a tick is seen promptly; on x86 the read is a plain load.
+     * running goroutine at its very next poll. Volatile: a full poll reads it before its check
+     * ({@link #pollEpoch()}), so the check sees whatever the bump published (the exit flag).
+     * The compiled fast path reads it opaque ({@link #pollEpochOpaque()}).
      */
     private static volatile int pollEpoch;
 
-    /** The current poll epoch (see the field). */
+    /** The current poll epoch (see the field), read volatile. */
     public static int pollEpoch() {
         return pollEpoch;
+    }
+
+    private static final java.lang.invoke.VarHandle POLL_EPOCH;
+
+    static {
+        try {
+            POLL_EPOCH = java.lang.invoke.MethodHandles.lookup()
+                    .findStaticVarHandle(SchedulerCore.class, "pollEpoch", int.class);
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    /**
+     * The current poll epoch read opaque: the poll's fast path on every loop back-edge and
+     * function entry. Opaque keeps the read in the loop and sees a bump eventually (a plain read
+     * could be hoisted out of a loop whose full-poll branch was never taken), and, unlike a
+     * volatile read, is no memory barrier to the compiler: a volatile read orders every later
+     * read, so none of a loop's other loads could be scheduled out of it or shared between
+     * iterations (performance.md §8.10). On x86 either is a plain load. A poll that sees the
+     * epoch move re-reads it volatile before its check (Safepoint).
+     */
+    public static int pollEpochOpaque() {
+        return (int) POLL_EPOCH.getOpaque();
     }
 
     /** The upper bound of the poll tick: 1 ms. */

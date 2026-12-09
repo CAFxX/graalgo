@@ -12,8 +12,8 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
  * this is a no-op — Phase-1 parity.
  *
  * <p><strong>JIT shape</strong> (WP-POLLCOST): {@code poll()} sits on every
- * function entry and loop back-edge, so its fast path is one volatile load
- * of {@code SchedulerCore.pollEpoch()} (a plain load on x86) compared with
+ * function entry and loop back-edge, so its fast path is one opaque load
+ * of {@code SchedulerCore.pollEpochOpaque()} (a plain load on x86) compared with
  * the epoch the calling thread saw at its last full poll — no store, no
  * countdown. The full quantum check ({@code
  * SchedulerCore.pollCurrentThreadStatic}: ThreadLocal handle lookup,
@@ -77,23 +77,24 @@ public final class Safepoint {
 
     /** {@link #poll(com.oracle.truffle.api.nodes.Node)} with the thread's slot in hand. */
     public static void poll(graalgo.language.GoThreadSlot slot) {
-        int epoch = graalgo.sched.SchedulerCore.pollEpoch();
         if (com.oracle.truffle.api.CompilerDirectives.injectBranchProbability(
-                com.oracle.truffle.api.CompilerDirectives.FASTPATH_PROBABILITY, slot.pollEpoch == epoch)) {
+                com.oracle.truffle.api.CompilerDirectives.FASTPATH_PROBABILITY,
+                slot.pollEpoch == graalgo.sched.SchedulerCore.pollEpochOpaque())) {
             return;
         }
-        fullInto(slot, epoch);
+        fullInto(slot);
     }
 
     /**
-     * The full poll from a slot-holding root. Its result is stored in the slot of the thread
-     * that runs the goroutine when the check returns: a quantum park inside it may move the
-     * goroutine to another carrier, and the slot read before the call is then another
-     * goroutine's (a store there would undo that carrier's forced full poll).
+     * The full poll from a slot-holding root. It re-reads the epoch volatile (the fast path's
+     * read was opaque), so its check sees what was written before the bump. Its result is stored
+     * in the slot of the thread that runs the goroutine when the check returns: a quantum park
+     * inside it may move the goroutine to another carrier, and the slot read before the call is
+     * then another goroutine's (a store there would undo that carrier's forced full poll).
      */
     @TruffleBoundary(allowInlining = false)
-    private static void fullInto(graalgo.language.GoThreadSlot slot, int epoch) {
-        int seen = full(epoch);
+    private static void fullInto(graalgo.language.GoThreadSlot slot) {
+        int seen = full(graalgo.sched.SchedulerCore.pollEpoch());
         graalgo.language.GoThreadSlot now = graalgo.sched.SchedulerCore.currentPollSlot();
         (now != null ? now : slot).pollEpoch = seen;
     }
