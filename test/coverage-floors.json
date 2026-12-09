@@ -20,8 +20,8 @@
     "stmt": 94.3
    },
    "graalgo-toolexec/bundle": {
-    "line": 82.7,
-    "stmt": 87.6
+    "line": 84.0,
+    "stmt": 88.5
    },
    "graalgo-toolexec/cmd/girstat": {
     "line": 0.0,
@@ -36,8 +36,8 @@
     "stmt": 71.2
    },
    "graalgo-toolexec/cmd/graalgo-stub": {
-    "line": 0.0,
-    "stmt": 0.0
+    "line": 33.1,
+    "stmt": 34.2
    },
    "graalgo-toolexec/cmd/graalgo-tool": {
     "line": 72.5,
@@ -48,16 +48,16 @@
     "stmt": 93.0
    },
    "graalgo-toolexec/fork": {
-    "line": 81.5,
-    "stmt": 87.8
+    "line": 81.6,
+    "stmt": 88.0
    },
    "graalgo-toolexec/girinterp": {
     "line": 84.6,
     "stmt": 86.0
    },
    "graalgo-toolexec/intrinsics": {
-    "line": 92.3,
-    "stmt": 93.9
+    "line": 93.7,
+    "stmt": 94.8
    },
    "graalgo-toolexec/ir": {
     "line": 84.5,
@@ -72,8 +72,8 @@
     "stmt": 92.5
    },
    "graalgo-toolexec/link": {
-    "line": 90.1,
-    "stmt": 93.6
+    "line": 90.7,
+    "stmt": 93.9
    },
    "graalgo-toolexec/release": {
     "line": 99.8,
@@ -168,8 +168,8 @@
     "line": 95.3
    },
    "graalgo.go.intrinsics": {
-    "branch": 66.3,
-    "line": 78.4
+    "branch": 66.5,
+    "line": 79.5
    },
    "graalgo.go.loader": {
     "branch": 80.7,
@@ -192,8 +192,8 @@
     "line": 97.7
    },
    "graalgo.interop": {
-    "branch": 83.0,
-    "line": 91.8
+    "branch": 87.5,
+    "line": 95.9
    },
    "graalgo.jfr": {
     "branch": 64.2,
@@ -204,7 +204,7 @@
     "line": 75.5
    },
    "graalgo.launcher": {
-    "branch": 52.0,
+    "branch": 70.5,
     "line": 69.5
    },
    "graalgo.runtime": {
