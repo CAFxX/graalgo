@@ -73,7 +73,7 @@ public final class InteropProbe {
      * A program start, once its code paths are warm, loads (next to) no classes. Building a
      * function walked its GIR through new reflective accessors, and under the launchers'
      * {@code CUSTOMIZE_THRESHOLD=-1} (this JVM's too, hostprobe.sh) each one's first call spun a
-     * class: ~9,250 per start of this program, seconds of a loaded host's CPU before {@code main}
+     * class: ~2,300 per warm start of this program, seconds of a loaded host's CPU before {@code main}
      * (BUG-0392: a lifecycle cell timed out before its state). The count is deterministic: the
      * same program, run twice.
      */

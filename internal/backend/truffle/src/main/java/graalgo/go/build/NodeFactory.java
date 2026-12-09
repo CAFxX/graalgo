@@ -495,7 +495,7 @@ public final class NodeFactory {
      * nor a string), resolved once per class. {@code Class.getRecordComponents} makes new accessor
      * {@code Method}s on every call, and each new one's first {@code invoke} makes a method handle
      * that the launchers' {@code CUSTOMIZE_THRESHOLD=-1} customizes at once: a class spun per
-     * component visited, ~9000 per program start (BUG-0392).
+     * component visited, ~2,300 per warm program start (BUG-0392).
      */
     private static final ClassValue<java.lang.reflect.Method[]> GIR_CHILDREN = new ClassValue<>() {
         @Override

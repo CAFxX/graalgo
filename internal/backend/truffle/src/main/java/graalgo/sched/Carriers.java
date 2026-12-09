@@ -392,8 +392,11 @@ final class Carriers implements Procs.MStarter {
             t.setDaemon(true);
             Thread.UncaughtExceptionHandler outer = t.getUncaughtExceptionHandler();
             t.setUncaughtExceptionHandler((dead, e) -> {
-                endedBeforeLoop(dead, e);
-                outer.uncaughtException(dead, e);
+                try {
+                    endedBeforeLoop(dead, e);
+                } finally {
+                    outer.uncaughtException(dead, e); // the original failure stays visible
+                }
             });
             threads.add(t);
             try {
