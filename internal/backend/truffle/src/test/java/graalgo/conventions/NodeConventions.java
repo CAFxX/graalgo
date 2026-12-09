@@ -73,7 +73,7 @@ public final class NodeConventions {
         Map.entry("N4-explode", "@ExplodeLoop method reads an array field that is neither @Children nor @CompilationFinal(dimensions >= 1)"),
         Map.entry("N8-typecase", "execute* method of a non-DSL node tests >= 3 types by instanceof (a DSL specialization set)"),
         Map.entry("S1-static", "static field is not final"),
-        Map.entry("S2-static-read", "PE-reachable code reads a non-final static field"),
+        Map.entry("S2-static-read", "PE-reachable code reads a non-final static field (directly or through a VarHandle)"),
         Map.entry("C1-final", "concrete class without subclasses is not final"),
         Map.entry("R1-record", "immutable carrier (final fields, accessor/equals/hashCode/toString only) is not a record"),
         Map.entry("D2-limit", "@Specialization with guards and a value @Cached has no explicit limit"),
@@ -793,6 +793,10 @@ public final class NodeConventions {
                     hostile.computeIfAbsent(loc, y -> new TreeSet<>()).add(h);
                     via.putIfAbsent(loc, chain(parent, k));
                 }
+                if (x instanceof InvokeInstruction vi && report && staticHandleRead(vi)) {
+                    staticReads.computeIfAbsent(loc, y -> new TreeSet<>())
+                        .add("VarHandle." + vi.name().stringValue() + " of a static field");
+                }
                 if (x instanceof FieldInstruction fi && fi.opcode() == Opcode.GETSTATIC && report) {
                     FieldModel f = field(fi.owner().asInternalName(), fi.name().stringValue());
                     if (f != null && !f.flags().has(AccessFlag.FINAL)) {
@@ -818,6 +822,17 @@ public final class NodeConventions {
         hostile.forEach((loc, d) -> report("B3-boundary", loc, String.join(", ", d) + "; reached " + via.get(loc)));
         staticReads.forEach((loc, d) -> report("S2-static-read", loc, String.join(", ", d)));
         cfWrites.forEach((loc, d) -> report("B6-invalidate", loc, String.join(", ", d)));
+    }
+
+    /**
+     * A read of a static field through a {@code VarHandle} (findStaticVarHandle): a {@code get*}
+     * access mode with no coordinates. It reads a mutable static as GETSTATIC does, so S2 covers
+     * it; a handle to an instance field or an array element takes the receiver or the array.
+     */
+    private static boolean staticHandleRead(InvokeInstruction ii) {
+        return ii.owner().asInternalName().equals("java/lang/invoke/VarHandle")
+                && ii.name().stringValue().startsWith("get")
+                && ii.typeSymbol().parameterCount() == 0;
     }
 
     /** A write to compilation-final node state, or a tree rewrite, made by an instruction. */

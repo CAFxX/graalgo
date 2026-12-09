@@ -121,6 +121,24 @@ public final class Fixtures {
         }
     }
 
+    /** S2-static-read through a VarHandle: the same read as {@link ReadsStatic}'s. */
+    public static final class ReadsStaticHandle extends Node {
+        private static final java.lang.invoke.VarHandle COUNTER;
+
+        static {
+            try {
+                COUNTER = java.lang.invoke.MethodHandles.lookup()
+                        .findStaticVarHandle(MutableStatic.class, "counter", int.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
+        public int execute() {
+            return (int) COUNTER.getOpaque();
+        }
+    }
+
     /** C1-final: no subclass, not final. */
     public static class NotFinal {
         void m() {

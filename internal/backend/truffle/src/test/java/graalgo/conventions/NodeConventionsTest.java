@@ -135,7 +135,8 @@ public final class NodeConventionsTest {
         "N8-typecase Fixtures$TypeCase#execute",
         "R1-record Fixtures$Pair",
         "S1-static Fixtures$MutableStatic#counter",
-        "S2-static-read Fixtures$ReadsStatic#execute");
+        "S2-static-read Fixtures$ReadsStatic#execute",
+        "S2-static-read Fixtures$ReadsStaticHandle#execute");
 
     public void testEveryRuleFailsOnItsPlant() {
         Set<String> got = new TreeSet<>();
