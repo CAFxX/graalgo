@@ -251,6 +251,7 @@ final class RuntimeIntrinsics {
      * {@code runtime/debug.SetMaxThreads} (stdlib/fork/runtime/debug.go): the scheduler's thread
      * limit, the previous one returned; a limit below the threads alive is fatal at once (gc).
      */
+    @TruffleBoundary
     static long runtime_setMaxThreads(Node node, long n) {
         return GoProcess.get(node).scheduler().setMaxThreads((int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, n)));
     }
