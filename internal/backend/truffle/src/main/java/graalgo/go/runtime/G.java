@@ -66,6 +66,12 @@ public final class G {
      */
     public graalgo.interop.Crossing[] crossings;
 
+    /**
+     * The guest of the goroutine's innermost foreign-call bracket, or null for a host call or
+     * outside any (ADR-0026 §3): a value foreign code hands to Go here is that guest's.
+     */
+    public graalgo.interop.Guest guest;
+
     /** The goroutine running on the current thread. */
     public static G current(Node node) {
         return of(GoLanguage.get(node).threadSlot());

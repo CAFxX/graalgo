@@ -85,6 +85,9 @@ final class GoFunction extends GoValue {
         int level = sched.foreignLevel();
         G g = G.current(null);
         GoProcess p = context.process();
+        if (!Guest.callbackBegins(g, level)) {
+            throw Guest.closing();
+        }
         sched.leaveForeign();
         Object r;
         try {
@@ -112,6 +115,7 @@ final class GoFunction extends GoValue {
         // Back in the foreign part first: a conversion that fails then fails in it, as the
         // foreign code's own call would.
         sched.returnToForeign();
+        Guest.callbackReturned(g, level);
         return results(sig, p.types, r);
     }
 
@@ -122,6 +126,7 @@ final class GoFunction extends GoValue {
     private static GoGuestException crossing(SchedulerCore sched, G g, int level, int kind, Object value,
             java.util.function.Supplier<GoGuestException> thrown) {
         sched.returnToForeign();
+        Guest.callbackReturned(g, level);
         GoGuestException t = thrown.get();
         Crossing.at(g, level).record(kind, value, t);
         return t;

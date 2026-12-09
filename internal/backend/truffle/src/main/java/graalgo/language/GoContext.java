@@ -131,8 +131,10 @@ public final class GoContext {
 
     /**
      * The last run is over, however it ended: its goroutines stop where they are (an exit with
-     * {@code status}, unless it exited already) and then the context's streams are not theirs any
-     * more — in that order, so none of them runs on to see its input end. Idempotent.
+     * {@code status}, unless it exited already), its guests close (ADR-0026 §6: Truffle does not
+     * interrupt an inner context by itself, and the next run is in this same context), and then
+     * the context's streams are not theirs any more — in that order, so none of them runs on to
+     * see its input end. Idempotent.
      */
     private void endRun(int status) {
         SchedulerCore sched = scheduler;
@@ -140,10 +142,16 @@ public final class GoContext {
             sched.requestExit(status);
         }
         graalgo.go.runtime.GoProcess p = process();
+        if (p != null) {
+            guestsClosed = p.guests.endRun();
+        }
         if (p != null && p.stdio != null) {
             p.stdio.end();
         }
     }
+
+    /** The last run's guests' close ({@link #endRun}), which the teardown awaits; null before any. */
+    private volatile java.util.concurrent.CompletableFuture<Void> guestsClosed;
 
     /**
      * A library context's hold on the process-global runtime (ADR-0025 S2): its scheduler stays
@@ -189,6 +197,7 @@ public final class GoContext {
         List<Thread> stuck;
         try {
             stuck = sched.terminate(10_000);
+            awaitGuestsClosed();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return;
@@ -197,6 +206,21 @@ public final class GoContext {
             throw new IllegalStateException("cannot tear down the previous Go program: "
                     + "goroutine thread(s) " + stuck
                     + " did not stop (blocked outside the scheduler)");
+        }
+    }
+
+    /** The previous run's guests are closed: their goroutines are gone, so nothing holds them open. */
+    private void awaitGuestsClosed() throws InterruptedException {
+        java.util.concurrent.CompletableFuture<Void> closing = guestsClosed;
+        if (closing == null) {
+            return;
+        }
+        try {
+            closing.get(10_000, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new IllegalStateException("cannot close a guest of the previous Go program", e.getCause());
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException("cannot tear down the previous Go program: a guest did not close in 10 s");
         }
     }
 
@@ -286,6 +310,11 @@ public final class GoContext {
     /** The language's environment: the context's grants, bindings and host lookup (ADR-0026 §7). */
     public Env env() {
         return env;
+    }
+
+    /** {@code go.MaxGuestContexts}: the most guests a run keeps open (ADR-0026 §6). */
+    public int maxGuestContexts() {
+        return env.getOptions().get(GoLanguage.MaxGuestContexts);
     }
 
     /** The running bundle's context-level state; only valid while a bundle runs. */
@@ -495,9 +524,15 @@ public final class GoContext {
             // A callback (ADR-0026 §4): this thread's goroutine called the foreign code that calls
             // back, so the body runs on it, nested in its bracket. A body that does not return
             // leaves the foreign part for the bracket to abandon.
+            int level = sched.foreignLevel();
+            graalgo.go.runtime.G g = graalgo.go.runtime.G.current(location);
+            if (!graalgo.interop.Guest.callbackBegins(g, level)) {
+                throw graalgo.interop.Guest.closing();
+            }
             sched.leaveForeign();
             T r = body.apply(p);
             sched.returnToForeign();
+            graalgo.interop.Guest.callbackReturned(g, level);
             return r;
         }
         if (sched.onSchedulerThread() || graalgo.syscall.HostStream.running()) {

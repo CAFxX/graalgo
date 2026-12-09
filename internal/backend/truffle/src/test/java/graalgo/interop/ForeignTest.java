@@ -194,8 +194,8 @@ public final class ForeignTest {
                 throw new AssertionError("the foreign object's hashCode was called");
             }
         };
-        Foreign.Handle a = new Foreign.Handle(hostile);
-        Foreign.Handle b = new Foreign.Handle(hostile);
+        Foreign.Handle a = new Foreign.Handle(hostile, null);
+        Foreign.Handle b = new Foreign.Handle(hostile, null);
         if (!a.equals(a) || a.equals(b) || a.hashCode() != System.identityHashCode(a)) {
             throw new AssertionError("a handle is not compared by identity");
         }

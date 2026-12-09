@@ -39,6 +39,25 @@ abstract class GoGuestException extends AbstractTruffleException {
         this.render = render;
     }
 
+    /**
+     * The member that names the exception across contexts (ADR-0026 §5 rows 3 and 5): readable,
+     * never listed, it reads the exception's serial number. Truffle's wrapper of the exception in
+     * each context it crosses forwards the read, and a number crosses contexts as itself; the
+     * exception's own interop identity does not serve, since a wrapper from another context is
+     * never identical, and neither do objects read through it (they come back wrapped).
+     */
+    static final String IDENTITY = "graalgo.crossing";
+
+    /** Serial numbers: unique in the JVM, so no two exceptions of any contexts share one. */
+    private static final java.util.concurrent.atomic.AtomicLong SERIALS = new java.util.concurrent.atomic.AtomicLong();
+
+    private final long identity = SERIALS.incrementAndGet();
+
+    /** This exception's serial number, compared with what {@link #IDENTITY} reads of a wrapper. */
+    final long identity() {
+        return identity;
+    }
+
     @Override
     @TruffleBoundary
     public final String getMessage() {
@@ -81,14 +100,17 @@ abstract class GoGuestException extends AbstractTruffleException {
 
     @ExportMessage
     boolean isMemberReadable(String member) {
-        return VALUE.equals(member);
+        return VALUE.equals(member) || IDENTITY.equals(member);
     }
 
     @ExportMessage
     Object readMember(String member) throws UnknownIdentifierException {
-        if (!VALUE.equals(member)) {
-            throw UnknownIdentifierException.create(member);
+        if (VALUE.equals(member)) {
+            return value;
         }
-        return value;
+        if (IDENTITY.equals(member)) {
+            return identity;
+        }
+        throw UnknownIdentifierException.create(member);
     }
 }

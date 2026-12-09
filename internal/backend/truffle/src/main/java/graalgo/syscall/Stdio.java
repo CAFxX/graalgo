@@ -84,6 +84,60 @@ public final class Stdio {
         }
     }
 
+    /**
+     * Writes {@code b[off, off+len)} where standard descriptor {@code fd} (1 or 2) points now, as
+     * the program's own {@code write(2)} would land (ADR-0026 §6): a stream slot under the
+     * stream's lock, after the children's output; a kernel slot by a native write; a closed one
+     * is {@code EBADF}, an {@link IOException}. Plain Java, so any thread may write: a guest's
+     * output, on its owner's carrier or a thread of its own.
+     */
+    public void writeDescriptor(int fd, byte[] b, int off, int len) throws IOException {
+        if (fd != 1 && fd != 2) {
+            throw new IllegalArgumentException("graalgo: writeDescriptor of descriptor " + fd);
+        }
+        java.util.Objects.checkFromIndexSize(off, len, b.length);
+        int s = slot(fd);
+        if (s == CLOSED) {
+            throw new IOException("bad file descriptor (EBADF): descriptor " + fd + " is closed");
+        }
+        if (s >= 0) {
+            ProcessStdio.writeFully(s, b, off, len);
+            return;
+        }
+        byte[] chunk = off == 0 ? b : java.util.Arrays.copyOfRange(b, off, off + len);
+        drain();
+        synchronized (outLocks[fd]) {
+            drainLocked(fd);
+            emit(fd, chunk, len);
+        }
+    }
+
+    /**
+     * An output stream onto standard descriptor {@code fd} (1 or 2) of a program: {@code stdio}'s
+     * ({@link #writeDescriptor}), or the process's own descriptor when the program has none
+     * ({@code go.Stdio=process}).
+     */
+    public static java.io.OutputStream descriptor(Stdio stdio, int fd) {
+        if (fd != 1 && fd != 2) {
+            throw new IllegalArgumentException("graalgo: an output stream onto descriptor " + fd);
+        }
+        return new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                write(new byte[] {(byte) b}, 0, 1);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                if (stdio != null) {
+                    stdio.writeDescriptor(fd, b, off, len);
+                } else {
+                    ProcessStdio.writeFully(fd, b, off, len);
+                }
+            }
+        };
+    }
+
     /** Writes {@code b[0:n]} to the stream of {@code fd} and flushes it; the caller holds its lock. */
     private void emit(int fd, byte[] b, int n) throws IOException {
         HostStream.call(() -> {

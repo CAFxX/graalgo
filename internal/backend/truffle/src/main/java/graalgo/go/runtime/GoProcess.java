@@ -102,6 +102,8 @@ public final class GoProcess {
      * {@link #foreignValue}: how a func adapter ({@code As} into a func type) reports a failure.
      */
     public volatile graalgo.go.values.Closure foreignFail;
+    /** The guest contexts this run made and has not closed (ADR-0026 §6); the run's end closes them. */
+    public final graalgo.interop.Guests guests = new graalgo.interop.Guests();
 
     /** Finalizers and cleanups (runtime.SetFinalizer, runtime.AddCleanup) of this process. */
     public final Finalizers finalizers;

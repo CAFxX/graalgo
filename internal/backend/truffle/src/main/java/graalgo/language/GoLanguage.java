@@ -80,6 +80,11 @@ public final class GoLanguage extends TruffleLanguage<GoContext> {
             category = OptionCategory.USER, stability = OptionStability.STABLE)
     static final OptionKey<Boolean> RunMain = new OptionKey<>(true);
 
+    @Option(help = "The most guest contexts (graalgo/polyglot.NewGuest) a run keeps open at once; past it "
+            + "NewGuest fails with ErrLimit (ADR-0026 §6).",
+            category = OptionCategory.USER, stability = OptionStability.STABLE)
+    static final OptionKey<Integer> MaxGuestContexts = new OptionKey<>(64);
+
     private static final LanguageReference<GoLanguage> REFERENCE =
             LanguageReference.create(GoLanguage.class);
 

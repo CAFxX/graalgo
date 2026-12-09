@@ -171,6 +171,7 @@ public final class InteropProbe {
         hostArrays();
         withoutValueType(args[1]);
         System.err.println("interop probe: calling out, " + PolyglotProbe.run(source, exe) + " checks");
+        System.err.println("interop probe: guests, " + PolyglotProbe.guests(source, exe, seed) + " checks");
         com.sun.management.OperatingSystemMXBean os =
                 (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean();
         long lifecycleStart = System.nanoTime();

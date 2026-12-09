@@ -131,4 +131,64 @@ final class PolyglotProbe {
         check(!out.contains("fatal") && !out.contains("panic"), () -> "reported: " + out);
         return checks;
     }
+
+    /**
+     * The probe's host side of a guest's {@code "blocked"} hook: {@link #await} returns once a
+     * goroutine is in the guest's frames, where the hook waits (Truffle-blocked) to be cancelled.
+     */
+    public static final class Sync {
+        private final java.util.concurrent.Semaphore entered = new java.util.concurrent.Semaphore(0);
+
+        public void await() throws InterruptedException {
+            entered.acquire();
+        }
+    }
+
+    /**
+     * Guests (ADR-0026 S3.2) in each goroutine mode: the library's {@code GuestSuite} over the
+     * scenario language, in a context that grants it (the launcher's {@code polyglot} capability
+     * with {@code graalgo.guests=scenario}, {@code go.MaxGuestContexts=6}); then a guest left open
+     * writes to the context's stream (in order with Go's own writes) and closes with the
+     * context. Returns the number of checks.
+     */
+    static int guests(Source source, String exe, long seed) {
+        String before = System.getProperty("graalgo.guests");
+        System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID);
+        Sync sync = new Sync();
+        graalgo.scenario.ScenarioLanguage.HOOKS.put("blocked", (node, args) -> {
+            sync.entered.release();
+            com.oracle.truffle.api.TruffleSafepoint.setBlockedThreadInterruptible(node,
+                    java.util.concurrent.CountDownLatch::await, new java.util.concurrent.CountDownLatch(1));
+            throw new IllegalStateException("the blocked hook's latch opened");
+        });
+        try {
+            for (String mode : new String[] {"carrier", "thread"}) {
+                ByteArrayOutputStream streams = new ByteArrayOutputStream();
+                try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
+                        .option("go.RunMain", "false").option("go.MaxGuestContexts", "6")
+                        .option("go.GoroutineThreads", mode).allowHostAccess(HostAccess.ALL).out(streams).err(streams)
+                        .build()) {
+                    Value m = c.eval(source).getMember("main");
+                    String got = m.getMember("GuestSuite").execute(sync, seed).asString();
+                    check(got.equals("ok"), () -> "guests, " + mode + " mode, seed " + seed + ":\n" + got);
+                    check(graalgo.scenario.ScenarioLanguage.live() == 0,
+                            () -> "guests left open by the suite (" + mode + "): " + graalgo.scenario.ScenarioLanguage.live());
+                    String said = m.getMember("GuestSays").execute("from the guest").asString();
+                    check(said.equals("ok"), () -> "a guest's output: " + said);
+                    check(graalgo.scenario.ScenarioLanguage.live() == 1, () -> "the guest left open is not open");
+                }
+                check(graalgo.scenario.ScenarioLanguage.live() == 0, () -> "a guest outlived its Go context (" + mode + ")");
+                String out = streams.toString(StandardCharsets.UTF_8);
+                check(out.equals("go before\nfrom the guest\ngo after\n"), () -> "the streams (" + mode + "): " + out);
+            }
+        } finally {
+            graalgo.scenario.ScenarioLanguage.HOOKS.remove("blocked");
+            if (before == null) {
+                System.clearProperty("graalgo.guests");
+            } else {
+                System.setProperty("graalgo.guests", before);
+            }
+        }
+        return checks;
+    }
 }

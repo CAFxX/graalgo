@@ -38,6 +38,8 @@ public final class ProcessStdio {
     private static final MethodHandle CLOSE;
     private static final MethodHandle CHDIR;
     private static final MethodHandle WRITE;
+    private static final MethodHandle WRITE_ERRNO;
+    private static final int EINTR = 4;
 
     static {
         ValueLayout.OfInt i = ValueLayout.JAVA_INT;
@@ -50,6 +52,7 @@ public final class ProcessStdio {
         CHDIR = handle("chdir", FunctionDescriptor.of(i, ValueLayout.ADDRESS), errno);
         ValueLayout.OfLong l = ValueLayout.JAVA_LONG;
         WRITE = handle("write", FunctionDescriptor.of(l, i, ValueLayout.ADDRESS, l));
+        WRITE_ERRNO = handle("write", FunctionDescriptor.of(l, i, ValueLayout.ADDRESS, l), errno);
     }
 
     private static MethodHandle handle(String name, FunctionDescriptor d, Linker.Option... options) {
@@ -117,6 +120,36 @@ public final class ProcessStdio {
             } while (done < bytes.length);
         } catch (Throwable lost) {
             // Out of native memory or stack in a dying program: the copy is dropped.
+        }
+    }
+
+    /**
+     * Writes {@code b[off, off+len)} to {@code fd} in full, as a blocking {@code write(2)} loop
+     * (retrying an interrupted one): a guest's output on a descriptor the program made a kernel
+     * one ({@link Stdio#descriptor}). A failure is an {@link IOException} naming the errno.
+     */
+    static void writeFully(int fd, byte[] b, int off, int len) throws IOException {
+        java.util.Objects.checkFromIndexSize(off, len, b.length);
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment st = a.allocate(CAPTURE);
+            MemorySegment buffer = a.allocate(Math.max(len, 1));
+            MemorySegment.copy(b, off, buffer, ValueLayout.JAVA_BYTE, 0, len);
+            long done = 0;
+            while (done < len) {
+                long n = (long) WRITE_ERRNO.invokeExact(st, fd, buffer.asSlice(done), len - done);
+                if (n < 0) {
+                    int errno = (int) ERRNO.get(st, 0L);
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    throw new IOException("write to descriptor " + fd + ": errno " + errno);
+                }
+                done += n;
+            }
+        } catch (IOException | RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new IllegalStateException(t);
         }
     }
 

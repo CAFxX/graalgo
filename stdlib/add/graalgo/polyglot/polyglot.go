@@ -131,11 +131,16 @@ func (v Value) Same(w Value) bool {
 }
 
 // String returns v's text: the string itself when v is a string, else the
-// language's display string. A failure is shown in angle brackets.
+// language's display string. A failure is shown in angle brackets: "<closed>"
+// for a value of a closed guest.
 func (v Value) String() string {
 	s, f := str(v.h)
 	if f != nil {
-		return "<" + failed("String", f).Error() + ">"
+		err := failed("String", f)
+		if e, ok := err.(*opError); ok && error(e.err) == ErrClosed {
+			return "<closed>"
+		}
+		return "<" + err.Error() + ">"
 	}
 	return s
 }

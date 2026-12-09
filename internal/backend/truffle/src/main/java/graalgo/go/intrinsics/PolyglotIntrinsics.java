@@ -4,6 +4,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.nodes.Node;
 import graalgo.go.values.Str;
 import graalgo.interop.Foreign;
+import graalgo.interop.Guest;
 
 /**
  * The body-less functions of the added packages {@code graalgo/polyglot} and {@code graalgo/java}
@@ -16,6 +17,19 @@ final class PolyglotIntrinsics {
 
     static void graalgo_polyglot_register(Node node, Object v, Object fail) {
         Foreign.register(node, v, fail);
+    }
+
+    static Object[] graalgo_polyglot_newGuest(Node node, Object languages, long allow, Object options) {
+        return Guest.create(Foreign.strings(languages), allow, Foreign.strings(options));
+    }
+
+    static Object[] graalgo_polyglot_guestEval(Node node, Object g, Str language, Str source) {
+        return ((Guest) g).eval(Foreign.javaString(language), Foreign.javaString(source));
+    }
+
+    @TruffleBoundary
+    static Object graalgo_polyglot_guestClose(Node node, Object g) {
+        return ((Guest) g).close(node);
     }
 
     static Object[] graalgo_polyglot_isNull(Node node, Object h) {

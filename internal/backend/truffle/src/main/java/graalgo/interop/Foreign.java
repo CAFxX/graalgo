@@ -63,11 +63,12 @@ public final class Foreign {
     private Foreign() {}
 
     /**
-     * What a {@code polyglot.Value} holds: one foreign object (S3.2 adds the guest it came
-     * from). Compared and hashed by identity, never by the foreign object's own methods
-     * (guest code, which may throw or have effects).
+     * What a {@code polyglot.Value} holds: one foreign object and its owner, the guest it came
+     * from (null for host values and the Go context's own languages', ADR-0026 §3). Compared and
+     * hashed by identity, never by the foreign object's own methods (guest code, which may throw
+     * or have effects).
      */
-    record Handle(Object value) {
+    record Handle(Object value, Guest owner) {
         @Override
         public boolean equals(Object o) {
             return this == o;
@@ -87,6 +88,11 @@ public final class Foreign {
     public static final int ARITY = 5;
     public static final int TYPE = 6;
     public static final int ACCESS = 7;
+    public static final int CLOSED = 8;
+    public static final int BUSY = 9;
+    public static final int NOT_INSTALLED = 10;
+    public static final int LIMIT = 11;
+    public static final int WRONG_GUEST = 12;
 
     /** The most causes one exception's capture follows: a cause chain may be a cycle. */
     static final int MAX_CAUSES = 16;
@@ -155,16 +161,32 @@ public final class Foreign {
         return v != null && ToGo.same(t, v);
     }
 
-    /** A host value of Value type {@code t}: a handle to {@code x}. */
+    /**
+     * A Value of type {@code t}: a handle to {@code x}, owned by the guest of the calling
+     * goroutine's innermost bracket — the guest that handed it over.
+     */
     static Flat wrap(GoType t, Object x) {
         Flat f = t.zeroFlat();
-        f.refs[0] = new Handle(x);
+        f.refs[0] = new Handle(x, currentGuest());
         return f;
     }
 
-    /** A Value as an interop value: its foreign object; the zero Value is null. */
+    /**
+     * A Value as an interop value: its foreign object; the zero Value is null. A guest's value
+     * goes only into that guest (ADR-0026 §3): read from anywhere else — another guest reading a
+     * Go struct or view that holds it, a host call — it is refused.
+     */
     static Object unwrap(Flat value) {
-        return foreign(value.refs[0]);
+        Object h = value.refs[0];
+        if (h instanceof Handle x && x.owner() != null && x.owner() != currentGuest()) {
+            throw new GoRefusal("a graalgo/polyglot.Value of one guest cannot reach another guest or the host");
+        }
+        return foreign(h);
+    }
+
+    /** The guest of the calling goroutine's innermost bracket, or null. */
+    private static Guest currentGuest() {
+        return G.current(null).guest;
     }
 
     /** {@link #wrap} for an interface: the Value of {@code x}, or null when there is no Value type. */
@@ -175,6 +197,47 @@ public final class Foreign {
 
     private static Object foreign(Object handle) {
         return handle == null ? GoNil.INSTANCE : ((Handle) handle).value();
+    }
+
+    private static Guest owner(Object handle) {
+        return handle == null ? null : ((Handle) handle).owner();
+    }
+
+    /**
+     * {@link Failure} {@link #WRONG_GUEST} when an argument (an element of the {@code []any}
+     * {@code args}, or the single {@code any}) is a Value of a guest other than {@code target}'s
+     * owner (null: a host call, which takes no guest's value).
+     */
+    private static Failure wrongGuest(Guest target, Object args, boolean slice) {
+        GoType vt = valueType();
+        if (vt == null) {
+            return null;
+        }
+        if (!slice) {
+            return wrongGuest(target, vt, args);
+        }
+        Slice s = (Slice) args;
+        if (s == null || s.base() == null) {
+            return null;
+        }
+        GoType any = GoContext.get(null).process().types.emptyInterface;
+        for (int i = 0; i < s.len(); i++) {
+            Failure f = wrongGuest(target, vt, Values.load(any, s.base(), s.prim() + i * any.nPrim(),
+                    s.ref() + i * any.nRef(), s.byt() + i * any.nByte()));
+            if (f != null) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    private static Failure wrongGuest(Guest target, GoType vt, Object x) {
+        if (x instanceof Iface i && i.type != null && ToGo.same(i.type, vt)
+                && ((Flat) i.data).refs[0] instanceof Handle h && h.owner() != null && h.owner() != target) {
+            return Failure.refused(WRONG_GUEST, target == null ? "a guest's value passed to a host value"
+                    : "a value of another guest");
+        }
+        return null;
     }
 
     /** The arguments of a call: a {@code []any}, each element converted by its dynamic type. */
@@ -192,6 +255,26 @@ public final class Foreign {
         return out;
     }
 
+    /** A {@code []string}'s elements. */
+    public static java.util.List<String> strings(Object slice) {
+        Slice s = (Slice) slice;
+        if (s == null || s.base() == null) {
+            return java.util.List.of();
+        }
+        GoType str = GoContext.get(null).process().types.string;
+        String[] out = new String[s.len()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = ToInterop.string((Str) Values.load(str, s.base(), s.prim() + i * str.nPrim(),
+                    s.ref() + i * str.nRef(), s.byt() + i * str.nByte()));
+        }
+        return java.util.List.of(out);
+    }
+
+    /** A Go string as Java text. */
+    public static String javaString(Str s) {
+        return ToInterop.string(s);
+    }
+
     /** One {@code any} as an interop value. */
     private static Object argument(Object x) {
         return ToInterop.convert(GoContext.get(null).process().types.emptyInterface, x);
@@ -202,8 +285,9 @@ public final class Foreign {
         return result instanceof Failure f ? new Object[] {zero, f} : new Object[] {result, null};
     }
 
-    private static Object[] handle(Object result) {
-        return result instanceof Failure f ? new Object[] {null, f} : new Object[] {new Handle(result), null};
+    /** {@code (Value, failure)}: a result handle, owned by the guest the call went into. */
+    static Object[] handle(Guest owner, Object result) {
+        return result instanceof Failure f ? new Object[] {null, f} : new Object[] {new Handle(result, owner), null};
     }
 
     /** The library for a value derived from another (a meta-object, a trace element): any receiver. */
@@ -214,24 +298,31 @@ public final class Foreign {
     }
 
     // --- the operations: Object[] {result, failure} ---
+    //
+    // Each runs in the bracket of its receiver's owner (call: that guest's lock, ADR-0026 D4);
+    // arguments convert inside it, after the check that none is another guest's value.
 
     @TruffleBoundary
     public static Object[] isNull(Object h) {
         Object x = foreign(h);
-        return pair(call(() -> lib(x).isNull(x)), false);
+        return pair(call(owner(h), () -> lib(x).isNull(x)), false);
     }
 
+    /** Values of different owners are never the same: no call could compare them inside one guest. */
     @TruffleBoundary
     public static Object[] same(Object h, Object w) {
+        if (owner(h) != owner(w)) {
+            return new Object[] {false, null};
+        }
         Object x = foreign(h);
         Object y = foreign(w);
-        return pair(call(() -> lib(x).isIdentical(x, y, lib(y))), false);
+        return pair(call(owner(h), () -> lib(x).isIdentical(x, y, lib(y))), false);
     }
 
     @TruffleBoundary
     public static Object[] string(Object h) {
         Object x = foreign(h);
-        return pair(call(() -> {
+        return pair(call(owner(h), () -> {
             InteropLibrary l = lib(x);
             return ToGo.goString(l.isString(x) ? l.asString(x) : text(l.toDisplayString(x)));
         }), Str.EMPTY);
@@ -240,39 +331,55 @@ public final class Foreign {
     @TruffleBoundary
     public static Object[] execute(Object h, Object args) {
         Object x = foreign(h);
-        Object[] a = arguments(args);
-        return handle(call(() -> lib(x).execute(x, a)));
+        Guest o = owner(h);
+        Failure wrong = wrongGuest(o, args, true);
+        if (wrong != null) {
+            return new Object[] {null, wrong};
+        }
+        return handle(o, call(o, () -> lib(x).execute(x, arguments(args))));
     }
 
     @TruffleBoundary
     public static Object[] invoke(Object h, Str member, Object args) {
         Object x = foreign(h);
+        Guest o = owner(h);
         String m = ToInterop.string(member);
-        Object[] a = arguments(args);
-        return handle(call(() -> lib(x).invokeMember(x, m, a)));
+        Failure wrong = wrongGuest(o, args, true);
+        if (wrong != null) {
+            return new Object[] {null, wrong};
+        }
+        return handle(o, call(o, () -> lib(x).invokeMember(x, m, arguments(args))));
     }
 
     @TruffleBoundary
     public static Object[] instantiate(Object h, Object args) {
         Object x = foreign(h);
-        Object[] a = arguments(args);
-        return handle(call(() -> lib(x).instantiate(x, a)));
+        Guest o = owner(h);
+        Failure wrong = wrongGuest(o, args, true);
+        if (wrong != null) {
+            return new Object[] {null, wrong};
+        }
+        return handle(o, call(o, () -> lib(x).instantiate(x, arguments(args))));
     }
 
     @TruffleBoundary
     public static Object[] read(Object h, Str member) {
         Object x = foreign(h);
         String m = ToInterop.string(member);
-        return handle(call(() -> lib(x).readMember(x, m)));
+        return handle(owner(h), call(owner(h), () -> lib(x).readMember(x, m)));
     }
 
     @TruffleBoundary
     public static Object write(Object h, Str member, Object v) {
         Object x = foreign(h);
+        Guest o = owner(h);
         String m = ToInterop.string(member);
-        Object a = argument(v);
-        return failureOf(call(() -> {
-            lib(x).writeMember(x, m, a);
+        Failure wrong = wrongGuest(o, v, false);
+        if (wrong != null) {
+            return wrong;
+        }
+        return failureOf(call(o, () -> {
+            lib(x).writeMember(x, m, argument(v));
             return null;
         }));
     }
@@ -280,7 +387,7 @@ public final class Foreign {
     @TruffleBoundary
     public static Object[] members(Object h) {
         Object x = foreign(h);
-        return pair(call(() -> {
+        return pair(call(owner(h), () -> {
             Object names = lib(x).getMembers(x);
             InteropLibrary l = lib(names);
             long n = l.getArraySize(names);
@@ -298,21 +405,25 @@ public final class Foreign {
     @TruffleBoundary
     public static Object[] size(Object h) {
         Object x = foreign(h);
-        return pair(call(() -> lib(x).getArraySize(x)), 0L);
+        return pair(call(owner(h), () -> lib(x).getArraySize(x)), 0L);
     }
 
     @TruffleBoundary
     public static Object[] readIndex(Object h, long i) {
         Object x = foreign(h);
-        return handle(call(() -> lib(x).readArrayElement(x, i)));
+        return handle(owner(h), call(owner(h), () -> lib(x).readArrayElement(x, i)));
     }
 
     @TruffleBoundary
     public static Object writeIndex(Object h, long i, Object v) {
         Object x = foreign(h);
-        Object a = argument(v);
-        return failureOf(call(() -> {
-            lib(x).writeArrayElement(x, i, a);
+        Guest o = owner(h);
+        Failure wrong = wrongGuest(o, v, false);
+        if (wrong != null) {
+            return wrong;
+        }
+        return failureOf(call(o, () -> {
+            lib(x).writeArrayElement(x, i, argument(v));
             return null;
         }));
     }
@@ -323,7 +434,7 @@ public final class Foreign {
         Object x = foreign(h);
         Iface d = (Iface) dst;
         GoType t = d.type.u().elem;
-        Object r = call(() -> ToGo.convert(t, x));
+        Object r = call(owner(h), () -> ToGo.convert(t, x));
         if (r instanceof Failure f) {
             return f;
         }
@@ -339,7 +450,7 @@ public final class Foreign {
         return p != null && p.foreignFail != null;
     }
 
-    private static final int ADAPTER_ENV = 2;
+    private static final int ADAPTER_ENV = 3;
 
     /**
      * A Go func of type {@code ft} that calls the executable {@code x}: its arguments convert by
@@ -353,11 +464,12 @@ public final class Foreign {
         Object[] env = graalgo.go.values.Env.create(ADAPTER_ENV);
         graalgo.go.values.Env.set(env, 0, ft);
         graalgo.go.values.Env.set(env, 1, x);
+        graalgo.go.values.Env.set(env, 2, currentGuest()); // x's owner: its calls go into that guest
         GoLanguage lang = GoLanguage.get(null);
         return new Closure(lang.runtimeTypes().sharedTarget("graalgo/polyglot.adapter", () -> new AdapterRoot(lang)), env);
     }
 
-    /** The code of every adapter: env {@code [func type, executable]}. */
+    /** The code of every adapter: env {@code [func type, executable, its owner]}. */
     private static final class AdapterRoot extends RootNode {
         AdapterRoot(GoLanguage language) {
             super(language);
@@ -377,14 +489,13 @@ public final class Foreign {
         public Object execute(VirtualFrame frame) {
             Object[] a = frame.getArguments();
             return run(this, (GoType) graalgo.go.values.Env.get(a[0], 0, ADAPTER_ENV),
-                    graalgo.go.values.Env.get(a[0], 1, ADAPTER_ENV), a);
+                    graalgo.go.values.Env.get(a[0], 1, ADAPTER_ENV), (Guest) graalgo.go.values.Env.get(a[0], 2, ADAPTER_ENV), a);
         }
     }
 
     @TruffleBoundary
-    private static Object run(Node node, GoType ft, Object x, Object[] a) {
-        Object[] args = adapterArguments(ft, a);
-        Object r = call(() -> adapterResults(ft, lib(x).execute(x, args)));
+    private static Object run(Node node, GoType ft, Object x, Guest owner, Object[] a) {
+        Object r = call(owner, () -> adapterResults(ft, lib(x).execute(x, adapterArguments(ft, a))));
         if (!(r instanceof Failure f)) {
             return r;
         }
@@ -475,7 +586,7 @@ public final class Foreign {
             return new Object[] {null, Failure.refused(ACCESS, "polyglot bindings access is not granted")};
         }
         String n = ToInterop.string(name);
-        return handle(call(() -> {
+        return handle(null, call(null, () -> {
             Object bindings = env.getPolyglotBindings();
             return lib(bindings).readMember(bindings, n);
         }));
@@ -489,10 +600,13 @@ public final class Foreign {
             return Failure.refused(ACCESS, "polyglot bindings access is not granted");
         }
         String n = ToInterop.string(name);
-        Object a = argument(v);
-        return failureOf(call(() -> {
+        Failure wrong = wrongGuest(null, v, false);
+        if (wrong != null) {
+            return wrong;
+        }
+        return failureOf(call(null, () -> {
             Object bindings = env.getPolyglotBindings();
-            lib(bindings).writeMember(bindings, n, a);
+            lib(bindings).writeMember(bindings, n, argument(v));
             return null;
         }));
     }
@@ -505,13 +619,13 @@ public final class Foreign {
         if (!env.isHostLookupAllowed()) {
             return new Object[] {null, Failure.refused(ACCESS, "host class lookup is not granted")};
         }
-        Object r = call(() -> env.lookupHostSymbol(n));
+        Object r = call(null, () -> env.lookupHostSymbol(n));
         if (r instanceof Failure f && f.kind() == EXCEPTION) {
             // Truffle's lookup error, the same for a class the filter refuses and one that does
             // not exist ("is not allowed or does not exist"): access.
             return new Object[] {null, Failure.refused(ACCESS, f.message())};
         }
-        return handle(r);
+        return handle(null, r);
     }
 
     private static Failure failureOf(Object result) {
@@ -525,22 +639,79 @@ public final class Foreign {
      * its P unless the call lasts): its result (a {@link Failure} for a classified failure). A
      * callback's panic or Goexit resumes here, once the bracket has ended (rows 3 and 4); the
      * run-ending or fatal exception is rethrown with the bracket abandoned.
+     *
+     * <p>{@code owner} is the guest the message goes into, null for a host call. The goroutine
+     * takes the guest's owner lock first (D4: a wait is a Go park, before the bracket) and enters
+     * nothing when the guest is closed or closing (row 2a). Inside the bracket the guest is the
+     * goroutine's innermost one ({@link G#guest}): values handed over meanwhile are its own. When
+     * the guest closes under the call — {@code Close} cancelled it, or it exited by itself — its
+     * outermost bracket returns {@link #CLOSED} (rows 2b, 2c); a nested one rethrows, so the Go
+     * frames in between unwind without their deferred calls, as an exit unwinds them.
      */
-    static Object call(Message m) {
+    static Object call(Guest owner, Message m) {
         SchedulerCore sched = SchedulerCore.current();
-        int level = sched.enterForeign();
+        G g = G.current(null);
+        if (owner != null) {
+            Failure refused = owner.enter(sched.foreignLevel() + 1);
+            if (refused != null) {
+                return refused;
+            }
+        }
+        Guest outer = g.guest;
+        // What Go frames that an exit unwinds (row 2c) leave behind: restored at the outermost bracket.
+        G.Defer defers = g.defers;
+        graalgo.go.runtime.GoPanic panic = g.panic;
+        int stackBytes = g.stackBytes;
+        int level;
+        try {
+            level = sched.enterForeign();
+        } catch (Throwable t) {
+            if (owner != null) {
+                owner.exit(null, false);
+            }
+            throw t;
+        }
+        g.guest = owner;
         Object r;
         try {
-            r = classify(sched::endsRun, m, G.current(null), level);
-        } catch (Throwable t) {
-            sched.abandonForeign();
-            throw t;
+            r = classify(sched::endsRun, m, g, level);
+        } catch (RuntimeException | Error t) {
+            g.guest = outer;
+            if (owner == null || owner.open() || sched.endsRun(t) || t instanceof VirtualMachineError
+                    || !owner.outermost(level)) {
+                if (owner != null) {
+                    owner.exit(null, false);
+                }
+                sched.abandonForeign();
+                throw t; // rows 1, 8, 9; a nested bracket of a guest that closed (2c)
+            }
+            // Rows 2b, 2c: the guest closed under its outermost bracket; what Truffle threw for it
+            // ("... leaks outside ...") arrives once the inner context is closed.
+            clearCrossing(g, level);
+            g.defers = defers;
+            g.panic = panic;
+            g.stackBytes = stackBytes;
+            r = owner.closedFailure();
+        }
+        g.guest = outer;
+        if (owner != null) {
+            try {
+                owner.exit(null, true); // in the foreign part: a wait for a racing close holds no P
+            } catch (RuntimeException | Error t) {
+                sched.abandonForeign(); // the run ended during the wait
+                throw t;
+            }
         }
         sched.exitForeign();
         if (r instanceof Resume resume) {
             throw resume.unwinding();
         }
         return r;
+    }
+
+    /** {@link #call} for a host call: no guest, no lock. */
+    static Object call(Message m) {
+        return call(null, m);
     }
 
     /**
@@ -573,7 +744,7 @@ public final class Foreign {
                     if (c.kind == Crossing.PANIC) {
                         return new Resume((RuntimeException) c.value); // row 3
                     }
-                    return goError(endsRun, thrown, c.value); // row 5
+                    return goError(endsRun, g.guest, thrown, c.value); // row 5
                 }
             } finally {
                 c.clear(); // consumed, or the guest handled it
@@ -583,7 +754,7 @@ public final class Foreign {
             return result;
         }
         if (lib(thrown).isException(thrown)) {
-            return exception(endsRun, thrown, 0); // row 6
+            return exception(endsRun, g.guest, thrown, 0); // row 6
         }
         throw thrown; // row 9: a Truffle exception that is no guest exception
     }
@@ -597,20 +768,32 @@ public final class Foreign {
 
     /**
      * Whether {@code t}, which reached the bracket, is {@code thrown}, the exception a callback
-     * threw into foreign code: the same object, or the same through interop ({@code isIdentical},
-     * which a wrapper of another context forwards).
+     * threw into foreign code: the same object, or a wrapper Truffle made of it in a context it
+     * crossed — whose {@link GoGuestException#IDENTITY} reads {@code thrown}'s serial number (an
+     * exception's wrapper from another context is never identical). Reading it may run foreign
+     * code, as the bracket's capture of an exception may.
      */
-    private static boolean sameException(Object t, Object thrown) {
+    private static boolean sameException(Throwable t, Object thrown) {
         if (t == thrown) {
             return true;
         }
+        if (!(thrown instanceof GoGuestException x)) {
+            return false;
+        }
         InteropLibrary l = lib(t);
-        return l.isIdentical(t, thrown, lib(thrown));
+        try {
+            if (!l.isMemberReadable(t, GoGuestException.IDENTITY)) {
+                return false;
+            }
+            return l.readMember(t, GoGuestException.IDENTITY) instanceof Long id && id == x.identity();
+        } catch (InteropException e) {
+            return false;
+        }
     }
 
     /** Row 5: the exception thrown for a callback's {@code error}, with that error to unwrap to. */
-    private static Failure goError(Predicate<Throwable> endsRun, Object e, Object err) {
-        return new Failure(EXCEPTION, "", "", new Handle(e), frames(endsRun, e, lib(e)), null, err);
+    private static Failure goError(Predicate<Throwable> endsRun, Guest owner, Object e, Object err) {
+        return new Failure(EXCEPTION, "", "", new Handle(e, owner), frames(endsRun, e, lib(e)), null, err);
     }
 
     /** Row 7: a refused message, by the interop exception's class (interop's own, never re-wrapped). */
@@ -634,7 +817,7 @@ public final class Foreign {
     }
 
     /** Row 6: an interop exception, captured now (inside the bracket: reading it may run its language). */
-    private static Failure exception(Predicate<Throwable> endsRun, Object e, int depth) {
+    private static Failure exception(Predicate<Throwable> endsRun, Guest owner, Object e, int depth) {
         InteropLibrary l = lib(e);
         String type = describe(endsRun, () -> l.hasMetaObject(e) ? GENERIC.getMetaQualifiedName(l.getMetaObject(e)) : null);
         String message = describe(endsRun, () -> l.hasExceptionMessage(e) ? l.getExceptionMessage(e) : l.toDisplayString(e));
@@ -643,10 +826,10 @@ public final class Foreign {
         if (depth < MAX_CAUSES) {
             Object c = describeObject(endsRun, () -> l.hasExceptionCause(e) ? l.getExceptionCause(e) : null);
             if (c != null) {
-                cause = exception(endsRun, c, depth + 1);
+                cause = exception(endsRun, owner, c, depth + 1);
             }
         }
-        return new Failure(EXCEPTION, type, message, new Handle(e), frames, cause, null);
+        return new Failure(EXCEPTION, type, message, new Handle(e, owner), frames, cause, null);
     }
 
     private static Frame[] frames(Predicate<Throwable> endsRun, Object e, InteropLibrary l) {

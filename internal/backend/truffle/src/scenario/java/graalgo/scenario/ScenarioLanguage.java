@@ -165,6 +165,18 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
         Object toDisplayString(boolean allowSideEffects) {
             return "scenario " + name;
         }
+
+        /** Identity, as a real language has it: a value back from another context is itself. */
+        @ExportMessage
+        com.oracle.truffle.api.utilities.TriState isIdenticalOrUndefined(Object other) {
+            return com.oracle.truffle.api.utilities.TriState.valueOf(this == other);
+        }
+
+        @ExportMessage
+        @TruffleBoundary
+        int identityHashCode() {
+            return System.identityHashCode(this);
+        }
     }
 
     /** The scenario language's exception: a guest exception with a meta-object. */

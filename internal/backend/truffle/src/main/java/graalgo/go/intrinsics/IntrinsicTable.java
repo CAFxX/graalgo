@@ -17,7 +17,7 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "bb2227327ad7458f";
+    public static final String HASH = "1e11f0cfcde67bf2";
 
     /** The capabilities a registry entry may carry (ADR-0026 §2), sorted. */
     public static final java.util.List<String> CAPABILITIES = java.util.List.of("java", "polyglot");
@@ -73,6 +73,10 @@ public final class IntrinsicTable {
                 return new R_graalgo_polyglot_frame(language);
             case "graalgo/polyglot.get":
                 return new R_graalgo_polyglot_get(language);
+            case "graalgo/polyglot.guestClose":
+                return new R_graalgo_polyglot_guestClose(language);
+            case "graalgo/polyglot.guestEval":
+                return new R_graalgo_polyglot_guestEval(language);
             case "graalgo/polyglot.importSymbol":
                 return new R_graalgo_polyglot_importSymbol(language);
             case "graalgo/polyglot.index":
@@ -85,6 +89,8 @@ public final class IntrinsicTable {
                 return new R_graalgo_polyglot_isNull(language);
             case "graalgo/polyglot.members":
                 return new R_graalgo_polyglot_members(language);
+            case "graalgo/polyglot.newGuest":
+                return new R_graalgo_polyglot_newGuest(language);
             case "graalgo/polyglot.register":
                 return new R_graalgo_polyglot_register(language);
             case "graalgo/polyglot.same":
@@ -946,6 +952,32 @@ public final class IntrinsicTable {
         }
     }
 
+    /** {@code graalgo/polyglot.guestClose}: {@code func(unsafe.Pointer) unsafe.Pointer}. */
+    static final class R_graalgo_polyglot_guestClose extends Root {
+        R_graalgo_polyglot_guestClose(GoLanguage language) {
+            super(language, "graalgo/polyglot.guestClose");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return PolyglotIntrinsics.graalgo_polyglot_guestClose(this, a[1]);
+        }
+    }
+
+    /** {@code graalgo/polyglot.guestEval}: {@code func(unsafe.Pointer, string, string) (unsafe.Pointer, unsafe.Pointer)}. */
+    static final class R_graalgo_polyglot_guestEval extends Root {
+        R_graalgo_polyglot_guestEval(GoLanguage language) {
+            super(language, "graalgo/polyglot.guestEval");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return PolyglotIntrinsics.graalgo_polyglot_guestEval(this, a[1], (Str) a[2], (Str) a[3]);
+        }
+    }
+
     /** {@code graalgo/polyglot.importSymbol}: {@code func(string) (unsafe.Pointer, unsafe.Pointer)}. */
     static final class R_graalgo_polyglot_importSymbol extends Root {
         R_graalgo_polyglot_importSymbol(GoLanguage language) {
@@ -1021,6 +1053,19 @@ public final class IntrinsicTable {
         public Object execute(VirtualFrame frame) {
             Object[] a = frame.getArguments();
             return PolyglotIntrinsics.graalgo_polyglot_members(this, a[1]);
+        }
+    }
+
+    /** {@code graalgo/polyglot.newGuest}: {@code func([]string, uint, []string) (unsafe.Pointer, unsafe.Pointer)}. */
+    static final class R_graalgo_polyglot_newGuest extends Root {
+        R_graalgo_polyglot_newGuest(GoLanguage language) {
+            super(language, "graalgo/polyglot.newGuest");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return PolyglotIntrinsics.graalgo_polyglot_newGuest(this, a[1], (long) a[2], a[3]);
         }
     }
 

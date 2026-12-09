@@ -10,10 +10,14 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"graalgo/java"
 	"graalgo/polyglot"
+	"math/rand/v2"
 	"os"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -490,4 +494,374 @@ func outcome(err error) string {
 		return "error " + e.Error()
 	}
 	return "other " + err.Error()
+}
+
+// Guests (ADR-0026 S3.2; PolyglotProbe), in a context that permits the
+// test-only scenario language (graalgo.scenario.ScenarioLanguage) and sets
+// go.MaxGuestContexts to 6. GuestSuite runs every check and returns "ok" or
+// the failures, one per line; sync is the probe's host object whose await
+// returns once a guest's "blocked" hook is in the guest's frames.
+func GuestSuite(sync polyglot.Value, seed int) string {
+	t := &guestT{}
+	t.config()
+	t.roundTrip(uint64(seed))
+	t.crossings()
+	t.wrongGuest()
+	t.limit()
+	t.closeIdle()
+	t.closeInFrames(sync)
+	t.closeInCallback()
+	t.contention()
+	t.exits()
+	if len(t.fails) == 0 {
+		return "ok"
+	}
+	return strings.Join(t.fails, "\n")
+}
+
+type guestT struct{ fails []string }
+
+func (t *guestT) check(what string, ok bool, got any) {
+	if !ok {
+		t.fails = append(t.fails, fmt.Sprintf("%s: got %v", what, got))
+	}
+}
+
+func (t *guestT) guest(cfg polyglot.Config) *polyglot.Guest {
+	if cfg.Languages == nil {
+		cfg.Languages = []string{"scenario"}
+	}
+	g, err := polyglot.NewGuest(cfg)
+	if err != nil {
+		panic("NewGuest: " + err.Error())
+	}
+	return g
+}
+
+// through calls f with x and converts its result to T.
+func through[T any](f polyglot.Value, x any) (any, error) {
+	v, err := f.Execute(x)
+	if err != nil {
+		return nil, err
+	}
+	return polyglot.As[T](v)
+}
+
+func scenario(g *polyglot.Guest, name string) polyglot.Value {
+	v, err := g.Eval("scenario", name)
+	if err != nil {
+		panic("Eval " + name + ": " + err.Error())
+	}
+	return v
+}
+
+func asString(v polyglot.Value, err error) string {
+	if err != nil {
+		return "error " + err.Error()
+	}
+	s, err := polyglot.As[string](v)
+	if err != nil {
+		return "error " + err.Error()
+	}
+	return s
+}
+
+// config: what NewGuest refuses, and the grants a guest gets.
+func (t *guestT) config() {
+	for _, c := range []struct {
+		cfg  polyglot.Config
+		want error
+	}{
+		{polyglot.Config{}, polyglot.ErrAccess},
+		{polyglot.Config{Languages: []string{"nosuch"}}, polyglot.ErrNotInstalled},
+		{polyglot.Config{Languages: []string{"go"}}, polyglot.ErrAccess},
+		{polyglot.Config{Languages: []string{"scenario"}, Allow: polyglot.AllowIO}, polyglot.ErrAccess},
+		{polyglot.Config{Languages: []string{"scenario"}, Allow: polyglot.AllowProcess}, polyglot.ErrAccess},
+		{polyglot.Config{Languages: []string{"scenario"}, Allow: polyglot.AllowHost}, polyglot.ErrAccess},
+		{polyglot.Config{Languages: []string{"scenario"}, Allow: 1 << 10}, polyglot.ErrAccess},
+		{polyglot.Config{Languages: []string{"scenario"}, Options: map[string]string{"scenario.Nope": "x"}}, polyglot.ErrUnsupported},
+	} {
+		g, err := polyglot.NewGuest(c.cfg)
+		t.check(fmt.Sprintf("NewGuest(%+v)", c.cfg), errors.Is(err, c.want) && g == nil, err)
+	}
+	g := t.guest(polyglot.Config{Allow: polyglot.AllowThreads | polyglot.AllowNative | polyglot.AllowEnv,
+		Options: map[string]string{"scenario.Threads": "multi"}})
+	grants := asString(scenario(g, "grants").Execute())
+	t.check("the grants of a guest with threads and native", grants == "io=false threads=true process=false native=true host=false", grants)
+	t.check("a thread of a guest with AllowThreads", asString(scenario(g, "thread").Execute()) == "ok", "refused")
+	_, err := g.Eval("js", "1")
+	t.check("Eval of a language the guest does not run", errors.Is(err, polyglot.ErrAccess), err)
+	t.check("Close", g.Close() == nil, "error")
+	bare := t.guest(polyglot.Config{})
+	grants = asString(scenario(bare, "grants").Execute())
+	t.check("the grants of a guest with none", grants == "io=false threads=false process=false native=false host=false", grants)
+	bare.Close()
+}
+
+// roundTrip: values through a guest's identity come back as themselves (a
+// property over generated values; the seed is the probe's).
+func (t *guestT) roundTrip(seed uint64) {
+	g := t.guest(polyglot.Config{})
+	defer g.Close()
+	id := scenario(g, "identity")
+	r := rand.New(rand.NewPCG(seed, 2))
+	for i := 0; i < 200; i++ {
+		var x, back any
+		var err error
+		switch r.IntN(4) {
+		case 0:
+			x = r.Int64()
+			back, err = through[int64](id, x)
+		case 1:
+			x = r.NormFloat64()
+			back, err = through[float64](id, x)
+		case 2:
+			x = strconv.Itoa(r.Int())
+			back, err = through[string](id, x)
+		default:
+			x = r.IntN(2) == 0
+			back, err = through[bool](id, x)
+		}
+		t.check(fmt.Sprintf("identity(%#v) (seed %d)", x, seed), err == nil && back == x, fmt.Sprint(back, err))
+	}
+	v, err := id.Execute(id)
+	t.check("a guest's own value back from it", err == nil && v.Same(id), err)
+	f, err := id.Execute(func(n int) int { return n * 2 })
+	if err == nil {
+		double, err2 := polyglot.As[func(int) int](f)
+		t.check("a Go func through a guest", err2 == nil && double(21) == 42, err2)
+	}
+}
+
+// crossings: ADR-0026 §5 through an inner context.
+func (t *guestT) crossings() {
+	g := t.guest(polyglot.Config{})
+	defer g.Close()
+	call := scenario(g, "call")
+	got := func() (r any) {
+		defer func() { r = recover() }()
+		call.Execute(func() { panic("boom") })
+		return nil
+	}()
+	t.check("a callback's panic resumes through the guest", got == "boom", got)
+	mine := errors.New("mine")
+	_, err := call.Execute(func() error { return mine })
+	t.check("a callback's error comes back as itself", errors.Is(err, mine), err)
+	_, err = scenario(g, "throw").Execute("thrown")
+	var e *polyglot.Error
+	t.check("a guest exception", errors.As(err, &e) && e.Type == "scenario.Error" && e.Message == "thrown", err)
+	report := asString(scenario(g, "catch-report").Execute(func() { panic("seen") }))
+	t.check("a callback's panic read by the guest", strings.Contains(report, "seen"), report)
+	done := make(chan bool)
+	go func() {
+		defer func() { done <- true }()
+		scenario(g, "catch-swallow").Execute(func() { runtime.Goexit() })
+		done <- false
+	}()
+	t.check("a Goexit through a guest that swallows it", <-done, "the goroutine went on")
+}
+
+// wrongGuest: a guest's values go into that guest only.
+func (t *guestT) wrongGuest() {
+	a := t.guest(polyglot.Config{})
+	defer a.Close()
+	b := t.guest(polyglot.Config{})
+	defer b.Close()
+	other := scenario(b, "object")
+	_, err := scenario(a, "identity").Execute(other)
+	t.check("a value of another guest", errors.Is(err, polyglot.ErrWrongGuest), err)
+	t.check("a value of another guest by Set", errors.Is(scenario(a, "object").Set("x", other), polyglot.ErrWrongGuest), "")
+	t.check("a guest's value to the bindings", errors.Is(polyglot.Export("guestValue", other), polyglot.ErrWrongGuest), "")
+	t.check("values of two guests are never the same", !other.Same(scenario(a, "object")), "same")
+	v, err := scenario(b, "identity").Execute(other)
+	t.check("a guest's value into its own guest", err == nil && v.Same(other), err)
+}
+
+// limit: go.MaxGuestContexts (6 in the probe's context).
+func (t *guestT) limit() {
+	var open []*polyglot.Guest
+	for {
+		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+		if err != nil {
+			t.check("past the limit", errors.Is(err, polyglot.ErrLimit) && len(open) == 6, fmt.Sprint(len(open), " ", err))
+			break
+		}
+		open = append(open, g)
+		if len(open) > 6 {
+			t.check("the limit", false, len(open))
+			break
+		}
+	}
+	open[0].Close()
+	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+	t.check("a guest after a Close under the limit", err == nil, err)
+	if g != nil {
+		g.Close()
+	}
+	for _, g := range open[1:] {
+		g.Close()
+	}
+}
+
+// closeIdle: a guest nobody is in closes at once, and is closed from then on.
+func (t *guestT) closeIdle() {
+	g := t.guest(polyglot.Config{})
+	id := scenario(g, "identity")
+	t.check("Close", g.Close() == nil, "error")
+	t.check("a second Close", errors.Is(g.Close(), polyglot.ErrClosed), "")
+	_, err := g.Eval("scenario", "identity")
+	t.check("Eval after Close", errors.Is(err, polyglot.ErrClosed), err)
+	_, err = id.Execute(1)
+	t.check("a closed guest's value", errors.Is(err, polyglot.ErrClosed), err)
+	t.check("a closed guest's value's String", id.String() == "<closed>", id.String())
+	_, err = polyglot.As[int](id)
+	t.check("As of a closed guest's value", errors.Is(err, polyglot.ErrClosed), err)
+}
+
+// closeInFrames: row 2b. The owner is in the guest's frames, one level deep:
+// Close cancels it at once, and its call returns ErrClosed.
+func (t *guestT) closeInFrames(sync polyglot.Value) {
+	g := t.guest(polyglot.Config{})
+	hook := scenario(g, "hook")
+	res := make(chan error)
+	go func() {
+		_, err := hook.Execute("blocked")
+		res <- err
+	}()
+	if _, err := sync.Invoke("await"); err != nil {
+		panic(err)
+	}
+	t.check("Close of a guest a goroutine is in", g.Close() == nil, "error")
+	err := <-res
+	t.check("the cancelled call", errors.Is(err, polyglot.ErrClosed), err)
+}
+
+// closeInCallback: row 2a and the deferred close. The owner is in a Go
+// callback: Close waits; the owner's new calls into the guest are ErrClosed;
+// Close by the owner itself is ErrBusy; once the callback is back in the
+// guest, the close goes ahead.
+func (t *guestT) closeInCallback() {
+	g := t.guest(polyglot.Config{})
+	call := scenario(g, "call")
+	in, release := make(chan bool), make(chan bool)
+	var busy, nested error
+	res := make(chan error)
+	go func() {
+		_, err := call.Execute(func() {
+			busy = g.Close()
+			in <- true
+			<-release
+			// The closer waits for this callback: once it is closing, calls are refused at entry.
+			_, nested = g.Eval("scenario", "identity")
+			for i := 0; i < 1e6 && !errors.Is(nested, polyglot.ErrClosed); i++ {
+				runtime.Gosched()
+				_, nested = g.Eval("scenario", "identity")
+			}
+		})
+		res <- err
+	}()
+	<-in
+	closed := make(chan error)
+	go func() { closed <- g.Close() }()
+	release <- true
+	err := <-res
+	t.check("Close from the owner's callback", errors.Is(busy, polyglot.ErrBusy), busy)
+	t.check("a call into a closing guest", errors.Is(nested, polyglot.ErrClosed), nested)
+	t.check("the owner's call around the deferred close", err == nil || errors.Is(err, polyglot.ErrClosed), err)
+	t.check("the deferred Close", <-closed == nil, "error")
+	_, err = g.Eval("scenario", "identity")
+	t.check("Eval after the deferred close", errors.Is(err, polyglot.ErrClosed), err)
+}
+
+// contention: one goroutine at a time in a guest (D4). A goroutine that calls
+// while another is in it waits in Go, and many callers never see the
+// single-threaded guest refuse a thread.
+func (t *guestT) contention() {
+	g := t.guest(polyglot.Config{})
+	defer g.Close()
+	call, id := scenario(g, "call"), scenario(g, "identity")
+	in, release, done := make(chan bool), make(chan bool), make(chan error)
+	go func() {
+		_, err := call.Execute(func() { in <- true; <-release })
+		done <- err
+	}()
+	<-in
+	waited := make(chan error)
+	go func() {
+		_, err := id.Execute(1)
+		waited <- err
+	}()
+	buf := make([]byte, 1<<16)
+	seen := false
+	for i := 0; i < 1e6 && !seen; i++ {
+		seen = strings.Contains(string(buf[:runtime.Stack(buf, true)]), "[polyglot guest]")
+		runtime.Gosched()
+	}
+	t.check("a second caller waits in Go", seen, "no goroutine in [polyglot guest]")
+	release <- true
+	t.check("the owner", <-done == nil, "error")
+	t.check("the waiter", <-waited == nil, "error")
+	const workers, calls = 8, 50
+	errs := make(chan string, workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			for i := 0; i < calls; i++ {
+				v, err := id.Execute(w*1000 + i)
+				n, err2 := polyglot.As[int](v)
+				if err != nil || err2 != nil || n != w*1000+i {
+					errs <- fmt.Sprint(err, err2, n)
+					return
+				}
+			}
+			errs <- ""
+		}()
+	}
+	for w := 0; w < workers; w++ {
+		s := <-errs
+		t.check("many goroutines in one guest", s == "", s)
+	}
+}
+
+// exits: row 2c. A guest's own exit closes only it: its outermost caller
+// gets ErrClosed with the status, and the Go frames between unwind without
+// their deferred calls, as an exit unwinds them.
+func (t *guestT) exits() {
+	g := t.guest(polyglot.Config{})
+	_, err := scenario(g, "exit").Execute(3)
+	t.check("a guest's exit", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 3"), err)
+	t.check("Close of an exited guest", errors.Is(g.Close(), polyglot.ErrClosed), "")
+	g = t.guest(polyglot.Config{})
+	call, exit := scenario(g, "call"), scenario(g, "exit")
+	innerDefer, after, outerDefer := false, false, false
+	func() {
+		defer func() { outerDefer = true }()
+		_, err = call.Execute(func() {
+			defer func() { innerDefer = true }()
+			exit.Execute(4)
+			after = true
+		})
+	}()
+	t.check("a nested exit", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 4"), err)
+	t.check("the callback's frames unwound without defers", !innerDefer && !after, fmt.Sprint(innerDefer, after))
+	t.check("the caller's defers run", outerDefer, "not run")
+	r := func() (r any) {
+		defer func() { r = recover() }()
+		panic("after")
+	}()
+	t.check("panics after an exit", r == "after", r)
+}
+
+// GuestSays writes a line before and after a guest's line s, and leaves the
+// guest open: the run's end closes it.
+func GuestSays(s string) string {
+	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+	if err != nil {
+		return err.Error()
+	}
+	os.Stdout.WriteString("go before\n")
+	if _, err := scenario(g, "print").Execute(s + "\n"); err != nil {
+		return err.Error()
+	}
+	os.Stdout.WriteString("go after\n")
+	return "ok"
 }
