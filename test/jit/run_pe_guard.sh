@@ -154,6 +154,11 @@ if [ "$fail" -eq 0 ]; then
         echo "peguard: under the planted violation $1, $2 allocation-free is not $3 — the allocation check cannot fail" >&2
         fail=1
       fi
+      # A guard that allocates because it never compiled proves nothing.
+      if ! grep -q "^\[engine\] opt done .*main\.$2[[:space:]]" "$WORK/$1.err"; then
+        echo "peguard: under the planted violation $1, $2 did not compile" >&2
+        fail=1
+      fi
     done
   fi
   # The constant-globals check's planted violation: with the context's run

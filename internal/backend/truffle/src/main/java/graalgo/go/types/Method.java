@@ -30,13 +30,15 @@ public final class Method {
     public final int mode;
     private final Supplier<RootCallTarget> targetSupplier;
     /**
-     * The call target once resolved, in an immutable holder: a plain (racy) read sees null or
-     * the whole target as its resolver left it (final-field semantics), so compiled code reads
-     * it without the barrier a volatile field is (NodeConventions S3). Not
-     * {@code @CompilationFinal}: a folded null would send compiled code to the synchronized
-     * resolver on every call.
+     * The call target once resolved. A plain field, so compiled code reads it without the
+     * barrier a volatile field is (NodeConventions S3); a racy read is safe because the target
+     * reaches its root node through a final field, built before the target, and the only root
+     * state set later is a hint ({@code FuncRoot.readOnlyReceiver}) whose stale default is the
+     * copying receiver. Not an immutable holder: its extra load cost a megamorphic interface
+     * call 6 % (performance.md §8.11). Not {@code @CompilationFinal}: a folded null would send
+     * compiled code to the synchronized resolver on every call.
      */
-    private Resolved resolved;
+    private RootCallTarget target;
     private final Supplier<GoType> sigSupplier;
     private volatile GoType sig;
 
@@ -92,19 +94,17 @@ public final class Method {
         return s;
     }
 
-    private record Resolved(RootCallTarget target) {}
-
     /** The method's call target (built on first use). */
     public RootCallTarget target() {
-        Resolved r = resolved;
-        return r != null ? r.target : resolve();
+        RootCallTarget t = target;
+        return t != null ? t : resolve();
     }
 
     @TruffleBoundary
     private synchronized RootCallTarget resolve() {
-        if (resolved == null) {
-            resolved = new Resolved(targetSupplier.get());
+        if (target == null) {
+            target = targetSupplier.get();
         }
-        return resolved.target;
+        return target;
     }
 }

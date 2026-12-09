@@ -123,7 +123,8 @@ public final class GoType {
      * without the barrier of a volatile read (NodeConventions S3): a racy read of the reference
      * is safe because an underlying type's fields are final, published by their own lazy
      * initialization, or racy by design (keyPlan, itabsById). (pkgName and outerTargs are set
-     * after interning, on defined types only, which are never an underlying type.)
+     * after interning, on defined types only, which are never an underlying type; imageLayout
+     * is never read through {@code under}.)
      */
     private GoType under;
     private Supplier<GoType> underSupplier;
@@ -453,8 +454,8 @@ public final class GoType {
                 }
                 return;
             }
-            layoutFacts = e;
             if (layout == null) {
+                layoutFacts = e;
                 declaredAlign = align;
                 return;
             }
@@ -463,6 +464,7 @@ public final class GoType {
                         + " recorded after the backend laid the type out with alignment " + layout.gcAlign);
             }
             checkLayoutFacts(u(), e);
+            layoutFacts = e; // only facts the type passed: a later equal mention returns early
         }
     }
 
