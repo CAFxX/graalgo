@@ -7,20 +7,20 @@
 // heapdump.go, debug.go). The collector is the JVM's: the knobs record and
 // report their settings, as gc's do, but steer nothing; each body says what
 // it does (docs/arch/limitations.md). The fatal report is the backend's, so
-// what steers it is an intrinsic (registry.txt), as is setPanicOnFault, which
-// is per goroutine.
+// what steers it is an intrinsic (registry.txt), as are setPanicOnFault, which
+// is per goroutine, and setMaxThreads, which bounds the scheduler's threads.
 
 package runtime
 
 import _ "unsafe" // for go:linkname
 
 // The settings, with gc's defaults on 64-bit linux (GOGC and GOMEMLIMIT
-// are not read: the JVM's heap flags size the heap).
+// are not read: the JVM's heap flags size the heap). The thread limit is the
+// scheduler's (setMaxThreads).
 var (
 	debugGCPercent   int32 = 100
 	debugMemoryLimit int64 = 1<<63 - 1
 	debugMaxStack          = 1000000000
-	debugMaxThreads        = 10000
 )
 
 //go:linkname debug_setGCPercent runtime/debug.setGCPercent
@@ -51,10 +51,13 @@ func debug_setMaxStack(in int) (out int) {
 
 //go:linkname debug_setMaxThreads runtime/debug.setMaxThreads
 func debug_setMaxThreads(in int) (out int) {
-	out = debugMaxThreads
-	debugMaxThreads = in
-	return out
+	return setMaxThreads(in)
 }
+
+// setMaxThreads is an intrinsic: the limit bounds the scheduler's carrier
+// threads, gc's Ms, and a program over it dies of "thread exhaustion" as
+// under gc (ADR-0026 §4).
+func setMaxThreads(in int) (out int)
 
 // debug_freeOSMemory forces a collection; the JVM returns memory to the
 // operating system on its own terms.

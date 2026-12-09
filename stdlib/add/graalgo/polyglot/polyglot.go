@@ -3,13 +3,22 @@
 // (ADR-0026).
 //
 // A Value is a handle to a value of another language. Operations on it are
-// Truffle interop messages, each a foreign call: the calling goroutine leaves
-// its P to the scheduler for the call's duration, as in a blocking system
-// call. Arguments convert by their dynamic type through the runtime's one
-// conversion table (ADR-0025 S2): booleans, numbers and strings as values,
-// []byte, strings, arrays and structs as copies, other slices, maps and
-// struct pointers as shared views, funcs as executables, and a Value as its
-// foreign object. Results are always Values; As converts one to a Go type.
+// Truffle interop messages, each a foreign call on the calling goroutine, as
+// a cgo call is: the goroutine keeps its P, and the scheduler hands the P to
+// other goroutines only if the call lasts. Arguments convert by their dynamic
+// type through the runtime's one conversion table (ADR-0025 S2): booleans,
+// numbers and strings as values, []byte, strings, arrays and structs as
+// copies, other slices, maps and struct pointers as shared views, funcs as
+// executables, and a Value as its foreign object. Results are always Values;
+// As converts one to a Go type.
+//
+// A Go func passed out may be called back. From the thread of the call that
+// passed it, it runs on the calling goroutine, nested in the call, as a cgo
+// callback does; from any other thread, on a goroutine of its own. A panic or
+// runtime.Goexit in a callback crosses the foreign frames as an exception
+// (their handlers run) and resumes in the caller's Go frames unless the
+// foreign code handled it; a Goexit cannot be stopped. A callback's non-nil
+// trailing error comes back as an *Error that unwraps to it.
 //
 // Failures are errors, never panics: an exception of the other language is
 // an *Error; a refused message is one of the sentinel errors, wrapped with
@@ -38,8 +47,9 @@ type Value struct {
 func init() {
 	// The runtime recognizes Value by this registration (ADR-0026 §1):
 	// conversions into a Value or an `any` give a handle, and a Value passed
-	// as an argument passes its foreign object.
-	register(Value{})
+	// as an argument passes its foreign object. A func that As made reports
+	// its call's failure through the function.
+	register(Value{}, func(f unsafe.Pointer) error { return failed("call", f) })
 }
 
 // IsNull reports whether v is null: the zero Value, or a null of its
@@ -136,7 +146,11 @@ func (v Value) String() string {
 // array and a hash to a map, element by element; a Go value that crossed
 // out to its own type. To a Value it is v itself; to an `any` it is the
 // natural Go value of a boolean, number or string and a Value otherwise.
-// What does not convert is ErrType.
+// To a func type it is an adapter that executes v: its arguments convert as
+// Execute's do (a variadic tail element by element), and its result converts
+// to the func's results — the whole result for one, an array's elements for
+// several. A failure of the call is the func's trailing error if it has one,
+// else a panic with that error. What does not convert is ErrType.
 func As[T any](v Value) (T, error) {
 	var t T
 	err := failed("As", convert(v.h, &t))
@@ -180,7 +194,7 @@ func handleResult(op string, r, f unsafe.Pointer) (Value, error) {
 // operation returns its failure, nil on success, for failed to describe.
 
 //go:linkname register graalgo/polyglot.register
-func register(v any)
+func register(v any, fail func(f unsafe.Pointer) error)
 
 //go:linkname isNull graalgo/polyglot.isNull
 func isNull(h unsafe.Pointer) (bool, unsafe.Pointer)

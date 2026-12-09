@@ -97,6 +97,11 @@ public final class GoProcess {
      * recognize the handle type by it, never by name.
      */
     public volatile graalgo.go.types.GoType foreignValue;
+    /**
+     * The package's {@code func(failure unsafe.Pointer) error}, registered with
+     * {@link #foreignValue}: how a func adapter ({@code As} into a func type) reports a failure.
+     */
+    public volatile graalgo.go.values.Closure foreignFail;
 
     /** Finalizers and cleanups (runtime.SetFinalizer, runtime.AddCleanup) of this process. */
     public final Finalizers finalizers;

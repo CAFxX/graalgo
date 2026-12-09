@@ -10,17 +10,22 @@ import com.oracle.truffle.api.interop.InvalidArrayIndexException;
 import com.oracle.truffle.api.interop.UnknownIdentifierException;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.interop.UnsupportedTypeException;
+import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.source.SourceSection;
+import graalgo.go.runtime.G;
 import graalgo.go.runtime.GoProcess;
 import graalgo.go.runtime.Unsafe;
 import graalgo.go.runtime.Values;
 import graalgo.go.types.GoType;
+import graalgo.go.values.Closure;
 import graalgo.go.values.Flat;
 import graalgo.go.values.Iface;
 import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
 import graalgo.language.GoContext;
+import graalgo.language.GoLanguage;
 import graalgo.sched.SchedulerCore;
 import java.util.function.Predicate;
 
@@ -90,13 +95,22 @@ public final class Foreign {
     /**
      * How an operation failed, as {@code graalgo/polyglot} reads it: for {@link #EXCEPTION} the
      * exception, its meta-object's qualified name ({@code ""} when it has none), its message, its
-     * frames (innermost first) and its cause; otherwise the refusal's detail as {@code message}.
+     * frames (innermost first) and its cause — or, for the exception thrown for a callback's
+     * non-nil {@code error} (row 5), that Go error ({@code goError}, an {@code Iface}), which the
+     * package's {@code *Error} unwraps to; otherwise the refusal's detail as {@code message}.
      */
-    public record Failure(int kind, String type, String message, Object exception, Frame[] frames, Failure cause) {
+    public record Failure(int kind, String type, String message, Object exception, Frame[] frames, Failure cause,
+            Object goError) {
         static Failure refused(int kind, String detail) {
-            return new Failure(kind, "", detail == null ? "" : detail, null, new Frame[0], null);
+            return new Failure(kind, "", detail == null ? "" : detail, null, new Frame[0], null, null);
         }
     }
+
+    /**
+     * What resumes in the Go frames once the bracket has ended (rows 3 and 4): the callback's
+     * panic, or its Goexit.
+     */
+    record Resume(RuntimeException unwinding) {}
 
     /** A message sent to foreign code. */
     @FunctionalInterface
@@ -104,15 +118,23 @@ public final class Foreign {
         Object send() throws InteropException;
     }
 
-    /** {@code polyglot}'s {@code init}: {@code v} is a {@code Value{}} in an {@code any}. */
+    /**
+     * {@code polyglot}'s {@code init}: {@code v} is a {@code Value{}} in an {@code any}, {@code fail}
+     * the package's {@code func(unsafe.Pointer) error} that describes a {@link Failure}.
+     */
     @TruffleBoundary
-    public static void register(Node node, Object v) {
+    public static void register(Node node, Object v, Object fail) {
         GoType t = ((Iface) v).type;
         if (t.u().kind != GoType.STRUCT || t.nRef() != 1 || t.nPrim() != 0 || t.nByte() != 0) {
             throw new IllegalStateException("graalgo/polyglot: the registered Value type " + t.str()
                     + " is not a struct of one reference");
         }
-        GoProcess.get(node).foreignValue = t;
+        if (fail == null) {
+            throw new IllegalStateException("graalgo/polyglot: no failure function registered");
+        }
+        GoProcess p = GoProcess.get(node);
+        p.foreignFail = (Closure) fail;
+        p.foreignValue = t; // last: a conversion that sees the type sees the function too
     }
 
     /** The program's Value type, or null. */
@@ -303,6 +325,137 @@ public final class Foreign {
         return null;
     }
 
+    // --- the func adapter (ADR-0026 §1: As into a func type; truffle-design §5.5's Func[F]) ---
+
+    /** Whether the program can adapt an executable to a Go func: the package registered its failure function. */
+    static boolean adapts() {
+        GoProcess p = GoContext.get(null).process();
+        return p != null && p.foreignFail != null;
+    }
+
+    private static final int ADAPTER_ENV = 2;
+
+    /**
+     * A Go func of type {@code ft} that calls the executable {@code x}: its arguments convert by
+     * the parameter types (S2's table; a variadic tail element by element), the call is a foreign
+     * call like {@code Value.Execute}, and its result converts to the result types — the whole
+     * result for one, an array's elements for several, nothing for none. A failure is the trailing
+     * {@code error} if {@code ft} has one, else a panic with that error (the package's
+     * {@code *Error} for an exception).
+     */
+    static Closure adapter(GoType ft, Object x) {
+        Object[] env = graalgo.go.values.Env.create(ADAPTER_ENV);
+        graalgo.go.values.Env.set(env, 0, ft);
+        graalgo.go.values.Env.set(env, 1, x);
+        GoLanguage lang = GoLanguage.get(null);
+        return new Closure(lang.runtimeTypes().sharedTarget("graalgo/polyglot.adapter", () -> new AdapterRoot(lang)), env);
+    }
+
+    /** The code of every adapter: env {@code [func type, executable]}. */
+    private static final class AdapterRoot extends RootNode {
+        AdapterRoot(GoLanguage language) {
+            super(language);
+        }
+
+        @Override
+        public String getName() {
+            return "graalgo/polyglot.adapter";
+        }
+
+        @Override
+        public boolean isInternal() {
+            return true;
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return run(this, (GoType) graalgo.go.values.Env.get(a[0], 0, ADAPTER_ENV),
+                    graalgo.go.values.Env.get(a[0], 1, ADAPTER_ENV), a);
+        }
+    }
+
+    @TruffleBoundary
+    private static Object run(Node node, GoType ft, Object x, Object[] a) {
+        Object[] args = adapterArguments(ft, a);
+        Object r = call(() -> adapterResults(ft, lib(x).execute(x, args)));
+        if (!(r instanceof Failure f)) {
+            return r;
+        }
+        GoProcess p = GoProcess.get(node);
+        Closure fail = p.foreignFail;
+        Object err = fail.target().call(GoProcess.NO_CALLER, fail.env(), f);
+        if (!errorLast(ft, p)) {
+            throw new graalgo.go.runtime.GoPanic(node, err);
+        }
+        int n = ft.results.length;
+        if (n == 1) {
+            return err;
+        }
+        Object[] out = new Object[n];
+        for (int i = 0; i < n - 1; i++) {
+            out[i] = ft.results[i].zero();
+        }
+        out[n - 1] = err;
+        return out;
+    }
+
+    private static boolean errorLast(GoType ft, GoProcess p) {
+        int n = ft.results.length;
+        return n > 0 && ToGo.same(ft.results[n - 1], p.types.error);
+    }
+
+    /** The adapter's Go arguments ({@code a}: the calling convention, env first) as interop values. */
+    private static Object[] adapterArguments(GoType ft, Object[] a) {
+        GoType[] params = ft.params;
+        int fixed = ft.variadic ? params.length - 1 : params.length;
+        Object[] out;
+        if (!ft.variadic) {
+            out = new Object[fixed];
+        } else {
+            Slice tail = (Slice) a[params.length];
+            GoType elem = params[fixed].u().elem;
+            int n = tail == null || tail.base() == null ? 0 : tail.len();
+            out = new Object[fixed + n];
+            for (int i = 0; i < n; i++) {
+                out[fixed + i] = ToInterop.convert(elem, Values.load(elem, tail.base(), tail.prim() + i * elem.nPrim(),
+                        tail.ref() + i * elem.nRef(), tail.byt() + i * elem.nByte()));
+            }
+        }
+        for (int i = 0; i < fixed; i++) {
+            out[i] = ToInterop.convert(params[i], a[i + 1]);
+        }
+        return out;
+    }
+
+    /**
+     * The adapter's results (calling convention: none, one value, or an array) from the
+     * executable's result {@code r}, the trailing error nil. In the bracket: reading {@code r} may
+     * run its language.
+     */
+    private static Object adapterResults(GoType ft, Object r) throws InteropException {
+        GoType[] types = ft.results;
+        GoProcess p = GoContext.get(null).process();
+        int n = errorLast(ft, p) ? types.length - 1 : types.length;
+        Object[] values = new Object[types.length];
+        if (n == 1) {
+            values[0] = ToGo.convert(types[0], r);
+        } else if (n > 1) {
+            InteropLibrary l = lib(r);
+            if (!l.hasArrayElements(r) || l.getArraySize(r) != n) {
+                throw UnsupportedTypeException.create(new Object[] {r},
+                        "the result of a " + ft.str() + " must be an array of " + n + " elements");
+            }
+            for (int i = 0; i < n; i++) {
+                values[i] = ToGo.convert(types[i], l.readArrayElement(r, i));
+            }
+        }
+        if (types.length == 0) {
+            return null;
+        }
+        return types.length == 1 ? values[0] : values;
+    }
+
     /**
      * {@code Import}: a member of the polyglot bindings object ({@code Env.getPolyglotBindings};
      * an unbound name is {@link UnknownIdentifierException}, so {@link #UNKNOWN_MEMBER}). Not
@@ -362,44 +515,96 @@ public final class Foreign {
     // --- the bracket and the classification ---
 
     /**
-     * Sends {@code m} in the bracket: its result (a {@link Failure} for a classified failure), or
-     * the run-ending or fatal exception, rethrown with the bracket abandoned.
+     * Sends {@code m} in a foreign-call bracket on the calling goroutine (ADR-0026 §4: it keeps
+     * its P unless the call lasts): its result (a {@link Failure} for a classified failure). A
+     * callback's panic or Goexit resumes here, once the bracket has ended (rows 3 and 4); the
+     * run-ending or fatal exception is rethrown with the bracket abandoned.
      */
-    private static Object call(Message m) {
+    static Object call(Message m) {
         SchedulerCore sched = SchedulerCore.current();
-        sched.ioEnter();
-        boolean back = false;
+        int level = sched.enterForeign();
+        Object r;
         try {
-            Object r = classify(sched::endsRun, m);
-            back = true;
-            return r;
-        } finally {
-            if (back) {
-                sched.ioExit();
-            } else {
-                sched.ioAbandon();
+            r = classify(sched::endsRun, m, G.current(null), level);
+        } catch (RuntimeException | Error t) {
+            sched.abandonForeign();
+            throw t;
+        }
+        sched.exitForeign();
+        if (r instanceof Resume resume) {
+            throw resume.unwinding();
+        }
+        return r;
+    }
+
+    /**
+     * Sends {@code m} and classifies how it ended (ADR-0026 §5), with the crossing record of
+     * bracket {@code level} of goroutine {@code g}, which it clears: {@code endsRun} tells the
+     * run's end (row 1) from the foreign code's own failure. Returns the result, a {@link Failure},
+     * or a {@link Resume}. Package-private for {@code ForeignTest}.
+     */
+    static Object classify(Predicate<Throwable> endsRun, Message m, G g, int level) {
+        Object result = null;
+        RuntimeException thrown = null;
+        try {
+            result = m.send();
+        } catch (InteropException e) {
+            result = refusal(e); // row 7, unless a Goexit crossed (row 4)
+        } catch (RuntimeException | Error t) {
+            if (endsRun.test(t) || !(t instanceof AbstractTruffleException)) {
+                clearCrossing(g, level);
+                throw t; // row 1; rows 8 and 9, never swallowed (not even by a Goexit)
             }
+            thrown = (RuntimeException) t;
+        }
+        Crossing c = Crossing.peek(g, level);
+        if (c != null) {
+            try {
+                if (c.kind == Crossing.GOEXIT) {
+                    return new Resume((RuntimeException) c.value); // row 4: whatever the call ended with
+                }
+                if (thrown != null && sameException(thrown, c.thrown)) {
+                    if (c.kind == Crossing.PANIC) {
+                        return new Resume((RuntimeException) c.value); // row 3
+                    }
+                    return goError(endsRun, thrown, c.value); // row 5
+                }
+            } finally {
+                c.clear(); // consumed, or the guest handled it
+            }
+        }
+        if (thrown == null) {
+            return result;
+        }
+        if (lib(thrown).isException(thrown)) {
+            return exception(endsRun, thrown, 0); // row 6
+        }
+        throw thrown; // row 9: a Truffle exception that is no guest exception
+    }
+
+    private static void clearCrossing(G g, int level) {
+        Crossing c = Crossing.peek(g, level);
+        if (c != null) {
+            c.clear();
         }
     }
 
     /**
-     * Sends {@code m} and classifies what it threw (ADR-0026 §5): {@code endsRun} tells the run's
-     * end (row 1) from the foreign code's own failure. Package-private for {@code ForeignTest}.
+     * Whether {@code t}, which reached the bracket, is {@code thrown}, the exception a callback
+     * threw into foreign code: the same object, or the same through interop ({@code isIdentical},
+     * which a wrapper of another context forwards).
      */
-    static Object classify(Predicate<Throwable> endsRun, Message m) {
-        try {
-            return m.send();
-        } catch (InteropException e) {
-            return refusal(e); // row 7
-        } catch (RuntimeException | Error t) {
-            if (endsRun.test(t)) {
-                throw t; // row 1
-            }
-            if (t instanceof AbstractTruffleException && lib(t).isException(t)) {
-                return exception(endsRun, t, 0); // row 6
-            }
-            throw t; // rows 8 and 9
+    private static boolean sameException(Object t, Object thrown) {
+        if (t == thrown) {
+            return true;
         }
+        InteropLibrary l = lib(t);
+        return l.isIdentical(t, thrown, lib(thrown));
+    }
+
+    /** Row 5: the exception thrown for a callback's {@code error}, with that error to unwrap to. */
+    private static Failure goError(Predicate<Throwable> endsRun, Object e, Object err) {
+        return new Failure(EXCEPTION, "", "", new Handle(e), frames(endsRun, e, lib(e)), null, err);
     }
 
     /** Row 7: a refused message, by the interop exception's class (interop's own, never re-wrapped). */
@@ -435,7 +640,7 @@ public final class Foreign {
                 cause = exception(endsRun, c, depth + 1);
             }
         }
-        return new Failure(EXCEPTION, type, message, new Handle(e), frames, cause);
+        return new Failure(EXCEPTION, type, message, new Handle(e), frames, cause, null);
     }
 
     private static Frame[] frames(Predicate<Throwable> endsRun, Object e, InteropLibrary l) {

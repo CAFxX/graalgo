@@ -51,7 +51,12 @@ final class ToInterop {
             case GoType.MAP:
                 return v == null ? GoNil.INSTANCE : new GoMapView(t, (GoMap) v);
             case GoType.FUNC:
-                return v == null ? GoNil.INSTANCE : new GoFunction(t, (Closure) v);
+                if (v == null) {
+                    return GoNil.INSTANCE;
+                }
+                // Foreign code may keep it and call it from any thread (ADR-0026 §4).
+                graalgo.language.GoContext.get(null).process().scheduler().externalCallersPossible();
+                return new GoFunction(t, (Closure) v);
             case GoType.INTERFACE:
                 return dynamic((Iface) v);
             default:

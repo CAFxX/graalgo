@@ -28,12 +28,16 @@ final class P {
 
     private static final VarHandle HEAD;
     private static final VarHandle TAIL;
+    private static final VarHandle FOREIGN;
+    private static final VarHandle FOREIGN_SINCE;
 
     static {
         try {
             MethodHandles.Lookup l = MethodHandles.lookup();
             HEAD = l.findVarHandle(P.class, "head", int.class);
             TAIL = l.findVarHandle(P.class, "tail", int.class);
+            FOREIGN = l.findVarHandle(P.class, "foreign", long.class);
+            FOREIGN_SINCE = l.findVarHandle(P.class, "foreignSince", long.class);
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
@@ -63,8 +67,52 @@ final class P {
     /** Goroutines dispatched on this P (racy statistics). */
     long dispatches;
 
+    /**
+     * The foreign-call word (ADR-0026 §4, gc's {@code _Psyscall}): 0 while the holder runs Go
+     * code, else the sequence number of the foreign call its goroutine is in. The holder publishes
+     * it ({@link #publishForeign}); one compare-and-set to 0 ({@link #claimForeign}) then decides
+     * the call's end: the holder's exit keeps the P, the monitor's retake takes it. Sequence
+     * numbers never repeat on a P, so a retake decided on an earlier call fails.
+     */
+    @SuppressWarnings("unused") private volatile long foreign;
+    /** When the call of {@link #foreign} began, {@code nanoTime}; written before it. */
+    @SuppressWarnings("unused") private volatile long foreignSince;
+    /** The last foreign-call sequence number issued on this P (holder only). */
+    private long lastSeq;
+
     P(int id) {
         this.id = id;
+    }
+
+    /**
+     * Holder: its goroutine enters a foreign call at {@code now}; returns the call's sequence
+     * number. The word's store is sequentially consistent: the monitor's sleep protocol reads its
+     * flag after it ({@link Sysmon#noteForeign}).
+     */
+    long publishForeign(long now) {
+        long seq = ++lastSeq;
+        FOREIGN_SINCE.setRelease(this, now);
+        FOREIGN.setVolatile(this, seq);
+        return seq;
+    }
+
+    /** The sequence number of the foreign call under way, or 0 (any thread). */
+    long foreignSeq() {
+        return (long) FOREIGN.getVolatile(this);
+    }
+
+    /** When the call under way began; read after {@link #foreignSeq} (any thread). */
+    long foreignSince() {
+        return (long) FOREIGN_SINCE.getAcquire(this);
+    }
+
+    /**
+     * Ends foreign call {@code seq}: true for the one caller that wins it — the holder's exit
+     * (it keeps the P) or the monitor's retake (it owns the P now and hands it on) — false when
+     * the other won or {@code seq} is not the call under way.
+     */
+    boolean claimForeign(long seq) {
+        return FOREIGN.compareAndSet(this, seq, 0L);
     }
 
     /** Ring entries now (racy for non-holders; exact for the holder at quiescence). */

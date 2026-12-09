@@ -130,6 +130,20 @@ public final class GoroutineHandle {
     Runnable wakeAction;
     /** Between ioEnter and ioExit. */
     boolean inIo;
+    /**
+     * Foreign-call brackets entered and not yet ended (ADR-0026 §4): a callback into Go keeps its
+     * level, a call out of the callback opens the next one.
+     */
+    int foreignDepth;
+    /** In the foreign part of the innermost bracket: no Go code runs, the P may be retaken. */
+    boolean inForeign;
+    /** The sequence number the innermost foreign part published on its P, or 0. */
+    long foreignSeq;
+    /**
+     * The thread blocked under this goroutine's outermost bracket, or null: the run's end
+     * interrupts it ({@link SchedulerCore#terminate}).
+     */
+    volatile Thread foreignThread;
     /** gc's wait reason while parked (deadlock dump). */
     volatile String waitReason;
     /** Parked on the netpoller: woken from outside the scheduler, never part of a deadlock. */

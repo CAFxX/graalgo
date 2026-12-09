@@ -14,8 +14,8 @@ import graalgo.interop.Foreign;
 final class PolyglotIntrinsics {
     private PolyglotIntrinsics() {}
 
-    static void graalgo_polyglot_register(Node node, Object v) {
-        Foreign.register(node, v);
+    static void graalgo_polyglot_register(Node node, Object v, Object fail) {
+        Foreign.register(node, v, fail);
     }
 
     static Object[] graalgo_polyglot_isNull(Node node, Object h) {
@@ -82,12 +82,15 @@ final class PolyglotIntrinsics {
         return Foreign.hostClass(name);
     }
 
-    /** {@code failure(f) (kind int, typ, message string, exception, cause unsafe.Pointer, frames int)}. */
+    /**
+     * {@code failure(f) (kind int, typ, message string, exception, cause unsafe.Pointer, frames int,
+     * goErr error)}.
+     */
     @TruffleBoundary
     static Object[] graalgo_polyglot_failure(Node node, Object f) {
         Foreign.Failure x = (Foreign.Failure) f;
         return new Object[] {(long) x.kind(), Str.of(x.type()), Str.of(x.message()), x.exception(), x.cause(),
-                (long) x.frames().length};
+                (long) x.frames().length, x.goError()};
     }
 
     /** {@code frame(f, i) (language, function, file string, line int)}. */

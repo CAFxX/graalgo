@@ -60,6 +60,12 @@ public final class G {
     /** The estimated stack bytes of the goroutine ({@code graalgo.go.nodes.Calls}' bound). */
     public int stackBytes;
 
+    /**
+     * The crossing records of the goroutine's foreign-call bracket levels, indexed by level
+     * (ADR-0026 §5); null until a callback ends abnormally.
+     */
+    public graalgo.interop.Crossing[] crossings;
+
     /** The goroutine running on the current thread. */
     public static G current(Node node) {
         return of(GoLanguage.get(node).threadSlot());

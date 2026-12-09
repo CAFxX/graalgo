@@ -17,7 +17,7 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "5381305b8d07b21a";
+    public static final String HASH = "bb2227327ad7458f";
 
     /** The capabilities a registry entry may carry (ADR-0026 §2), sorted. */
     public static final java.util.List<String> CAPABILITIES = java.util.List.of("java", "polyglot");
@@ -435,6 +435,8 @@ public final class IntrinsicTable {
                 return new R_runtime_readMemStats(language);
             case "runtime.runtimeError":
                 return new R_runtime_runtimeError(language);
+            case "runtime.setMaxThreads":
+                return new R_runtime_setMaxThreads(language);
             case "runtime.setTracebackLevel":
                 return new R_runtime_setTracebackLevel(language);
             case "runtime.spawn":
@@ -905,7 +907,7 @@ public final class IntrinsicTable {
         }
     }
 
-    /** {@code graalgo/polyglot.failure}: {@code func(unsafe.Pointer) (int, string, string, unsafe.Pointer, unsafe.Pointer, int)}. */
+    /** {@code graalgo/polyglot.failure}: {@code func(unsafe.Pointer) (int, string, string, unsafe.Pointer, unsafe.Pointer, int, error)}. */
     static final class R_graalgo_polyglot_failure extends Root {
         R_graalgo_polyglot_failure(GoLanguage language) {
             super(language, "graalgo/polyglot.failure");
@@ -1022,7 +1024,7 @@ public final class IntrinsicTable {
         }
     }
 
-    /** {@code graalgo/polyglot.register}: {@code func(interface {})}. */
+    /** {@code graalgo/polyglot.register}: {@code func(interface {}, func(unsafe.Pointer) error)}. */
     static final class R_graalgo_polyglot_register extends Root {
         R_graalgo_polyglot_register(GoLanguage language) {
             super(language, "graalgo/polyglot.register");
@@ -1031,7 +1033,7 @@ public final class IntrinsicTable {
         @Override
         public Object execute(VirtualFrame frame) {
             Object[] a = frame.getArguments();
-            PolyglotIntrinsics.graalgo_polyglot_register(this, a[1]);
+            PolyglotIntrinsics.graalgo_polyglot_register(this, a[1], a[2]);
             return null;
         }
     }
@@ -3318,6 +3320,19 @@ public final class IntrinsicTable {
         public Object execute(VirtualFrame frame) {
             Object[] a = frame.getArguments();
             return RuntimeIntrinsics.runtime_runtimeError(this, (long) a[1]);
+        }
+    }
+
+    /** {@code runtime.setMaxThreads}: {@code func(int) int}. */
+    static final class R_runtime_setMaxThreads extends Root {
+        R_runtime_setMaxThreads(GoLanguage language) {
+            super(language, "runtime.setMaxThreads");
+        }
+
+        @Override
+        public Object execute(VirtualFrame frame) {
+            Object[] a = frame.getArguments();
+            return RuntimeIntrinsics.runtime_setMaxThreads(this, (long) a[1]);
         }
     }
 

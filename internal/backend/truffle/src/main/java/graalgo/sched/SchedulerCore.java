@@ -387,6 +387,8 @@ public final class SchedulerCore {
     private final long quantumNanos;
     /** The processors and run queues (ADR-0024). */
     private final Procs procs;
+    /** Retakes the P of a foreign call that lasts (ADR-0026 §4). */
+    private final Sysmon sysmon;
     private final graalgo.runtime.TimerHeap timerHeap;
     private final ThreadLocal<GoroutineHandle> currentHandle = new ThreadLocal<>();
     private final AtomicInteger liveGoroutines = new AtomicInteger();
@@ -458,6 +460,7 @@ public final class SchedulerCore {
         if (carriers != null) {
             carriers.bind(procs);
         }
+        this.sysmon = new Sysmon(this, procs.all);
         startPollTicker(quantumNanos);
         // P2-M7 (GG-0057): force-initialize the JFR event classes here on
         // the startup thread. Their <clinit> calls FlightRecorder.register,
@@ -497,6 +500,46 @@ public final class SchedulerCore {
 
     public int carrierParallelism() {
         return carrierParallelism;
+    }
+
+    /** gc's default thread limit ({@code runtime/debug.SetMaxThreads}). */
+    public static final int DEFAULT_MAX_THREADS = 10_000;
+    /** The thread limit: carriers, gc's Ms (carrier mode; thread mode has one thread per goroutine). */
+    private volatile int maxThreads = DEFAULT_MAX_THREADS;
+
+    /**
+     * {@code runtime/debug.SetMaxThreads} (gc's {@code setMaxThreads}): sets the limit on the
+     * carriers alive and returns the previous one. A carrier that would exceed it is the
+     * program's fatal "thread exhaustion" — goroutines blocked in system or foreign calls each
+     * hold one, as gc's hold an M — and so is a limit set below the carriers alive.
+     */
+    public int setMaxThreads(int n) {
+        int prev;
+        synchronized (capLock) {
+            prev = maxThreads;
+            maxThreads = n;
+        }
+        if (carriers != null) {
+            threadsExhausted(carriers.aliveCarriers()); // the caller goes on; the exit freezes it
+        }
+        return prev;
+    }
+
+    /**
+     * Whether {@code alive} carriers exceed the limit: then the program dies of it, as gc's
+     * {@code checkmcount} does — reported once, exit status 2.
+     */
+    boolean threadsExhausted(int alive) {
+        int limit = maxThreads;
+        if (alive <= limit) {
+            return false;
+        }
+        crashCount.incrementAndGet();
+        if (claimFatalReport()) {
+            report("runtime: program exceeds " + limit + "-thread limit\nfatal error: thread exhaustion\n", "");
+            requestExit(2);
+        }
+        return true;
     }
 
     /** Starts the timer heap. */
@@ -557,19 +600,7 @@ public final class SchedulerCore {
         if (carriers != null) {
             carriers.endBlocking();
         }
-        // During process exit nothing is dispatched: the goroutine queues and waits (it unwinds
-        // at terminate), as it would without an idle P.
-        P p = dispatchAllowed() ? procs.acquireIdle() : null;
-        if (p != null) {
-            p.sliceDeadlineNanos = h.quantumDeadlineNanos = System.nanoTime() + quantumNanos;
-        } else {
-            markBound(h);
-            h.setStatus(GoroutineHandle.RUNNABLE);
-            procs.putGlobal(h);
-            procs.wakep();
-            p = awaitGrant(h);
-        }
-        attachP(h, p);
+        reacquireP(h);
         // P2-M6: report the full blocking-I/O interval. The P handshakes around it are
         // deliberately NOT notePark'd: they are scheduler latency, not I/O — emitting them
         // would double-count one syscall and mislabel the reason. ioParkEnd is the single
@@ -600,6 +631,225 @@ public final class SchedulerCore {
         if (carriers != null) {
             carriers.endBlocking();
             Carriers.unpinCurrent();
+        }
+    }
+
+    /**
+     * gc's {@code exitsyscall} slow path: the goroutine, which holds no P, takes an idle one, or
+     * queues on the global queue and waits for one — it never runs unaccounted. During process
+     * exit nothing is dispatched: it queues and waits (it unwinds at terminate), as it would
+     * without an idle P.
+     */
+    private void reacquireP(GoroutineHandle h) {
+        P p = dispatchAllowed() ? procs.acquireIdle() : null;
+        if (p != null) {
+            p.sliceDeadlineNanos = h.quantumDeadlineNanos = System.nanoTime() + quantumNanos;
+        } else {
+            markBound(h);
+            h.setStatus(GoroutineHandle.RUNNABLE);
+            procs.putGlobal(h);
+            procs.wakep();
+            p = awaitGrant(h);
+        }
+        attachP(h, p);
+    }
+
+    // ================= foreign calls (ADR-0026 §4) =================
+
+    /** Foreign parts that ended with their P retaken (racy statistics). */
+    private final java.util.concurrent.atomic.AtomicLong foreignSlowExits =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * Opens a foreign-call bracket on the calling goroutine and enters its foreign part (gc's
+     * {@code entersyscall}): the goroutine keeps its P, and the monitor ({@link Sysmon}) retakes
+     * the P if the call lasts. The outermost bracket pins the goroutine to its carrier: guest
+     * frames are on the carrier's stack from here on, so every park until the bracket ends — in
+     * a callback — waits bound and never yields. Returns the bracket's level, 1 for the
+     * outermost. End it with {@link #exitForeign}, or {@link #abandonForeign} when the call
+     * threw what unwinds the goroutine.
+     */
+    public int enterForeign() {
+        GoroutineHandle h = requireHandle();
+        if (h.inForeign || h.inIo) {
+            throw new IllegalStateException("graalgo.sched: a foreign call inside "
+                    + (h.inIo ? "blocking I/O" : "a foreign call"));
+        }
+        if (h.foreignDepth++ == 0) {
+            if (carriers != null) {
+                Carriers.pinCurrent();
+            }
+            h.foreignThread = Thread.currentThread();
+        }
+        toForeign(h);
+        return h.foreignDepth;
+    }
+
+    /**
+     * Ends the calling goroutine's innermost bracket (gc's {@code exitsyscall}): one
+     * compare-and-set keeps its P; if the P was retaken it takes another, waiting if need be. A
+     * foreign part left by a callback that never came back to it (foreign code swallowed what
+     * unwound the callback) ends with the P the goroutine holds, reacquired if it lost it.
+     */
+    public void exitForeign() {
+        GoroutineHandle h = requireHandle();
+        if (h.foreignDepth == 0) {
+            throw new IllegalStateException("graalgo.sched: exitForeign outside a foreign call");
+        }
+        try {
+            if (h.inForeign) {
+                toGo(h);
+            } else if (h.p == null) {
+                reacquireP(h);
+            }
+        } finally {
+            endBracket(h);
+        }
+    }
+
+    /**
+     * A callback into Go on the goroutine, from its foreign part (gc's {@code cgocallbackg}): it
+     * leaves the foreign part as {@link #exitForeign} does — keeping its P or reacquiring one —
+     * and stays inside the bracket, still pinned. {@link #returnToForeign} ends the callback.
+     */
+    public void leaveForeign() {
+        GoroutineHandle h = requireHandle();
+        if (!h.inForeign) {
+            throw new IllegalStateException("graalgo.sched: a callback outside a foreign call");
+        }
+        toGo(h);
+    }
+
+    /**
+     * The callback {@link #leaveForeign} began returns to the foreign code that made it: a new
+     * foreign part, with a new sequence number. Not after a callback that is unwinding the
+     * goroutine (the bracket abandons it).
+     */
+    public void returnToForeign() {
+        GoroutineHandle h = requireHandle();
+        if (h.inForeign || h.inIo || h.foreignDepth == 0) {
+            throw new IllegalStateException("graalgo.sched: a callback returns outside its bracket");
+        }
+        toForeign(h);
+    }
+
+    /**
+     * Ends the calling goroutine's innermost bracket without taking a P: the call threw what
+     * unwinds the goroutine (the run's end, ADR-0026 §5 row 1; a runtime failure). A P the
+     * goroutine still holds stays held — its end hands it on — and a retaken one is let go. No-op
+     * outside a bracket.
+     */
+    public void abandonForeign() {
+        GoroutineHandle h = currentHandle.get();
+        if (h == null || h.foreignDepth == 0) {
+            return;
+        }
+        if (h.inForeign) {
+            h.inForeign = false;
+            long seq = h.foreignSeq;
+            h.foreignSeq = 0;
+            if (h.p.claimForeign(seq)) {
+                h.setStatus(GoroutineHandle.RUNNING);
+            } else {
+                dropRetaken(h);
+            }
+        }
+        endBracket(h);
+    }
+
+    /**
+     * Whether the calling thread runs a goroutine of this scheduler in the foreign part of a
+     * bracket: a call into Go on this thread is then a callback on that goroutine.
+     */
+    public boolean inForeignCall() {
+        GoroutineHandle h = currentHandle.get();
+        return h != null && h.inForeign;
+    }
+
+    /** The calling goroutine's innermost bracket level, 0 outside any. */
+    public int foreignLevel() {
+        return requireHandle().foreignDepth;
+    }
+
+    /**
+     * A Go func was handed to foreign code (ADR-0026 §4): any thread may call it from now on, as a
+     * C thread may call a cgo callback, so a program whose goroutines are all parked may still be
+     * woken from outside. Deadlock detection stands down for good, as gc's does once cgo can call
+     * back (its extra M is never idle).
+     */
+    public void externalCallersPossible() {
+        if (!externalCallers) {
+            externalCallers = true;
+        }
+    }
+
+    private volatile boolean externalCallers;
+
+    /**
+     * {@code retakes=N slowExits=N}: Ps the monitor retook from foreign calls, and foreign parts
+     * that then reacquired a P (racy totals, for tests and A/B measurements).
+     */
+    public String foreignStats() {
+        return "retakes=" + sysmon.retakes() + " slowExits=" + foreignSlowExits.get();
+    }
+
+    /** The foreign-call monitor (tests). */
+    Sysmon sysmonForTest() {
+        return sysmon;
+    }
+
+    /** {@code h} enters a foreign part: SYSCALL first (a retake's hand-off may run checkdead), then its P's word. */
+    private void toForeign(GoroutineHandle h) {
+        h.inForeign = true;
+        h.setStatus(GoroutineHandle.SYSCALL);
+        h.foreignSeq = h.p.publishForeign(System.nanoTime());
+        sysmon.noteForeign();
+    }
+
+    /** {@code h} leaves its foreign part: it keeps its P, or takes another if the P was retaken. */
+    private void toGo(GoroutineHandle h) {
+        h.inForeign = false;
+        long seq = h.foreignSeq;
+        h.foreignSeq = 0;
+        if (h.p.claimForeign(seq)) {
+            h.setStatus(GoroutineHandle.RUNNING);
+            return;
+        }
+        dropRetaken(h);
+        reacquireP(h);
+    }
+
+    /** {@code h}'s P was retaken in its foreign call: it drops its stale reference. */
+    private void dropRetaken(GoroutineHandle h) {
+        h.p = null;
+        if (carriers != null) {
+            h.carrier.p = null;
+            carriers.endBlocking(); // the retake counted this carrier as blocked under h
+        }
+        foreignSlowExits.incrementAndGet();
+    }
+
+    private void endBracket(GoroutineHandle h) {
+        if (--h.foreignDepth == 0) {
+            h.foreignThread = null;
+            if (carriers != null) {
+                Carriers.unpinCurrent();
+            }
+        }
+    }
+
+    /**
+     * The monitor retook {@code p} from a foreign call: it hands the P, local queue included, on
+     * (gc's {@code handoffp}) — to a goroutine waiting for one, another carrier, or idle.
+     */
+    void retaken(P p) {
+        if (carriers != null) {
+            carriers.beginBlocking();
+        }
+        try {
+            procs.schedule(p);
+        } catch (RuntimeException | Error e) {
+            reportServiceFailure("foreign-call retake", e);
         }
     }
 
@@ -658,7 +908,9 @@ public final class SchedulerCore {
      * and never park, so a deferred yield happens at the first poll after the section.
      */
     private static boolean pinned(GoroutineHandle h) {
-        return h.preemptOff > 0 || PinLock.isHeldByCurrentThread();
+        // In a foreign part (ADR-0026 §4) the P may be retaken at any moment: Go code reached
+        // there without a callback (a view's hash function) must not yield a P it may not hold.
+        return h.preemptOff > 0 || h.inForeign || PinLock.isHeldByCurrentThread();
     }
 
     /**
@@ -756,9 +1008,9 @@ public final class SchedulerCore {
      */
     public void parkCurrent(Runnable onWake, ParkReason reason, String waitReason) {
         GoroutineHandle h = requireHandle();
-        if (h.inIo) {
-            throw new IllegalStateException(
-                    "graalgo.sched: park in blocking I/O (between ioEnter and ioExit)");
+        if (h.inIo || h.inForeign) {
+            throw new IllegalStateException("graalgo.sched: park in "
+                    + (h.inIo ? "blocking I/O (between ioEnter and ioExit)" : "a foreign call (outside a callback)"));
         }
         h.parks++;
         JfrEvents.notePark(h, reason);
@@ -1196,6 +1448,17 @@ public final class SchedulerCore {
                                 "graalgo.sched: goroutine " + h.id + " exited while in blocking I/O"));
                     }
                     ioAbandon();
+                }
+                if (h.foreignDepth != 0) {
+                    // Every bracket ends or abandons itself (try/finally): one still open is a
+                    // runtime bug.
+                    if (!terminated && !exiting) {
+                        recordCrash("internal error", new IllegalStateException(
+                                "graalgo.sched: goroutine " + h.id + " exited inside a foreign call"));
+                    }
+                    while (h.foreignDepth != 0) {
+                        abandonForeign();
+                    }
                 }
                 // P2-M6: every start gets an end.
                 JfrEvents.goroutineEnd(h, System.nanoTime() - h.startNanos);
@@ -1708,7 +1971,7 @@ public final class SchedulerCore {
      * goroutine (RUNNABLE, queued) before it retires, so the second phase sees it.
      */
     void checkdead() {
-        if (!mainSpawned || exiting) {
+        if (!mainSpawned || exiting || externalCallers) {
             return;
         }
         long epoch = procs.quiescentEpoch();
@@ -1867,7 +2130,9 @@ public final class SchedulerCore {
         terminated = true;
         markExiting();
         stopCheckdead();
+        sysmon.stop();
         timerHeap.stop();
+        interruptForeignCalls();
         Runnable aborter = syscallAborter.get();
         if (aborter != null) {
             // Goroutines waiting for a blocking system call leave now (ADR-0019).
@@ -1887,6 +2152,27 @@ public final class SchedulerCore {
         } finally {
             closeUnclaimedCrashFd();
         }
+    }
+
+    /**
+     * The run's end reaches the goroutines blocked in a foreign call (ADR-0026 §4): their threads
+     * are interrupted, so a host call that waits interruptibly ({@code Object.wait}, a lock, a
+     * queue, a future) ends — as a Java {@code InterruptedException} the program sees as an
+     * {@code *Error} — and its goroutine unwinds at its next park. A host call that never
+     * returns and ignores interrupts holds its carrier, as a cgo call holds its thread under gc;
+     * the teardown then reports that carrier as still alive.
+     */
+    private void interruptForeignCalls() {
+        java.util.List<Thread> blocked = new java.util.ArrayList<>();
+        synchronized (quiescenceLock) {
+            for (GoroutineHandle h = liveList; h != null; h = h.liveNext) {
+                Thread t = h.foreignThread;
+                if (t != null) {
+                    blocked.add(t);
+                }
+            }
+        }
+        blocked.forEach(Thread::interrupt);
     }
 
     /** Joins {@code threads}; returns those still alive at {@code deadline}. */

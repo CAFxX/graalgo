@@ -8,6 +8,7 @@ import com.oracle.truffle.api.interop.StopIterationException;
 import com.oracle.truffle.api.interop.UnknownIdentifierException;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.interop.UnsupportedTypeException;
+import graalgo.go.runtime.G;
 import java.util.function.Predicate;
 
 /**
@@ -44,6 +45,11 @@ public final class ForeignTest {
 
     private static final Predicate<Throwable> NEVER = t -> false;
 
+    /** The classification at level 1 of a goroutine without crossing records. */
+    private static Object classify(Predicate<Throwable> endsRun, Foreign.Message m) {
+        return Foreign.classify(endsRun, m, new G(), 1);
+    }
+
     private static Foreign.Failure failure(Object r) {
         if (!(r instanceof Foreign.Failure f)) {
             throw new AssertionError("not a failure: " + r);
@@ -53,7 +59,7 @@ public final class ForeignTest {
 
     private static Throwable thrown(Predicate<Throwable> endsRun, Throwable t) {
         try {
-            Foreign.classify(endsRun, () -> {
+            classify(endsRun, () -> {
                 if (t instanceof InteropException e) {
                     throw e;
                 }
@@ -69,7 +75,7 @@ public final class ForeignTest {
     }
 
     public void testResultPassesThrough() {
-        Object r = Foreign.classify(NEVER, () -> "x");
+        Object r = classify(NEVER, () -> "x");
         if (!"x".equals(r)) {
             throw new AssertionError(r);
         }
@@ -86,7 +92,7 @@ public final class ForeignTest {
         };
         for (Object[] row : rows) {
             InteropException e = (InteropException) row[0];
-            Foreign.Failure f = failure(Foreign.classify(NEVER, () -> {
+            Foreign.Failure f = failure(classify(NEVER, () -> {
                 throw e;
             }));
             String detail = e.getMessage() == null ? "" : e.getMessage();
@@ -105,7 +111,7 @@ public final class ForeignTest {
     public void testException() {
         Thrown inner = new Thrown("inner", null);
         Thrown outer = new Thrown("outer", inner);
-        Foreign.Failure f = failure(Foreign.classify(NEVER, () -> {
+        Foreign.Failure f = failure(classify(NEVER, () -> {
             throw outer;
         }));
         if (f.kind() != Foreign.EXCEPTION || !f.message().equals("outer") || !f.type().isEmpty()
@@ -122,7 +128,7 @@ public final class ForeignTest {
         }
         Thrown top = chain;
         int depth = 0;
-        for (Foreign.Failure c = failure(Foreign.classify(NEVER, () -> {
+        for (Foreign.Failure c = failure(classify(NEVER, () -> {
             throw top;
         })); c != null; c = c.cause()) {
             depth++;
@@ -149,7 +155,7 @@ public final class ForeignTest {
 
     /** A part that cannot be read is left out; a bug while reading it is not swallowed. */
     public void testDescribing() {
-        Foreign.Failure f = failure(Foreign.classify(NEVER, () -> {
+        Foreign.Failure f = failure(classify(NEVER, () -> {
             throw new Unreadable(new Thrown("the getter threw", null));
         }));
         if (f.kind() != Foreign.EXCEPTION || !f.message().isEmpty()) {
@@ -192,6 +198,157 @@ public final class ForeignTest {
         Foreign.Handle b = new Foreign.Handle(hostile);
         if (!a.equals(a) || a.equals(b) || a.hashCode() != System.identityHashCode(a)) {
             throw new AssertionError("a handle is not compared by identity");
+        }
+    }
+
+    // --- rows 3-5: the crossing record of the bracket's level ---
+
+    /** A goroutine whose level-1 record holds {@code kind}: {@code value}, thrown into foreign code as {@code thrown}. */
+    private static G recorded(int kind, Object value, Object thrown) {
+        G g = new G();
+        Crossing.at(g, 1).record(kind, value, thrown);
+        return g;
+    }
+
+    private static Foreign.Message throwing(RuntimeException e) {
+        return () -> {
+            throw e;
+        };
+    }
+
+    private static RuntimeException resumed(Object r) {
+        if (!(r instanceof Foreign.Resume x)) {
+            throw new AssertionError("nothing resumes: " + r);
+        }
+        return x.unwinding();
+    }
+
+    private static void assertCleared(G g) {
+        if (Crossing.peek(g, 1) != null) {
+            throw new AssertionError("the record outlived its bracket");
+        }
+    }
+
+    /**
+     * Row 3: a panic whose exception comes back unhandled resumes with its own value; one the
+     * guest handled — it returned, or threw something else (row 6 then) — does not, and the
+     * record is cleared either way. Mutation: test the record before the identity — red.
+     */
+    public void testPanicCrossing() {
+        RuntimeException panic = new RuntimeException("the panic");
+        Thrown thrown = new Thrown("go panic", null);
+        G g = recorded(Crossing.PANIC, panic, thrown);
+        if (resumed(Foreign.classify(NEVER, throwing(thrown), g, 1)) != panic) {
+            throw new AssertionError("another value resumed");
+        }
+        assertCleared(g);
+
+        g = recorded(Crossing.PANIC, panic, thrown);
+        if (!"recovered".equals(Foreign.classify(NEVER, () -> "recovered", g, 1))) {
+            throw new AssertionError("a handled panic changed the result");
+        }
+        assertCleared(g);
+
+        g = recorded(Crossing.PANIC, panic, thrown);
+        Thrown other = new Thrown("the guest's own", null);
+        Foreign.Failure f = failure(Foreign.classify(NEVER, throwing(other), g, 1));
+        if (f.kind() != Foreign.EXCEPTION || !"the guest's own".equals(f.message()) || f.goError() != null) {
+            throw new AssertionError("the guest's exception did not win: " + f);
+        }
+        assertCleared(g);
+    }
+
+    /**
+     * Row 4: a Goexit resumes however the call ended — a result, a refusal, any guest exception
+     * — but never masks the run's end (row 1) or a fatal error (rows 8, 9).
+     */
+    public void testGoexitCrossing() {
+        RuntimeException goexit = new RuntimeException("the Goexit");
+        Thrown thrown = new Thrown("goexit", null);
+        Foreign.Message[] ends = {
+            () -> "swallowed",
+            throwing(thrown),
+            throwing(new Thrown("another", null)),
+            () -> {
+                throw UnsupportedMessageException.create();
+            },
+        };
+        for (Foreign.Message end : ends) {
+            G g = recorded(Crossing.GOEXIT, goexit, thrown);
+            if (resumed(Foreign.classify(NEVER, end, g, 1)) != goexit) {
+                throw new AssertionError("the Goexit did not resume");
+            }
+            assertCleared(g);
+        }
+        RuntimeException end = new RuntimeException("cancelled");
+        G g = recorded(Crossing.GOEXIT, goexit, thrown);
+        try {
+            Foreign.classify(t -> t == end, throwing(end), g, 1);
+            throw new AssertionError("the run's end was swallowed");
+        } catch (RuntimeException e) {
+            if (e != end) {
+                throw e;
+            }
+        }
+        assertCleared(g);
+        OutOfMemoryError oom = new OutOfMemoryError("test");
+        g = recorded(Crossing.GOEXIT, goexit, thrown);
+        try {
+            Foreign.classify(NEVER, () -> {
+                throw oom;
+            }, g, 1);
+            throw new AssertionError("a fatal error was swallowed");
+        } catch (OutOfMemoryError e) {
+            if (e != oom) {
+                throw e;
+            }
+        }
+        assertCleared(g);
+    }
+
+    /** Row 5: the exception of a callback's error, back unhandled, is a failure that carries that error. */
+    public void testErrorCrossing() {
+        Object err = new Object();
+        Thrown thrown = new Thrown("go error", null);
+        G g = recorded(Crossing.ERROR, err, thrown);
+        Foreign.Failure f = failure(Foreign.classify(NEVER, throwing(thrown), g, 1));
+        if (f.kind() != Foreign.EXCEPTION || f.goError() != err || f.cause() != null) {
+            throw new AssertionError("not the callback's error: " + f);
+        }
+        assertCleared(g);
+        g = recorded(Crossing.ERROR, err, thrown);
+        f = failure(Foreign.classify(NEVER, throwing(new Thrown("wrapped", thrown)), g, 1));
+        if (f.goError() != null || f.cause() == null) {
+            throw new AssertionError("a wrapping exception is not the error's: " + f);
+        }
+    }
+
+    /**
+     * Records are per level: a bracket reads its own, never an outer or inner one's; a Goexit is
+     * never replaced by a later callback's end at its level.
+     */
+    public void testRecordLevels() {
+        RuntimeException panic = new RuntimeException("at level 2");
+        Thrown thrown = new Thrown("go panic", null);
+        G g = new G();
+        Crossing.at(g, 2).record(Crossing.PANIC, panic, thrown);
+        if (!(Foreign.classify(NEVER, throwing(thrown), g, 1) instanceof Foreign.Failure)) {
+            throw new AssertionError("level 1 read level 2's record");
+        }
+        if (Crossing.peek(g, 2) == null) {
+            throw new AssertionError("level 1 cleared level 2's record");
+        }
+        for (int level = 3; level < 40; level++) {
+            if (Crossing.at(g, level) != Crossing.at(g, level) || Crossing.peek(g, level) != null) {
+                throw new AssertionError("level " + level + "'s record is not one, empty record");
+            }
+        }
+        RuntimeException goexit = new RuntimeException("goexit");
+        Crossing c = Crossing.at(g, 1);
+        c.record(Crossing.GOEXIT, goexit, thrown);
+        c.record(Crossing.PANIC, panic, new Thrown("later", null));
+        if (c.kind != Crossing.GOEXIT || c.value != goexit) {
+            throw new AssertionError("a later callback replaced the Goexit");
         }
     }
 }

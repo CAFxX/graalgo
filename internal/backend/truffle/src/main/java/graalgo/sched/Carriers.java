@@ -362,7 +362,12 @@ final class Carriers implements Procs.MStarter {
             LockSupport.unpark(c.thread);
             return;
         }
-        alive.incrementAndGet();
+        if (sched.threadsExhausted(alive.incrementAndGet())) {
+            // gc's thread limit (debug.SetMaxThreads): the program dies of it; the caller puts
+            // the P and the goroutine back as for a carrier that cannot start.
+            alive.decrementAndGet();
+            throw new IllegalStateException("graalgo.sched: thread exhaustion");
+        }
         startCarrier(p, first, spinning);
     }
 

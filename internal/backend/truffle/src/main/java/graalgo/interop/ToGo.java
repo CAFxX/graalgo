@@ -150,6 +150,11 @@ final class ToGo {
                     break;
                 case GoType.INTERFACE:
                     return boxed(t, x, lib);
+                case GoType.FUNC:
+                    if (lib.isExecutable(x) && Foreign.adapts()) {
+                        return Foreign.adapter(t.u(), x); // ADR-0026 §1: needs graalgo/polyglot's errors
+                    }
+                    break;
                 default:
                     break;
             }

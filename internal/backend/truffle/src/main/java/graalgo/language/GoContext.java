@@ -418,36 +418,43 @@ public final class GoContext {
     }
 
     /**
-     * A host-initiated call into a library context (ADR-0025 S2): runs {@code body} on a new
-     * goroutine — a host thread is not a goroutine, and Go code may park — and waits for its
-     * result Truffle-blocked (cancellable, playbook §10). {@code body} catches the panics it
-     * reports; one it lets through is fatal to the program, as at a goroutine's top. When the
-     * program exits meanwhile ({@code os.Exit}, a fatal panic of any goroutine) or exited
-     * before, the context's hard exit follows ({@link #hardExit}). A thread that is running Go,
-     * or is inside a call of one of the context's streams, is refused ({@link graalgo.interop.GoRefusal}).
-     */
-    /**
      * How long a host call under way waits for its own thread's interrupt or cancellation once a
      * Go thread ended the run with it ({@link #callFromHost}): the polyglot layer arms the threads
      * one after another, so it is normally there already.
      */
     private static final long OWN_EVENT_MILLIS = 2_000;
 
+    /**
+     * A call into Go from foreign code (ADR-0025 S2, ADR-0026 §4). On the thread of a goroutine
+     * inside a foreign call it is a callback: {@code body} runs on that goroutine, nested in its
+     * bracket. From a host thread — a library's caller, an executor, a listener — it runs
+     * {@code body} on a new goroutine (a host thread is not a goroutine, and Go code may park)
+     * and waits for its result Truffle-blocked (cancellable, playbook §10). {@code body} catches
+     * the panics it reports; one it lets through is fatal to the program, as at a goroutine's
+     * top. When the program exits meanwhile ({@code os.Exit}, a fatal panic of any goroutine) or
+     * exited before, a library's context exits hard ({@link #hardExit}); a running program's
+     * caller gets a {@link graalgo.interop.GoRefusal}. Go code that reached the host other than by
+     * a foreign call, or a call of one of the context's streams, is refused.
+     */
     @TruffleBoundary
     public <T> T callFromHost(Node location, Function<graalgo.go.runtime.GoProcess, T> body) {
-        if (!library) {
-            // A running program (go.RunMain=true): its funcs reach the host only through
-            // graalgo/polyglot, and calling one back is ADR-0026 S3.1b.
-            throw new graalgo.interop.GoRefusal("a Go program's functions cannot be called from the host yet "
-                    + "(callbacks: ADR-0026 S3.1b); only a Go library's can (an eval under go.RunMain=false)");
-        }
         graalgo.go.runtime.GoProcess p = process();
         SchedulerCore sched = p.scheduler();
+        if (sched.inForeignCall()) {
+            // A callback (ADR-0026 §4): this thread's goroutine called the foreign code that calls
+            // back, so the body runs on it, nested in its bracket. A body that does not return
+            // leaves the foreign part for the bracket to abandon.
+            sched.leaveForeign();
+            T r = body.apply(p);
+            sched.returnToForeign();
+            return r;
+        }
         if (sched.onSchedulerThread() || graalgo.syscall.HostStream.running()) {
-            // A host stream or callback the program called: waiting here would hold the thread,
-            // the stream's lock or the input's read that the new goroutine may need.
+            // Go code that reached the host other than through a foreign call (a host stream the
+            // program wrote to): waiting here would hold the thread, the stream's lock or the
+            // input's read that the new goroutine may need.
             throw new graalgo.interop.GoRefusal("a Go function cannot be called from a thread that runs Go "
-                    + "or serves its streams; call it from a host thread");
+                    + "outside a foreign call or serves its streams; call it from a host thread");
         }
         java.util.concurrent.CompletableFuture<T> done = new java.util.concurrent.CompletableFuture<>();
         java.util.concurrent.CompletableFuture<Integer> exit = sched.exitRequested();
@@ -474,7 +481,13 @@ public final class GoContext {
         // interrupt that follows the exit may overtake (ADR-0025 Lifecycle: the exit wins).
         java.util.concurrent.CompletableFuture<Integer> decided = sched.exitRequested();
         if (decided.isDone()) {
-            hardExit(decided.join());
+            if (library) {
+                hardExit(decided.join());
+            }
+            // A running program's exit is its eval's result (ADR-0025 Lifecycle), never the
+            // context's hard exit: the host thread that called in gets a defined error.
+            throw new graalgo.interop.GoRefusal("the Go program exited (status " + decided.join()
+                    + ") before the call returned");
         }
         if (!done.isDone()) {
             // The run was ended from outside (ended; its streams are let go on their own, see the
@@ -488,7 +501,7 @@ public final class GoContext {
                         new java.util.concurrent.CountDownLatch(1));
             }
             TruffleSafepoint.poll(location);
-            throw new IllegalStateException("the Go library's run was "
+            throw new IllegalStateException("the Go " + (library ? "library's" : "program's") + " run was "
                     + (sched.interrupted() ? "interrupted (Context.interrupt)" : "ended by its context's cancellation")
                     + ": its goroutines are stopped; close the context");
         }

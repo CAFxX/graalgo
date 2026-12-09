@@ -30,7 +30,8 @@ func (e *Error) Error() string {
 	return e.Type + ": " + e.Message
 }
 
-// Unwrap returns the exception's cause, an *Error, or nil.
+// Unwrap returns the exception's cause, an *Error, or nil; for the exception
+// a callback's non-nil error was thrown as, that error.
 func (e *Error) Unwrap() error {
 	return e.cause
 }
@@ -98,11 +99,17 @@ func failed(op string, f unsafe.Pointer) error {
 	if f == nil {
 		return nil
 	}
-	kind, typ, message, exception, cause, frames := failure(f)
+	kind, typ, message, exception, cause, frames, goErr := failure(f)
 	if kind != failException {
 		return &opError{op: op, err: sentinels[kind].(*sentinel), detail: message}
 	}
 	e := &Error{Value: Value{h: exception}, Type: typ, Message: message}
+	if goErr != nil {
+		// The exception a callback's error was thrown as, back unhandled
+		// (ADR-0026 §5, row 5): the *Error unwraps to that very error.
+		e.Message = goErr.Error()
+		e.cause = goErr
+	}
 	if frames > 0 {
 		e.Stack = make([]Frame, frames)
 		for i := range e.Stack {
@@ -117,11 +124,12 @@ func failed(op string, f unsafe.Pointer) error {
 }
 
 // failure reads a failure: its kind, the exception's type (else ""), the
-// message or detail, the exception object, the cause (a failure, else nil)
-// and the number of stack frames.
+// message or detail, the exception object, the cause (a failure, else nil),
+// the number of stack frames, and the Go error a callback's exception was
+// thrown for (else nil).
 //
 //go:linkname failure graalgo/polyglot.failure
-func failure(f unsafe.Pointer) (kind int, typ, message string, exception, cause unsafe.Pointer, frames int)
+func failure(f unsafe.Pointer) (kind int, typ, message string, exception, cause unsafe.Pointer, frames int, goErr error)
 
 // frame reads stack frame i of a failure.
 //

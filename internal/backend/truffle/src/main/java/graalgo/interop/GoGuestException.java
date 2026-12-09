@@ -9,9 +9,11 @@ import com.oracle.truffle.api.library.ExportMessage;
 import graalgo.language.GoLanguage;
 
 /**
- * How a host-initiated call failed, thrown to the host (ADR-0025 S2): a guest exception
- * ({@code isException}, type {@code RUNTIME_ERROR}) whose message is gc's text and whose one
- * member, {@code value}, is the Go value — the panic value, or the {@code error}.
+ * How a call of a Go function from foreign code failed, thrown to that code (ADR-0025 S2,
+ * ADR-0026 §5): a guest exception ({@code isException}, type {@code RUNTIME_ERROR}) whose message
+ * is gc's text and whose one member, {@code value}, is the Go value — the panic value, or the
+ * {@code error}. A callback on the calling goroutine renders its message lazily: Go's
+ * {@code Error()}/{@code String()} runs only when foreign code asks for it, as a callback.
  */
 @ExportLibrary(InteropLibrary.class)
 abstract class GoGuestException extends AbstractTruffleException {
@@ -20,10 +22,33 @@ abstract class GoGuestException extends AbstractTruffleException {
 
     /** The Go value, converted for the host. */
     private final transient Object value;
+    /** Renders the message on first use, or null when it was given. */
+    private final transient java.util.function.Supplier<String> render;
+    private transient volatile String rendered;
 
     GoGuestException(String message, Object value) {
         super(message);
         this.value = value;
+        this.render = null;
+    }
+
+    GoGuestException(java.util.function.Supplier<String> render, Object value) {
+        super((String) null);
+        this.value = value;
+        this.render = render;
+    }
+
+    @Override
+    public final String getMessage() {
+        if (render == null) {
+            return super.getMessage();
+        }
+        String m = rendered;
+        if (m == null) {
+            m = render.get();
+            rendered = m;
+        }
+        return m;
     }
 
     @ExportMessage

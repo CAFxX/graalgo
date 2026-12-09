@@ -6,6 +6,7 @@ import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.UnsupportedTypeException;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import graalgo.go.runtime.G;
 import graalgo.go.runtime.GoPanic;
 import graalgo.go.runtime.GoProcess;
 import graalgo.go.types.GoType;
@@ -14,12 +15,14 @@ import graalgo.go.values.Closure;
 import graalgo.go.values.Iface;
 import graalgo.go.values.Slice;
 import graalgo.language.GoContext;
+import graalgo.sched.SchedulerCore;
 
 /**
  * A Go func value as an executable (ADR-0025 S2, truffle-design §5.3): the arguments convert by
  * the static parameter types (a variadic tail element by element), the call runs on a new
  * goroutine of the context while the host thread waits Truffle-blocked
- * ({@link GoContext#callFromHost}), and the results convert back: none → {@link GoNil}, one →
+ * ({@link GoContext#callFromHost}) — or, from the thread of a goroutine inside a foreign call, on
+ * that goroutine ({@link #callback}, ADR-0026 §4) — and the results convert back: none → {@link GoNil}, one →
  * itself, several → a {@link GoTuple}. A trailing {@code error} result is not returned: nil is
  * dropped, non-nil is thrown as {@link GoError}. An unrecovered panic is a
  * {@link GoPanicException}; the program goes on.
@@ -54,6 +57,10 @@ final class GoFunction extends GoValue {
         GoType sig = type.u();
         Object[] args = arguments(sig, arguments);
         GoContext context = GoContext.get(null);
+        SchedulerCore sched = context.process().scheduler();
+        if (sched.inForeignCall()) {
+            return callback(context, sched, sig, args);
+        }
         Outcome o = context.callFromHost(null, p -> invoke(p, sig, args));
         TypeTable types = context.process().types;
         return switch (o.kind) {
@@ -62,6 +69,65 @@ final class GoFunction extends GoValue {
                     o.goValue == null ? GoNil.INSTANCE : ToInterop.convert(types.error, o.goValue));
             case RETURNED -> results(sig, types, o.results);
         };
+    }
+
+    /**
+     * A callback (ADR-0026 §4): foreign code that the calling goroutine called calls this function
+     * on the same thread, so it runs on that goroutine, nested in its bracket — out of the foreign
+     * part and back. How it ends goes into the level's crossing record (§5): a panic, a Goexit or a
+     * non-nil trailing error is thrown into the foreign code as a {@link GoPanicException}, a
+     * {@link GoexitException} or a {@link GoError} (messages rendered when asked for), and resumes
+     * in the goroutine's frames if it comes back to the bracket unhandled. What unwinds the
+     * goroutine (the run's end, a runtime failure) passes through without returning to the
+     * foreign part: the bracket abandons it.
+     */
+    private Object callback(GoContext context, SchedulerCore sched, GoType sig, Object[] args) {
+        int level = sched.foreignLevel();
+        G g = G.current(null);
+        GoProcess p = context.process();
+        sched.leaveForeign();
+        Object r;
+        try {
+            r = closure.target().call(GoProcess.NO_CALLER, args);
+        } catch (GoPanic panic) {
+            throw crossing(sched, g, level, Crossing.PANIC, panic, new GoPanicException(
+                    () -> render(context, x -> x.panicText(panic)), ToInterop.convert(p.types.emptyInterface, panic.value)));
+        } catch (graalgo.runtime.Goexit e) {
+            throw crossing(sched, g, level, Crossing.GOEXIT, e, new GoexitException());
+        }
+        if (errorLast(sig, p.types)) {
+            int n = sig.results.length;
+            Object err = n == 1 ? r : ((Object[]) r)[n - 1];
+            if (err != null) {
+                Iface e = (Iface) err;
+                throw crossing(sched, g, level, Crossing.ERROR, err, new GoError(
+                        () -> render(context, x -> x.errorText(e)), ToInterop.convert(p.types.error, err)));
+            }
+        }
+        Object out = results(sig, p.types, r);
+        sched.returnToForeign();
+        return out;
+    }
+
+    /** Records how a callback ended at {@code level}, returns to the foreign part, and gives what to throw. */
+    private static GoGuestException crossing(SchedulerCore sched, G g, int level, int kind, Object value,
+            GoGuestException thrown) {
+        Crossing.at(g, level).record(kind, value, thrown);
+        sched.returnToForeign();
+        return thrown;
+    }
+
+    /**
+     * A crossing exception's message, rendered by Go code ({@link GoContext#callFromHost}: on the
+     * asking thread's goroutine inside its foreign call, or on a goroutine of its own for a host
+     * thread). A thread that runs Go outside a foreign call cannot render it.
+     */
+    private static String render(GoContext context, java.util.function.Function<GoProcess, String> text) {
+        try {
+            return context.callFromHost(null, text);
+        } catch (GoRefusal refused) {
+            return "(message unavailable: " + refused.getMessage() + ")";
+        }
     }
 
     /** Whether the last result of {@code sig} is {@code error}: the one a call reports by throwing. */
