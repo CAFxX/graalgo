@@ -113,8 +113,8 @@ public final class Ctl {
     /**
      * Every Go loop: a Truffle {@link LoopNode} (OSR, back-edge profiling) whose repeating node
      * evaluates condition, body and post statement and polls the scheduler safepoint at the
-     * back-edge (SPEC §3.5, GG-SCHED-0007). A counted loop polls once per strip in compiled
-     * code ({@link Repeat#strip}).
+     * back-edge (SPEC §3.5, GG-SCHED-0007). In compiled code a loop whose iteration is small
+     * polls once per strip of iterations ({@link Repeat#strip}, {@link Repeat#stripWhile}).
      */
     public static final class For extends Stmt {
         @Child private LoopNode loop;
@@ -160,7 +160,10 @@ public final class Ctl {
         private final CountingConditionProfile profile = CountingConditionProfile.create();
         private final int idx;
         @Child private I64 limit;
-        /** Iterations per strip (a power of two); the loop is strip-mined iff {@code limit != null}. */
+        /**
+         * Iterations per strip (a power of two); the loop is strip-mined in compiled code iff it
+         * is above 1, counted ({@link #strip}) iff {@code limit != null} too.
+         */
         private final int strip;
 
         Repeat(Bool cond, Stmt body, Stmt post, Jump cont, int idx, I64 limit) {
@@ -168,17 +171,12 @@ public final class Ctl {
             this.post = post;
             this.cont = cont;
             this.idx = idx;
-            this.strip = limit == null ? 1 : stripLength(body, post);
+            this.strip = stripLength(limit == null ? cond : null, body, post);
             this.limit = strip > 1 ? limit : null;
             // A strip-mined loop tests idx < limit everywhere ({@link #once}).
             this.cond = this.limit != null ? null : cond;
         }
 
-        /**
-         * {@link #STRIP_NODES} divided by the size of one iteration, as a power of two at most
-         * {@link #STRIP_MAX}: what an iteration runs beyond its own nodes is inner loops and
-         * calls, and those poll themselves (back-edges, strip ends, function entries).
-         */
         /**
          * The loop's name in compilation traces: an OSR compilation is named after its
          * repeating node ({@code main.f<OSR>}), not {@code Ctl.Repeat@hash}.
@@ -189,16 +187,23 @@ public final class Ctl {
             return root == null ? "loop" : root.getName();
         }
 
-        private static int stripLength(Stmt body, Stmt post) {
-            int nodes = NodeUtil.countNodes(body) + (post == null ? 0 : NodeUtil.countNodes(post));
+        /**
+         * {@link #STRIP_NODES} divided by the size of one iteration (the condition of a loop that
+         * is not counted included), as a power of two at most {@link #STRIP_MAX}: what an
+         * iteration runs beyond its own nodes is inner loops and calls, and those poll
+         * themselves (back-edges, strip ends, function entries).
+         */
+        private static int stripLength(Bool cond, Stmt body, Stmt post) {
+            int nodes = NodeUtil.countNodes(body) + (post == null ? 0 : NodeUtil.countNodes(post))
+                    + (cond == null ? 0 : NodeUtil.countNodes(cond));
             int n = Math.min(STRIP_MAX, STRIP_NODES / Math.max(1, nodes));
             return n <= 1 ? 1 : Integer.highestOneBit(n);
         }
 
         @Override
         public boolean executeRepeating(VirtualFrame frame) {
-            if (limit != null && CompilerDirectives.inCompiledCode()) {
-                return strip(frame);
+            if (strip > 1 && CompilerDirectives.inCompiledCode()) {
+                return limit != null ? strip(frame) : stripWhile(frame);
             }
             return once(frame);
         }
@@ -237,6 +242,39 @@ public final class Ctl {
             // follow the loop count, so report the rest (truffle-audit F-6.4). A strip left by
             // break, return or panic is not reported: it ends the loop anyway.
             reportIterations(this, (int) (end - i) - 1);
+            Safepoint.poll(this);
+            return true;
+        }
+
+        /**
+         * One strip of a loop that is not counted, in compiled code: at most {@link #strip}
+         * iterations, each testing {@code cond} first, then one poll. Like {@link #strip} it
+         * takes the poll's slow-path call — a memory kill — out of the iterations, so the
+         * compiler shares and hoists what the body only reads (a package variable's value, a
+         * string's fields: performance.md §8.10); the strip counter is the only extra work. The
+         * preemption bound is {@link #strip}'s. A strip the condition ends reports the
+         * iterations it ran and ends the loop; one left by break, return or panic reports none.
+         */
+        private boolean stripWhile(VirtualFrame frame) {
+            int k = 0;
+            while (k < strip) {
+                if (!profile.profile(cond == null || cond.executeBoolean(frame))) {
+                    reportIterations(this, k);
+                    return false;
+                }
+                try {
+                    body.executeVoid(frame);
+                } catch (Jump j) {
+                    if (j != cont) {
+                        throw j;
+                    }
+                }
+                if (post != null) {
+                    post.executeVoid(frame);
+                }
+                k++;
+            }
+            reportIterations(this, strip - 1);
             Safepoint.poll(this);
             return true;
         }
