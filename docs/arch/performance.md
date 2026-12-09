@@ -291,7 +291,8 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
    convention, argument-type checks and the call sequence itself).
    `fib` 1.7× (3.2× gc+PGO's inlining), `ifacemega` 6–8× (7 MB/round of
    argument arrays).
-5. **Strings** (`striter` 2.8–3.9×, `bytesops` 2.7–3.1×, `strconv` 1.6–1.9×).
+5. **Strings** (`striter` 1.9×, `bytesops` 2.2×, `strconv` 1.65× since §8.10;
+   they were 4.9×, 3.3× and 1.75×).
 6. **Warmup** (default 4 s window: 5.6× steady vs 3.3–3.8× in the 20 s
    window on the same programs; time to peak 1–4.7 s).
 7. **Footprint** (1–2.7 GB RSS at `-Xmx2g` for programs gc runs in 18 MB).
@@ -945,3 +946,126 @@ gate, gc as oracle) compares the two representations of one location through
 every consumer above; a `Ptr.same` without the `Flat` arm diverges on most of
 its lines. `ValueEqualityTest` checks `same`, `hashPointer`, `address` and
 `start` over every representation (canonical, `Ptr`, view) of every location.
+
+### 8.10 Lane perf-next (2026-12-09): package variables and loops that are not counted
+
+**Baseline.** Master `1802a81dc`, suite of §4.1, 3 reps, host load 14.5 → 16
+(`uptime`), graalgo at `nice -n 19` (suite.py), gc at 0, no pinning. Best
+round ×gc: `ifacemega` 5.9, `striter` 5.1, `bytesops` 3.1, `chanpingpong`
+2.3, `strbuild` 2.3, `structs` 2.2, `fannkuch` 1.8, `sort` 1.8, `fib` 1.7,
+`strconv` 1.7, `nbody` 1.6, `matmul` 1.5; at or under gc: `loop` 0.2,
+`mapint` 0.2, `bintrees` 0.6, `mapstr` 0.8, `arraymat` 0.9, `mutex` 0.9.
+The lane took `striter`: scanning a string by byte and by rune is the inner
+loop of every lexer, parser and protocol decoder, while `ifacemega` is one
+megamorphic call site (§5 item 4).
+
+**Diagnosis.** Probes of `striter`'s loops (ms, best; gc / graalgo): range
+over a string's runes 0.43 / 3.5, the bytes of a package-level string
+0.66 / 4.1 (of a local string 0.49). The Graal graphs of the compiled loops
+(`-Djdk.graal.Dump=Truffle:2 -Dpolyglot.engine.CompileOnly=<fn>`) showed two
+causes:
+1. Every package-variable access loaded context → `process` (a **volatile**
+   field) → `globals[pkg]` → the package's `Flat` → its `refs[]`. The
+   volatile read is a barrier that orders every later read, so nothing
+   after it was shared between iterations.
+2. A loop that is not counted (range over a string, `for cond {}`) polled
+   on every back-edge: the epoch's volatile read and the full poll's
+   slow-path call are memory kills, so the string's fields were reloaded
+   every iteration and nothing was hoisted. Counted loops were
+   strip-mined (§3.1); these were not.
+
+**Changes.**
+1. *Folded process.* `GoContext` holds the run as a `@CompilationFinal`
+   record of process and assumption; `GoProcess.globals` is
+   `@CompilationFinal(dimensions = 1)`. Compiled code of a single-context
+   engine folds the process, so a package's variable object is a constant.
+   A new run invalidates the previous run's assumption; a context's second
+   run switches to a volatile read for good, so a context invalidates once
+   in its life, not on every run.
+2. *Strips for every loop.* A loop that is not counted runs in compiled
+   code as strips too (`Ctl.Repeat.stripWhile`): its condition tested every
+   iteration, one poll per strip. The strip bound is node executions, and
+   a node whose work grows with an operand (`Ctl.SizedWork`: copy, append of
+   a slice or string, concatenation, string conversion, `make` of a slice,
+   clear, print) counts as 2^11, so a strip runs at most 16 of them
+   unpolled; a function doing one polls at entry, so a strip that calls
+   such a leaf is bounded too. Element appends are amortized constant and
+   stay unweighted.
+
+**Tried and dropped** (interleaved A/B, all legs at `nice -n 10`, no
+pinning, benchmarks run without the gate lock):
+- An opaque read of the poll epoch instead of the volatile one (opaque is
+  not ordered against other reads). With strips in place it adds nothing:
+  geomean over the suite ×0.994 best, ×1.001 median (3 reps, load 6–21).
+- A per-iteration epoch test in the while strip that ends the strip when
+  the epoch moved (a quantum expiry or an exit noticed after one
+  iteration whatever the body costs). It costs what the strip saves:
+  `striter` +74 % with an opaque or volatile read (Graal treats both as
+  kills), +12 % with a plain one, `workerpool` +35–50 % (5 reps, load
+  6–18). The sized-work weight bounds the work instead.
+- Weighting element appends as sized work: `sliceappend` +25 %.
+- A conventions rule flagging every volatile read on a compiled path: 12
+  findings (`GoType` layout and `u`, `Method.target`, atomic intrinsics),
+  more than the shrink-only `java-conventions` ratchet allows. Left as next
+  work.
+
+**Result.** Master against the lane's tip over the whole suite: interleaved, 3 reps,
+load 29 → 17, all legs at `nice -n 10`, benchmarks run without the gate lock.
+
+| ms, best round | gc | master | lane | lane/master | lane ×gc |
+|---|---:|---:|---:|---:|---:|
+| `striter` | 1.372 | 6.749 | 2.644 | 0.39 | 1.93 |
+| `bytesops` | 1.901 | 6.243 | 4.133 | 0.66 | 2.17 |
+| `fannkuch` | 12.863 | 27.702 | 20.806 | 0.75 | 1.62 |
+| `workerpool` | 0.504 | 0.510 | 0.383 | 0.75 | 0.76 |
+| `chanpingpong` | 0.307 | 0.748 | 0.631 | 0.84 | 2.06 |
+| `mandelbrot` | 2.133 | 2.618 | 2.361 | 0.90 | 1.11 |
+| `bintrees` | 35.914 | 21.008 | 19.218 | 0.91 | 0.54 |
+| `sort` | 7.785 | 13.741 | 13.120 | 0.95 | 1.69 |
+| `strconv` | 1.139 | 1.993 | 1.874 | 0.94 | 1.65 |
+| geomean, 28 programs | | | | 0.915 (median 0.929) | 1.30 → 1.19 |
+
+The other 19 programs are within ±2 % on the best round (`fib` 1.02;
+`ifacesplit` and `mutex` medians moved ±30 %, at noise level for those
+sub-millisecond rounds). The ablation (3 reps, load 6–21) attributes the gain
+mostly to the strips: `striter` ×0.56 with the folded process (and the
+opaque read, dropped since) and ×0.37 with folding plus strips; `bytesops`
+×0.76 and ×0.67; `fannkuch`, `workerpool` and `mandelbrot` move only with
+the strips.
+
+**Guards.**
+- [peguard](../../test/jit/peguard/main.go) `guardGlobals` (a byte loop
+  and a rune loop over a package string, a package counter) runs under
+  `graalgo.go.assertConstantGlobals`, which fails the compilation unless
+  the package's object is a PE constant. The plant
+  `graalgo.go.dynamicProcess` reads the run out of line and must fail it.
+- `guardWhile` runs while strips at trip counts across the strip lengths
+  and through every exit (condition, `continue` at and off a strip's end,
+  labelled `break`/`continue`, `goto`, `return`, a recovered panic). It
+  runs hot and under CompileImmediately, with the output compared to gc.
+- `StdioProbe`'s rerun scenario ([stdio.sh](../../test/m1r/stdio.sh)) runs
+  a compiled package-variable increment in two runs of one context. Under
+  the plant `graalgo.go.keepStaleRun` (the previous run stays valid) it
+  must fail.
+- [package_vars.go](../../test/m1a/programs/package_vars.go) (m1a, gc as
+  oracle) covers package variables through pointers, closures, goroutines
+  and initialization order.
+- `EntryPollTest.testStripBoundsWork` is a seeded property over 2000
+  random loop bodies: a strip runs at most 2^15 node executions and at
+  most 16 sized operations. It fails with the weight removed. Two more
+  tests check that sized work polls at entry and that the sized node kinds
+  are marked.
+- [preempt_spin.go](../../test/m1r/programs/preempt_spin.go) adds a
+  `for !stop {}` spinner and a 1 MiB copy spinner.
+- `NodeConventions` S2 now also flags a static field read through a
+  `VarHandle`.
+
+**Next.**
+- `GoType`'s lazily initialized volatile fields (`layout`, `u`) and
+  `Method.target` are read on compiled paths: each read is a barrier like
+  the one removed here.
+- `striter`'s remaining gap (1.9× gc) is not diagnosed yet.
+- `bytesops` 2×, `ifacemega` 6× (§5 item 4), `fannkuch` 1.5×.
+- Known gaps of the sized-work weight: string comparisons (marking them
+  would collapse every string `switch`'s strips) and value copies of large
+  array types (they need a per-instance weight).
