@@ -316,10 +316,15 @@ type panicky struct{}
 
 func (panicky) Error() string { panic("no text") }
 
+// exiting is an error whose Error method ends its goroutine.
+type exiting struct{}
+
+func (exiting) Error() string { runtime.Goexit(); return "" }
+
 // TestCallbackErrorText: Java reads the text of a callback's error (an
 // ExecutionException formats its cause) on the calling goroutine, inside
 // the foreign call; an Error method that panics gives a text saying so,
-// never a panic in the Java frames.
+// never a panic in the Java frames; one that calls runtime.Goexit likewise.
 func TestCallbackErrorText(t *testing.T) {
 	t.Parallel()
 	must := checker(t)
@@ -329,6 +334,7 @@ func TestCallbackErrorText(t *testing.T) {
 	}{
 		{errCallback, errCallback.Error()},
 		{panicky{}, "message unavailable"},
+		{exiting{}, "message unavailable"},
 	} {
 		task := must(class(t, "java.util.concurrent.FutureTask").New(func() (any, error) { return nil, c.err }))
 		if _, err := task.Invoke("run"); err != nil {
