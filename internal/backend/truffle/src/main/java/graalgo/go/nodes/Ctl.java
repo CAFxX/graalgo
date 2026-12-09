@@ -251,13 +251,16 @@ public final class Ctl {
          * iterations, each testing {@code cond} first, then one poll. Like {@link #strip} it
          * takes the poll's slow-path call — a memory kill — out of the iterations, so the
          * compiler shares and hoists what the body only reads (a package variable's value, a
-         * string's fields: performance.md §8.10); the strip counter is the only extra work. The
-         * preemption bound is {@link #strip}'s. A strip the condition ends reports the
-         * iterations it ran and ends the loop; one left by break, return or panic reports none.
+         * string's fields: performance.md §8.10). Each iteration still does the poll's fast-path
+         * test ({@link Safepoint#due}) and ends the strip when the epoch moved, so a quantum
+         * expiry or an exit is noticed after one iteration, as with a poll per iteration,
+         * whatever the body costs (a copy, a concatenation, a write). A strip the condition ends
+         * reports the iterations it ran and ends the loop; one left by break, return or panic
+         * reports none.
          */
         private boolean stripWhile(VirtualFrame frame) {
             int k = 0;
-            while (k < strip) {
+            do {
                 if (!profile.profile(cond == null || cond.executeBoolean(frame))) {
                     reportIterations(this, k);
                     return false;
@@ -273,8 +276,8 @@ public final class Ctl {
                     post.executeVoid(frame);
                 }
                 k++;
-            }
-            reportIterations(this, strip - 1);
+            } while (k < strip && !Safepoint.due(this));
+            reportIterations(this, k - 1);
             Safepoint.poll(this);
             return true;
         }

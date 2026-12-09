@@ -82,6 +82,79 @@ func guardGlobals() int {
 	return t + pkgCount
 }
 
+// guardWhile: loops that are not counted, which compiled code runs in strips
+// with one poll each (Ctl.Repeat#stripWhile; performance.md §8.10). Trip
+// counts sweep across the strip lengths (powers of two up to 1024), and the
+// strip's exits are all taken: the condition, continue at and off a strip's
+// end, labelled break and continue out of an inner loop, goto, return, and a
+// panic recovered by the caller.
+func guardWhile(n int) int {
+	t := 0
+	i := 0
+	for i < n {
+		t += i & 7
+		i++
+	}
+	j := 0
+outer:
+	for j < n {
+		j++
+		if j&1023 == 0 {
+			continue
+		}
+		k := 0
+		for k < 3 {
+			k++
+			if j%777 == 0 {
+				continue outer
+			}
+			if j == n-5 {
+				break outer
+			}
+			t += k
+		}
+		t ^= j
+	}
+	m := 0
+	for {
+		m++
+		if m >= n {
+			goto done
+		}
+		t += m & 1
+	}
+done:
+	t += whileReturn(n) + whilePanic(n)
+	return t
+}
+
+func whileReturn(n int) int {
+	i := 0
+	for {
+		i += 3
+		if i > n {
+			return i
+		}
+	}
+}
+
+func whilePanic(n int) (r int) {
+	defer func() {
+		if e := recover(); e != nil {
+			r += 1000
+		}
+	}()
+	i := 0
+	for i <= n {
+		i++
+		r += i & 5
+		if i == n/2+1 {
+			panic("mid-strip")
+		}
+	}
+	return r
+}
+
 // guardStruct: struct field reads/writes through pointers, composite literals.
 func guardStruct(ps []point) int {
 	for i := range ps {
@@ -287,6 +360,7 @@ func main() {
 		total += guardDefer(round)
 		total += int(guardUnsafe(vals, many))
 		total += guardGlobals()
+		total += guardWhile(round % 2100)
 	}
 	fmt.Println(total)
 	report("guardValues", guardValues, make([]particle, 4096))

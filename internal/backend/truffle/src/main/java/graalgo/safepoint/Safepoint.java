@@ -75,6 +75,24 @@ public final class Safepoint {
         poll(lang.threadSlot());
     }
 
+    /**
+     * Whether the next {@link #poll(com.oracle.truffle.api.nodes.Node)} of {@code node}'s thread
+     * would be full: the epoch moved (a tick, an exit, a forced full poll). A loop that polls once
+     * per strip ends the strip early on it ({@code Ctl.Repeat#stripWhile}), so a quantum expiry
+     * or an exit is still noticed after one iteration. It is the poll's fast path without the
+     * call: no memory kill inside the loop. Always true for a language-less root.
+     */
+    public static boolean due(com.oracle.truffle.api.nodes.Node node) {
+        graalgo.language.GoLanguage lang =
+                node.getRootNode().getLanguage(graalgo.language.GoLanguage.class);
+        if (lang == null) {
+            return true;
+        }
+        return com.oracle.truffle.api.CompilerDirectives.injectBranchProbability(
+                com.oracle.truffle.api.CompilerDirectives.SLOWPATH_PROBABILITY,
+                lang.threadSlot().pollEpoch != graalgo.sched.SchedulerCore.pollEpochOpaque());
+    }
+
     /** {@link #poll(com.oracle.truffle.api.nodes.Node)} with the thread's slot in hand. */
     public static void poll(graalgo.language.GoThreadSlot slot) {
         if (com.oracle.truffle.api.CompilerDirectives.injectBranchProbability(
