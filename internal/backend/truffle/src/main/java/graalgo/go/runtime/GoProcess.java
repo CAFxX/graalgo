@@ -36,8 +36,11 @@ public final class GoProcess {
      */
     public static final Node NO_CALLER = null;
 
-    /** Package-level variables, one flat object per package (indexed by package unit). */
-    public final Flat[] globals;
+    /**
+     * Package-level variables, one flat object per package (indexed by package unit), never
+     * replaced: compiled code with a constant process folds a package's object (§8.10).
+     */
+    @com.oracle.truffle.api.CompilerDirectives.CompilationFinal(dimensions = 1) public final Flat[] globals;
     private final SchedulerCore sched;
     private final OutputStream err;
     public final TypeTable types;

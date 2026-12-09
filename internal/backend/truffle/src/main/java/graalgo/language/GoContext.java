@@ -1,5 +1,8 @@
 package graalgo.language;
 
+import com.oracle.truffle.api.Assumption;
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleContext;
 import com.oracle.truffle.api.TruffleSafepoint;
@@ -136,7 +139,7 @@ public final class GoContext {
         if (sched != null && !sched.isExiting()) {
             sched.requestExit(status);
         }
-        graalgo.go.runtime.GoProcess p = process;
+        graalgo.go.runtime.GoProcess p = process();
         if (p != null && p.stdio != null) {
             p.stdio.end();
         }
@@ -212,8 +215,23 @@ public final class GoContext {
         return s;
     }
 
-    /** The bundle run of this context (package variables, scheduler adapter), or null. */
-    private volatile graalgo.go.runtime.GoProcess process;
+    /**
+     * A run's process and the assumption that it is still the context's current one: one
+     * immutable pair, so a reader never sees one run's process with another run's assumption.
+     */
+    private record Run(graalgo.go.runtime.GoProcess process, Assumption current) {}
+
+    /**
+     * The bundle run of this context (package variables, scheduler adapter), or null. Compiled
+     * code whose context is a constant (a single-context engine) folds it, and with it every
+     * final field of the process (the package-variable objects among them): no load chain and no
+     * volatile read on a package-variable access (performance.md §8.10). {@link #newProcess}
+     * invalidates the previous run's assumption, so code that folded that run's process is
+     * discarded before the next run executes (playbook §1 invariant 3). Written only by the eval
+     * thread before the run's first goroutine starts (the scheduler's start publishes it to the
+     * goroutine threads); a host thread calls in through the module object the eval returned.
+     */
+    @CompilationFinal private Run run;
 
     /** The program's argv ({@code os.Args}): {@code argv[0]} as invoked, then its arguments. */
     public String[] applicationArguments() {
@@ -222,7 +240,17 @@ public final class GoContext {
 
     /** The running bundle's context-level state; only valid while a bundle runs. */
     public graalgo.go.runtime.GoProcess process() {
-        return process;
+        Run r = run;
+        if (r == null) {
+            return null;
+        }
+        // Folds away where r is a constant and its run is current; elsewhere (a non-constant
+        // context in compiled code) the process is an ordinary load and nothing was folded.
+        if (CompilerDirectives.isPartialEvaluationConstant(r) && !r.current.isValid()) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            return run.process;
+        }
+        return r.process;
     }
 
     /**
@@ -294,7 +322,11 @@ public final class GoContext {
                 new graalgo.go.runtime.GoProcess(program.newGlobals(), sched, env.err(), program.types,
                         program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
                         absoluteExecutable(executable), stdio);
-        process = p;
+        Run previous = run;
+        run = new Run(p, Assumption.create("GoContext.process"));
+        if (previous != null) {
+            previous.current.invalidate();
+        }
         scheduler = sched;
         return p;
     }
@@ -356,7 +388,7 @@ public final class GoContext {
             throw new IllegalStateException("no Go library in this context: Go values are called "
                     + "through the module object of an eval under go.RunMain=false");
         }
-        graalgo.go.runtime.GoProcess p = process;
+        graalgo.go.runtime.GoProcess p = process();
         SchedulerCore sched = p.scheduler();
         if (sched.onSchedulerThread() || graalgo.syscall.HostStream.running()) {
             // A host stream or callback the program called: waiting here would hold the thread,
