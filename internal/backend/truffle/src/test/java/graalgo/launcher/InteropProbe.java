@@ -165,6 +165,7 @@ public final class InteropProbe {
         concurrency(rnd);
         reentry();
         hostArrays();
+        System.err.println("interop probe: calling out, " + PolyglotProbe.run(source, exe) + " checks");
         com.sun.management.OperatingSystemMXBean os =
                 (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean();
         long lifecycleStart = System.nanoTime();
@@ -643,7 +644,9 @@ public final class InteropProbe {
         check(passed.getMessage().equals("my error 7") && passed.getGuestObject().getMember("value").equals(myErr),
                 () -> "an error view in an error parameter: " + passed);
         expect(IllegalArgumentException.class, () -> m.getMember("EchoError").execute("text"), "a string is no error");
-        expect(IllegalArgumentException.class, () -> m.getMember("Kind").execute(ProxyArray.fromArray(1)),
+        // A host value with no natural Go type crosses into an interface as a graalgo/polyglot.Value,
+        // the library having that type (ADR-0026 §1).
+        check(m.getMember("Kind").execute(ProxyArray.fromArray(1)).asString().equals("polyglot.Value"),
                 "a host array in an interface");
         expect(IllegalArgumentException.class, () -> m.getMember("Add").execute((Object) null, 1), "null to int");
         expect(IllegalArgumentException.class, () -> m.getMember("EchoString").execute(1), "a number to string");

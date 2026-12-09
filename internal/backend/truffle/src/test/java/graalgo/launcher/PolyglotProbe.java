@@ -1,0 +1,123 @@
+package graalgo.launcher;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.function.Supplier;
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.HostAccess;
+import org.graalvm.polyglot.PolyglotAccess;
+import org.graalvm.polyglot.PolyglotException;
+import org.graalvm.polyglot.Source;
+import org.graalvm.polyglot.Value;
+
+/**
+ * Go calling out (ADR-0026 S3.1a), host part, in the JVM of {@link InteropProbe} on its library
+ * (test/m1r/interop/lib.go): an embedder's policy is used as given — a context with no grants
+ * refuses the library's own {@code Import}, {@code Export} and {@code java.Class} with
+ * {@code ErrAccess}, one with grants serves them, the bindings shared with the embedder and its
+ * class filter applied; a host object crosses into Go's {@code any} and {@code polyglot.Value} and
+ * back as itself; the run's end inside a host call (here the host cancelling the context from
+ * that very call: row 1) ends the call with the run, nothing reported as a crash.
+ */
+final class PolyglotProbe {
+    private PolyglotProbe() {}
+
+    private static int checks;
+
+    private static void check(boolean ok, Supplier<String> what) {
+        checks++;
+        if (!ok) {
+            throw new AssertionError("polyglot probe: " + what.get());
+        }
+    }
+
+    /** A host object for the library to call: public, so {@code HostAccess.ALL} exposes it. */
+    public static final class Gate {
+        private final Context context;
+
+        Gate(Context context) {
+            this.context = context;
+        }
+
+        public String hello() {
+            return "hi";
+        }
+
+        public void fail() {
+            throw new IllegalArgumentException("no");
+        }
+
+        /** Cancels the context from the call the library is making: its end reaches the bracket. */
+        public void cancel() {
+            context.close(true);
+        }
+    }
+
+    private static Context.Builder library(String exe, ByteArrayOutputStream streams) {
+        return GoPolyglot.newContextBuilder(2, new String[] {exe}).option("go.RunMain", "false").out(streams)
+                .err(streams);
+    }
+
+    private static String call(Value m, String f, Object... args) {
+        return m.getMember(f).execute(args).asString();
+    }
+
+    /** Runs the probe; returns its number of checks. */
+    static int run(Source source, String exe) {
+        ByteArrayOutputStream streams = new ByteArrayOutputStream();
+        try (Context c = library(exe, streams).build()) {
+            Value m = c.eval(source).getMember("main");
+            for (String[] row : new String[][] {{"PolyglotImport", "x"}, {"JavaClass", "java.lang.Math"}}) {
+                String got = call(m, row[0], row[1]);
+                check(got.equals("access"), () -> row[0] + " without a grant: " + got);
+            }
+            String got = call(m, "PolyglotExport", "x", 1);
+            check(got.equals("access"), () -> "PolyglotExport without a grant: " + got);
+            // The library has graalgo/polyglot's Value type: a host object crosses into an any as a
+            // Value, and back as itself.
+            Object host = new StringBuilder("sb");
+            check(m.getMember("EchoAny").execute(host).asHostObject() == host, () -> "a host object through any");
+        }
+        try (Context c = library(exe, streams).allowPolyglotAccess(PolyglotAccess.ALL)
+                .allowHostClassLookup(n -> n.equals("java.lang.Math")).allowHostAccess(HostAccess.ALL).build()) {
+            Value m = c.eval(source).getMember("main");
+            c.getPolyglotBindings().putMember("greeting", "hello");
+            String[][] rows = {
+                {call(m, "PolyglotImport", "greeting"), "ok hello"},
+                {call(m, "PolyglotImport", "nothing"), "unknown member"},
+                {call(m, "PolyglotExport", "fromGo", 42), "ok"},
+                {call(m, "JavaClass", "java.lang.Math"), "ok"},
+                {call(m, "JavaClass", "java.lang.System"), "access"},
+            };
+            for (String[] row : rows) {
+                check(row[0].equals(row[1]), () -> "with grants: " + row[0] + ", want " + row[1]);
+            }
+            check(c.getPolyglotBindings().getMember("fromGo").asInt() == 42, () -> "Go's export, read by the embedder");
+            Gate gate = new Gate(c);
+            String[][] calls = {
+                {call(m, "CallOut", gate, "hello"), "ok hi"},
+                {call(m, "CallOut", gate, "nosuch"), "unknown member"},
+                {call(m, "CallOut", gate, "fail"), "error java.lang.IllegalArgumentException: no"},
+            };
+            for (String[] row : calls) {
+                check(row[0].equals(row[1]), () -> "a host call: " + row[0] + ", want " + row[1]);
+            }
+        }
+        Context c = library(exe, streams).allowHostAccess(HostAccess.ALL).build();
+        Value m = c.eval(source).getMember("main");
+        try {
+            String got = call(m, "CallOut", new Gate(c), "cancel");
+            check(false, () -> "a host call that cancelled the context returned " + got);
+        } catch (PolyglotException e) {
+            check(e.isCancelled(), () -> "a host call that cancelled the context: " + e);
+        }
+        try {
+            c.close(); // the cancelled context's close reports the cancellation again
+        } catch (PolyglotException e) {
+            check(e.isCancelled(), () -> "closing the cancelled context: " + e);
+        }
+        String out = streams.toString(StandardCharsets.UTF_8);
+        check(!out.contains("fatal") && !out.contains("panic"), () -> "reported: " + out);
+        return checks;
+    }
+}

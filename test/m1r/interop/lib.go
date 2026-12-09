@@ -1,6 +1,7 @@
 // The library of test/m1r/interop.sh (graalgo.launcher.InteropProbe): a Go
 // program a Java host loads under go.RunMain=false and calls into (ADR-0025
-// S2). main never runs there: it says so if it does. Each exported function
+// S2), and that calls out (ADR-0026: graalgo.launcher.PolyglotProbe). main
+// never runs there: it says so if it does. Each exported function
 // is one row of the probe's checks; the Echo* functions are the identity per
 // kind of the round-trip properties. graalgo.launcher.LifecycleProbe runs the
 // file as a program too (main with arguments) and as a library (Hold,
@@ -9,6 +10,8 @@ package main
 
 import (
 	"errors"
+	"graalgo/java"
+	"graalgo/polyglot"
 	"os"
 	"runtime"
 	"syscall"
@@ -381,6 +384,8 @@ func kind(x any) string {
 		return "*Point"
 	case Point:
 		return "Point"
+	case polyglot.Value:
+		return "polyglot.Value"
 	}
 	return "other"
 }
@@ -394,4 +399,47 @@ func itoa(n int) string {
 		s = string(rune('0'+n%10)) + s
 	}
 	return s
+}
+
+// Calling out (ADR-0026 S3.1a; PolyglotProbe): each reports how a foreign
+// call of the library's own went, so the probe sees what the embedder's
+// policy grants.
+
+func PolyglotImport(name string) string {
+	v, err := polyglot.Import(name)
+	if err != nil {
+		return outcome(err)
+	}
+	return "ok " + v.String()
+}
+
+func PolyglotExport(name string, x any) string { return outcome(polyglot.Export(name, x)) }
+
+func JavaClass(name string) string {
+	_, err := java.Class(name)
+	return outcome(err)
+}
+
+// CallOut invokes v's method: a host object the probe passed in.
+func CallOut(v polyglot.Value, method string) string {
+	r, err := v.Invoke(method)
+	if err != nil {
+		return outcome(err)
+	}
+	return "ok " + r.String()
+}
+
+func outcome(err error) string {
+	var e *polyglot.Error
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, polyglot.ErrAccess):
+		return "access"
+	case errors.Is(err, polyglot.ErrUnknownMember):
+		return "unknown member"
+	case errors.As(err, &e):
+		return "error " + e.Error()
+	}
+	return "other " + err.Error()
 }
