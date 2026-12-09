@@ -245,6 +245,8 @@ class Gen:
         self.scopes = []
         self.nvar = 0
         self.readonly = set()
+        # Depth of the enclosing `range` statements over a slice (see container_stmt).
+        self.slice_ranges = 0
         # Operations that may panic claimed by the current statement (risk), and the most
         # any statement claimed (test_fuzz.py checks it).
         self.stmt_risks = 0
@@ -695,6 +697,7 @@ class Gen:
         self.push()
         k = r.random()
         label = None
+        ranges_slice = False
         if k < 0.35:
             i = self.new('int')
             self.readonly.add(i)
@@ -711,6 +714,7 @@ class Gen:
             n, t = r.choice(sl)
             i = self.new('int')
             el = 'int32' if t == 'string' else t[t.index(']') + 1:]
+            ranges_slice = t.startswith('[]')
             x = self.new(el)
             self.readonly.update([i, x])
             out = [p + 'for %s, %s := range %s {' % (i, x, n), p + '\t_, _ = %s, %s' % (i, x)]
@@ -719,7 +723,9 @@ class Gen:
             i = self.new('int')
             self.readonly.add(i)
             out = [p + '%s:' % label, p + 'for %s := 0; %s < %d; %s++ {' % (i, i, r.randint(1, 4), i)]
+        self.slice_ranges += int(ranges_slice)
         body = self.block(ind + 1, d, r.randint(1, 3))
+        self.slice_ranges -= int(ranges_slice)
         if label:
             j = 'j%d' % self.nvar
             body = [p + '\tfor %s := range 3 {' % j,
@@ -770,8 +776,14 @@ class Gen:
                 # Guarded: in nested loops over itself an unguarded append
                 # grows geometrically (gc needs gigabytes too).
                 es = ', '.join(self.expr(el) for _ in range(r.randint(1, 3)))
+                # Whether an append reallocates depends on cap, which gc's escape analysis
+                # decides (BUG-0027), and a range over a slice keeps reading the array it
+                # started with: in its body an append that reallocates and one that does not
+                # leave the elements the loop reads, and what the body sorts or stores,
+                # different (gen:520795006374). Clipping makes every append reallocate.
+                src = 'slices.Clip(%s)' % n if self.slice_ranges else n
                 return [p + 'if len(%s) < %d {' % (n, MAX_APPEND_LEN),
-                        p + '\t%s = append(%s, %s)' % (n, n, es), p + '}']
+                        p + '\t%s = append(%s, %s)' % (n, src, es), p + '}']
             if k < 0.55:
                 self.risk()  # the statement's first claim: its operands cannot panic
                 return [p + '%s[%s] = %s' % (n, self.index_expr(0, n), self.expr(el))]

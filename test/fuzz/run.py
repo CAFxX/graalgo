@@ -25,9 +25,11 @@ status. Each program is classified:
   gc-split      the oracle contradicts itself: gc's build without
                 optimizations and inlining behaves as graalgo does and its
                 default build does not (a gc compiler bug, or behavior gc
-                leaves open). Asked only of a diverge, so a crash, timeout or
+                leaves open: what a generated program must not depend on,
+                BUG-0394). Asked only of a diverge, so a crash, timeout or
                 build failure of graalgo never gets this class. It fails like
-                a divergence until listed: the class says where to look
+                a divergence until listed or the generator is fixed: the
+                class says where to look
 
 Programs: hand-crafted ones (a `package main` .go file, or a directory with
 a go.mod), and/or N programs of test/fuzz/gen.py (--gen N --seed S).

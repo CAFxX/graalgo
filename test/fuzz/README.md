@@ -6,7 +6,10 @@ Not per-push: `make fuzz-newpath N=200 SEED=1`, nightly in
 - [run.py](run.py) — builds each program with gc and through graalgo-tool
   ([setup.sh](setup.sh)), classifies it (match, diverge, gg-crash, gg-build,
   timeout, bad-program, gc-split: gc built with `-N -l` agrees with graalgo
-  against default gc, which points at gc — BUG-0330; over-budget: either
+  against default gc, so gc disagrees with itself: a gc compiler bug
+  (BUG-0330: list the program in known.txt) or a program that depends on
+  something the spec leaves open, which is a generator bug (BUG-0394: fix
+  gen.py; the nightly keeps failing on it until then); over-budget: either
   leg passed the per-run memory or output bound, which fails by name —
   BUG-0370), dedups signatures, delta-debugs with `--minimize`
 - [gen.py](gen.py) — seeded program generator; its programs stay small

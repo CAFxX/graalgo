@@ -112,6 +112,28 @@ class FuzzTest(unittest.TestCase):
             rc, _, err = run.bounded_run([exe], 60, 256 << 20, 1 << 20)
         self.assertEqual(rc, 0, err[-2000:])
 
+    def test_generated_programs_do_not_depend_on_cap(self):
+        """gen:520795006374 sorted a slice and appended to it inside a range over
+        it: whether the append reallocates (the array the loop keeps reading) is
+        up to cap, which gc's escape analysis decides (BUG-0027), so gc's default
+        build and its `-N -l` build printed different elements. Its program now
+        runs the same under both. (The first assertion pins the shape the seed
+        must keep: an append in a range body is clipped, so it always
+        reallocates.)"""
+        text = gen.generate(520795006374)
+        self.assertIn('= append(slices.Clip(', text)
+        go = os.environ.get('GO') or 'go'
+        env = dict(os.environ, GOFLAGS='', CGO_ENABLED='0', GOTOOLCHAIN='local', GODEBUG='cpu.all=off')
+        with tempfile.TemporaryDirectory() as d:
+            run.materialize_source(text, d)
+            legs = []
+            for name, flags in (('opt', []), ('noopt', ['-gcflags=all=-N -l'])):
+                exe = os.path.join(d, name + '.bin')
+                subprocess.run([go, 'build', *flags, '-o', exe, '.'], cwd=d, env=env, check=True)
+                legs.append(run.bounded_run([exe], 60, 256 << 20, 1 << 20, env=env))
+        self.assertEqual(legs[0][0], legs[1][0], legs[0][2][-500:])
+        self.assertEqual(legs[0][1:], legs[1][1:])
+
     def test_bounded_run(self):
         mib = 1 << 20
         hold = 'import time; b = b"x" * (128 << 20); time.sleep(600)'
