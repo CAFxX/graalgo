@@ -55,6 +55,35 @@ func guardIface(shapes []Shape) int {
 	return t
 }
 
+// Six more Shapes: with Sq and Rect, the eight dynamic types a polymorphic
+// call site's inline cache keeps (Calls.IfaceDispatch.CACHE_LIMIT).
+type tri struct{ b, h int }
+type circ struct{ r int }
+type hexa struct{ s int }
+type line int
+type dot struct{}
+type poly struct{ n, s int }
+
+func (t tri) Area() int   { return t.b * t.h / 2 }
+func (c *circ) Area() int { return 3 * c.r * c.r }
+func (h hexa) Area() int  { return 5 * h.s }
+func (l line) Area() int  { return int(l) }
+func (dot) Area() int     { return 1 }
+func (p *poly) Area() int { return p.n * p.s }
+
+// guardIface8: one interface call site that sees eight dynamic types. The
+// inline cache keeps all eight, so compiled code calls each method directly
+// and inlines it, and the loop allocates nothing (report). A cache that keeps
+// fewer goes megamorphic: an indirect call with an argument array per call
+// (performance.md §8.11).
+func guardIface8(shapes []Shape) int {
+	t := 0
+	for _, s := range shapes {
+		t += s.Area()
+	}
+	return t
+}
+
 // Package variables read and written on a hot path.
 var (
 	pkgText  = strings.Repeat("héllo wörld, quick fox ✓; ", 8)
@@ -201,8 +230,8 @@ func guardPtrs(ps []particle) int {
 	return ps[0].vel.x
 }
 
-// allocFree: whether 100 runs of guard over ps allocate less than a byte per
-// element (guardPtrs visits each of 256 elements' 255 pairs: a regression that
+// allocFree: whether 100 runs of guard allocate less than a byte per element
+// of its n (guardPtrs visits each of 256 elements' 255 pairs: a regression that
 // materializes only the outer pointer, 32 bytes an element, is caught too).
 // gc's allocate nothing, and
 // neither may graalgo's: a temporary or range variable left set at the loop
@@ -216,24 +245,24 @@ func guardPtrs(ps []particle) int {
 // first window's lazy initialization, must not fail the guard (it did once on
 // CI, BUG-0399's neighbour). The smallest of five windows is judged: a
 // regression allocates in every one of them. It returns that smallest delta.
-func allocFree(guard func([]particle) int, ps []particle) (bool, uint64) {
+func allocFree(guard func(), n int) (bool, uint64) {
 	best := ^uint64(0)
 	for w := 0; w < 5; w++ {
 		var m0, m1 runtime.MemStats
 		runtime.ReadMemStats(&m0)
 		for r := 0; r < 100; r++ {
-			guard(ps)
+			guard()
 		}
 		runtime.ReadMemStats(&m1)
 		best = min(best, m1.TotalAlloc-m0.TotalAlloc)
 	}
-	return best < uint64(100*len(ps)), best
+	return best < uint64(100*n), best
 }
 
 // report prints a guard's verdict as gc's run prints it (expected.txt), and
 // only when it fails, the evidence the diff against it then shows.
-func report(name string, guard func([]particle) int, ps []particle) {
-	ok, best := allocFree(guard, ps)
+func report(name string, guard func(), n int) {
+	ok, best := allocFree(guard, n)
 	fmt.Println(name, "allocation-free:", ok)
 	if !ok {
 		fmt.Println("  smallest of 5 windows of 100 runs allocated", best, "bytes")
@@ -334,6 +363,10 @@ func guardUnsafe(vals []int64, many []unsafe.Pointer) int64 {
 
 func main() {
 	shapes := []Shape{Sq{2}, &Rect{2, 3}, Sq{4}}
+	shapes8 := make([]Shape, 256)
+	for i := range shapes8 {
+		shapes8[i] = []Shape{Sq{i}, &Rect{i, 2}, tri{i, 4}, &circ{i}, hexa{i}, line(i), dot{}, &poly{i, 3}}[i%8]
+	}
 	ps := make([]point, 64)
 	parts := make([]particle, 64)
 	for i := range parts {
@@ -352,6 +385,7 @@ func main() {
 		total += guardCall(10)
 		total += guardLoop(200)
 		total += guardIface(shapes)
+		total += guardIface8(shapes8[:64])
 		total += guardStruct(ps)
 		total += guardValues(parts)
 		total += guardPtrs(parts[:16])
@@ -363,6 +397,8 @@ func main() {
 		total += guardWhile(round % 2100)
 	}
 	fmt.Println(total)
-	report("guardValues", guardValues, make([]particle, 4096))
-	report("guardPtrs", guardPtrs, make([]particle, 256))
+	vals4k, ptrs := make([]particle, 4096), make([]particle, 256)
+	report("guardValues", func() { guardValues(vals4k) }, len(vals4k))
+	report("guardPtrs", func() { guardPtrs(ptrs) }, len(ptrs))
+	report("guardIface8", func() { guardIface8(shapes8) }, len(shapes8))
 }

@@ -737,6 +737,15 @@ public final class Calls {
     @ReportPolymorphism
     @GenerateInline(false)
     public abstract static class IfaceDispatch extends GoNode {
+        /**
+         * The inline cache's entries (TruffleRuby's method dispatch keeps 8 too). A library's
+         * interface call sites see the union of the program's types — sort.Interface,
+         * io.Writer, hash.Hash, an interpreter's node types — and an entry is a type compare
+         * and a direct call the inliner may inline, where the megamorphic call is an indirect
+         * Truffle call (about 6 ns: performance.md §8.11). Past 8 types the site goes megamorphic.
+         */
+        static final int CACHE_LIMIT = 8;
+
         final GoType iface;
         final int index;
         final int ifaceId;
@@ -749,7 +758,7 @@ public final class Calls {
 
         public abstract Object execute(Iface recv, Object[] args);
 
-        @Specialization(guards = "recv.type == cachedType", limit = "3")
+        @Specialization(guards = "recv.type == cachedType", limit = "CACHE_LIMIT")
         static Object cached(Iface recv, Object[] args,
                 @Bind Node node,
                 @Cached("recv.type") GoType cachedType,
