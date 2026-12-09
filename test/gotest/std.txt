@@ -12,6 +12,9 @@
 # (does not link: no hook to wait for the cleanup queue), reflect (does not
 # link: gc's GC bitmaps), time (timing-sensitive stress tests, signals),
 # net/http and net/http/httptest (do not link: internal/synctest, BUG-0283).
+# Never listed: graalgo/polyglot and graalgo/java (stdlib/add, ADR-0026):
+# graalgo's own packages, which gc cannot link (no differential); their tests
+# run in test-regression (test/regression/run.sh).
 
 bytes
 bytes TestIndexByteNearPageBoundary 73f29c34648b36d0 mmap is not in the syscall role table
