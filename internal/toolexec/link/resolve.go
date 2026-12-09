@@ -351,14 +351,18 @@ func Resolve(files []*ir.File, reg *intrinsics.Table) (*bundle.Resolution, error
 		}
 		return a.Name < b.Name
 	})
-	// The capabilities of the entries the link bound (ADR-0026 §2): what
-	// the standalone launch grants. A bound entry is in the program even
-	// when unreachable, so the grant is the package's, not the call's.
-	for _, f := range res.Funcs {
-		if f.Intrinsic == "" {
+	// The capabilities of the bound intrinsic entries the program reaches
+	// (ADR-0026 §2): what the standalone launch grants. An unreached entry
+	// grants nothing — graalgo/java imports graalgo/polyglot, and a program
+	// that only loads classes must not also get the guest languages.
+	for id, b := range bound {
+		if b.hasTarget || b.intrinsic == "" {
 			continue
 		}
-		if e, _ := reg.Lookup(f.Intrinsic); e.Capability != "" && !slices.Contains(res.Capabilities, e.Capability) {
+		if _, ok := reached[id]; !ok {
+			continue
+		}
+		if e, _ := reg.Lookup(b.intrinsic); e.Capability != "" && !slices.Contains(res.Capabilities, e.Capability) {
 			res.Capabilities = append(res.Capabilities, e.Capability)
 		}
 	}

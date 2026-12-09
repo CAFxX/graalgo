@@ -268,25 +268,33 @@ func TestMethodEntries(t *testing.T) {
 	}
 }
 
-// The capabilities are those of the entries the link bound — reachable or
-// not (the package is in the program) — sorted and distinct; a replaced body
-// or a Go body brings none.
+// The capabilities are those of the bound intrinsic entries the program
+// reaches, sorted and distinct: a linked package whose tagged entries are
+// never called (graalgo/java imports graalgo/polyglot) grants nothing, and
+// a replaced body or a Go body brings none.
 func TestCapabilities(t *testing.T) {
 	reg := registry(t, "intrinsic p.a C func() @polyglot\nintrinsic p.b C func() @polyglot\nintrinsic j.c C func() @java\nintrinsic r.d C func()\n")
-	res, problems := resolve(t, reg,
-		newPkg("main").fn("main", 0, "", "func()", "p.a", "r.d"),
-		newPkg("p").fn("a", bodyless, "", "func()").fn("b", bodyless, "", "func()"),
-		newPkg("j").fn("c", bodyless, "", "func()"), // linked, never called
-		newPkg("r").fn("d", bodyless, "", "func()"))
-	if problems != nil {
-		t.Fatal(problems)
-	}
-	if want := []string{"java", "polyglot"}; !reflect.DeepEqual(res.Capabilities, want) {
-		t.Errorf("capabilities %q, want %q", res.Capabilities, want)
-	}
-	res, _ = resolve(t, reg, newPkg("main").fn("main", 0, "", "func()", "r.d"), newPkg("r").fn("d", bodyless, "", "func()"))
-	if res.Capabilities != nil {
-		t.Errorf("a program without tagged entries has capabilities %q", res.Capabilities)
+	for _, tc := range []struct {
+		name string
+		main []string
+		want []string
+	}{
+		{"both", []string{"p.a", "j.C", "r.d"}, []string{"java", "polyglot"}},
+		{"polyglot only, java linked", []string{"p.a", "r.d"}, []string{"polyglot"}},
+		{"java only, polyglot linked", []string{"j.C"}, []string{"java"}},
+		{"untagged only", []string{"r.d"}, nil},
+	} {
+		res, problems := resolve(t, reg,
+			newPkg("main").fn("main", 0, "", "func()", tc.main...),
+			newPkg("p").fn("a", bodyless, "", "func()").fn("b", bodyless, "", "func()"),
+			newPkg("j").fn("C", 0, "", "func()", "j.c").fn("c", bodyless, "", "func()"),
+			newPkg("r").fn("d", bodyless, "", "func()"))
+		if problems != nil {
+			t.Fatalf("%s: %q", tc.name, problems)
+		}
+		if !reflect.DeepEqual(res.Capabilities, tc.want) {
+			t.Errorf("%s: capabilities %q, want %q", tc.name, res.Capabilities, tc.want)
+		}
 	}
 }
 

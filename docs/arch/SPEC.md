@@ -909,7 +909,7 @@ tractable). **Host access** `[DECIDED]` 2026-11-18 (supersedes "defaults to
 `SCOPED`-like scoping, never `ALL`"): *embedded* — the embedder's `HostAccess`
 policy is used as given (graalgo's embedding helpers default to `SCOPED`);
 *standalone* — the launcher grants exactly the capabilities the program's
-bundle records, which the registry entries it links carry (ADR-0026 §2, §7):
+bundle records, which the registry entries it reaches carry (ADR-0026 §2, §7):
 `java` (`graalgo/java`'s class lookup) enables host class lookup restricted to
 an allow-list of packages (default `java.*`, `javax.*`, extensible by
 `-Dgraalgo.hostClasses`) and public access without method scoping; `polyglot`

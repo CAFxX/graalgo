@@ -562,8 +562,8 @@ output := ELF launcher stub (prebuilt, static, gc-compiled)
           | trailer (bundle offset, length, "GGB1")
 bundle := manifest | per-package GIR files, concatenated, uncompressed
           (as built: bundle/ format version 5 carries, first, the
-          capabilities of the registry entries the link bound (ADR-0026
-          §2: what a standalone launch grants, and whether the guest jars
+          capabilities of the bound registry entries the program reaches
+          (ADR-0026 §2: what a standalone launch grants, and whether the guest jars
           join the class path), then runner, main package,
           the link -X settings, the main module's modinfo, the link's
           GOROOT (cmd/link's "$GOROOT" expansion in std file names,
@@ -1306,7 +1306,7 @@ type of the link has a method of that name. gc also matches the signature
 and requires the conversion itself; the rule only over-approximates. (A
 first version reached every method whose name any interface declares; it
 failed the link of an M1a program whose interface has a `Name` method,
-through `runtime.(*Func).Name`.) The bundle (format version 4) carries the
+through `runtime.(*Func).Name`.) The bundle (format version 5) carries the
 registry version and hash and the resolved table; the loader applies it and
 resolves nothing itself (`Program.bound`, `PackageUnit.global`), refuses a
 bundle of another registry, and initializes `runtime` first. A build against

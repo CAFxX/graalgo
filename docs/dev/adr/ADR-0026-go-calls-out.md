@@ -725,7 +725,10 @@ Where S3.1a's code departs from the text above, and why:
   `java.class` carries `java`, and the `Value` operations carry none (they
   act on values the program already holds). Tagging every entry would give
   a program that only uses `graalgo/java` the `polyglot` capability through
-  the package's `init`, and with it the guest class path.
+  the package's `init`, and with it the guest class path. For the same
+  reason the link collects the tags of the entries the program *reaches*,
+  not of every entry it binds: `graalgo/java` imports `graalgo/polyglot`,
+  whose `Import`/`Export` are linked into a program that never calls them.
 - **`Import`/`Export`** read and write members of the bindings object
   (`Env.getPolyglotBindings`): `Env.importSymbol` throws a
   `NullPointerException` on 25.0.4.1.1 when nothing has created the bindings
