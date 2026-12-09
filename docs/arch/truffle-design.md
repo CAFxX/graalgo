@@ -1203,10 +1203,19 @@ converted.
 
 **Scheduler interplay** (ADR-0026 §4). A goroutine in a foreign call keeps
 its P, like a short cgo call, and a monitor retakes the P if the call lasts —
-gc's `sysmon` retaking a P from a long syscall (S3.1b; until then the bracket
-is the eager `ioEnter`, which gives the P up on entry). Host code that calls
-back into Go on the same thread continues on the same goroutine (S3.1b; until
-then S2's refusal, which reaches Go as an `*Error`).
+gc's `sysmon` retaking a P from a long syscall. The P's foreign word holds the
+call's sequence number; one compare-and-set decides between the exit (which
+keeps the P) and the retake (which hands it on), so a short call costs two
+uncontended atomics and no hand-off (`graalgo.sched.Sysmon`,
+`SchedulerCore.enterForeign`/`exitForeign`). The outermost bracket pins the
+goroutine to its carrier: the foreign frames live on that thread. Host code
+that calls back into Go on the same thread continues on the same goroutine
+(gc's `cgocallbackg`): the callback leaves the foreign part, runs as ordinary
+Go code (it may park, bound to the carrier), and returns to it; a callback
+from another thread runs on a goroutine of its own (ADR-0025 S2). A panic,
+`runtime.Goexit` or non-nil trailing error of a callback crosses the foreign
+frames as an exception and is matched back at the bracket by a per-level
+crossing record (`graalgo.interop.Crossing`, ADR-0026 §5 rows 3–5).
 
 **Thread safety.** Views expose Go's own data-race rules to Java: unsynchronized
 concurrent slice access is a race, concurrent map mutation is a fatal error.
@@ -1255,7 +1264,7 @@ here.
 Two added std packages in graalgo's `GOROOT` (`stdlib/add/graalgo/polyglot`,
 `stdlib/add/graalgo/java`; ADR-0026, which replaced this section's earlier
 sketch: its `Of`/`View` are dropped for S2's one conversion table, D10, and
-`Func[F]` is `As` into a func type, S3.1b). Their body-less functions resolve
+`Func[F]` is `As` into a func type). Their body-less functions resolve
 to registry intrinsics by the toolexec design's rule D9 — no name is
 special-cased in the tool. Under stock gc they are not in std, which is the
 intended "additive" behaviour; the `graalgo` build tag selects a program's
@@ -1300,11 +1309,20 @@ func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAcce
 - `As` is ordinary Go over one body-less `convert(h, &t)`: the target type is
   the pointer's element, so no intrinsic is generic.
 - Every operation is one interop message sent in a foreign-call bracket on
-  the calling goroutine (S3.1a: the scheduler's eager `ioEnter`/`ioExit`;
-  S3.1b: the lazy bracket). What it threw is classified once, at the bracket
-  (ADR-0026 §5): the run's end is rethrown, an interop exception becomes an
-  `*Error` captured inside the bracket, a refused message its sentinel, and
-  anything else is fatal with its Java stack.
+  the calling goroutine (the lazy bracket above). What it threw is
+  classified once, at the bracket (ADR-0026 §5): the run's end, a JVM
+  resource error or a bug is rethrown (before any crossing record, so a
+  Goexit never masks it); then a callback's panic or error whose own
+  exception came back unhandled resumes (the panic) or becomes an `*Error`
+  unwrapping to that error, and a Goexit resumes however the call ended; an
+  interop exception becomes an `*Error` captured inside the bracket, and a
+  refused message its sentinel.
+- `As` into a func type (`ToGo`'s FUNC row) wraps an executable in a Go
+  closure over one shared root: each call converts its arguments as
+  `Execute` does, sends one bracketed `execute`, and converts the result to
+  the func's results; a failure becomes the func's trailing error, or a
+  panic with it, through the `error` maker `graalgo/polyglot` registers
+  beside its `Value` type.
 - Typed bindings (`graalgo java-bind java.util.ArrayList` generating Go
   wrapper types over `Value`) are build-time code generation and need no
   runtime support beyond the above; later work.

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,43 @@ func TestLauncherBuildAndRun(t *testing.T) {
 	out, err = h.graalgo([]string{"GRAALGO_RUNNER="}, "run", ".")
 	if exitCode(err) != 1 || !strings.Contains(out, "installed runner") || !strings.Contains(out, "exit status 5") {
 		t.Errorf("graalgo run on the installed runner: exit %v\n%s", err, out)
+	}
+	if b.Resolution.Capabilities != nil {
+		t.Errorf("a program without graalgo/polyglot records capabilities %q", b.Resolution.Capabilities)
+	}
+	// ADR-0026 §2, end to end: the link records the capabilities of the
+	// intrinsics a real program reaches, and its executable names them to
+	// the runner first (which grants them: test-regression's graalgo/java
+	// tests need them).
+	for _, c := range []struct {
+		imports, body string
+		want          []string
+	}{
+		{`"graalgo/java"`, `_, err := java.Class("java.lang.String"); println(err == nil)`, []string{"java"}},
+		{`"graalgo/java"; "graalgo/polyglot"`, `_, err := java.Class("java.lang.String"); _, err = polyglot.Import("x"); println(err == nil)`, []string{"java", "polyglot"}},
+		{`"graalgo/polyglot"`, `println(polyglot.ErrType != nil)`, nil},
+	} {
+		imports := "import (" + c.imports + ")\n"
+		h.write("cmd/caps/main.go", "package main\n\n"+imports+"\nfunc main() {\n\t"+c.body+"\n}\n")
+		caps := filepath.Join(t.TempDir(), "caps")
+		if out, err := h.graalgo(nil, "build", "-o", caps, "./cmd/caps"); err != nil {
+			t.Fatalf("graalgo build ./cmd/caps: %v\n%s", err, out)
+		}
+		cb, err := bundle.ReadFile(caps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(cb.Resolution.Capabilities, c.want) {
+			t.Errorf("%s: capabilities %q, want %q", c.body, cb.Resolution.Capabilities, c.want)
+		}
+		out, _ := output(exec.Command(caps, "arg"))
+		want := "runner " + caps + " " + caps + " arg\n"
+		if c.want != nil {
+			want = "runner --capabilities " + strings.Join(c.want, ",") + " " + caps + " " + caps + " arg\n"
+		}
+		if out != want {
+			t.Errorf("%s: the runner got %q, want %q", c.body, out, want)
+		}
 	}
 	// A compile error exits 1 with gc's diagnostics.
 	h.write("lib/bad.go", "package lib\n\nvar _ int = \"s\"\n")

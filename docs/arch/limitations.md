@@ -340,29 +340,27 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   thread outside the scheduler; ready descriptors — regular files always —
   cost one downcall.
 
-## Calling out: `graalgo/polyglot`, `graalgo/java` (ADR-0026 S3.1a)
+## Calling out: `graalgo/polyglot`, `graalgo/java` (ADR-0026 S3.1)
 
 - **Host values only.** A program reaches Java classes (`java.Class`), the
   values the embedder or a language put in the polyglot bindings, and what
   those return. Guest contexts (`polyglot.NewGuest`, `Eval`) are S3.2, and the
   GraalJS pin with its example S3.3.
-- **No callbacks yet.** Java calling a Go func that Go handed it is refused
-  (a `GoRefusal`, which Go sees as an `*polyglot.Error` ending the Java
-  call), in two ways:
-  - in a program (`go.RunMain=true`: every standalone launch, `go test`
-    included), from any thread, during the call (`ArrayList.forEach`) or
-    later: a program's funcs cannot be called from the host yet;
-  - in a Go library (`go.RunMain=false`), during the call: the calling
-    thread runs Go. A host thread may call the func later (ADR-0025 S2).
-
-  S3.1b runs such a callback on the calling goroutine. `As` into a func
-  type is S3.1b too (`ErrType` until then).
-- **Every foreign call gives up its P** (the eager bracket, as a blocking
-  system call), even a short `Get` or `Len`; S3.1b keeps the P unless the
-  call lasts.
 - **A host call that blocks forever in Java code** (a `take()` nobody
-  feeds) holds its carrier: the context's interrupt and cancellation reach
-  host code only when it returns to Truffle, so they wait for it too.
+  feeds) holds its carrier, as a cgo call holds its M: the scheduler hands
+  its P on, and a carrier replaces it. The run's end (`os.Exit`, the
+  context's interrupt or cancellation) interrupts the thread of every
+  goroutine inside a foreign call, so a call that waits interruptibly
+  ends; one that ignores interrupts keeps its thread until it returns.
+  The carriers such calls hold count against `debug.SetMaxThreads`.
+- **Deadlock detection** stands down once the program has handed a Go func
+  to foreign code (as gc's does once a cgo callback can come): a goroutine
+  blocked forever then waits rather than ending the program with "all
+  goroutines are asleep".
+- **Callbacks from the JDK's common `ForkJoinPool`** (`runAsync(f)` without
+  an executor) fail from a worker's second task on: the pool erases the
+  worker's thread locals, Truffle's among them (BUG-0430). Pass an
+  executor.
 - **`java.Class`** reports a class that does not exist as `ErrAccess`, as one
   the filter refuses: Truffle's lookup does not tell them apart. A Java frame
   of an `*Error`'s stack has no language id (`Frame.Language` is "").

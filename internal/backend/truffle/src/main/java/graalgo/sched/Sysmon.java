@@ -112,9 +112,9 @@ final class Sysmon {
         return retakes;
     }
 
-    /** The monitor thread, or null (tests). */
-    Thread threadForTest() {
-        return thread;
+    /** Whether the monitor sleeps until the next foreign call (tests). */
+    boolean sleepingForTest() {
+        return sleeping;
     }
 
     private void run() {

@@ -116,8 +116,10 @@
 #               the default): a few m1a/m1r/m1c goroutine programs in the
 #               opt-in thread-per-goroutine mode (the scheduler suites run
 #               in it in test-pin-smoke),
-#               goroutine programs in carrier mode under -ea, and
-#               Context.close(true) of a running program in both modes
+#               goroutine programs in carrier mode under -ea,
+#               Context.close(true) of a running program in both modes, and
+#               graalgo/polyglot's tests (foreign calls, callbacks) in
+#               thread mode
 #
 # EXCLUDED from per-push CI (documented here and in ci.yml, not forgotten):
 #   `make test` — the full suite: test-java-fast + test-java-slow (every
@@ -692,7 +694,7 @@ endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
 JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.go.types.LeafTableTest graalgo.go.types.LeafIndexTest graalgo.go.runtime.PtrConvTest graalgo.go.values.ValueEqualityTest graalgo.go.runtime.HandlesTest graalgo.go.runtime.EnvironTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.go.intrinsics.SyscallIntrinsicsTest graalgo.launcher.BundleReadTest graalgo.launcher.GoPolyglotTest graalgo.interop.ForeignTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
 JAVA_SLOW_TRUFFLE := graalgo.runtime.GcDifferentialTest graalgo.go.runtime.GodebugBundleTest graalgo.launcher.BundleOsArgsTest
-JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.PQueueTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.sched.TeardownContextTest graalgo.syscall.BlockingCallTest graalgo.syscall.EntryTest graalgo.syscall.PartTest graalgo.syscall.SignalsTest graalgo.syscall.SpawnTest graalgo.syscall.StdioTest graalgo.sched.JfrParkCostTest
+JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.PQueueTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.sched.ForeignBracketTest graalgo.sched.TeardownContextTest graalgo.syscall.BlockingCallTest graalgo.syscall.EntryTest graalgo.syscall.PartTest graalgo.syscall.SignalsTest graalgo.syscall.SpawnTest graalgo.syscall.StdioTest graalgo.sched.JfrParkCostTest
 JAVA_SLOW_RUNTIME := graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
 java-test-classes: build
 	$(MAKE) -C internal/backend/truffle out/test-classes/.built
@@ -729,12 +731,14 @@ test-java-fast: java-test-classes java-test-lists-check
 # and leak-free, in both modes; (4) test/m1r/leak.sh: successive contexts in
 # one JVM leave no thread and no live heap behind (BUG-0052), in both modes;
 # (5) test/m1r/batch.sh: the planted hazards of the gates' batch runner
-# (test/lib/batchrun.sh: every m1* gate runs its graalgo legs in one JVM).
+# (test/lib/batchrun.sh: every m1* gate runs its graalgo legs in one JVM);
+# (6) graalgo/polyglot's tests in thread mode (ADR-0026 §4: foreign calls,
+# their retake and callbacks; test-regression runs them in carrier mode).
 THREAD_MODE_M1A := test/m1a/programs/concurrency.go test/m1a/programs/goroutine_panic.go test/m1a/programs/traceback_goroutine.go
 THREAD_MODE_M1R := test/m1r/programs/preempt_spin.go test/m1r/programs/select_send_races.go test/m1r/programs/carrier_migration.go test/m1r/programs/callers.go
 THREAD_MODE_M1C := test/m1c/programs/sync_contention.go test/m1c/programs/time_timers.go
 THREAD_MODE_OPTS = $(GRAALGO_JAVA_OPTS) -Dgraalgo.sched.goroutines=thread
-test-goroutine-modes: build java-test-classes
+test-goroutine-modes: build java-test-classes graalgo
 	GRAALGO_JAVA_OPTS="$(THREAD_MODE_OPTS)" GO="$(GO)" test/m1a/run.sh $(THREAD_MODE_M1A)
 	GRAALGO_JAVA_OPTS="$(THREAD_MODE_OPTS)" GO="$(GO)" test/m1r/run.sh $(THREAD_MODE_M1R)
 	GRAALGO_JAVA_OPTS="$(THREAD_MODE_OPTS)" GO="$(GO)" test/m1c/run.sh $(THREAD_MODE_M1C)
@@ -743,6 +747,8 @@ test-goroutine-modes: build java-test-classes
 	GO="$(GO)" test/m1r/tools.sh carrier,thread
 	GO="$(GO)" test/m1r/leak.sh
 	GO="$(GO)" test/m1r/batch.sh
+	GRAALGO_JAVA_OPTS="$(THREAD_MODE_OPTS)" GOFLAGS= GOENV=off GOTOOLCHAIN=local \
+	  timeout 600 "$(GRAALGO_OUT)/bin/graalgo" test -count=1 -timeout=5m graalgo/polyglot
 
 # Each module's run is logged (exit status ignored: a JVM crash or INFRA
 # exit shows up as a class with no CLASS line); quarantine_verdict.py then

@@ -360,22 +360,3 @@ func TestBindings(t *testing.T) {
 		t.Errorf("an exported Value imports as another object")
 	}
 }
-
-// TestGoFuncRefused: a Java method calling back into Go is S2's refusal in
-// S3.1a (callbacks are S3.1b), and it reaches Go as an *Error, the list
-// unchanged.
-func TestGoFuncRefused(t *testing.T) {
-	t.Parallel()
-	l := newList(t, 1, 2)
-	called := false
-	_, err := l.Invoke("forEach", func(x any) { called = true })
-	var e *polyglot.Error
-	if !errors.As(err, &e) || called {
-		t.Fatalf("forEach(func): %v, called %v; want an *Error and no call", err, called)
-	}
-	// A test binary is a program (go.RunMain=true), not a library: the
-	// refusal is the program's, whichever thread calls.
-	if want := "a Go program's functions cannot be called from the host yet"; !strings.HasPrefix(e.Message, want) {
-		t.Errorf("the refusal's message: %q, want the prefix %q", e.Message, want)
-	}
-}

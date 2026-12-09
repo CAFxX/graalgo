@@ -55,6 +55,7 @@ public final class SchedTestRunner {
         TESTS.add(graalgo.jfr.JfrEventsTest.class);
         TESTS.add(graalgo.sched.WakeupRaceStressTest.class);
         TESTS.add(graalgo.sched.CarriersTest.class);
+        TESTS.add(graalgo.sched.ForeignBracketTest.class);
         TESTS.add(graalgo.sched.TeardownContextTest.class);
         TESTS.add(graalgo.syscall.BlockingCallTest.class);
         TESTS.add(graalgo.syscall.SpawnTest.class);
