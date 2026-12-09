@@ -27,7 +27,9 @@ included) of the process. --gc-env sets environment variables of the gc
 legs (e.g. GOMAXPROCS=4 to match the JVM's -XX:ActiveProcessorCount=4);
 --gc-variant NAME=ENV and --gg-variant NAME=OPTS add further gc legs (other
 environment, e.g. GOGC=400) and graalgo legs (JVM flags appended to
-GRAALGO_JAVA_OPTS, e.g. a different collector).
+GRAALGO_JAVA_OPTS, e.g. a different collector); --gg-jar NAME=JAR adds a
+graalgo leg on another build's Truffle classes (an interleaved A/B of two
+commits whose GIR encoding is the same).
 
 Invoked by suite.sh, which builds graalgo-tool and the stdlib fork and exports
 TOOLEXEC_TOOL, TOOLEXEC_STUB, TOOLEXEC_OVERLAY, GRAALGO_RUNNER, GO, TMP.
@@ -176,6 +178,9 @@ def main():
                     help="an extra gc leg with this environment added ('K=V ...')")
     ap.add_argument('--gg-variant', action='append', default=[], metavar='NAME=OPTS',
                     help='an extra graalgo leg with these JVM flags appended to GRAALGO_JAVA_OPTS')
+    ap.add_argument('--gg-jar', action='append', default=[], metavar='NAME=JAR',
+                    help='an extra graalgo leg running the Truffle classes of JAR (an A/B of two builds '
+                         'whose GIR encoding is the same: a copy of another commit\'s truffle.jar)')
     a = ap.parse_args()
     if a.dir:
         SUITE = os.path.abspath(a.dir)
@@ -208,6 +213,11 @@ def main():
     for v in a.gg_variant:
         name, opts = variant(v)
         legs['graalgo:' + name] = ('graalgo', dict(gg_env, GRAALGO_JAVA_OPTS=java_opts + ' ' + opts), True)
+    for v in a.gg_jar:
+        name, jar = variant(v)
+        if not os.path.isfile(jar):
+            sys.exit('suite.py: --gg-jar: no such file: ' + jar)
+        legs['graalgo:' + name] = ('graalgo', dict(gg_env, GRAALGO_TRUFFLE_CLASSES=os.path.abspath(jar)), True)
 
     load0 = os.getloadavg()
     report = {'host': {'nproc': os.cpu_count(), 'loadavg_before': load0}, 'dir': SUITE,
