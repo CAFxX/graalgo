@@ -233,6 +233,10 @@ language's exports).
 
 ### S3 — Go calling the host and other languages
 
+**Superseded by [ADR-0026](ADR-0026-go-calls-out.md)** (the detailed
+design, the guest-language pin and the slices). The outline below is
+kept as history.
+
 `graalgo/java` (SPEC §4.3 names it; truffle-design §5.5) is an ordinary Go
 package in graalgo's GOROOT whose body-less functions are intrinsics (D9).
 The stage implements the minimal surface:
@@ -260,8 +264,8 @@ Host access stays the embedder's policy (`HostAccess`, `allowHostClassLookup`);
 `allowAllAccess` is never used (truffle-design §5.6).
 
 **Guest languages.** No JavaScript or Python distribution is pinned
-(BUG-0243: an owner decision on size, licence and CI cache; options in
-`docs/dev/guest-languages.md` (planned), written in S3). Both-way calls with another
+(BUG-0243: an owner decision on size, licence and CI cache; the options,
+measured, are in ADR-0026 §8). Both-way calls with another
 Truffle language are tested against a minimal test-only language registered
 from the test tree; the host (Java) side is real in the examples.
 

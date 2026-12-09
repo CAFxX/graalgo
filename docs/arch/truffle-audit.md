@@ -138,7 +138,7 @@ S1 — a program's descriptors 0–2 are the context's `Env.in/out/err`
 S2 — under `go.RunMain=false` an eval returns the module object; exported
 functions, variables and constants cross as typed views (`graalgo.interop`),
 panics and errors as guest exceptions (BUG-0241 fixed). Open: Go calling out
-(S3, BUG-0242), exported types (BUG-0311), opaque kinds (BUG-0312), the TCK
+(S3, BUG-0242; designed in [ADR-0026](../dev/adr/ADR-0026-go-calls-out.md)), exported types (BUG-0311), opaque kinds (BUG-0312), the TCK
 (BUG-0313).
 
 ### PB §12 — tooling
