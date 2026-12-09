@@ -944,8 +944,17 @@ public final class Mem {
         }
     }
 
-    /** The globals object of a package in the current context (truffle-design §2.4). */
+    /**
+     * The globals object of a package in the current context (truffle-design §2.4). On a
+     * single-context engine it is a constant of the compiled code (GoContext#process), so a
+     * package variable costs what a local's object does: no load chain, no barrier.
+     */
     public static final class Globals extends Ref {
+        /**
+         * The JIT guard's check (test/jit/run_pe_guard.sh): with it set, a compilation in which
+         * the globals object is not a constant fails.
+         */
+        private static final boolean ASSERT_CONSTANT = Boolean.getBoolean("graalgo.go.assertConstantGlobals");
         private final int pkg;
 
         public Globals(int pkg) {
@@ -954,7 +963,11 @@ public final class Mem {
 
         @Override
         public Object executeGeneric(VirtualFrame frame) {
-            return graalgo.language.GoContext.get(this).process().globals[pkg];
+            Flat g = graalgo.language.GoContext.get(this).process().globals[pkg];
+            if (ASSERT_CONSTANT) {
+                com.oracle.truffle.api.CompilerAsserts.partialEvaluationConstant(g);
+            }
+            return g;
         }
     }
 }

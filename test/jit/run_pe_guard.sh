@@ -21,6 +21,9 @@
 #     over 409,600 and 25,600 elements: gc 0, the regressions about 100 bytes
 #     an element and 128 bytes a pair, the bound 1 byte an element;
 #     docs/arch/performance.md §8.8, §8.9);
+#   - (every mode) a package's variable object is not a constant of a
+#     compiled function: graalgo.go.assertConstantGlobals turns that into a
+#     failed compilation (§8.10; planted with engine.ForceCodeSharing);
 # the hot mode also fails when a guard* function or an OSR loop never
 # finishes compiling (a silent fallback to the interpreter is a
 # regression too). Compilation is synchronous (BackgroundCompilation=
@@ -45,7 +48,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/infra.sh
 . "$HERE/../lib/infra.sh"
 ROOT="$GRAALGO_ROOT"
-GUARDS="guardCall guardLoop guardIface guardStruct guardValues guardPtrs guardAppend guardMap guardDefer guardUnsafe"
+GUARDS="guardCall guardLoop guardIface guardStruct guardValues guardPtrs guardAppend guardMap guardDefer guardUnsafe guardGlobals"
 
 infra_setup_go
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
@@ -101,7 +104,10 @@ run_mode() {
   echo "peguard[$mode]: $(grep -c '^\[engine\] opt done' "$err" || true) compilations, $nfailed failed"
 }
 
-run_mode hot -Dpolyglot.engine.OSRCompilationThreshold=1024
+# Every mode asserts that a package's variable object is a constant of the
+# compiled code (graalgo.go.assertConstantGlobals: Mem.Globals).
+GLOBALS=-Dgraalgo.go.assertConstantGlobals=true
+run_mode hot -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS
 for g in $GUARDS; do
   if ! grep -q "^\[engine\] opt done .*main\.$g[[:space:]]" "$WORK/hot.err"; then
     echo "peguard[hot]: $g was never compiled" >&2
@@ -117,7 +123,7 @@ fi
 # normal tiering; compiled eagerly, unicode's alone takes > 100 s of partial
 # evaluation. They are excluded from the breadth run (CompileOnly `~`
 # exclusion), every other executed call target compiles.
-run_mode breadth -Dpolyglot.engine.CompileImmediately=true '-Dpolyglot.engine.CompileOnly=~init·vars'
+run_mode breadth -Dpolyglot.engine.CompileImmediately=true '-Dpolyglot.engine.CompileOnly=~init·vars' $GLOBALS
 
 # The planted violation (the guard can fail): the hot run under a graph-size
 # limit every guard exceeds must report failed compilations.
@@ -145,6 +151,17 @@ if [ "$fail" -eq 0 ]; then
         fail=1
       fi
     done
+  fi
+  # The constant-globals check's planted violation: with code sharing forced,
+  # the context — and so every package's variable object — is no constant of
+  # the compiled code, and guardGlobals' compilation must fail.
+  if [ "$fail" -eq 0 ]; then
+    run_mode shared -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS -Dpolyglot.engine.ForceCodeSharing=true 2>/dev/null
+    fail=0 # run_mode failed it on the planted failure; the verdict is below
+    if ! grep -q '^\[engine\] opt failed .*main\.guardGlobals[[:space:]]' "$WORK/shared.err"; then
+      echo "peguard: under the planted violation (engine.ForceCodeSharing) guardGlobals compiled — the constant-globals check cannot fail" >&2
+      fail=1
+    fi
   fi
 fi
 

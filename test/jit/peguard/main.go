@@ -55,6 +55,33 @@ func guardIface(shapes []Shape) int {
 	return t
 }
 
+// Package variables read and written on a hot path.
+var (
+	pkgText  = strings.Repeat("héllo wörld, quick fox ✓; ", 8)
+	pkgTable = [16]int{3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3}
+	pkgCount int
+)
+
+// guardGlobals: package variables in loops — a string scanned by byte and by
+// rune, an array indexed, a counter written. The JIT guard runs it with
+// graalgo.go.assertConstantGlobals, under which a compilation fails unless
+// every package's variable object is a constant of the compiled code (a
+// context -> process -> globals[] chain with a volatile read in it made
+// each access a dependent load chain and a barrier: performance.md §8.10).
+func guardGlobals() int {
+	t := 0
+	for i := 0; i < len(pkgText); i++ {
+		if pkgText[i] == ' ' {
+			t += pkgTable[i&15]
+		}
+	}
+	for _, r := range pkgText {
+		t += int(r) & 7
+	}
+	pkgCount++
+	return t + pkgCount
+}
+
 // guardStruct: struct field reads/writes through pointers, composite literals.
 func guardStruct(ps []point) int {
 	for i := range ps {
@@ -259,6 +286,7 @@ func main() {
 		total += guardMap(40)
 		total += guardDefer(round)
 		total += int(guardUnsafe(vals, many))
+		total += guardGlobals()
 	}
 	fmt.Println(total)
 	report("guardValues", guardValues, make([]particle, 4096))

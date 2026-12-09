@@ -25,7 +25,8 @@ import org.graalvm.polyglot.io.ByteSequence;
  * Runs test/m1r/stdio/probe.go in contexts that supply their own streams (ADR-0025 S1,
  * BUG-0240): the program's descriptors 0–2 are the context's {@code in}/{@code out}/{@code err}
  * — data, order, {@code fstat}, close, {@code dup2} onto a standard descriptor, a child given
- * them, a panic's report. Nothing may reach this JVM's own descriptors: the probe itself prints
+ * them, a panic's report; and a second run of one context starts from fresh package variables,
+ * compiled code included. Nothing may reach this JVM's own descriptors: the probe itself prints
  * one line, and test/m1r/stdio.sh checks that its standard output is exactly that line.
  *
  * <p>Usage: {@code StdioProbe <linked executable> <scratch dir>}.
@@ -128,6 +129,25 @@ public final class StdioProbe {
         }
     }
 
+    /**
+     * Two runs of one context each start from zeroed package variables, compiled code included:
+     * the first run's code folded that run's process (GoContext#process) and must not survive
+     * into the second.
+     */
+    private static void rerun() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (Context context = GoPolyglot.newContextBuilder(2, new String[] {exe, "count"})
+                .option("engine.CompileImmediately", "true").option("engine.BackgroundCompilation", "false")
+                .option("engine.CompileOnly", "bump").option("engine.CompilationFailureAction", "Throw")
+                .in(new ByteArrayInputStream(new byte[0])).out(out).err(new ByteArrayOutputStream()).build()) {
+            for (int run = 1; run <= 2; run++) {
+                int status = context.eval(source).asInt();
+                String got = out.toString(StandardCharsets.UTF_8);
+                check(status == 0 && got.equals("count 1000\n".repeat(run)), "rerun " + run + ": status " + status + ", " + got);
+            }
+        }
+    }
+
     private static void check(boolean ok, String what) {
         if (!ok) {
             throw new AssertionError(what);
@@ -156,6 +176,7 @@ public final class StdioProbe {
         }
 
         interrupted();
+        rerun();
 
         // One stream for out and err: the program's order, the runtime's print included.
         ByteArrayOutputStream both = new ByteArrayOutputStream();

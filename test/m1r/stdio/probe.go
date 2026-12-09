@@ -69,8 +69,20 @@ func main() {
 	case "panic":
 		fmt.Println("before")
 		panic("boom")
+	case "count":
+		for i := 0; i < 1000; i++ {
+			bump()
+		}
+		fmt.Println("count", counter)
 	}
 }
+
+// counter is the package variable of the "count" scenario: run twice in one
+// context, each run starts from zero, though bump was compiled in the first
+// (compiled code folds its run's package variables: performance.md §8.10).
+var counter int
+
+func bump() { counter++ }
 
 // unmodelled makes the calls the emulation does not model, which must not
 // reach the process's own descriptors (a pipe there would answer them), and
