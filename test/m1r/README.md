@@ -50,7 +50,8 @@ them reaches the JVM's own (`graalgo.launcher.StdioProbe`; ADR-0025 S1, BUG-0240
 (`go.RunMain=false`) and calls into it from Java (`graalgo.launcher.InteropProbe`:
 the interop protocol per kind, round trips over generated values (the seed is
 printed; `-Dgraalgo.test.seed` replays it), concurrent calls, cancellation and
-exits; ADR-0025 S2, BUG-0241), then, in the same JVM, the lifecycle matrix
+exits; ADR-0025 S2, BUG-0241; [interop/plain.go](interop/plain.go), a library
+without `graalgo/polyglot`, refuses a host value with no Go type), then, in the same JVM, the lifecycle matrix
 (`graalgo.launcher.LifecycleProbe`: interrupt, close, cancel, `os.Exit` and
 panic against the same file run as a program and as a library, its goroutine
 running, parked, absent, reading the input, waiting for a child, or its output

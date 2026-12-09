@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test/m1r/interop.sh — Go values exported to a polyglot host (ADR-0025 S2,
-# BUG-0241): builds interop/lib.go through graalgo-tool and runs
+# BUG-0241): builds interop/lib.go (and interop/plain.go, a library without
+# graalgo/polyglot) through graalgo-tool and runs
 # graalgo.launcher.InteropProbe on it, which loads it under go.RunMain=false
 # and calls into it from Java (its Javadoc lists the checks), then runs the
 # ADR's lifecycle matrix on the same file as a program and as a library
@@ -13,8 +14,9 @@
 . "$(dirname -- "${BASH_SOURCE[0]}")/hostprobe.sh"
 
 hostprobe_build interop InteropProbe interop/lib.go
+hostprobe_link plain interop/plain.go "$TMP/plain"
 status=0
-hostprobe_java graalgo.launcher.InteropProbe "$TMP/probe" </dev/null \
+hostprobe_java graalgo.launcher.InteropProbe "$TMP/probe" "$TMP/plain" </dev/null \
     >"$TMP/probe.out" 2>"$TMP/probe.err" || status=$?
 infra_check_run m1r-interop "$status" "$TMP/probe.err"
 cat "$TMP/probe.err" >&2

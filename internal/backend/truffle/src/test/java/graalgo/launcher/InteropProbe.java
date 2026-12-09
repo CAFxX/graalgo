@@ -44,7 +44,11 @@ import org.graalvm.polyglot.proxy.ProxyHashMap;
  * rules, and a second context that starts fresh. Then the ADR's lifecycle matrix
  * ({@link LifecycleProbe}).
  *
- * <p>Usage: {@code InteropProbe <linked executable>}; prints {@code interop probe: ok} on success.
+ * <p>A second library, test/m1r/interop/plain.go, has no {@code graalgo/polyglot}: a host value
+ * with no natural Go type is refused at its interface parameter ({@link #withoutValueType}).
+ *
+ * <p>Usage: {@code InteropProbe <lib.go executable> <plain.go executable>}; prints
+ * {@code interop probe: ok} on success.
  * The seed is {@code -Dgraalgo.test.seed} or the clock, and is printed on stderr.
  */
 public final class InteropProbe {
@@ -116,8 +120,8 @@ public final class InteropProbe {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 1) {
-            throw new IllegalArgumentException("usage: InteropProbe <linked executable>");
+        if (args.length != 2) {
+            throw new IllegalArgumentException("usage: InteropProbe <lib.go executable> <plain.go executable>");
         }
         exe = args[0];
         source = Source.newBuilder(GoLanguage.ID, ByteSequence.create(BundleMain.readBundle(exe)), exe)
@@ -165,6 +169,7 @@ public final class InteropProbe {
         concurrency(rnd);
         reentry();
         hostArrays();
+        withoutValueType(args[1]);
         System.err.println("interop probe: calling out, " + PolyglotProbe.run(source, exe) + " checks");
         com.sun.management.OperatingSystemMXBean os =
                 (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean();
@@ -242,6 +247,21 @@ public final class InteropProbe {
     private static void refused(BlockingQueue<String> answers, String from) throws InterruptedException {
         String answer = answers.poll(60, TimeUnit.SECONDS);
         check(answer != null && answer.contains("from a thread that runs Go"), () -> "a call from " + from + ": " + answer);
+    }
+
+    /**
+     * A library without {@code graalgo/polyglot} has no Value type (ADR-0026 §1): a host value
+     * with no natural Go type is refused at its interface parameter, a number still crosses.
+     */
+    private static void withoutValueType(String plain) throws java.io.IOException {
+        Source s = Source.newBuilder(GoLanguage.ID, ByteSequence.create(BundleMain.readBundle(plain)), plain)
+                .mimeType(GoLanguage.BUNDLE_MIME).buildLiteral();
+        try (Context c = GoPolyglot.newContextBuilder(2, new String[] {plain}).option("go.RunMain", "false").build()) {
+            Value kind = c.eval(s).getMember("main").getMember("Kind");
+            check(kind.execute(7).asString().equals("int"), "a number into the plain library's interface");
+            expect(IllegalArgumentException.class, () -> kind.execute(ProxyArray.fromArray(1)),
+                    "a host array in an interface, no Value type");
+        }
     }
 
     /** A host array's claimed size allocates nothing, and nesting a value in itself is refused. */

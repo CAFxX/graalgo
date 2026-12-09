@@ -22,11 +22,17 @@ hostprobe_build() {
         || infra_die "test classes not built ($2 missing) — run \`make java-test-classes\`"
     infra_mktemp "m1r-$1"
     toolexec_setup
-    mkdir -p "$TMP/mod"
-    cp "$HERE/$3" "$TMP/mod/main.go"
-    printf 'module m1r/%s\n\ngo 1.27\n' "$1" >"$TMP/mod/go.mod"
-    ( cd "$TMP/mod" && toolexec_build "$TMP/probe" "$BK/graalgo-bundle-run" ) >"$TMP/build.log" 2>&1 \
-        || { cat "$TMP/build.log" >&2; infra_die "graalgo-tool cannot build $3"; }
+    hostprobe_link "$1" "$3" "$TMP/probe"
+}
+
+# hostprobe_link NAME SRC OUT: links the one-file program test/m1r/SRC, as
+# module m1r/NAME, to the executable OUT (after hostprobe_build: its $TMP).
+hostprobe_link() {
+    mkdir -p "$TMP/$1.mod"
+    cp "$HERE/$2" "$TMP/$1.mod/main.go"
+    printf 'module m1r/%s\n\ngo 1.27\n' "$1" >"$TMP/$1.mod/go.mod"
+    ( cd "$TMP/$1.mod" && toolexec_build "$3" "$BK/graalgo-bundle-run" ) >"$TMP/build-$1.log" 2>&1 \
+        || { cat "$TMP/build-$1.log" >&2; infra_die "graalgo-tool cannot build $2"; }
 }
 
 # hostprobe_java <JVM args, class and its args>: the backend and test classes on
