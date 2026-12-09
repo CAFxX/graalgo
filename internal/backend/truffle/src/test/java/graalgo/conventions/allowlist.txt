@@ -22,4 +22,3 @@ S1-static graalgo.sched.SchedulerCore#pollTicker | the poll-ticker daemon, start
 S1-static graalgo.syscall.Poller#epfd | the process's epoll descriptor, created on first use (GG-0063)
 
 # --- S2: non-final statics read on a compiled path
-S2-static-read graalgo.sched.SchedulerCore#pollEpoch | the poll fast path: compare the shared epoch with the thread's last-seen epoch (performance.md WP-POLLCOST)
