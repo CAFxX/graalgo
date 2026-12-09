@@ -9,9 +9,12 @@
 //	stdlib/patches/<import path>/<file>.patch
 //	                                a patched file: a unified diff against
 //	                                upstream's <file> of that package
+//	stdlib/add/<import path>/       an added package: graalgo's own std
+//	                                package, which must not exist upstream
+//	                                (ADR-0026 §2: graalgo/polyglot)
 //
-// Nothing here names a package: which packages are replaced or patched is
-// what the two directories contain. Upstream is never modified; the result
+// Nothing here names a package: which packages are replaced, patched or
+// added is what the three directories contain. Upstream is never modified; the result
 // is either a `go build -overlay` file (development and tests) or an
 // assembled GOROOT (the distribution).
 package fork
@@ -36,6 +39,19 @@ type Fork struct {
 	Replaced []Replaced
 	// Patched are the patched files, sorted by upstream-relative path.
 	Patched []Patched
+	// Added are the added packages, sorted by import path.
+	Added []Added
+}
+
+// Added is one added package: graalgo's own, absent upstream. It holds Go
+// source only. Its body-less functions carry a self //go:linkname, so gc
+// compiles it without assembly, and an overlay can add its directory, which
+// it cannot do for a package that asm enters (ADR-0026 §2).
+type Added struct {
+	ImportPath string
+	// Dir is the fork's directory; Files its regular files (base names).
+	Dir   string
+	Files []string
 }
 
 // Replaced is one replaced package.
@@ -62,10 +78,12 @@ type Patched struct {
 }
 
 // Load reads the fork under stdlibDir (the directory holding fork/ and
-// patches/) and validates it against the upstream GOROOT: its VERSION must
-// be goVersion, every replaced package and patched file must exist
-// upstream, every patch must apply exactly (no fuzz, no offset), and no
-// package may be both replaced and patched.
+// patches/ and add/) and validates it against the upstream GOROOT: its
+// VERSION must be goVersion, every replaced package and patched file must
+// exist upstream, every patch must apply exactly (no fuzz, no offset), no
+// package may be both replaced and patched, and every added package must be
+// absent upstream (the inverse check: a release that adds the path fails
+// here, at the upgrade) and hold only Go source.
 func Load(stdlibDir, upstream, goVersion string) (*Fork, error) {
 	v, err := os.ReadFile(filepath.Join(upstream, "VERSION"))
 	if err != nil {
@@ -143,8 +161,30 @@ func Load(stdlibDir, upstream, goVersion string) (*Fork, error) {
 	if err != nil {
 		return nil, err
 	}
+	err = walkDirs(filepath.Join(stdlibDir, "add"), func(dir, rel string, files []string) error {
+		if len(files) == 0 {
+			return nil
+		}
+		if first, _, _ := strings.Cut(rel, "/"); strings.Contains(first, ".") {
+			return fmt.Errorf("fork: added package %s: a std import path has no dot in its first element", rel)
+		}
+		for _, name := range files {
+			if !strings.HasSuffix(name, ".go") {
+				return fmt.Errorf("fork: %s: an added package holds Go source only", filepath.Join(dir, name))
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(src, filepath.FromSlash(rel))); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("fork: added package %s exists upstream in %s (or cannot be checked: %v); it is not graalgo's to add", rel, goVersion, err)
+		}
+		f.Added = append(f.Added, Added{ImportPath: rel, Dir: dir, Files: files})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	sort.Slice(f.Replaced, func(i, j int) bool { return f.Replaced[i].ImportPath < f.Replaced[j].ImportPath })
 	sort.Slice(f.Patched, func(i, j int) bool { return f.Patched[i].Rel < f.Patched[j].Rel })
+	sort.Slice(f.Added, func(i, j int) bool { return f.Added[i].ImportPath < f.Added[j].ImportPath })
 	return f, nil
 }
 
@@ -202,8 +242,9 @@ func regularFiles(dir string) ([]string, error) {
 
 // Overlay returns the `go build -overlay` JSON that applies the fork to
 // the upstream tree in place: upstream's files of a replaced package map
-// to "" (deleted), the fork's files are added, and each patched file maps
-// to its patched copy, which Overlay writes under workDir.
+// to "" (deleted), the fork's files are added, each patched file maps
+// to its patched copy, which Overlay writes under workDir, and the files of
+// an added package appear in its new directory.
 func (f *Fork) Overlay(workDir string) ([]byte, error) {
 	src := filepath.Join(f.Upstream, "src")
 	replace := map[string]string{}
@@ -218,6 +259,15 @@ func (f *Fork) Overlay(workDir string) ([]byte, error) {
 				return nil, err
 			}
 			replace[filepath.Join(up, name)] = abs
+		}
+	}
+	for _, a := range f.Added {
+		for _, name := range a.Files {
+			abs, err := filepath.Abs(filepath.Join(a.Dir, name))
+			if err != nil {
+				return nil, err
+			}
+			replace[filepath.Join(src, filepath.FromSlash(a.ImportPath), name)] = abs
 		}
 	}
 	for _, p := range f.Patched {
@@ -288,9 +338,15 @@ func (f *Fork) Assemble(dir string, shallow bool) error {
 		patched[f.Patched[i].Rel] = &f.Patched[i]
 		touch(pathDir(f.Patched[i].Rel))
 	}
+	// An added package's directory is new: its upstream ancestors are
+	// materialized, never linked (a write into a link would land in
+	// upstream's tree).
+	for _, a := range f.Added {
+		touch(a.ImportPath)
+	}
 	upSrc := filepath.Join(up, "src")
 	outSrc := filepath.Join(dir, "src")
-	return filepath.WalkDir(upSrc, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(upSrc, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -337,6 +393,21 @@ func (f *Fork) Assemble(dir string, shallow bool) error {
 		}
 		return copyFile(path, out)
 	})
+	if err != nil {
+		return err
+	}
+	for _, a := range f.Added {
+		out := filepath.Join(outSrc, filepath.FromSlash(a.ImportPath))
+		if err := os.MkdirAll(out, 0o755); err != nil {
+			return err
+		}
+		for _, name := range a.Files {
+			if err := copyFile(filepath.Join(a.Dir, name), filepath.Join(out, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // pathDir is path.Dir for a slash-separated relative path ("." at the top).
@@ -360,18 +431,16 @@ func copyFile(from, to string) error {
 }
 
 // Audit is the fork-size report of GG-0009/GG-0044: one line per replaced
-// package and per patched file, then totals.
+// package and per patched file, then totals. Added packages are graalgo's
+// own code, not a change to upstream's: they are listed and totalled on a
+// line of their own, never in the fork's size.
 func (f *Fork) Audit() (string, error) {
 	var b strings.Builder
 	files, lines := 0, 0
 	for _, r := range f.Replaced {
-		n := 0
-		for _, name := range r.Files {
-			data, err := os.ReadFile(filepath.Join(r.Dir, name))
-			if err != nil {
-				return "", err
-			}
-			n += bytes.Count(data, []byte("\n"))
+		n, err := countLines(r.Dir, r.Files)
+		if err != nil {
+			return "", err
 		}
 		fmt.Fprintf(&b, "replaced %-40s %3d files %6d lines (hides %d upstream files)\n", r.ImportPath, len(r.Files), n, len(r.Removed))
 		files += len(r.Files)
@@ -385,5 +454,29 @@ func (f *Fork) Audit() (string, error) {
 	}
 	fmt.Fprintf(&b, "total: %d replaced packages (%d files, %d lines), %d patched files (+%d -%d)\n",
 		len(f.Replaced), files, lines, len(f.Patched), added, deleted)
+	files, lines = 0, 0
+	for _, a := range f.Added {
+		n, err := countLines(a.Dir, a.Files)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "added    %-40s %3d files %6d lines (graalgo's own, not upstream)\n", a.ImportPath, len(a.Files), n)
+		files += len(a.Files)
+		lines += n
+	}
+	fmt.Fprintf(&b, "added: %d packages (%d files, %d lines)\n", len(f.Added), files, lines)
 	return b.String(), nil
+}
+
+// countLines is the number of lines of the named files of dir.
+func countLines(dir string, files []string) (int, error) {
+	n := 0
+	for _, name := range files {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return 0, err
+		}
+		n += bytes.Count(data, []byte("\n"))
+	}
+	return n, nil
 }

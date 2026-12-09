@@ -12,10 +12,11 @@
 // development — `std` patterns do not see them); -audit prints the
 // fork-size report (GG-0009, GG-0044). Every mode first validates the fork
 // (package fork): a replaced package or patched file that upstream does not
-// have, or a patch that does not apply exactly, is an error.
+// have, a patch that does not apply exactly, or an added package that
+// upstream has, is an error.
 //
-// The tool has no list of packages: the fork is whatever DIR/fork and
-// DIR/patches contain.
+// The tool has no list of packages: the fork is whatever DIR/fork,
+// DIR/patches and DIR/add contain.
 package main
 
 import (
@@ -29,7 +30,7 @@ import (
 )
 
 func main() {
-	stdlib := flag.String("stdlib", "", "the repository's stdlib directory (holds fork/ and patches/)")
+	stdlib := flag.String("stdlib", "", "the repository's stdlib directory (holds fork/, patches/ and add/)")
 	upstream := flag.String("upstream", runtime.GOROOT(), "upstream GOROOT of the tracked release")
 	overlay := flag.String("overlay", "", "write a go build -overlay file here")
 	work := flag.String("work", "", "directory for patched files referenced by -overlay")

@@ -75,6 +75,9 @@ var forkFiles = map[string]string{
 	"fork/rt/stubs.s":        "",
 	"patches/lib/x.go.patch": "--- a/src/lib/x.go\n+++ b/src/lib/x.go\n@@ -4 +4 @@\n-\treturn 1\n+\treturn 2\n",
 	"patches/.gitkeep":       "",
+	"add/newpkg/n.go":        "package newpkg\n\n//go:linkname f newpkg.f\nfunc f()\n",
+	"add/newpkg/n_test.go":   "package newpkg\n",
+	"add/other/fresh/f.go":   "package fresh\n",
 }
 
 func TestLoadOverlayAssemble(t *testing.T) {
@@ -84,11 +87,14 @@ func TestLoadOverlayAssemble(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Replaced) != 1 || f.Replaced[0].ImportPath != "rt" || len(f.Patched) != 1 || f.Patched[0].Rel != "lib/x.go" {
+	if len(f.Replaced) != 1 || f.Replaced[0].ImportPath != "rt" || len(f.Patched) != 1 || f.Patched[0].Rel != "lib/x.go" ||
+		len(f.Added) != 2 || f.Added[0].ImportPath != "newpkg" || f.Added[1].ImportPath != "other/fresh" {
 		t.Fatalf("fork = %+v", f)
 	}
 	audit, err := f.Audit()
-	if err != nil || !strings.Contains(audit, "total: 1 replaced packages (2 files, 3 lines), 1 patched files (+1 -1)") {
+	// Added packages are graalgo's own code: never counted in the fork's size.
+	if err != nil || !strings.Contains(audit, "total: 1 replaced packages (2 files, 3 lines), 1 patched files (+1 -1)\n") ||
+		!strings.Contains(audit, "added: 2 packages (3 files, 6 lines)\n") {
 		t.Errorf("audit:\n%s%v", audit, err)
 	}
 
@@ -109,6 +115,10 @@ func TestLoadOverlayAssemble(t *testing.T) {
 		filepath.Join(src, "rt/facade.go"): filepath.Join(std, "fork/rt/facade.go"),
 		filepath.Join(src, "rt/stubs.s"):   filepath.Join(std, "fork/rt/stubs.s"),
 		filepath.Join(src, "lib/x.go"):     filepath.Join(work, "lib/x.go"),
+		// Added packages: new directories, which an overlay may add (no assembly).
+		filepath.Join(src, "newpkg/n.go"):      filepath.Join(std, "add/newpkg/n.go"),
+		filepath.Join(src, "newpkg/n_test.go"): filepath.Join(std, "add/newpkg/n_test.go"),
+		filepath.Join(src, "other/fresh/f.go"): filepath.Join(std, "add/other/fresh/f.go"),
 	}
 	if len(ov.Replace) != len(want) {
 		t.Errorf("overlay has %d entries, want %d: %v", len(ov.Replace), len(want), ov.Replace)
@@ -142,6 +152,9 @@ func TestLoadOverlayAssemble(t *testing.T) {
 			"src/lib/x.go":            "package lib\n\nfunc F() int {\n\treturn 2\n}\n",
 			"src/lib/y.go":            "package lib\n",
 			"src/other/deep/data.txt": "data",
+			"src/newpkg/n.go":         forkFiles["add/newpkg/n.go"],
+			"src/newpkg/n_test.go":    forkFiles["add/newpkg/n_test.go"],
+			"src/other/fresh/f.go":    forkFiles["add/other/fresh/f.go"],
 		} {
 			if got := read(rel); got != want {
 				t.Errorf("shallow=%v: %s = %q, want %q", shallow, rel, got, want)
@@ -152,8 +165,11 @@ func TestLoadOverlayAssemble(t *testing.T) {
 				t.Errorf("shallow=%v: %s survives the replacement", shallow, hidden)
 			}
 		}
-		// Only src is materialized; with shallow, only what the fork touches.
-		for rel, wantLink := range map[string]bool{"bin": true, "src": false, "src/rt": false, "src/lib": false, "src/other": shallow, "src/rt/sub": shallow} {
+		// Only src is materialized; with shallow, only what the fork touches:
+		// an added package's upstream ancestor (src/other) is a directory, never
+		// a link into upstream's tree that the package would be written into.
+		for rel, wantLink := range map[string]bool{"bin": true, "src": false, "src/rt": false, "src/lib": false,
+			"src/other": false, "src/other/deep": shallow, "src/rt/sub": shallow, "src/newpkg": false, "src/other/fresh": false} {
 			st, err := os.Lstat(filepath.Join(out, rel))
 			if err != nil {
 				t.Fatal(err)
@@ -169,6 +185,11 @@ func TestLoadOverlayAssemble(t *testing.T) {
 	// Upstream is never modified.
 	if got, _ := os.ReadFile(filepath.Join(up, "src/lib/x.go")); string(got) != upstreamFiles["src/lib/x.go"] {
 		t.Errorf("upstream file changed: %q", got)
+	}
+	for _, rel := range []string{"src/newpkg", "src/other/fresh"} {
+		if _, err := os.Lstat(filepath.Join(up, rel)); err == nil {
+			t.Errorf("an added package was written into upstream's tree: %s", rel)
+		}
 	}
 }
 
@@ -188,6 +209,11 @@ func TestLoadRejects(t *testing.T) {
 		"patch among fork files":  {map[string]string{"fork/rt/a.go": "package rt\n", "fork/rt/a.go.patch": "x"}, "go9.9.9", "patches belong under stdlib/patches"},
 		"no Go source":            {map[string]string{"fork/rt/README": "x"}, "go9.9.9", "no Go source"},
 		"no-op patch":             {map[string]string{"patches/lib/x.go.patch": "@@ -4 +4 @@\n-\treturn 1\n+\treturn 1\n"}, "go9.9.9", "changes nothing"},
+		"added exists upstream":   {map[string]string{"add/lib/new.go": "package lib\n"}, "go9.9.9", "added package lib exists upstream"},
+		"added nested upstream":   {map[string]string{"add/rt/sub/new.go": "package sub\n"}, "go9.9.9", "added package rt/sub exists upstream"},
+		"added with assembly":     {map[string]string{"add/newpkg/a.go": "package newpkg\n", "add/newpkg/a.s": ""}, "go9.9.9", "holds Go source only"},
+		"added not std":           {map[string]string{"add/example.com/p/a.go": "package p\n"}, "go9.9.9", "no dot in its first element"},
+		"added file at the top":   {map[string]string{"add/a.go": "package x\n"}, "go9.9.9", "file outside a package directory"},
 	} {
 		_, err := Load(tree(t, c.files), up, c.version)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -210,6 +236,13 @@ func TestRepositoryFork(t *testing.T) {
 	}
 	if got := strings.Join(replaced, " "); got != "internal/runtime/maps runtime runtime/race" {
 		t.Errorf("replaced packages = %q; update this test and the fork-size record in docs/arch/toolexec-design.md §13 together", got)
+	}
+	var added []string
+	for _, a := range f.Added {
+		added = append(added, a.ImportPath)
+	}
+	if got := strings.Join(added, " "); got != "" {
+		t.Errorf("added packages = %q; update this test, stdlib/README.md and ADR-0026 together", got)
 	}
 	audit, err := f.Audit()
 	if err != nil {
