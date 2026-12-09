@@ -1,6 +1,6 @@
 // Interface call sites whose inline cache grows one dynamic type at a time
 // past its limit (8 entries, then the megamorphic call: performance.md
-// §8.11), hot enough to compile at each size. The receivers cover every
+// §8.11), each size run hot (thousands of calls). The receivers cover every
 // adaptation of an interface's data word: a value method that only reads
 // its receiver (the data word shared), one that writes its copy (the
 // interface's value must not change), a pointer method, methods promoted
@@ -71,7 +71,8 @@ func main() {
 		ro{2, 3}, wr{4}, big{[5]int{1, 2, 3, 4, 5}}, p, embV{1, inner{5}}, embP{2, &inner{6}},
 		(*nilOK)(nil), &nilOK{7}, s8{120}, str{"héllo"}, fl(1.5), named(9),
 	}
-	// One site per cache size: the site sees the first n types, each hot.
+	// call's site sees one more type each phase: the cache grows to 8, then
+	// the site goes megamorphic.
 	for n := 1; n <= len(all); n++ {
 		xs := all[:n]
 		t := 0
@@ -80,19 +81,12 @@ func main() {
 		}
 		println(n, t, p.a)
 	}
-	// One site that grows: every type added while it runs hot.
-	t := 0
-	for n := 1; n <= len(all); n++ {
-		for r := 0; r < 2000; r++ {
-			t += call(all[:n], r&3)
-		}
-	}
-	println("grown", t, p.a)
 	// The interface values never changed (value receivers got copies).
 	for _, x := range all {
 		println(x.M(1))
 	}
-	// A promoted method through a nil embedded pointer panics at every cache size.
+	// safe's site grows the same way, every phase with a promoted method through
+	// a nil embedded pointer, which panics.
 	bad := embP{3, nil}
 	for n := 1; n <= len(all); n++ {
 		xs := append(append([]I{}, all[:n]...), bad)

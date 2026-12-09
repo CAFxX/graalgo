@@ -139,12 +139,16 @@ if [ "$fail" -eq 0 ]; then
   # proves its own check can fail: without dead-slot clearing
   # (graalgo.go.keepDeadSlots) the compiled guardValues allocates (and so does
   # guardPtrs); with the canonical pointer at a run-time offset
-  # (graalgo.go.canonicalPtr) the compiled guardPtrs does and guardValues not.
+  # (graalgo.go.canonicalPtr) the compiled guardPtrs does and guardValues not;
+  # with an interface inline cache of 7 entries (graalgo.go.ifaceCacheLimit)
+  # guardIface8's site goes megamorphic and allocates an argument array a call.
   if [ "$fail" -eq 0 ]; then
     run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true 2>/dev/null
     run_mode canonptr -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.canonicalPtr=true 2>/dev/null
+    run_mode icache7 -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.ifaceCacheLimit=7 2>/dev/null
     fail=0 # run_mode failed them on the planted output; the verdict is the lines below
-    for want in 'keepdead guardValues false' 'canonptr guardPtrs false' 'canonptr guardValues true'; do
+    for want in 'keepdead guardValues false' 'canonptr guardPtrs false' 'canonptr guardValues true' \
+        'icache7 guardIface8 false' 'icache7 guardValues true'; do
       set -- $want
       if ! grep -qx "$2 allocation-free: $3" "$WORK/$1.out"; then
         echo "peguard: under the planted violation $1, $2 allocation-free is not $3 — the allocation check cannot fail" >&2

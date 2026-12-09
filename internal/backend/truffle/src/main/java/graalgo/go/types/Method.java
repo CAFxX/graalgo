@@ -1,6 +1,5 @@
 package graalgo.go.types;
 
-import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import java.util.function.Supplier;
@@ -33,10 +32,11 @@ public final class Method {
     /**
      * The call target once resolved, in an immutable holder: a plain (racy) read sees null or
      * the whole target as its resolver left it (final-field semantics), so compiled code reads
-     * it without the barrier a volatile field is (NodeConventions S3), and folds it where the
-     * method is a constant.
+     * it without the barrier a volatile field is (NodeConventions S3). Not
+     * {@code @CompilationFinal}: a folded null would send compiled code to the synchronized
+     * resolver on every call.
      */
-    @CompilationFinal private Resolved resolved;
+    private Resolved resolved;
     private final Supplier<GoType> sigSupplier;
     private volatile GoType sig;
 

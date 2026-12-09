@@ -799,6 +799,9 @@ public final class NodeConventions {
                     staticReads.computeIfAbsent(loc, y -> new TreeSet<>())
                         .add("VarHandle." + vi.name().stringValue() + " of a static field");
                 }
+                // S3. Not seen: VarHandle getVolatile/getAcquire/getOpaque on an instance field
+                // or array element (only the Go atomics intrinsics use them, by design) and the
+                // volatile reads inside JDK classes (the walk stops at unscanned classes).
                 if (x instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD && report) {
                     FieldModel f = field(fi.owner().asInternalName(), fi.name().stringValue());
                     if (f != null && f.flags().has(AccessFlag.VOLATILE)) {

@@ -1000,7 +1000,6 @@ public final class NodeFactory {
         }
         long[] path = f.path();
         for (int k = 0; k < path.length; k++) {
-            t.nPrim();
             Field fld = t.fields[(int) path[k]];
             LocMk parent = cur;
             int fp = fld.primOff();
@@ -2244,7 +2243,6 @@ public final class NodeFactory {
             int r = 0;
             int b = 0;
             for (long index : fi.path()) {
-                cur.nPrim();
                 Field f = cur.fields[(int) index];
                 p += f.primOff();
                 r += f.refOff();

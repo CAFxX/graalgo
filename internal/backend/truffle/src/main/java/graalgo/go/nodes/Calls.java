@@ -743,8 +743,10 @@ public final class Calls {
          * io.Writer, hash.Hash, an interpreter's node types — and an entry is a type compare
          * and a direct call the inliner may inline, where the megamorphic call is an indirect
          * Truffle call (about 6 ns: performance.md §8.11). Past 8 types the site goes megamorphic.
+         * {@code graalgo.go.ifaceCacheLimit} is the JIT guard's planted violation
+         * (test/jit/run_pe_guard.sh: 7 entries must fail guardIface8).
          */
-        static final int CACHE_LIMIT = 8;
+        static final int CACHE_LIMIT = Integer.getInteger("graalgo.go.ifaceCacheLimit", 8);
 
         final GoType iface;
         final int index;

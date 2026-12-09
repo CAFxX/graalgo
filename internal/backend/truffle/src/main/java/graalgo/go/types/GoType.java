@@ -1,6 +1,5 @@
 package graalgo.go.types;
 
-import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import graalgo.go.values.Complex;
 import graalgo.go.values.Flat;
@@ -49,7 +48,7 @@ public final class GoType {
          * The offsets, set once by the owner's layout. Immutable, so a racy read sees null or
          * all of them; null sends the reader to the owner's layout, which publishes them.
          */
-        @CompilationFinal private Offsets offsets;
+        private Offsets offsets;
 
         private record Offsets(int prim, int ref, int byt, long gc) {}
 
@@ -68,6 +67,9 @@ public final class GoType {
 
         @TruffleBoundary
         private Offsets laidOut() {
+            if (owner == null) {
+                throw new IllegalStateException("field " + name + " belongs to no struct type (its struct was interned already)");
+            }
             owner.layoutSlow();
             return offsets;
         }
@@ -117,12 +119,13 @@ public final class GoType {
     public final String name;
     public final GoType[] targs;
     /**
-     * The underlying type, resolved on first use. A plain field: every field of a type is
-     * final, or published by its own lazy initialization, or racy by design (keyPlan,
-     * itabsById), so a racy read of the reference is safe, and compiled code reads it without
-     * the barrier of a volatile read (NodeConventions S3) and folds it for a constant type.
+     * The underlying type, resolved on first use. A plain field, so compiled code reads it
+     * without the barrier of a volatile read (NodeConventions S3): a racy read of the reference
+     * is safe because an underlying type's fields are final, published by their own lazy
+     * initialization, or racy by design (keyPlan, itabsById). (pkgName and outerTargs are set
+     * after interning, on defined types only, which are never an underlying type.)
      */
-    @CompilationFinal private GoType under;
+    private GoType under;
     private Supplier<GoType> underSupplier;
     private Supplier<Map<String, Method>> valueMethodsSupplier;
     private Supplier<Map<String, Method>> ptrMethodsSupplier;
@@ -160,20 +163,19 @@ public final class GoType {
 
     /**
      * The layout, computed on first use (a struct may mention itself through pointers) under
-     * {@link #lock} and never changed after: compiled code reads it without a barrier and
-     * folds it for a constant type (NodeConventions S3).
+     * {@link #lock} and never changed after: compiled code reads it without a barrier
+     * (NodeConventions S3). Not {@code @CompilationFinal}: a folded null would send compiled
+     * code to the synchronized slow path on every execution.
      */
-    @CompilationFinal private Layout layout;
-    /** The frontend's gc layout facts for a defined type, until checked against ours. */
-    private long[] expectedLayout;
-    /** Whether the frontend's facts were recorded (once: every mention carries the same). */
-    private boolean layoutExpected;
+    private Layout layout;
+    /** The frontend's gc layout facts for a defined type (size, alignment, field offsets); null: none. */
+    private long[] layoutFacts;
     /** A defined type's alignment as the frontend records it; 0: none recorded. */
     private long declaredAlign;
     /** The reference slots of a zero value, in a final field so that a racy read sees them filled. */
     private record ZeroRefs(Object[] refs) {}
 
-    @CompilationFinal private ZeroRefs zeroRefs;
+    private ZeroRefs zeroRefs;
     private volatile GoType backing;
     private volatile String str;
     private final ConcurrentHashMap<GoType, Object> itabs = new ConcurrentHashMap<>();
@@ -412,11 +414,10 @@ public final class GoType {
         Layout t = u().layout();
         synchronized (lock) {
             if (layout == null) {
-                layout = new Layout(t.nPrim, t.nRef, t.nByte, t.gcSize, declaredAlign > 0 ? declaredAlign : t.gcAlign);
-                if (expectedLayout != null) {
-                    checkExpectedLayout(u(), expectedLayout);
-                    expectedLayout = null;
+                if (layoutFacts != null) {
+                    checkLayoutFacts(u(), layoutFacts);
                 }
+                layout = new Layout(t.nPrim, t.nRef, t.nByte, t.gcSize, declaredAlign > 0 ? declaredAlign : t.gcAlign);
             }
             return layout;
         }
@@ -432,22 +433,28 @@ public final class GoType {
      * <p>The recorded alignment is authoritative: gc gives some zero-size types of its own
      * library a larger alignment than their structure has (the 64-bit alignment marker of
      * {@code sync/atomic}), which no structural rule can know. For a type with a size the
-     * recorded and the computed alignment must agree. Every mention of the type carries the
-     * same facts, so only the first is recorded; a layout is never recomputed (compiled code
-     * folds it), so facts that arrive after it was computed are checked against it at once.
+     * recorded and the computed alignment must agree. Every mention of the type must carry the
+     * same facts (a later bundle of a rerun context shares the table); a layout is never
+     * recomputed, so facts that arrive after it was computed are checked against it at once.
      */
     public void expectLayout(long size, long align, long[] offsets) {
+        long[] e = new long[2 + offsets.length];
+        e[0] = size;
+        e[1] = align;
+        System.arraycopy(offsets, 0, e, 2, offsets.length);
         synchronized (lock) {
-            if (layoutExpected || kind != NAMED) {
+            if (kind != NAMED) {
                 return;
             }
-            layoutExpected = true;
-            long[] e = new long[2 + offsets.length];
-            e[0] = size;
-            e[1] = align;
-            System.arraycopy(offsets, 0, e, 2, offsets.length);
+            if (layoutFacts != null) {
+                if (!java.util.Arrays.equals(layoutFacts, e)) {
+                    throw new IllegalStateException("gc layout of " + key + ": conflicting facts "
+                            + java.util.Arrays.toString(layoutFacts) + " and " + java.util.Arrays.toString(e));
+                }
+                return;
+            }
+            layoutFacts = e;
             if (layout == null) {
-                expectedLayout = e;
                 declaredAlign = align;
                 return;
             }
@@ -455,12 +462,12 @@ public final class GoType {
                 throw new IllegalStateException("gc layout of " + key + ": alignment " + align
                         + " recorded after the backend laid the type out with alignment " + layout.gcAlign);
             }
-            checkExpectedLayout(u(), e);
+            checkLayoutFacts(u(), e);
         }
     }
 
     @TruffleBoundary
-    private void checkExpectedLayout(GoType t, long[] e) {
+    private void checkLayoutFacts(GoType t, long[] e) {
         Layout l = t.layout();
         boolean ok = e[0] == l.gcSize && (e[1] == l.gcAlign || e[0] == 0);
         if (t.kind == STRUCT) {

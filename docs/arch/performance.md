@@ -11,7 +11,7 @@ its thresholds, workload tiers and benchmark portfolio — is
 
 ## 1. The suite
 
-[test/bench/suite/](../../test/bench/suite/) — 28 `package main` programs,
+[test/bench/suite/](../../test/bench/suite/) — 29 `package main` programs,
 one directory each, on one harness ([suite/h](../../test/bench/suite/h/h.go)):
 the clock is `runtime.nanotime` by `//go:linkname` and output is `println`,
 so the programs need nothing graalgo cannot run yet. Each program runs
@@ -26,7 +26,7 @@ panics) and the best round.
 | integer / float loops | `loop`, `floatloop`, `mandelbrot`, `fannkuch` |
 | slices and arrays | `slicesum`, `sliceappend`, `matmul` (`[][]float64`), `arraymat` (`[N][N]int` values) |
 | structs and methods | `structs` (value/pointer receivers, `&s[i]`), `nbody` |
-| interface dispatch | `ifacemono`, `ifacepoly` (3 types), `ifacemega` (8 types), `ifacesplit` (one helper, 5 callers × 5 types: splitting) |
+| interface dispatch | `ifacemono`, `ifacepoly` (3 types), `ifacemega` (8 types: a full inline cache since §8.11), `ifacemega16` (16 types: megamorphic), `ifacesplit` (one helper, 5 callers × 5 types: splitting) |
 | maps | `mapint`, `mapstr` |
 | strings and bytes | `strbuild`, `striter`, `strconv`, `bytesops`, `sort` |
 | scheduler | `chanpingpong`, `workerpool`, `mutex` |
