@@ -217,7 +217,7 @@ func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAcce
   the overlay path builds it, since an overlay cannot add a directory that
   `asm` enters (both probed). D9 resolves them at link time to `intrinsic`
   entries of `internal/toolexec/intrinsics/registry.txt`, implemented in
-  `graalgo.go.intrinsics.PolyglotIntrinsics` (planned) over
+  `graalgo.go.intrinsics.PolyglotIntrinsics` over
   `graalgo.interop`. Gates that `go vet` or `go test` the packages use the
   assembled GOROOT through the installed launcher.
 - **Capabilities, not names.** The registry entries of these packages that
@@ -249,7 +249,7 @@ func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAcce
 
 ### 3. Values and handles
 
-- A `Value` holds a `ForeignHandle` (planned, in `graalgo.interop`) in its
+- A `Value` holds a `Foreign.Handle` (`graalgo.interop`) in its
   `unsafe.Pointer` field. The handle carries the foreign object and its
   **owner**: the guest it came from, or none for host values and values of
   the Go context's own languages. An `unsafe.Pointer` already holds non-Go
@@ -387,7 +387,7 @@ decides, in this order:
 |---|---|---|
 | 1 | the Go context is ending (the scheduler's state: `endedByHost`, an exit decided, or this thread's own interrupt or cancellation) | the exception is rethrown unchanged, and the goroutine ends with the run (ADR-0025 Lifecycle). This is the only case that unwinds Go frames, as an exit does under gc |
 | 2a | the guest is `closing` and this bracket is nested inside it: a deferred `Close` (§6), so no Truffle cancellation is in flight | `ErrClosed`, decided at bracket entry under the guest's leaf lock; Go frames unwind normally, with defers |
-| 2b | the guest's cancellation (from a `Close` issued at depth 1, §6) reaches the owner's **outermost** bracket for the guest | Truffle's cancellation action resubmits itself and fires at the thread's next safepoint, Go code included (bytecode: `CancellationThreadLocalAction`). So the bracket **absorbs** each re-firing in a loop, Truffle-blocked and classified from row 1 again each time, until the guest is `closed` (no thread is active in it any more, so the close completes). It then returns `ErrClosed`. That the action stops once the inner context is closed is to verify in S3.2 (risk below) |
+| 2b | the guest's cancellation (from a `Close` issued at depth 1, §6) reaches the owner's **outermost** bracket for the guest | `ErrClosed`. What Truffle throws for the cancellation (a plain `IllegalStateException`, "… leaks outside …") reaches the bracket only once the inner context is closed, and the action never fires again: S3.2 measured it (`InnerContextContractTest`), so the absorb loop this row first planned is not needed. A call that returned before the cancellation reached it keeps its result; its bracket waits (Truffle-blocked) for the close before Go code runs |
 | 2c | the guest exited by itself (Python `os._exit`), at any level | the exit cannot be deferred. At a nested level the exit unwinds the Go callback frames between that level and the outermost bracket **without their defers**, as an exit does (gc: C `exit()` in a cgo callback). The outermost bracket absorbs it as in 2b and returns `ErrClosed` with the exit status |
 | 3 | this level's record holds a panic **and** the exception is the one thrown for it (`isIdentical` through interop, which the wrapper forwards; S3.1b's out-and-back test verifies it) | **that panic resumes** with the original value; `recover` gets it |
 | 4 | the record holds a Goexit, whatever the bracket ended with | Goexit resumes; a guest cannot stop it |
@@ -435,9 +435,9 @@ callback's defers, then the guest's handlers, then the outer Go defers.
   (`ErrClosed`, no message sent) or finds it inside. Truffle's "close
   exception … leaks outside" therefore cannot arise.
 - **`Close`**:
-  - **Constraint.** Truffle's cancellation re-fires at the owner thread's
-    every safepoint until the owner leaves the guest, Go code included
-    (row 2b). So `closeCancelled` may be issued **only when no Go frames
+  - **Constraint.** Truffle's cancellation fires at the owner thread's
+    next safepoint while the thread is inside the guest, Go callback code
+    included (S3.2 measured it). So `closeCancelled` may be issued **only when no Go frames
     sit between the owner's outermost bracket for the guest and the
     guest's current frames**. In bracket terms: the owner is exactly one
     level deep in this guest and in guest frames.
@@ -472,7 +472,7 @@ callback's defers, then the guest's handlers, then the outer Go defers.
   `NewGuest` returns `ErrLimit`.
 - **Streams (`go.Stdio`).**
   - A guest's `out` and `err` are adapters over a new slot-aware
-    descriptor write, `Stdio.writeDescriptor(fd, bytes)` (planned), for
+    descriptor write, `Stdio.writeDescriptor(fd, bytes)`, for
     descriptors 1 and 2.
     - It resolves the slot as the executor's routing does: a *stream* is
       written under the slot's output lock, a *kernel k* is a native
@@ -626,7 +626,7 @@ starts a process of its own.
 |---|---|---|---|
 | unit, no Go | classification table (each row); the owner-lock and `Close` state machine, and the P retake state machine (§4), each against a reference model under random interleavings (printed seed; contention and retakes asserted to occur) | `test-java-fast` | < 1 s |
 | Go package tests | the package's own `_test.go` against host values (`java.util.ArrayList`, `java.lang.Math`, `StringBuilder`): every method, every sentinel | `test-regression` (`go test` through the installed launcher; **not** `test-gotest`, a differential gate gc cannot link) | ≈ 5 s |
-| bundle (in-process) | `PolyglotProbe` (planned) in the JVM of `InteropProbe` (`test/m1r/interop.sh`): round trips, callbacks, the crossing table, the lock property, grants, `Close` cases, ownership; `LifecycleProbe` cells with a goroutine inside a guest; `StdioProbe`'s guest writer | `test-m1r` | ≈ 5 s |
+| bundle (in-process) | `PolyglotProbe` in the JVM of `InteropProbe` (`test/m1r/interop.sh`): round trips, callbacks, the crossing table, the lock property, grants, `Close` cases, ownership; `LifecycleProbe` cells with a goroutine inside a guest; `StdioProbe`'s guest writer | `test-m1r` | ≈ 5 s |
 | example | `examples/embed-guest-language`: Go evals JS, calls it with Go values, and JS calls back. Its output under graalgo is compared. Its `!graalgo` twin is only *built* under stock gc. | `test-examples` | ≈ 3 s |
 | modes | one S3 program in thread mode | `test-goroutine-modes` | ≈ 1 s |
 | cost proxies | deterministic, per push: a short guest call makes **zero** P hand-offs and retakes (counters); a non-polyglot program's class path and loaded-class set are unchanged. Wall-clock bracket cost (target ≤ 1 µs) is reported by `make test-times`, never a pass/fail | `test-ci` | ≈ 1 s |
@@ -799,10 +799,73 @@ Where S3.1b's code departs from the text above, and why:
   a `GoRefusal` (a library's context still exits hard).
 - **The common `ForkJoinPool`** erases a worker's thread locals between
   tasks, Truffle's safepoint state among them: a callback from its second
-  task on fails (BUG-0430). The tests use an explicit executor.
+  task on failed (BUG-0430; S3.2 waits without safepoints on such a thread).
 - **Bracket cost**, an empty call in carrier mode (`ForeignBracketCostTest`,
   2026-12-09, dev host): 42 ns, against 160 ns for S3.1a's eager
   `ioEnter`/`ioExit`.
+
+## Implementation notes (S3.2)
+
+- **The named risk is disproven** (`InnerContextContractTest`, on the pin):
+  a cancellation of the inner context that unwinds the guest's frames
+  arrives at the creator's frames as a plain `IllegalStateException` once
+  the inner context is closed, and never fires again, also when it races
+  the caller leaving the guest. A cancellation issued while the caller runs
+  a callback fires *in the callback's Go frames*, which is why `Close`
+  defers it. The caller cannot close the guest from inside its own
+  callback (Truffle refuses: another context is the top-most). A guest's
+  own exit arrives the same way, through callback frames in between, after
+  `onExited`. Row 2b has no absorb loop.
+- **The protocol is one pure class**, `graalgo.interop.GuestLock` (state,
+  owner, holds, the owner's outermost level, whether the owner is in the
+  guest's frames, lock and close waiters), under the guest's leaf monitor;
+  `Guest` parks, wakes, closes and waits for what it decides.
+  `GuestLockTest` runs it against a simulation of goroutines (random
+  interleavings, printed seed; every outcome must occur; six mutants fail
+  it). The cancellation is decided only with the owner one bracket deep and
+  in the guest's frames — at `Close` or, deferred, when the owner's callback
+  returns to that level — and the closer issues it in a bracket of its own.
+- **Callbacks from a closing guest are refused** (a `GoRefusal` into the
+  guest, no Go code runs): once the close is decided, no Go code may run
+  where the cancellation could reach it. Entries are refused too (row 2a).
+- **Ownership.** A handle carries its owner (`Foreign.Handle`); a value
+  converted while the goroutine is inside a guest's bracket is that guest's
+  (`G.guest`, the innermost bracket's guest, saved and restored by each
+  bracket: the per-goroutine stack of guests). A call's own arguments are
+  checked before the call (`ErrWrongGuest`, also for a guest's value passed
+  to a host value or to `Export`: a host call holds no guest's lock); a
+  guest value nested in a Go value is refused where it is read (a
+  `GoRefusal`, an `*Error`). Values of two owners are never `Same`.
+- **Row 2c's unwinding** leaves the goroutine's defer chain, panic and stack
+  estimate as the unwound frames had them; the outermost bracket restores
+  what it saved at its entry.
+- **Crossing identity through inner contexts** (rows 3, 5): Truffle wraps an
+  exception again in each context it crosses, and a wrapper from another
+  context is never interop-identical (`OtherContextGuestObject`), nor are
+  objects read through it. Go's crossing exceptions carry a serial number
+  under a member that is readable but never listed (`graalgo.crossing`),
+  which the wrappers forward; a number crosses contexts as itself.
+- **`NewGuest`** maps Truffle's builder refusal of an option to
+  `ErrUnsupported` (the "options error" of §6). `AllowEnv` is never
+  refused: `Env` has no query for it, and Truffle caps it. The guest's
+  descriptors 1 and 2 are `Stdio.descriptor` streams (`writeDescriptor`
+  on the program's slots, or the process's descriptor with
+  `go.Stdio=process`); its input is empty.
+- **Inner contexts inherit the creator's language options**, so a test that
+  wants a guest with other options sets them on the guest
+  (`allowInnerContextOptions` on the creator).
+- **The run's end** closes the run's guests on a helper thread (Truffle's
+  close waits for the threads inside, which the teardown unwinds), and the
+  teardown waits for it, bounded as the scheduler's. `LifecycleProbe`'s
+  `GUEST` state (a goroutine in a guest's loop under a Go callback) runs
+  every event and checks that no guest outlives the run.
+- **Thread mode** runs the whole guest suite (`PolyglotProbe`, in
+  `test-m1r`'s interop probe) besides carrier mode; `test-goroutine-modes`
+  keeps `graalgo/polyglot`'s own tests, which need no guest language.
+- **BUG-0430** is fixed structurally: a host thread whose Truffle safepoint
+  state the JDK erased waits for its goroutine with a plain wait (every way
+  the run ends completes one of the futures it waits on); the common pool
+  works (`TestCallbackCommonPool`).
 
 ## Consequences
 

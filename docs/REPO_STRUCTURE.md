@@ -138,7 +138,8 @@ restores and fetches the pinned jars is
       the conversions both ways, the guest exceptions) and the runtime of
       Go calling out (`Foreign`: ADR-0026's handles, bracket, classification
       and func adapter; `Crossing`: what a callback's panic, Goexit or error
-      left for its bracket); the scheduler's half of the bracket is
+      left for its bracket; `Guest`, `GuestLock`, `Guests`: guest contexts,
+      their owner lock and close protocol, a run's open guests); the scheduler's half of the bracket is
       `SchedulerCore.enterForeign` and the monitor that retakes a P,
       `graalgo.sched.Sysmon`. `GoLanguage`
       parses a linked bundle (`application/x-graalgo-bundle`) with the node
@@ -312,7 +313,8 @@ restores and fetches the pinned jars is
     [interop/lib.go](../test/m1r/interop/lib.go) as a library and calls into
     it from Java (ADR-0025 S2, BUG-0241; `make test-m1r`), and in the same
     JVM `PolyglotProbe` has the library call out under the embedder's
-    policies (ADR-0026), and [interop/plain.go](../test/m1r/interop/plain.go),
+    policies and run its guest suite over the scenario language in both
+    goroutine modes (ADR-0026), and [interop/plain.go](../test/m1r/interop/plain.go),
     a library without `graalgo/polyglot`, refuses a host value with no Go type;
     [leak.sh](../test/m1r/leak.sh) runs
     [leak/cycle.go](../test/m1r/leak/cycle.go) in successive contexts of one

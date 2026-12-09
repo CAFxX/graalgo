@@ -67,7 +67,7 @@ compiled from upstream's source on graalgo's runtime fork.
    -> graalgo.go.{nodes,values,types,intrinsics,runtime}
    -> runtime: graalgo.sched, graalgo.runtime, graalgo.safepoint, graalgo.jfr, graalgo.syscall (Panama)
    <- polyglot host (go.RunMain=false): graalgo.interop (module object, value views)
-   -> calling out (graalgo/polyglot, graalgo/java in stdlib/add): graalgo.interop.Foreign
+   -> calling out (graalgo/polyglot, graalgo/java in stdlib/add): graalgo.interop.Foreign; guests: graalgo.interop.Guest
       (bracket: graalgo.sched.SchedulerCore.enterForeign, retake: graalgo.sched.Sysmon)
 ```
 
