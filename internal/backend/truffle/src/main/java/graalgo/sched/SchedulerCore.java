@@ -173,6 +173,16 @@ public final class SchedulerCore {
     }
 
     /**
+     * Whether {@code t}, which a foreign call threw on a goroutine, is the polyglot layer's end of
+     * this run — the context's interrupt, or its cancellation or hard exit — and not the foreign
+     * code's own failure (ADR-0026 §5, row 1). Pure: the goroutine's own end
+     * ({@link #endedByHost}) does the bookkeeping when the exception reaches it.
+     */
+    public boolean endsRun(Throwable t) {
+        return t instanceof RuntimeException e ? interrupt.test(e) : t instanceof Error && tornDown.getAsBoolean();
+    }
+
+    /**
      * Whether the context's interrupt ended this run ({@link #endedByHost}): a run without an exit
      * status, which a library's later calls cannot reach.
      */

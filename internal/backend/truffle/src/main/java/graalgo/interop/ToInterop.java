@@ -15,7 +15,8 @@ import java.util.Arrays;
 /**
  * Go → host (ADR-0025 S2's table): a value in carrier form, of static type {@code t}, as an
  * interop value. Scalars cross as Java primitives ({@code Boolean}, {@code Long}, {@code Double},
- * {@code String}); composite values as the view of their kind; every nil as {@link GoNil}.
+ * {@code String}); composite values as the view of their kind; every nil as {@link GoNil}; a
+ * {@code graalgo/polyglot.Value} as the foreign object it holds ({@link Foreign}).
  */
 final class ToInterop {
     private ToInterop() {}
@@ -41,6 +42,9 @@ final class ToInterop {
             case GoType.ARRAY:
                 return new GoSequence(t, ((Flat) v).copy(), 0, 0, 0, (int) u.len, (int) u.len);
             case GoType.STRUCT:
+                if (Foreign.isValueType(t)) {
+                    return Foreign.unwrap((Flat) v); // a graalgo/polyglot.Value: its foreign object
+                }
                 return new GoStruct(t, ((Flat) v).copy(), 0, 0, 0, false);
             case GoType.POINTER:
                 return pointer(t, v);

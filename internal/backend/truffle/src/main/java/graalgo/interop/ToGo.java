@@ -25,8 +25,9 @@ import java.util.ArrayList;
  * a null to a nilable kind's nil; a view of the same Go type to its own value; host arrays to
  * slices and arrays and host hashes to maps, element by element (copies); to an interface, the
  * natural Go type ({@code bool}, {@code int}, {@code float64}, {@code string}, a view's own) when
- * that type implements it. Anything else — host objects to structs, host functions to funcs
- * (S3) — is unsupported.
+ * that type implements it; to a {@code graalgo/polyglot.Value}, or to an interface when no Go
+ * type is natural, a handle ({@link Foreign}: a program that imports the package). Anything else
+ * — host objects to structs, host functions to funcs (S3.1b) — is unsupported.
  */
 final class ToGo {
     private ToGo() {}
@@ -77,6 +78,9 @@ final class ToGo {
             throws UnsupportedTypeException {
         if (x instanceof GoValue v && same(v.type, t)) {
             return v.carrier();
+        }
+        if (t.u().kind == GoType.STRUCT && Foreign.isValueType(t)) {
+            return Foreign.wrap(t, x); // a graalgo/polyglot.Value: a handle to anything, null included
         }
         InteropLibrary lib = InteropLibrary.getUncached(x);
         GoType u = t.u();
@@ -296,6 +300,10 @@ final class ToGo {
         } else if (lib.fitsInDouble(x)) {
             dyn = types.basic(GoType.FLOAT64);
             data = lib.asDouble(x);
+        } else if (Foreign.boxed(x) instanceof Iface handle) {
+            // Any other foreign value: a graalgo/polyglot.Value when the program has the type.
+            dyn = handle.type;
+            data = handle.data;
         } else {
             throw unsupported(x, iface, null);
         }

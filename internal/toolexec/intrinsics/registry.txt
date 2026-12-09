@@ -483,3 +483,25 @@ intrinsic internal/cpu.xgetbv          CpuIntrinsics func() (uint32, uint32)
 intrinsic internal/cpu.getGOAMD64level CpuIntrinsics func() int32
 intrinsic vendor/golang.org/x/sys/cpu.cpuid  CpuIntrinsics func(uint32, uint32) (uint32, uint32, uint32, uint32)
 intrinsic vendor/golang.org/x/sys/cpu.xgetbv CpuIntrinsics func() (uint32, uint32)
+# --- graalgo/polyglot, graalgo/java (stdlib/add; ADR-0026): calls out of Go.
+# Value operations need no capability (they act on what the program already
+# holds); the polyglot bindings need `polyglot` and Java class lookup `java`.
+intrinsic graalgo/polyglot.register     PolyglotIntrinsics func(interface {})
+intrinsic graalgo/polyglot.isNull       PolyglotIntrinsics func(unsafe.Pointer) (bool, unsafe.Pointer)
+intrinsic graalgo/polyglot.same         PolyglotIntrinsics func(unsafe.Pointer, unsafe.Pointer) (bool, unsafe.Pointer)
+intrinsic graalgo/polyglot.str          PolyglotIntrinsics func(unsafe.Pointer) (string, unsafe.Pointer)
+intrinsic graalgo/polyglot.execute      PolyglotIntrinsics func(unsafe.Pointer, []interface {}) (unsafe.Pointer, unsafe.Pointer)
+intrinsic graalgo/polyglot.invoke       PolyglotIntrinsics func(unsafe.Pointer, string, []interface {}) (unsafe.Pointer, unsafe.Pointer)
+intrinsic graalgo/polyglot.instantiate  PolyglotIntrinsics func(unsafe.Pointer, []interface {}) (unsafe.Pointer, unsafe.Pointer)
+intrinsic graalgo/polyglot.get          PolyglotIntrinsics func(unsafe.Pointer, string) (unsafe.Pointer, unsafe.Pointer)
+intrinsic graalgo/polyglot.set          PolyglotIntrinsics func(unsafe.Pointer, string, interface {}) unsafe.Pointer
+intrinsic graalgo/polyglot.members      PolyglotIntrinsics func(unsafe.Pointer) ([]string, unsafe.Pointer)
+intrinsic graalgo/polyglot.size         PolyglotIntrinsics func(unsafe.Pointer) (int, unsafe.Pointer)
+intrinsic graalgo/polyglot.index        PolyglotIntrinsics func(unsafe.Pointer, int) (unsafe.Pointer, unsafe.Pointer)
+intrinsic graalgo/polyglot.setIndex     PolyglotIntrinsics func(unsafe.Pointer, int, interface {}) unsafe.Pointer
+intrinsic graalgo/polyglot.convert      PolyglotIntrinsics func(unsafe.Pointer, interface {}) unsafe.Pointer
+intrinsic graalgo/polyglot.failure      PolyglotIntrinsics func(unsafe.Pointer) (int, string, string, unsafe.Pointer, unsafe.Pointer, int)
+intrinsic graalgo/polyglot.frame        PolyglotIntrinsics func(unsafe.Pointer, int) (string, string, string, int)
+intrinsic graalgo/polyglot.importSymbol PolyglotIntrinsics func(string) (unsafe.Pointer, unsafe.Pointer) @polyglot
+intrinsic graalgo/polyglot.exportSymbol PolyglotIntrinsics func(string, interface {}) unsafe.Pointer @polyglot
+intrinsic graalgo/java.class            PolyglotIntrinsics func(string) (unsafe.Pointer, unsafe.Pointer) @java

@@ -241,7 +241,7 @@ func TestRepositoryFork(t *testing.T) {
 	for _, a := range f.Added {
 		added = append(added, a.ImportPath)
 	}
-	if got := strings.Join(added, " "); got != "" {
+	if got := strings.Join(added, " "); got != "graalgo/java graalgo/polyglot" {
 		t.Errorf("added packages = %q; update this test, stdlib/README.md and ADR-0026 together", got)
 	}
 	audit, err := f.Audit()

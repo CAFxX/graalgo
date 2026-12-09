@@ -91,6 +91,12 @@ public final class GoProcess {
     public volatile graalgo.go.values.Closure poolCleanup;
     /** {@code internal/godebug}'s update hook ({@code setUpdate}): called with the GODEBUG setting when it changes. */
     public volatile graalgo.go.values.Closure godebugUpdate;
+    /**
+     * {@code graalgo/polyglot.Value}'s type, registered by the package's {@code init} (ADR-0026
+     * §1; {@code graalgo.interop.Foreign#register}); null while the program has none. Conversions
+     * recognize the handle type by it, never by name.
+     */
+    public volatile graalgo.go.types.GoType foreignValue;
 
     /** Finalizers and cleanups (runtime.SetFinalizer, runtime.AddCleanup) of this process. */
     public final Finalizers finalizers;

@@ -270,6 +270,11 @@ public final class GoContext {
         return env.getApplicationArguments();
     }
 
+    /** The language's environment: the context's grants, bindings and host lookup (ADR-0026 §7). */
+    public Env env() {
+        return env;
+    }
+
     /** The running bundle's context-level state; only valid while a bundle runs. */
     public graalgo.go.runtime.GoProcess process() {
         if (rerun) {
@@ -419,7 +424,7 @@ public final class GoContext {
      * reports; one it lets through is fatal to the program, as at a goroutine's top. When the
      * program exits meanwhile ({@code os.Exit}, a fatal panic of any goroutine) or exited
      * before, the context's hard exit follows ({@link #hardExit}). A thread that is running Go,
-     * or is inside a call of one of the context's streams, is refused.
+     * or is inside a call of one of the context's streams, is refused ({@link graalgo.interop.GoRefusal}).
      */
     /**
      * How long a host call under way waits for its own thread's interrupt or cancellation once a
@@ -431,7 +436,7 @@ public final class GoContext {
     @TruffleBoundary
     public <T> T callFromHost(Node location, Function<graalgo.go.runtime.GoProcess, T> body) {
         if (!library) {
-            throw new IllegalStateException("no Go library in this context: Go values are called "
+            throw new graalgo.interop.GoRefusal("no Go library in this context: Go values are called "
                     + "through the module object of an eval under go.RunMain=false");
         }
         graalgo.go.runtime.GoProcess p = process();
@@ -439,7 +444,7 @@ public final class GoContext {
         if (sched.onSchedulerThread() || graalgo.syscall.HostStream.running()) {
             // A host stream or callback the program called: waiting here would hold the thread,
             // the stream's lock or the input's read that the new goroutine may need.
-            throw new IllegalStateException("a Go function cannot be called from a thread that runs Go "
+            throw new graalgo.interop.GoRefusal("a Go function cannot be called from a thread that runs Go "
                     + "or serves its streams; call it from a host thread");
         }
         java.util.concurrent.CompletableFuture<T> done = new java.util.concurrent.CompletableFuture<>();

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test/regression/run.sh GRAALGO_HOME — `make test-regression`: the packages
 # of test/regression/ (regressions that need `go test`) tested by the
-# installed graalgo launcher, `graalgo test`, as a user would: no -overlay,
+# installed graalgo launcher, `graalgo test`, as a user would (and graalgo's
+# own std packages, graalgo/polyglot and graalgo/java): no -overlay,
 # no GRAALGO_RUNNER, the toolchain and the fork of GRAALGO_HOME. It is the
 # per-push gate of that installation (internal/toolexec/install.sh).
 #
@@ -34,7 +35,24 @@ export GOTMPDIR="$TMP/gotmp" GOFLAGS= GOENV=off GOTOOLCHAIN=local
 unset CGO_ENABLED GRAALGO_HOME GRAALGO_RUNNER GRAALGO_STUB
 cd "$GRAALGO_ROOT" || infra_die "cannot enter $GRAALGO_ROOT"
 
-timeout 600 "$GRAALGO" test -count=1 -timeout=5m "${pkgs[@]}" || exit 1
+# graalgo's own std packages (stdlib/add) have their tests here, not in
+# test-gotest: gc cannot link them, so there is no differential.
+pkgs+=(graalgo/polyglot graalgo/java)
+GRAALGO_REGRESSION_TOOLCHAIN=graalgo timeout 600 "$GRAALGO" test -count=1 -timeout=5m "${pkgs[@]}" || exit 1
+# The graalgo tag (ADR-0026 D8): stock gc builds the package's !graalgo twin,
+# and refuses its graalgo variant; gc's vet with graalgo's GOROOT (what gopls
+# does) resolves graalgo's own packages.
+tag=./test/regression/graalgo-tag
+GRAALGO_REGRESSION_TOOLCHAIN=gc timeout 300 "$GO" test -count=1 "$tag" || exit 1
+out="$(timeout 300 "$GO" vet -tags graalgo "$tag" 2>&1)"
+if [ $? -eq 0 ] || ! grep -Eq 'package graalgo/(polyglot|java) is not in std' <<<"$out"; then
+    echo "TEST-REGRESSION: stock gc built the graalgo variant, or failed otherwise:"
+    printf '%s\n' "$out"
+    exit 1
+fi
+goroot="$("$GRAALGO" env GOROOT)" || infra_die "graalgo env GOROOT failed"
+GOROOT="$goroot" timeout 300 "$GO" vet graalgo/polyglot graalgo/java || exit 1
+GOROOT="$goroot" timeout 300 "$GO" vet -tags graalgo "$tag" || exit 1
 
 out="$(GRAALGO_REGRESSION_PLANT=1 timeout 600 "$GRAALGO" test -count=1 ./test/regression/testdata/plant 2>&1)"
 status=$?
@@ -43,4 +61,4 @@ if [ $status -ne 1 ] || ! grep -q 'planted failure' <<<"$out"; then
     printf '%s\n' "$out"
     exit 1
 fi
-echo "test-regression: ${#pkgs[@]} package(s) pass through $GRAALGO; planted failure reported"
+echo "test-regression: ${#pkgs[@]} package(s) pass through $GRAALGO; the graalgo tag holds under gc; planted failure reported"
