@@ -429,6 +429,54 @@ func CallOut(v polyglot.Value, method string) string {
 	return "ok " + r.String()
 }
 
+// HostTour runs every Value operation on what the probe passes in, l a
+// java.util.ArrayList of 1, 2, 3 and g an object with a public int field
+// count, and reports each result.
+func HostTour(l, g polyglot.Value) string {
+	var out []string
+	add := func(s string, err error) { out = append(out, s+"="+outcome(err)) }
+	n, err := l.Len()
+	add(itoa(n), err)
+	x, err := l.Index(1)
+	add(x.String(), err)
+	add("set", l.SetIndex(0, 9))
+	xs, err := polyglot.As[[]int](l)
+	add(itoa(len(xs))+":"+itoa(append(xs, -1)[0]), err)
+	names, err := l.Members()
+	has := "no add"
+	for _, n := range names {
+		if n == "add" {
+			has = "add"
+		}
+	}
+	add(has, err)
+	add(l.String(), nil)
+	same := l.Same(l) && !l.Same(g) && !l.IsNull()
+	add(map[bool]string{true: "same", false: "not same"}[same], nil)
+	_, err = l.Execute()
+	add("execute", err)
+	_, err = l.New()
+	add("new", err)
+	add("count", g.Set("count", 5))
+	c, err := g.Get("count")
+	add(c.String(), err)
+	_, err = l.Index(7)
+	add("index", err)
+	_, err = polyglot.As[int](l)
+	add("as", err)
+	_, err = l.Invoke("get", 7)
+	var e *polyglot.Error
+	add(map[bool]string{true: "stack", false: "no stack"}[errors.As(err, &e) && len(e.Stack) > 0], err)
+	r := ""
+	for i, s := range out {
+		if i > 0 {
+			r += " "
+		}
+		r += s
+	}
+	return r
+}
+
 func outcome(err error) string {
 	var e *polyglot.Error
 	switch {

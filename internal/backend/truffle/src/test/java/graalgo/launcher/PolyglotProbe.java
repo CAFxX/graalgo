@@ -34,6 +34,7 @@ final class PolyglotProbe {
     /** A host object for the library to call: public, so {@code HostAccess.ALL} exposes it. */
     public static final class Gate {
         private final Context context;
+        public int count;
 
         Gate(Context context) {
             this.context = context;
@@ -102,6 +103,16 @@ final class PolyglotProbe {
             for (String[] row : calls) {
                 check(row[0].equals(row[1]), () -> "a host call: " + row[0] + ", want " + row[1]);
             }
+            java.util.List<Object> list = new java.util.ArrayList<>(java.util.List.of(1, 2, 3));
+            String tour = call(m, "HostTour", list, gate);
+            String want = "3=ok 2=ok set=ok 3:9=ok add=ok [9, 2, 3]=ok same=ok execute=other polyglot: Execute: "
+                    + "unsupported operation (Message not supported.) new=other polyglot: New: unsupported operation "
+                    + "(Message not supported.) count=ok 5=ok index=other polyglot: Index 7: index out of range (Invalid "
+                    + "array index 7.) as=other polyglot: As: value of the wrong type (cannot use [9, 2, 3] as Go int) "
+                    + "stack=error java.lang.IndexOutOfBoundsException: Index 7 out of bounds for length 3";
+            // Go's int 9 arrives as a Long: the host sees Go's values as interop numbers.
+            check(tour.equals(want) && gate.count == 5 && list.get(0).equals(9L),
+                    () -> "every Value operation on host objects:\n got " + tour + "\nwant " + want);
         }
         Context c = library(exe, streams).allowHostAccess(HostAccess.ALL).build();
         Value m = c.eval(source).getMember("main");

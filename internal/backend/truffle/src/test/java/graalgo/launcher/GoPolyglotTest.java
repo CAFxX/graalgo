@@ -48,8 +48,8 @@ public final class GoPolyglotTest {
                 throw new AssertionError(yes + " refused");
             }
         }
-        for (String no : List.of("javafx.scene.Node", "jdk.internal.misc.Unsafe", "com.examples.Thing", "com.example",
-                "sun.misc.Unsafe", "")) {
+        for (String no : List.of("javafx.scene.Node", "jdk.jfr.Event", "com.examples.Thing", "com.example",
+                "sun.nio.ch.Net", "")) {
             if (p.test(no)) {
                 throw new AssertionError(no + " allowed");
             }
