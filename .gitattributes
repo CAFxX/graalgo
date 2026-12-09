@@ -1,0 +1,6 @@
+# The bug register is a table of independent rows that lanes append in parallel:
+# without this every batch landing hit a conflict on adjacent added rows (five
+# on 2026-12-09). The union driver keeps both sides' lines. When both sides
+# edit the SAME row it keeps both versions: `check_bug_ids.py` (make check)
+# then fails on the duplicate id, and the row is merged by hand.
+/docs/dev/bugs.md merge=union

@@ -262,6 +262,11 @@ only rise.
   in `make check`). Pushing other branches costs nothing and proves nothing.
 - Commit with **explicit pathspecs**; never `git add -A` or a bare
   `git commit -a`. Never `git stash` in a tree someone else may be using.
+- [docs/dev/bugs.md](docs/dev/bugs.md) merges with git's union driver
+  ([.gitattributes](.gitattributes)): lanes append rows in parallel without
+  conflicts. After a rebase or cherry-pick run `python3
+  .github/scripts/check_bug_ids.py`: a row both sides edited appears twice and
+  is merged by hand.
 - Push only when the coordinator asks; watch CI to a verdict before calling
   a lane done. A lane's report states that `make pre-land` passed (with
   its duration and the stamped sha) on the commit it hands over.
