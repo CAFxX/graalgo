@@ -1,9 +1,15 @@
 # ADR-0026 — Go calling out: `graalgo/polyglot`, guest contexts, host access (ADR-0025 S3)
 
 **Date:** 2026-12-09
-**Status:** proposed (lane interop/s3, design phase; one independent
-review, findings remediated). The decisions marked **[owner]** need the
-owner's approval before the slices that depend on them start. Details stage
+**Status:** accepted 2026-12-09 by the maintainer, as written (lane
+interop/s3; two independent review rounds, findings remediated). The
+**[owner]** decisions are approved: D1 (two packages; SPEC §4.3 amended
+accordingly), D8 (the `graalgo` build tag), D9 (GraalJS pinned now, GraalPy
+later; BUG-0243 stays open for Python), D10 (arguments cross per S2's
+per-type table; SPEC's "defaults to copy" sentence and truffle-design's
+`View`/`Of` text are amended in the slice that changes behaviour, S3.1a),
+D11 (no guest jar per push except the GraalJS example; budget: at most
++15 s on a per-push gate, with an offsetting speedup sought). Details stage
 S3 of [ADR-0025](ADR-0025-polyglot-interop.md) (BUG-0242, BUG-0243) and
 replaces its S3 outline. Amends [SPEC.md](../../arch/SPEC.md) §4.3 and
 [truffle-design.md](../../arch/truffle-design.md) §5.5–§5.6 as listed under
