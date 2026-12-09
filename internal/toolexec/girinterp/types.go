@@ -277,8 +277,10 @@ func (in *Interp) skipKeyCheck(t ir.Type) bool {
 	return false
 }
 
+// qualified is a name in a type key, as ir.TypeKeyer writes it: an
+// unexported name carries its package, the blank name never does.
 func qualified(pkg, name string) string {
-	if pkg == "" {
+	if pkg == "" || name == "_" {
 		return name
 	}
 	return pkg + "." + name

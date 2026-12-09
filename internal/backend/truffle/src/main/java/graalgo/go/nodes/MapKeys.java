@@ -56,7 +56,9 @@ public final class MapKeys {
             case GoType.CHAN:
                 return new ChanOps();
             case GoType.STRUCT, GoType.ARRAY: {
-                KeyPlan plan = KeyPlan.of(u);
+                // An uncomparable type (an interface's dynamic type: through a blank field)
+                // takes the generic code, which panics as gc's efaceeq/typehash do.
+                KeyPlan plan = Values.comparable(u) ? KeyPlan.of(u) : null;
                 return plan != null ? new PlanOps(plan) : new GenericOps(t);
             }
             default:

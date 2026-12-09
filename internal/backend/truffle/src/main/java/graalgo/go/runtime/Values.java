@@ -100,6 +100,12 @@ public final class Values {
             case GoType.INTERFACE:
                 return ifaceEqual(a, b);
             case GoType.STRUCT, GoType.ARRAY:
+                // Only an interface's dynamic type can be uncomparable here (the compiler
+                // rejects the rest), and only through a field == never reads: a blank one
+                // (`_ [0]func()`) or a zero-length array.
+                if (!comparable(u)) {
+                    throw new Uncomparable(t, false);
+                }
                 return flatEqual(u, (Flat) a, 0, 0, 0, (Flat) b, 0, 0, 0);
             case GoType.POINTER, GoType.UNSAFE_POINTER:
                 return Ptr.same(a, b);
@@ -144,9 +150,21 @@ public final class Values {
         return comparable(dynamic) ? u : new Uncomparable(dynamic, u.hashing);
     }
 
-    /** Whether values of type {@code t} support {@code ==} (Go spec, "Comparison operators"). */
+    /**
+     * Whether values of type {@code t} support {@code ==} (Go spec, "Comparison operators"):
+     * every field counts, blank ones included. Cached on the underlying type.
+     */
     public static boolean comparable(GoType t) {
         GoType u = t.u();
+        byte c = u.comparable;
+        if (c == 0) {
+            c = computeComparable(u) ? GoType.COMPARABLE_YES : GoType.COMPARABLE_NO;
+            u.comparable = c;
+        }
+        return c == GoType.COMPARABLE_YES;
+    }
+
+    private static boolean computeComparable(GoType u) {
         switch (u.kind) {
             case GoType.SLICE, GoType.MAP, GoType.FUNC:
                 return false;
@@ -241,6 +259,9 @@ public final class Values {
             case GoType.INTERFACE:
                 return ifaceHash(v);
             case GoType.STRUCT, GoType.ARRAY:
+                if (!comparable(u)) {
+                    throw new Uncomparable(t, true);
+                }
                 return flatHash(u, (Flat) v, 0, 0, 0);
             case GoType.SLICE, GoType.MAP, GoType.FUNC:
                 throw new Uncomparable(t, true);

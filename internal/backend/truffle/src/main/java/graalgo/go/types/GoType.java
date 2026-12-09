@@ -101,6 +101,13 @@ public final class GoType {
      * before the first request. Immutable once set; benign races.
      */
     public Object keyPlan;
+    /**
+     * {@code graalgo.go.runtime.Values.comparable}'s cache: 0 before the first request, then
+     * {@link #COMPARABLE_YES} or {@link #COMPARABLE_NO}. Immutable once set; benign races.
+     */
+    public byte comparable;
+    public static final byte COMPARABLE_YES = 1;
+    public static final byte COMPARABLE_NO = 2;
     // Layout, computed on first use (a struct may mention itself through pointers).
     private volatile boolean laidOut;
     private int nPrim;

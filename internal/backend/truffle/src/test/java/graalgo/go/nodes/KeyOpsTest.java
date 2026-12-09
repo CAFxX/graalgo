@@ -236,13 +236,22 @@ public final class KeyOpsTest {
         check(h.execute(null) == 0, "nil hashes 0");
     }
 
-    /** The panic's type and kind are the generic path's, cached or megamorphic, direct or nested. */
+    /**
+     * The panic's type and kind are the generic path's, cached or megamorphic, direct or nested;
+     * a type uncomparable only through what == never reads (a blank {@code [0]func()} field, a
+     * zero-length array) panics too, naming itself (BUG-0410).
+     */
     public void testUnhashableDynamicTypesPanicAsTheGenericCode() {
         GoType holder = struct(tAny);
         Flat inner = holder.zeroFlat();
         Values.store(tAny, inner, 0, 0, 0, new Iface(tSlice, Slice.NIL));
-        Object[] bad = {new Iface(tSlice, Slice.NIL), new Iface(holder, inner)};
-        for (Object x : bad) {
+        GoType noFuncs = tt.array(0, tt.func(new GoType[0], new GoType[0], false));
+        GoType blank = tt.struct(new Field[] {f("_", noFuncs), f("p", tPtr)});
+        Object[] bad = {new Iface(tSlice, Slice.NIL), new Iface(holder, inner), new Iface(blank, blank.zeroFlat()),
+            new Iface(noFuncs, noFuncs.zeroFlat())};
+        GoType[] reported = {tSlice, tSlice, blank, noFuncs};
+        for (int i = 0; i < bad.length; i++) {
+            Object x = bad[i];
             Values.Uncomparable wantEq = null;
             Values.Uncomparable wantHash = null;
             try {
@@ -256,7 +265,7 @@ public final class KeyOpsTest {
                 wantHash = u;
             }
             check(wantEq != null && wantHash != null && wantHash.hashing && !wantEq.hashing, "generic panics");
-            check(wantEq.type == tSlice, "the slice type is reported");
+            check(wantEq.type == reported[i] && wantHash.type == reported[i], "the reported type of " + x);
             MapKeys.IfaceEq eq = MapKeysFactory.IfaceEqNodeGen.create();
             MapKeys.IfaceHash h = MapKeysFactory.IfaceHashNodeGen.create();
             for (int round = 0; round < 2; round++) {
