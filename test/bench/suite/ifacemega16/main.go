@@ -73,10 +73,9 @@ func mk(i, kinds int) Shape {
 		return &t13{a, b}
 	case 14:
 		return t14{a, b}
-	case 15:
+	default:
 		return t15{a, b}
 	}
-	panic("unreachable")
 }
 
 func sum(shapes []Shape) int {
