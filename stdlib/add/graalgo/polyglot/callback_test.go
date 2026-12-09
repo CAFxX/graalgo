@@ -191,8 +191,7 @@ func TestCallbackError(t *testing.T) {
 // TestCallbackOtherThread: a callback from a Java thread that is not the
 // caller's (an executor's) runs on a goroutine of its own while the caller
 // waits in join, which must give its P up for the callback to run
-// (GOMAXPROCS=1). The executor runs several tasks on one thread. (Not the
-// common pool: BUG-0430.)
+// (GOMAXPROCS=1). The executor runs several tasks on one thread.
 func TestCallbackOtherThread(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	must := checker(t)
@@ -207,6 +206,24 @@ func TestCallbackOtherThread(t *testing.T) {
 		}
 		if id := <-ran; id == me {
 			t.Errorf("the other thread's callback ran on the caller's goroutine %d", id)
+		}
+	}
+}
+
+// TestCallbackCommonPool: the same from the JDK's common pool, whose workers
+// lose their thread locals after each task — Truffle's per-thread state among
+// them (BUG-0430): every task's callback runs.
+func TestCallbackCommonPool(t *testing.T) {
+	must := checker(t)
+	cf := class(t, "java.util.concurrent.CompletableFuture")
+	for i := 0; i < 8; i++ {
+		ran := make(chan int, 1)
+		f := must(cf.Invoke("runAsync", func() { ran <- i }))
+		if _, err := f.Invoke("join"); err != nil {
+			t.Fatalf("join %d: %v", i, err)
+		}
+		if got := <-ran; got != i {
+			t.Errorf("task %d ran %d", i, got)
 		}
 	}
 }

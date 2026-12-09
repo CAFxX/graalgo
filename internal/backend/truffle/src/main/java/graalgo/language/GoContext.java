@@ -312,6 +312,27 @@ public final class GoContext {
         return env;
     }
 
+    private static void awaitAny(java.util.concurrent.CompletableFuture<Object> any) throws InterruptedException {
+        try {
+            any.get();
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new IllegalStateException(e.getCause()); // no future fails
+        }
+    }
+
+    /**
+     * Whether the calling thread, entered in the context, has its Truffle safepoint state: not
+     * when the JDK erased its thread locals behind Truffle's back (BUG-0430).
+     */
+    private static boolean safepointsServe() {
+        try {
+            TruffleSafepoint.getCurrent();
+            return true;
+        } catch (IllegalStateException erased) {
+            return false;
+        }
+    }
+
     /** {@code go.MaxGuestContexts}: the most guests a run keeps open (ADR-0026 §6). */
     public int maxGuestContexts() {
         return env.getOptions().get(GoLanguage.MaxGuestContexts);
@@ -550,13 +571,19 @@ public final class GoContext {
             sched.spawn(() -> p.run(() -> done.complete(body.apply(p))));
         }
         try {
-            TruffleSafepoint.setBlockedThreadInterruptible(location, f -> {
-                try {
-                    f.get();
-                } catch (java.util.concurrent.ExecutionException e) {
-                    throw new IllegalStateException(e.getCause()); // no future fails
-                }
-            }, java.util.concurrent.CompletableFuture.anyOf(done, exit, ended));
+            java.util.concurrent.CompletableFuture<Object> any = java.util.concurrent.CompletableFuture.anyOf(done, exit, ended);
+            if (safepointsServe()) {
+                TruffleSafepoint.setBlockedThreadInterruptible(location, GoContext::awaitAny, any);
+            } else {
+                // A thread whose Truffle state the JDK erased (BUG-0430: the common pool clears its
+                // workers' thread locals after each task, Truffle's among them, while the context
+                // still counts the thread as entered): a plain wait. Every way the run can end
+                // completes one of the futures, so it needs no safepoint to end.
+                awaitAny(any);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new graalgo.interop.GoRefusal("interrupted while a Go function ran for this thread");
         } catch (RuntimeException | Error e) {
             if (closing()) {
                 terminatePrevious();

@@ -340,12 +340,29 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   thread outside the scheduler; ready descriptors — regular files always —
   cost one downcall.
 
-## Calling out: `graalgo/polyglot`, `graalgo/java` (ADR-0026 S3.1)
+## Calling out: `graalgo/polyglot`, `graalgo/java` (ADR-0026 S3.1, S3.2)
 
-- **Host values only.** A program reaches Java classes (`java.Class`), the
-  values the embedder or a language put in the polyglot bindings, and what
-  those return. Guest contexts (`polyglot.NewGuest`, `Eval`) are S3.2, and the
-  GraalJS pin with its example S3.3.
+- **No guest language ships yet.** `polyglot.NewGuest` works with any
+  language the embedder installed and permitted; the standalone launcher
+  installs none until the GraalJS pin (S3.3), so there `NewGuest` returns
+  `ErrNotInstalled`.
+- **A guest's exit unwinds Go frames without their deferred calls.** When a
+  guest exits by itself (Python's `os._exit`) inside a Go callback of a call
+  of that guest, the Go frames between the exit and the outermost call into
+  the guest unwind as an exit unwinds them: their `defer`s do not run, and a
+  lock they held stays held. The outermost caller gets `ErrClosed` and goes
+  on (ADR-0026 §5 row 2c).
+- **`Close` waits for Go code.** `Close` of a guest whose caller is in a Go
+  callback waits until the callback returns to the guest (a cancellation
+  must not reach Go frames); a callback that never returns makes `Close`
+  wait until the run ends, as a goroutine waiting on another does.
+- **`AllowEnv` is not checked.** Truffle offers no query for the Go context's
+  own environment access, so `NewGuest` cannot refuse `AllowEnv`; Truffle
+  caps the guest's at the Go context's.
+- **A guest value inside a Go value** (a struct field, a slice element) that
+  reaches another guest or a host value is refused when it is read there, as
+  a guest exception (`*Error`), not as `ErrWrongGuest`: only a call's own
+  arguments are checked before the call.
 - **A host call that blocks forever in Java code** (a `take()` nobody
   feeds) holds its carrier, as a cgo call holds its M: the scheduler hands
   its P on, and a carrier replaces it. The run's end (`os.Exit`, the
@@ -358,9 +375,10 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   blocked forever then waits rather than ending the program with "all
   goroutines are asleep".
 - **Callbacks from the JDK's common `ForkJoinPool`** (`runAsync(f)` without
-  an executor) fail from a worker's second task on: the pool erases the
-  worker's thread locals, Truffle's among them (BUG-0430). Pass an
-  executor.
+  an executor) wait for their goroutine without Truffle's safepoints: the
+  pool erases a worker's thread locals after each task, Truffle's among them
+  (BUG-0430). Such a wait cannot run a thread-local action of the context
+  (a debugger's suspension); the run's end still ends it.
 - **`java.Class`** reports a class that does not exist as `ErrAccess`, as one
   the filter refuses: Truffle's lookup does not tell them apart. A Java frame
   of an `*Error`'s stack has no language id (`Frame.Language` is "").
