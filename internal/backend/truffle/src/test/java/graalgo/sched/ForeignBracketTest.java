@@ -163,6 +163,7 @@ public final class ForeignBracketTest {
         Thread monitor = Thread.ofPlatform().start(() -> {
             Thread me = Thread.currentThread();
             while (!done.get()) {
+                Thread.onSpinWait();
                 long seq = p.foreignSeq();
                 if (seq != 0 && p.claimForeign(seq)) {
                     if (!owner.compareAndSet(null, me)) {
@@ -170,6 +171,15 @@ public final class ForeignBracketTest {
                         return;
                     }
                     retakes.incrementAndGet();
+                    // Held a while: a second winner of the same call (a claim that is not a
+                    // compare-and-set) then meets the token taken, not a lucky free one.
+                    for (int spin = 0; spin < 64; spin++) {
+                        Thread.onSpinWait();
+                    }
+                    if (owner.get() != me) {
+                        failed.compareAndSet(null, new AssertionError("another thread took a retaken P"));
+                        return;
+                    }
                     owner.set(null);
                     handBack.release(); // the P goes back to the holder, its next owner
                 }
@@ -180,7 +190,11 @@ public final class ForeignBracketTest {
         owner.set(me);
         int exits = 0;
         try {
-            for (int i = 0; i < 2_000_000 && (exits < 1_000 || retakes.get() < 1_000) && failed.get() == null; i++) {
+            // Until both outcomes occurred often enough, bounded by a deadline, not an iteration
+            // count: a loaded or small runner interleaves less per iteration.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+            for (int i = 0; (exits < 1_000 || retakes.get() < 1_000) && failed.get() == null
+                    && System.nanoTime() < deadline; i++) {
                 check(owner.compareAndSet(me, null), "the holder entered a call without owning its P");
                 long seq = p.publishForeign(i);
                 for (int spin = r.nextInt(64); spin > 0; spin--) {

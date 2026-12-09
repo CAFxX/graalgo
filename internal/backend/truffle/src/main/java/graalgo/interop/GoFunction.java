@@ -135,7 +135,8 @@ final class GoFunction extends GoValue {
      * panics or exits its goroutine — says so.
      */
     private static String render(GoContext context, java.util.function.Function<GoProcess, String> text) {
-        if (context.process().scheduler().isExiting()) {
+        SchedulerCore sched = context.process().scheduler();
+        if (sched.isExiting()) {
             return "(message unavailable: the Go program's run ended)";
         }
         try {
@@ -149,6 +150,9 @@ final class GoFunction extends GoValue {
                 }
             });
         } catch (RuntimeException e) {
+            if (sched.endsRun(e)) {
+                throw e; // the run's end (the context's interrupt) is never swallowed (§5 row 1)
+            }
             return "(message unavailable: " + e.getMessage() + ")";
         }
     }
