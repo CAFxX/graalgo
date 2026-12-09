@@ -360,3 +360,25 @@ func TestBindings(t *testing.T) {
 		t.Errorf("an exported Value imports as another object")
 	}
 }
+
+// TestNewGuestRefusals: what NewGuest refuses before it builds anything (the
+// guests themselves run in PolyglotProbe, test-m1r, over the test-only
+// scenario language: a standalone launch installs no guest language here).
+func TestNewGuestRefusals(t *testing.T) {
+	for _, c := range []struct {
+		cfg  polyglot.Config
+		want error
+	}{
+		{polyglot.Config{}, polyglot.ErrAccess},
+		{polyglot.Config{Languages: []string{"no-such-language"}}, polyglot.ErrNotInstalled},
+		{polyglot.Config{Languages: []string{"go"}}, polyglot.ErrAccess},
+	} {
+		g, err := polyglot.NewGuest(c.cfg)
+		if !errors.Is(err, c.want) || g != nil {
+			t.Errorf("NewGuest(%+v) = %v, %v; want %v", c.cfg, g, err, c.want)
+		}
+		if err != nil && !strings.HasPrefix(err.Error(), "polyglot: NewGuest: ") {
+			t.Errorf("NewGuest(%+v): error %q does not name the operation", c.cfg, err)
+		}
+	}
+}

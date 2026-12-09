@@ -19,10 +19,12 @@ final class PolyglotIntrinsics {
         Foreign.register(node, v, fail);
     }
 
+    @TruffleBoundary
     static Object[] graalgo_polyglot_newGuest(Node node, Object languages, long allow, Object options) {
         return Guest.create(Foreign.strings(languages), allow, Foreign.strings(options));
     }
 
+    @TruffleBoundary
     static Object[] graalgo_polyglot_guestEval(Node node, Object g, Str language, Str source) {
         return ((Guest) g).eval(Foreign.javaString(language), Foreign.javaString(source));
     }
