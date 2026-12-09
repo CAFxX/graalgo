@@ -14,7 +14,7 @@
 # registry (internal/toolexec/intrinsics/registry.txt) names for its symbol.
 # The exceptions are the registry's TEMPORARY entries (BUG-0037:
 # reflectlite.Swapper and pkgPath; BUG-0058: crypto's xorBytes), each tied
-# to an open bug. Programs build with -tags=purego, as the launcher does
+# to an open bug. Programs build with -tags=purego,graalgo, as the launcher does
 # (test/lib/toolexec.sh).
 #
 # Compared per program: stdout (bytes), stderr (normalized by

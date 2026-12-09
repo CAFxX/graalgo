@@ -46,9 +46,10 @@ only rise.
   carrier mode, GG-0074); the Makefile header is the exact list. CI
   then fails if `make all` left any modified **or untracked** file
   (`git diff --exit-code` + `git status --porcelain`).
-- Every differential gate builds with `-tags=purego`, as the product launcher
-  does (ADR-0010 DV3; [test/lib/toolexec.sh](test/lib/toolexec.sh)): gates
-  build what the product builds.
+- Every differential gate builds with `-tags=purego,graalgo`, as the product
+  launcher does (ADR-0010 DV3, ADR-0026 D8;
+  [test/lib/toolexec.sh](test/lib/toolexec.sh)): gates build what the
+  product builds.
 - `make pre-land` — **the pre-land checklist; a lane runs it in full
   before reporting done**: `make all`'s gates, the coverage units among them
   instrumented (below: each runs once, and that run is both its verdict and

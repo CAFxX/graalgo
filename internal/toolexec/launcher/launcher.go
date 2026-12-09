@@ -1,7 +1,10 @@
 // Package launcher computes what the graalgo launcher executes
 // (docs/arch/toolexec-design.md §1, decision D1): the stock go binary of
 // graalgo's GOROOT, with the original argv except for -toolexec and -tags,
-// and an environment that injects graalgo-tool through GOFLAGS.
+// and an environment that injects graalgo-tool through GOFLAGS. The build
+// tags it injects are graalgo's build configuration: `graalgo` always (a
+// program's files can select the toolchain, ADR-0026 D8) and `purego` unless
+// GRAALGO_PUREGO=0 (ADR-0010 DV3).
 //
 // The launcher reimplements no go command. The only argv it interprets are
 // -toolexec and -tags of the subcommands that define build flags; every
@@ -82,7 +85,7 @@ func Compose(r Request) (*Plan, error) {
 
 	env := newEnv(r.Env)
 	settings := userSettings(env, goroot)
-	purego := env.get("GRAALGO_PUREGO") != "0"
+	tags := injectedTags(env.get("GRAALGO_PUREGO") != "0")
 
 	env.set("GRAALGO_HOME", home)
 	env.set("GOROOT", goroot)
@@ -92,13 +95,13 @@ func Compose(r Request) (*Plan, error) {
 	if _, ok := settings["CGO_ENABLED"]; !ok {
 		env.set("CGO_ENABLED", "0")
 	}
-	goflags, err := composeGOFLAGS(settings["GOFLAGS"], tool, purego)
+	goflags, err := composeGOFLAGS(settings["GOFLAGS"], tool, tags)
 	if err != nil {
 		return nil, fmt.Errorf("GOFLAGS: %v", err)
 	}
 	env.set("GOFLAGS", goflags)
 
-	args, err := rewriteArgs(r.Args, tool, purego)
+	args, err := rewriteArgs(r.Args, tool, tags)
 	if err != nil {
 		return nil, err
 	}
@@ -243,9 +246,22 @@ func toolexecValue(tool, user string, hasUser bool) (string, error) {
 	return argv.JoinQuoted(fields)
 }
 
-// mergeTags adds purego to a -tags value, with cmd/go's tagsFlag parsing
-// (comma list, or the pre-1.13 quoted space-separated form).
-func mergeTags(v string) (string, error) {
+// GraalgoTag is the build tag every build through the launcher has: a file
+// constrained `//go:build graalgo` is compiled by graalgo only, and its
+// `!graalgo` twin by stock gc only (ADR-0026 D8). No std file mentions it.
+const GraalgoTag = "graalgo"
+
+// injectedTags are the build tags the launcher adds to every build.
+func injectedTags(purego bool) []string {
+	if purego {
+		return []string{GraalgoTag, "purego"}
+	}
+	return []string{GraalgoTag}
+}
+
+// mergeTags adds the injected tags to a -tags value, with cmd/go's tagsFlag
+// parsing (comma list, or the pre-1.13 quoted space-separated form).
+func mergeTags(v string, inject []string) (string, error) {
 	var tags []string
 	if strings.ContainsAny(v, " '") {
 		f, err := argv.SplitQuoted(v)
@@ -260,8 +276,10 @@ func mergeTags(v string) (string, error) {
 			}
 		}
 	}
-	if !slices.Contains(tags, "purego") {
-		tags = append(tags, "purego")
+	for _, t := range inject {
+		if !slices.Contains(tags, t) {
+			tags = append(tags, t)
+		}
 	}
 	return strings.Join(tags, ","), nil
 }
@@ -277,9 +295,10 @@ func flagName(tok string) (name, value string, hasValue, ok bool) {
 }
 
 // composeGOFLAGS rewrites the user's GOFLAGS: an existing -toolexec is
-// chained, an existing -tags gains purego, and whatever is missing is
-// prepended (user entries keep stock precedence because they come later).
-func composeGOFLAGS(user, tool string, purego bool) (string, error) {
+// chained, an existing -tags gains the injected tags, and whatever is
+// missing is prepended (user entries keep stock precedence because they
+// come later).
+func composeGOFLAGS(user, tool string, inject []string) (string, error) {
 	fields, err := argv.SplitQuoted(user)
 	if err != nil {
 		return "", err
@@ -298,14 +317,11 @@ func composeGOFLAGS(user, tool string, purego bool) (string, error) {
 			}
 			fields[i], sawToolexec = "-toolexec="+v, true
 		case "tags":
-			if purego {
-				v, err := mergeTags(value)
-				if err != nil {
-					return "", err
-				}
-				fields[i] = "-tags=" + v
+			v, err := mergeTags(value, inject)
+			if err != nil {
+				return "", err
 			}
-			sawTags = true
+			fields[i], sawTags = "-tags="+v, true
 		}
 	}
 	var pre []string
@@ -316,8 +332,8 @@ func composeGOFLAGS(user, tool string, purego bool) (string, error) {
 		}
 		pre = append(pre, "-toolexec="+v)
 	}
-	if purego && !sawTags {
-		pre = append(pre, "-tags=purego")
+	if !sawTags {
+		pre = append(pre, "-tags="+strings.Join(inject, ","))
 	}
 	return argv.JoinQuoted(append(pre, fields...))
 }
@@ -348,11 +364,11 @@ var valueFlags = map[string]bool{
 	"debug-trace": true,
 }
 
-// rewriteArgs applies the -toolexec chaining and the -tags merge to the
-// command line of a build-flag subcommand. Scanning stops at "--", at
+// rewriteArgs applies the -toolexec chaining and the -tags merge (inject) to
+// the command line of a build-flag subcommand. Scanning stops at "--", at
 // "-args" (go test), and for go run at the first non-flag argument, after
 // which arguments belong to the program.
-func rewriteArgs(args []string, tool string, purego bool) ([]string, error) {
+func rewriteArgs(args []string, tool string, inject []string) ([]string, error) {
 	out := slices.Clone(args)
 	i := 0
 	if i < len(out) && (out[i] == "-C" || out[i] == "--C") {
@@ -391,15 +407,11 @@ func rewriteArgs(args []string, tool string, purego bool) ([]string, error) {
 			}
 			out[i] = "-toolexec=" + v
 		case name == "tags":
-			if purego {
-				v, err := mergeTags(value)
-				if err != nil {
-					return nil, err
-				}
-				out[i] = "-tags=" + v
-			} else {
-				out[i] = "-tags=" + value
+			v, err := mergeTags(value, inject)
+			if err != nil {
+				return nil, err
 			}
+			out[i] = "-tags=" + v
 		case valueFlags[name] && !hasValue:
 			i++
 		}

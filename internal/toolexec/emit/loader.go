@@ -38,13 +38,13 @@ type listedPackage struct {
 	EmbedFiles    []string
 }
 
-// Load lists patterns with `go list -deps -export` (GOFLAGS -tags=purego,
+// Load lists patterns with `go list -deps -export` (GOFLAGS -tags=purego,graalgo,
 // CGO_ENABLED=0: graalgo's build configuration) and type-checks every
 // listed package that has Go files against the gc export data of its
 // dependencies, exactly as graalgo-tool's compile step does (design §2.2
 // step 4). Packages that fail to load are returned in errs, not fatal.
 func Load(patterns ...string) (pkgs []*Package, errs []error, err error) {
-	args := append([]string{"list", "-e", "-deps", "-export", "-tags=purego",
+	args := append([]string{"list", "-e", "-deps", "-export", "-tags=purego,graalgo",
 		"-json=ImportPath,Name,Dir,GoFiles,ImportMap,Export,Standard,Error,EmbedPatterns,EmbedFiles"}, patterns...)
 	cmd := exec.Command("go", args...)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=")

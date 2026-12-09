@@ -36,15 +36,20 @@ the measurement programs are described in §11.
 2. Set `GOROOT=$GRAALGO_HOME/goroot` (§5.1), `GOTOOLCHAIN=local` unless the
    user set it, `CGO_ENABLED=0` unless the user set it (until the cgo→Panama
    lane lands, §7.4).
-3. Prepend `-toolexec=$GRAALGO_HOME/libexec/compile` and `-tags=purego` to
-   `GOFLAGS` (user `GOFLAGS` entries come after, so they keep stock
+3. Prepend `-toolexec=$GRAALGO_HOME/libexec/compile` and
+   `-tags=graalgo,purego` to `GOFLAGS` (user `GOFLAGS` entries come after, so they keep stock
    precedence; `cmd/go` ignores GOFLAGS entries a subcommand does not
    define).
 4. If the user's argv or `GOFLAGS` already carries `-toolexec=X` (spike 5 F5:
    last one wins, no chaining), rewrite it to
    `-toolexec="$GRAALGO_HOME/libexec/compile -chain X'"` so the user's wrapper
    runs around the graalgo tool. The same merge applies to `-tags` (a user
-   `-tags=a,b` becomes `-tags=a,b,purego`). These two flags are the only argv
+   `-tags=a,b` becomes `-tags=a,b,graalgo,purego`). The `graalgo` tag is
+   always injected, so one program can build under both toolchains: its
+   `//go:build graalgo` files (which call out through `graalgo/polyglot`)
+   under graalgo, their `!graalgo` twins under stock gc
+   ([ADR-0026](../dev/adr/ADR-0026-go-calls-out.md) D8). No std file
+   mentions the tag. These two flags are the only argv
    the launcher parses.
 5. `execve` `$GOROOT/bin/go` with the original argv.
 
@@ -73,7 +78,7 @@ As built (W1, [cmd/graalgo-launcher/](../../internal/toolexec/cmd/graalgo-launch
 - Identity: `graalgo version` prints the stock line with
   ` graalgo-<version>` appended; `go env` is stock and shows the injected
   `GOROOT`, `GOFLAGS`, `GOTOOLCHAIN` and `CGO_ENABLED`. `GRAALGO_PUREGO=0`
-  drops the `purego` tag (R10).
+  drops the `purego` tag (R10), never `graalgo`.
 - The launcher refuses a `GOROOT` whose `VERSION` is not the tracked release,
   and asserts (R8) that the composed `GOFLAGS` ends with graalgo-tool as
   its effective `-toolexec`.

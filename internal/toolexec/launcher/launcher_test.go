@@ -62,7 +62,7 @@ func TestDefaults(t *testing.T) {
 	home := fakeHome(t, release.GoVersion)
 	p := compose(t, home, []string{"GOROOT=/elsewhere", "GOTOOLCHAIN_UNRELATED=1"}, "build", "./...")
 	tool := filepath.Join(home, ToolRel)
-	if want := []string{"-toolexec=" + tool, "-tags=purego"}; !slices.Equal(goflags(t, p), want) {
+	if want := []string{"-toolexec=" + tool, "-tags=graalgo,purego"}; !slices.Equal(goflags(t, p), want) {
 		t.Errorf("GOFLAGS = %q, want %q", goflags(t, p), want)
 	}
 	for k, want := range map[string]string{
@@ -117,13 +117,13 @@ func TestUserSettingsWin(t *testing.T) {
 		t.Errorf("CGO_ENABLED set to %q although the GOENV file sets it", v)
 	}
 	tool := filepath.Join(home, ToolRel)
-	if want := []string{"-toolexec=" + tool, "-mod=mod", "-tags=netgo,purego"}; !slices.Equal(goflags(t, p), want) {
+	if want := []string{"-toolexec=" + tool, "-mod=mod", "-tags=netgo,graalgo,purego"}; !slices.Equal(goflags(t, p), want) {
 		t.Errorf("GOFLAGS = %q, want %q", goflags(t, p), want)
 	}
 
 	// The environment beats the file; GOENV=off ignores the file.
 	p = compose(t, home, []string{"GOENV=" + envFile, "GOFLAGS=-v"}, "build")
-	if want := []string{"-toolexec=" + tool, "-tags=purego", "-v"}; !slices.Equal(goflags(t, p), want) {
+	if want := []string{"-toolexec=" + tool, "-tags=graalgo,purego", "-v"}; !slices.Equal(goflags(t, p), want) {
 		t.Errorf("GOFLAGS = %q, want %q", goflags(t, p), want)
 	}
 	p = compose(t, home, []string{"GOENV=off"}, "build")
@@ -165,7 +165,7 @@ func TestGOFLAGSToolexecChained(t *testing.T) {
 	}
 	// An empty user -toolexec means "none": no chain.
 	p := compose(t, home, []string{"GOFLAGS=-toolexec="}, "build")
-	if want := []string{"-tags=purego", "-toolexec=" + tool}; !slices.Equal(goflags(t, p), want) {
+	if want := []string{"-tags=graalgo,purego", "-toolexec=" + tool}; !slices.Equal(goflags(t, p), want) {
 		t.Errorf("GOFLAGS = %q, want %q", goflags(t, p), want)
 	}
 	if _, err := Compose(Request{Home: home, Args: []string{"build"}, Env: []string{`GOFLAGS='-toolexec=unterminated`}}); err == nil {
@@ -188,8 +188,9 @@ func TestArgvRewrite(t *testing.T) {
 	}{
 		{[]string{"build", "-toolexec", "strace -f", "./..."}, []string{"build", chained("strace -f"), "./..."}},
 		{[]string{"build", "-o", "-toolexec", "."}, []string{"build", "-o", "-toolexec", "."}}, // -o's value
-		{[]string{"test", "-tags", "a b", "./...", "-toolexec=x", "-args", "-tags=y"}, []string{"test", "-tags=a,b,purego", "./...", chained("x"), "-args", "-tags=y"}},
-		{[]string{"run", "-tags=a,purego", ".", "-toolexec=prog-arg"}, []string{"run", "-tags=a,purego", ".", "-toolexec=prog-arg"}},
+		{[]string{"test", "-tags", "a b", "./...", "-toolexec=x", "-args", "-tags=y"}, []string{"test", "-tags=a,b,graalgo,purego", "./...", chained("x"), "-args", "-tags=y"}},
+		{[]string{"run", "-tags=a,purego", ".", "-toolexec=prog-arg"}, []string{"run", "-tags=a,purego,graalgo", ".", "-toolexec=prog-arg"}},
+		{[]string{"build", "-tags=graalgo,purego,graalgo"}, []string{"build", "-tags=graalgo,purego,graalgo"}},
 		{[]string{"-C", "dir", "vet", "--toolexec=v"}, []string{"-C", "dir", "vet", chained("v")}},
 		{[]string{"build", "--", "-toolexec=x"}, []string{"build", "--", "-toolexec=x"}},
 		{[]string{"tool", "compile", "-toolexec=x"}, []string{"tool", "compile", "-toolexec=x"}},
@@ -208,11 +209,16 @@ func TestArgvRewrite(t *testing.T) {
 func TestPuregoOptOut(t *testing.T) {
 	home := fakeHome(t, release.GoVersion)
 	p := compose(t, home, []string{"GRAALGO_PUREGO=0", "GOFLAGS=-tags=x"}, "build", "-tags=a")
-	if want := []string{"-toolexec=" + filepath.Join(home, ToolRel), "-tags=x"}; !slices.Equal(goflags(t, p), want) {
+	if want := []string{"-toolexec=" + filepath.Join(home, ToolRel), "-tags=x,graalgo"}; !slices.Equal(goflags(t, p), want) {
 		t.Errorf("GOFLAGS = %q, want %q", goflags(t, p), want)
 	}
-	if !slices.Equal(p.Argv, []string{"go", "build", "-tags=a"}) {
+	if !slices.Equal(p.Argv, []string{"go", "build", "-tags=a,graalgo"}) {
 		t.Errorf("Argv = %q", p.Argv)
+	}
+	// The graalgo tag is not optional: without purego it is the only one.
+	p = compose(t, home, []string{"GRAALGO_PUREGO=0"}, "build")
+	if want := []string{"-toolexec=" + filepath.Join(home, ToolRel), "-tags=graalgo"}; !slices.Equal(goflags(t, p), want) {
+		t.Errorf("GOFLAGS = %q, want %q", goflags(t, p), want)
 	}
 }
 
@@ -274,7 +280,7 @@ func TestEmptyMeansUnset(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = compose(t, home, []string{"XDG_CONFIG_HOME=" + cfg, "GOENV=", "GOFLAGS="}, "build")
-	if want := []string{"-toolexec=" + tool, "-tags=purego", "-mod=mod"}; !slices.Equal(goflags(t, p), want) {
+	if want := []string{"-toolexec=" + tool, "-tags=graalgo,purego", "-mod=mod"}; !slices.Equal(goflags(t, p), want) {
 		t.Errorf("GOFLAGS = %q, want %q", goflags(t, p), want)
 	}
 	if v, _ := getenv(p, "CGO_ENABLED"); v != "0" {

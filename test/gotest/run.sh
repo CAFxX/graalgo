@@ -169,7 +169,7 @@ check cache
 mkdir -p "$TMP/gcbin" "$TMP/ggbin" "$TMP/plantbin"
 ( cd "$MOD" && toolexec_test "$RUNNER" -c -o "$TMP/ggbin/" ./calc ./fail ) >"$TMP/ggbin.log" 2>&1 \
     || { echo "FAIL go test -c through graalgo-tool"; head -30 "$TMP/ggbin.log"; exit 1; }
-( cd "$MOD" && toolexec_test "$RUNNER" -tags=purego,gotestplant -c -o "$TMP/plantbin/" ./calc ) >"$TMP/plant.log" 2>&1 \
+( cd "$MOD" && toolexec_test "$RUNNER" -tags=purego,graalgo,gotestplant -c -o "$TMP/plantbin/" ./calc ) >"$TMP/plant.log" 2>&1 \
     || { echo "FAIL go test -c of the planted build"; head -30 "$TMP/plant.log"; exit 1; }
 
 gc_bin() {

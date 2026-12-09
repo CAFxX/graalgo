@@ -125,7 +125,7 @@ func TestLauncherIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("graalgo env: %v\n%s", err, out)
 	}
-	want := filepath.Join(h.dir, "goroot") + "\n-toolexec=" + filepath.Join(h.dir, "libexec/compile") + " -tags=purego\n0\nlocal\n"
+	want := filepath.Join(h.dir, "goroot") + "\n-toolexec=" + filepath.Join(h.dir, "libexec/compile") + " -tags=graalgo,purego\n0\nlocal\n"
 	if out != want {
 		t.Errorf("graalgo env:\n%s\nwant:\n%s", out, want)
 	}

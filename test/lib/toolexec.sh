@@ -27,11 +27,12 @@
 #   toolexec_test_cached <runner> <go test args...>
 #                    the same under cmd/go's result cache, for the case that
 #                    tests the cache itself.
-#                    All build with `-tags=purego`, as the product launcher
-#                    does (ADR-0010 DV3): the gates test the files the
-#                    product compiles (std crypto's pure-Go code, not its
-#                    assembly). A caller's own -tags must include purego
-#                    (the last -tags flag wins).
+#                    All build with `-tags=purego,graalgo`, as the product
+#                    launcher does (ADR-0010 DV3, ADR-0026 D8): the gates
+#                    test the files the product compiles (std crypto's
+#                    pure-Go code, not its assembly; a program's
+#                    `//go:build graalgo` files). A caller's own -tags must
+#                    include both (the last -tags flag wins).
 #
 # A build through graalgo-tool without the fork fails at link: the upstream
 # runtime's assembly has no intrinsics (design §5.3).
@@ -60,12 +61,12 @@ toolexec_setup() {
 
 toolexec_build() {
     GRAALGO_STUB="$TOOLEXEC_STUB" GRAALGO_RUNNER="$2" \
-        "$GO" build -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego "${@:3}" -o "$1" .
+        "$GO" build -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego,graalgo "${@:3}" -o "$1" .
 }
 
 toolexec_build_files() {
     GRAALGO_STUB="$TOOLEXEC_STUB" GRAALGO_RUNNER="$2" \
-        "$GO" build -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego -o "$1" "${@:3}"
+        "$GO" build -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego,graalgo -o "$1" "${@:3}"
 }
 
 toolexec_test() {
@@ -75,5 +76,5 @@ toolexec_test() {
 toolexec_test_cached() {
     # go-test-cache: the flag is the caller's, and check_go_test_cache.py holds every call of this function to it
     GRAALGO_STUB="$TOOLEXEC_STUB" GRAALGO_RUNNER="$1" \
-        timeout "${TOOLEXEC_TEST_TIMEOUT:-600}" "$GO" test -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego "${@:2}"
+        timeout "${TOOLEXEC_TEST_TIMEOUT:-600}" "$GO" test -overlay "$TOOLEXEC_OVERLAY" -toolexec "$TOOLEXEC_TOOL" -tags=purego,graalgo "${@:2}"
 }

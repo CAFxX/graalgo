@@ -70,10 +70,10 @@ func TestExecIdentityAndExitStatus(t *testing.T) {
 		t.Fatalf("exit = %v, want 3\n%s", err, out)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if want := "pid=" + strconv.Itoa(cmd.Process.Pid) + " argv=build -tags=a,purego ./..."; lines[0] != want {
+	if want := "pid=" + strconv.Itoa(cmd.Process.Pid) + " argv=build -tags=a,graalgo,purego ./..."; lines[0] != want {
 		t.Errorf("go saw %q, want %q (not exec'd in place, or argv not rewritten)", lines[0], want)
 	}
-	if want := "GOFLAGS=-toolexec=" + filepath.Join(home, "libexec/compile") + " -tags=purego"; lines[1] != want {
+	if want := "GOFLAGS=-toolexec=" + filepath.Join(home, "libexec/compile") + " -tags=graalgo,purego"; lines[1] != want {
 		t.Errorf("%q, want %q", lines[1], want)
 	}
 }
