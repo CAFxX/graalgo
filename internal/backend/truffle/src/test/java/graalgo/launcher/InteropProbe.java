@@ -66,6 +66,33 @@ public final class InteropProbe {
         check(ok, () -> what);
     }
 
+    /** The most classes a warm program start may load: none are needed (the JVM's own aside). */
+    private static final long WARM_START_CLASSES = 200;
+
+    /**
+     * A program start, once its code paths are warm, loads (next to) no classes. Building a
+     * function walked its GIR through new reflective accessors, and under the launchers'
+     * {@code CUSTOMIZE_THRESHOLD=-1} (this JVM's too, hostprobe.sh) each one's first call spun a
+     * class: ~9,250 per start of this program, seconds of a loaded host's CPU before {@code main}
+     * (BUG-0392: a lifecycle cell timed out before its state). The count is deterministic: the
+     * same program, run twice.
+     */
+    private static void warmStartLoadsNoClasses() {
+        java.lang.management.ClassLoadingMXBean classes = java.lang.management.ManagementFactory.getClassLoadingMXBean();
+        long[] loaded = new long[1];
+        for (int run = 0; run < 2; run++) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            long before = classes.getTotalLoadedClassCount();
+            try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}).out(out).err(out)
+                    .environment(Map.of()).build()) {
+                c.eval(source);
+            }
+            loaded[0] = classes.getTotalLoadedClassCount() - before;
+            check(out.toString(StandardCharsets.UTF_8).equals("main ran\n"), () -> "a program run: " + out);
+        }
+        check(loaded[0] <= WARM_START_CLASSES, () -> "a warm program start loaded " + loaded[0] + " classes");
+    }
+
     /** Runs {@code r}, which must throw a {@code type}; returns it. */
     private static <E extends Throwable> E expect(Class<E> type, Runnable r, String what) {
         try {
@@ -151,6 +178,7 @@ public final class InteropProbe {
         try (Context c = library(new ByteArrayOutputStream(), Map.of())) {
             check(c.eval(source).getMember("main").getMember("Counter").asLong() == 41, "a library after two exits");
         }
+        warmStartLoadsNoClasses();
         System.err.println("interop probe: " + CHECKS + " checks, seed " + seed);
         System.out.println("interop probe: ok");
     }

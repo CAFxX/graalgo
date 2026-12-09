@@ -500,6 +500,55 @@ public final class CarriersTest {
     }
 
     /**
+     * BUG-0393: a carrier thread the polyglot layer refuses to enter (the context's cancellation
+     * had begun) dies before its loop, of the cancellation (a {@code ThreadDeath}, as Truffle's
+     * is). It must leave the pool, which the outside end stops: else the pool is never gone and
+     * the teardown waits out its whole deadline for a dead thread (10 s per cancelled context in
+     * the lifecycle matrix). Any other failure there is graalgo's: reported (exit 1), and the
+     * pool stops all the same. The factory's threads die before the loop, so the race is forced.
+     * Mutation: no leave for a thread that never ran its loop — the pool is not gone, red.
+     */
+    @SuppressWarnings("removal") // ThreadDeath: what Truffle's cancellation is
+    public void testCarrierRefusedBeforeItsLoopLeavesThePool() throws Exception {
+        for (boolean outside : new boolean[] {true, false}) {
+            List<Thread> created = java.util.Collections.synchronizedList(new ArrayList<>());
+            SchedulerCore s = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS, r -> {
+                Thread t = Thread.ofPlatform().unstarted(() -> {
+                    if (outside) {
+                        throw new ThreadDeath();
+                    }
+                    throw new IllegalStateException("refused");
+                });
+                created.add(t);
+                return t;
+            }, null, true);
+            s.tornDownForTest(() -> outside);
+            s.start();
+            SchedulerCore prev = SchedulerCore.install(s);
+            try {
+                s.spawn(() -> { });
+            } finally {
+                SchedulerCore.install(prev);
+            }
+            List<Thread> snapshot;
+            synchronized (created) {
+                snapshot = new ArrayList<>(created);
+            }
+            assertTrue(!snapshot.isEmpty(), "the spawn started a carrier");
+            for (Thread t : snapshot) {
+                // The handler runs on the dying thread: its effects are visible once it is joined.
+                assertTrue(t.join(java.time.Duration.ofSeconds(20)), "refused carrier ended: " + t);
+            }
+            assertTrue(s.carriersForTest().gone(), "outside=" + outside + ": the pool is gone");
+            assertTrue(s.carriersForTest().aliveCarriers() == 0, "outside=" + outside + ": no carrier counted alive");
+            if (!outside) {
+                assertTrue(s.awaitExit() == 1, "a carrier that failed to start is graalgo's error: exit 1");
+            }
+            assertTrue(s.terminate(60_000).isEmpty(), "outside=" + outside + ": nothing to join");
+        }
+    }
+
+    /**
      * BUG-0055: an unpark that reaches a goroutine after it ended (the waker read its state,
      * then lost the CPU while the goroutine ran to completion and its carrier let go of it)
      * must leave only the permit — no enqueue of a dead goroutine, no dereference of the

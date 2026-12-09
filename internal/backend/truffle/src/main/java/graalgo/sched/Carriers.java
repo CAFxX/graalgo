@@ -390,6 +390,11 @@ final class Carriers implements Procs.MStarter {
             self[0] = t;
             t.setName("graalgo-carrier-" + t.threadId());
             t.setDaemon(true);
+            Thread.UncaughtExceptionHandler outer = t.getUncaughtExceptionHandler();
+            t.setUncaughtExceptionHandler((dead, e) -> {
+                endedBeforeLoop(dead, e);
+                outer.uncaughtException(dead, e);
+            });
             threads.add(t);
             try {
                 t.start();
@@ -457,6 +462,27 @@ final class Carriers implements Procs.MStarter {
             CURRENT.remove();
             leave(self);
         }
+    }
+
+    /**
+     * Carrier thread {@code t} dies of {@code e}. One still registered never ran its loop (whose
+     * end leaves): the polyglot layer refused to enter it — the context's cancellation, hard exit
+     * or close had begun — and threw before the loop. It leaves now, or the pool would never be
+     * {@link #gone} and the teardown would wait out its deadline for a thread that is dead
+     * (BUG-0393). An outside end is the run's end, as on an idle carrier ({@link #idleWait}); any
+     * other failure is graalgo's and is reported, and the pool stops all the same.
+     */
+    private void endedBeforeLoop(Thread t, Throwable e) {
+        synchronized (lifecycle) {
+            if (!threads.contains(t)) {
+                return; // it ran its loop and left
+            }
+        }
+        if (!sched.endedByHost(e)) {
+            sched.reportServiceFailure("carrier start", e);
+        }
+        stopFromTeardown();
+        leave(t);
     }
 
     /** A carrier's loop ends (on thread {@code t}); the stopped pool's last one tells the scheduler. */

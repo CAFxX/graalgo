@@ -437,8 +437,10 @@ final class LifecycleProbe {
         StringBuilder sb = new StringBuilder();
         Thread.getAllStackTraces().forEach((t, st) -> {
             sb.append("  thread ").append(t.getName()).append(' ').append(t.getState()).append('\n');
-            for (int i = 0; i < Math.min(st.length, 12); i++) {
-                sb.append("    at ").append(st[i]).append('\n');
+            // Whole stacks: a carrier's top frames are the JDK's, the goroutine's own are below
+            // them (BUG-0392's dump, cut at 12, hid where the time went).
+            for (StackTraceElement e : st) {
+                sb.append("    at ").append(e).append('\n');
             }
         });
         return sb.toString();

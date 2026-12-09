@@ -490,6 +490,23 @@ public final class NodeFactory {
         return found[0];
     }
 
+    /**
+     * The accessors of a GIR record class's components that can hold records (neither primitive
+     * nor a string), resolved once per class. {@code Class.getRecordComponents} makes new accessor
+     * {@code Method}s on every call, and each new one's first {@code invoke} makes a method handle
+     * that the launchers' {@code CUSTOMIZE_THRESHOLD=-1} customizes at once: a class spun per
+     * component visited, ~9000 per program start (BUG-0392).
+     */
+    private static final ClassValue<java.lang.reflect.Method[]> GIR_CHILDREN = new ClassValue<>() {
+        @Override
+        protected java.lang.reflect.Method[] computeValue(Class<?> type) {
+            return Arrays.stream(type.getRecordComponents())
+                    .filter(c -> !c.getType().isPrimitive() && c.getType() != String.class)
+                    .map(java.lang.reflect.RecordComponent::getAccessor)
+                    .toArray(java.lang.reflect.Method[]::new);
+        }
+    };
+
     /** Every GIR record reachable from {@code o}, not entering nested function bodies. */
     private static void visitGir(Object o, Consumer<Object> f) {
         if (o instanceof Object[] arr) {
@@ -498,13 +515,11 @@ public final class NodeFactory {
             }
         } else if (o instanceof Record rec && !(o instanceof Gir.FuncBody)) {
             f.accept(rec);
-            for (java.lang.reflect.RecordComponent c : rec.getClass().getRecordComponents()) {
-                if (!c.getType().isPrimitive() && c.getType() != String.class) {
-                    try {
-                        visitGir(c.getAccessor().invoke(rec), f);
-                    } catch (ReflectiveOperationException ex) {
-                        throw new IllegalStateException(ex);
-                    }
+            for (java.lang.reflect.Method child : GIR_CHILDREN.get(rec.getClass())) {
+                try {
+                    visitGir(child.invoke(rec), f);
+                } catch (ReflectiveOperationException ex) {
+                    throw new IllegalStateException(ex);
                 }
             }
         }

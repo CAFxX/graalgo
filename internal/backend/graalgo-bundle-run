@@ -33,8 +33,10 @@ done
 # the goroutine then holds its carrier (graalgo.sched.Carriers.tryYield;
 # in thread mode it dies, BUG-0131). 16 MB of stack keeps that rare.
 #
-# -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 (no LambdaForm
-# customization): Truffle's virtual-thread mount hook
+# -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 (no customization
+# counting; but a reflective Method.invoke still customizes its handle, a class
+# spun, on the accessor's first call: no path may make a new Method or handle
+# per call, BUG-0392): Truffle's virtual-thread mount hook
 # (HotSpotThreadLocalHandshake.setPendingFlagForVirtualThread) reads the
 # carrier thread through a MethodHandle (polyglot JDKSupport
 # .currentCarrierThread). The JDK customizes a handle on its 128th inexact
