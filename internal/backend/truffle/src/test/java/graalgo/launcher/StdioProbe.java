@@ -29,7 +29,8 @@ import org.graalvm.polyglot.io.ByteSequence;
  * compiled code included. Nothing may reach this JVM's own descriptors: the probe itself prints
  * one line, and test/m1r/stdio.sh checks that its standard output is exactly that line.
  *
- * <p>Usage: {@code StdioProbe <linked executable> <scratch dir>}.
+ * <p>Usage: {@code StdioProbe <linked executable> <scratch dir> [rerun]}; {@code rerun} runs only
+ * that scenario.
  */
 public final class StdioProbe {
     private StdioProbe() {}
@@ -155,12 +156,19 @@ public final class StdioProbe {
     }
 
     public static void main(String[] args) throws IOException, InterruptedException {
-        if (args.length != 2) {
-            throw new IllegalArgumentException("usage: StdioProbe <linked executable> <scratch dir>");
+        if (args.length != 2 && !(args.length == 3 && args[2].equals("rerun"))) {
+            throw new IllegalArgumentException("usage: StdioProbe <linked executable> <scratch dir> [rerun]");
         }
         exe = args[0];
         source = Source.newBuilder(GoLanguage.ID, ByteSequence.create(BundleMain.readBundle(exe)), exe)
                 .mimeType(GoLanguage.BUNDLE_MIME).buildLiteral();
+        if (args.length == 3) {
+            // The rerun scenario alone: stdio.sh runs it under its planted violation
+            // (graalgo.go.keepStaleRun), where it must fail.
+            rerun();
+            System.out.println("stdio probe: rerun ok");
+            return;
+        }
 
         // Property: any bytes through stdin come back on stdout unchanged (seeded).
         long seed = Long.getLong("graalgo.test.seed", System.nanoTime());

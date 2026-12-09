@@ -222,16 +222,18 @@ public final class GoContext {
     private record Run(graalgo.go.runtime.GoProcess process, Assumption current) {}
 
     /**
-     * The bundle run of this context (package variables, scheduler adapter), or null. Compiled
-     * code whose context is a constant (a single-context engine) folds it, and with it every
-     * final field of the process (the package-variable objects among them): no load chain and no
-     * volatile read on a package-variable access (performance.md §8.10). {@link #newProcess}
-     * invalidates the previous run's assumption, so code that folded that run's process is
-     * discarded before the next run executes (playbook §1 invariant 3). Written only by the eval
-     * thread before the run's first goroutine starts (the scheduler's start publishes it to the
-     * goroutine threads); a host thread calls in through the module object the eval returned.
+     * The bundle run of this context (package variables, scheduler adapter); its process is null
+     * before the first run. Compiled code whose context is a constant (a single-context engine)
+     * folds it, and with it every final field of the process (the package-variable objects among
+     * them): no load chain and no volatile read on a package-variable access (performance.md
+     * §8.10). {@link #newProcess} invalidates the previous run's assumption (the first run that
+     * of the empty one), so code that folded that run's process is discarded before the next run
+     * executes (playbook §1 invariant 3). Written only by the eval thread before the run's first
+     * goroutine starts: the scheduler's start publishes it to the goroutine threads, and a host
+     * thread that calls in (callFromHost, interop) enters the context first, which orders it
+     * after the eval that wrote it.
      */
-    @CompilationFinal private Run run;
+    @CompilationFinal private Run run = new Run(null, Assumption.create("GoContext.process"));
 
     /**
      * The JIT guard's planted violation (test/jit/run_pe_guard.sh): {@link #process} reads
@@ -245,6 +247,12 @@ public final class GoContext {
         return run;
     }
 
+    /**
+     * The stdio probe's planted violation (test/m1r/stdio.sh): a new run leaves the previous
+     * run's assumption valid, so code that folded that run's process survives into the next.
+     */
+    private static final boolean KEEP_STALE_RUN = Boolean.getBoolean("graalgo.go.keepStaleRun");
+
     /** The program's argv ({@code os.Args}): {@code argv[0]} as invoked, then its arguments. */
     public String[] applicationArguments() {
         return env.getApplicationArguments();
@@ -253,12 +261,9 @@ public final class GoContext {
     /** The running bundle's context-level state; only valid while a bundle runs. */
     public graalgo.go.runtime.GoProcess process() {
         Run r = DYNAMIC_PROCESS ? runOutOfLine() : run;
-        if (r == null) {
-            return null;
-        }
-        // Folds away where r is a constant and its run is current; elsewhere (a non-constant
-        // context in compiled code) the process is an ordinary load and nothing was folded.
-        if (CompilerDirectives.isPartialEvaluationConstant(r) && !r.current.isValid()) {
+        // Folds away where r is a constant and its run is current, and makes the compiled code
+        // depend on that; with a non-constant context it is one load and a test.
+        if (CompilerDirectives.inCompiledCode() && !r.current.isValid()) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             return run.process;
         }
@@ -336,7 +341,7 @@ public final class GoContext {
                         absoluteExecutable(executable), stdio);
         Run previous = run;
         run = new Run(p, Assumption.create("GoContext.process"));
-        if (previous != null) {
+        if (!KEEP_STALE_RUN) {
             previous.current.invalidate();
         }
         scheduler = sched;
@@ -354,9 +359,16 @@ public final class GoContext {
     private Object loadLibrary(graalgo.go.loader.Program program, String executable) {
         claimRun(this);
         synchronized (this) {
+            graalgo.go.runtime.GoProcess p;
+            try {
+                p = newProcess(program, executable);
+            } catch (RuntimeException | Error e) {
+                releaseRun(this);
+                throw e;
+            }
             // The first and only run of this context: a library context refuses a second eval.
+            // Set after the run it guards, so a thread that sees it (volatile) sees the run too.
             library = true;
-            graalgo.go.runtime.GoProcess p = newProcess(program, executable);
             if (p.stdio != null) {
                 // A run ended from outside with no call under way: nobody waits for it, and its
                 // children must not go on taking the input and writing to the streams until the
