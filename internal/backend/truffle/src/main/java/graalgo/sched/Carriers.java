@@ -313,6 +313,11 @@ final class Carriers implements Procs.MStarter {
         h.yieldRetryNanos = now + h.yieldBackoffNanos;
     }
 
+    /** Carriers blocked under their goroutines (tests). */
+    int blockedForTest() {
+        return blocked.get();
+    }
+
     /** The calling goroutine's carrier blocks under it (bound wait, system call). */
     void beginBlocking() {
         blocked.incrementAndGet();

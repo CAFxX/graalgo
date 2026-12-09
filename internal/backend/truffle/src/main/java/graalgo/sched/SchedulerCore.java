@@ -511,7 +511,8 @@ public final class SchedulerCore {
      * {@code runtime/debug.SetMaxThreads} (gc's {@code setMaxThreads}): sets the limit on the
      * carriers alive and returns the previous one. A carrier that would exceed it is the
      * program's fatal "thread exhaustion" — goroutines blocked in system or foreign calls each
-     * hold one, as gc's hold an M — and so is a limit set below the carriers alive.
+     * hold one, as gc's hold an M — and so is a limit set below the carriers alive, which the
+     * caller checks next ({@link #overThreadLimit}).
      */
     public int setMaxThreads(int n) {
         int prev;
@@ -519,10 +520,16 @@ public final class SchedulerCore {
             prev = maxThreads;
             maxThreads = n;
         }
-        if (carriers != null) {
-            threadsExhausted(carriers.aliveCarriers()); // the caller goes on; the exit freezes it
-        }
         return prev;
+    }
+
+    /**
+     * Whether the carriers alive exceed the thread limit — then the program dies of it (reported,
+     * exit status 2) and the caller unwinds its goroutine, as gc's {@code setMaxThreads} throws
+     * in {@code checkmcount}.
+     */
+    public boolean overThreadLimit() {
+        return carriers != null && threadsExhausted(carriers.aliveCarriers());
     }
 
     /**
@@ -681,7 +688,17 @@ public final class SchedulerCore {
             }
             h.foreignThread = Thread.currentThread();
         }
-        toForeign(h);
+        try {
+            // After the volatile foreignThread, before the call: terminate() sets terminated, then
+            // scans foreignThread, so either it interrupts this call or this call sees the end.
+            if (terminated) {
+                throw TERMINATED;
+            }
+            toForeign(h);
+        } catch (Throwable t) {
+            abandonForeign(); // the bracket is not left half open
+            throw t;
+        }
         return h.foreignDepth;
     }
 
@@ -844,6 +861,8 @@ public final class SchedulerCore {
      */
     void retaken(P p) {
         if (carriers != null) {
+            // The holder's slow exit (dropRetaken: endBlocking) may run first: the blocked count
+            // then dips for an instant, which only delays a spare carrier's retirement.
             carriers.beginBlocking();
         }
         try {
@@ -1070,7 +1089,9 @@ public final class SchedulerCore {
             return;
         }
         GoroutineHandle w = currentHandle.get();
-        P p = w == null ? null : w.p;
+        // Not the P of a goroutine in a foreign call: the monitor may have retaken it (a view's Go
+        // runtime work there goes through the global queue).
+        P p = w == null || w.inForeign ? null : w.p;
         if (p != null) {
             procs.ready(p, g, HANDOFF);
             if (HANDOFF) {
@@ -1519,7 +1540,9 @@ public final class SchedulerCore {
             }
         }
         GoroutineHandle w = currentHandle.get();
-        P p = w == null ? null : w.p;
+        // Not the P of a goroutine in a foreign call: the monitor may have retaken it (a view's Go
+        // runtime work there goes through the global queue).
+        P p = w == null || w.inForeign ? null : w.p;
         if (p != null) {
             procs.putLocal(p, h);
         } else {
@@ -1746,6 +1769,15 @@ public final class SchedulerCore {
      * host error passes every Go handler), exit status 2. A thread stack that ran out first (the
      * JVM's error: a bound estimated short, thread mode) is named before it.
      */
+    /**
+     * The calling goroutine's Go frames outgrew its stack inside a callback (ADR-0026 §4): Go's
+     * fatal stack overflow, reported now, before the error crosses foreign frames that may catch
+     * it.
+     */
+    public void reportStackOverflow(Throwable end) {
+        recordStackOverflow(currentHandle.get(), end);
+    }
+
     private void recordStackOverflow(GoroutineHandle h, Throwable end) {
         crashCount.incrementAndGet();
         if (!claimFatalReport()) {
@@ -2155,8 +2187,8 @@ public final class SchedulerCore {
     }
 
     /**
-     * The run's end reaches the goroutines blocked in a foreign call (ADR-0026 §4): their threads
-     * are interrupted, so a host call that waits interruptibly ({@code Object.wait}, a lock, a
+     * The run's end reaches the goroutines inside a foreign call (ADR-0026 §4; a callback's
+     * included, which parks or polls there and so unwinds anyway): their threads are interrupted, so a host call that waits interruptibly ({@code Object.wait}, a lock, a
      * queue, a future) ends — as a Java {@code InterruptedException} the program sees as an
      * {@code *Error} — and its goroutine unwinds at its next park. A host call that never
      * returns and ignores interrupts holds its carrier, as a cgo call holds its thread under gc;

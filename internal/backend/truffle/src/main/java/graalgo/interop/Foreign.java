@@ -532,7 +532,7 @@ public final class Foreign {
         Object r;
         try {
             r = classify(sched::endsRun, m, G.current(null), level);
-        } catch (RuntimeException | Error t) {
+        } catch (Throwable t) {
             sched.abandonForeign();
             throw t;
         }

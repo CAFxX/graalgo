@@ -90,43 +90,66 @@ final class GoFunction extends GoValue {
         try {
             r = closure.target().call(GoProcess.NO_CALLER, args);
         } catch (GoPanic panic) {
-            throw crossing(sched, g, level, Crossing.PANIC, panic, new GoPanicException(
+            throw crossing(sched, g, level, Crossing.PANIC, panic, () -> new GoPanicException(
                     () -> render(context, x -> x.panicText(panic)), ToInterop.convert(p.types.emptyInterface, panic.value)));
         } catch (graalgo.runtime.Goexit e) {
-            throw crossing(sched, g, level, Crossing.GOEXIT, e, new GoexitException());
+            throw crossing(sched, g, level, Crossing.GOEXIT, e, GoexitException::new);
+        } catch (StackOverflowError | graalgo.sched.StackExhausted e) {
+            // Go frames outgrew the stack (ADR-0026 §4): Go's fatal stack overflow, reported before
+            // the error passes the foreign frames, which may catch it.
+            sched.reportStackOverflow(e);
+            throw e;
         }
         if (errorLast(sig, p.types)) {
             int n = sig.results.length;
             Object err = n == 1 ? r : ((Object[]) r)[n - 1];
             if (err != null) {
                 Iface e = (Iface) err;
-                throw crossing(sched, g, level, Crossing.ERROR, err, new GoError(
+                throw crossing(sched, g, level, Crossing.ERROR, err, () -> new GoError(
                         () -> render(context, x -> x.errorText(e)), ToInterop.convert(p.types.error, err)));
             }
         }
-        Object out = results(sig, p.types, r);
+        // Back in the foreign part first: a conversion that fails then fails in it, as the
+        // foreign code's own call would.
         sched.returnToForeign();
-        return out;
+        return results(sig, p.types, r);
     }
 
-    /** Records how a callback ended at {@code level}, returns to the foreign part, and gives what to throw. */
+    /**
+     * Returns to the foreign part, then records how a callback ended at {@code level} and gives
+     * what to throw ({@code thrown}, made in the foreign part for the same reason as results).
+     */
     private static GoGuestException crossing(SchedulerCore sched, G g, int level, int kind, Object value,
-            GoGuestException thrown) {
-        Crossing.at(g, level).record(kind, value, thrown);
+            java.util.function.Supplier<GoGuestException> thrown) {
         sched.returnToForeign();
-        return thrown;
+        GoGuestException t = thrown.get();
+        Crossing.at(g, level).record(kind, value, t);
+        return t;
     }
 
     /**
      * A crossing exception's message, rendered by Go code ({@link GoContext#callFromHost}: on the
      * asking thread's goroutine inside its foreign call, or on a goroutine of its own for a host
-     * thread). A thread that runs Go outside a foreign call cannot render it.
+     * thread). Never fails: a message that cannot be rendered — a thread that runs Go outside a
+     * foreign call or is not in the context, a run that ended, an {@code Error} method that
+     * panics or exits its goroutine — says so.
      */
     private static String render(GoContext context, java.util.function.Function<GoProcess, String> text) {
+        if (context.process().scheduler().isExiting()) {
+            return "(message unavailable: the Go program's run ended)";
+        }
         try {
-            return context.callFromHost(null, text);
-        } catch (GoRefusal refused) {
-            return "(message unavailable: " + refused.getMessage() + ")";
+            return context.callFromHost(null, x -> {
+                try {
+                    return text.apply(x);
+                } catch (GoPanic inner) {
+                    return "(message unavailable: panic while printing it)";
+                } catch (graalgo.runtime.Goexit inner) {
+                    return "(message unavailable: runtime.Goexit called while printing it)";
+                }
+            });
+        } catch (RuntimeException e) {
+            return "(message unavailable: " + e.getMessage() + ")";
         }
     }
 

@@ -301,9 +301,12 @@ func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAcce
   - **Goroutine status.** The goroutine is in the system-call status that
     `ioEnter` sets, so the deadlock detector treats it as gc treats a
     goroutine in a cgo call: never asleep.
-  - **Test.** A model test (unit, no Go) runs random interleavings of
-    entry, exit, retake and monitor sleep or wake against a reference
-    model. Every P has exactly one owner, and no exit is lost.
+  - **Test** (`ForeignBracketTest`, unit, no Go): random interleavings
+    of entry, exit and retake against a reference model (printed seed);
+    the same protocol under real concurrency, a holder against a
+    retaking thread, with an ownership token that must always be free
+    for the winner; and the monitor's sleep and wake, repeated. Every P
+    has exactly one owner, no exit is lost, and both outcomes occur.
 - **Nesting.** Brackets nest per goroutine, with a depth and a stack of
   the guests entered. A callback leaves the bracket the way the exit path
   does (the CAS above): it reacquires a P if the P was retaken. Returning
@@ -365,7 +368,7 @@ detaches the panic from its own panic chain while guest frames run, and
 throws an exception into the guest:
 
 - for a panic, a `GoPanicException`;
-- for a Goexit, a `GoexitException` (planned);
+- for a Goexit, a `GoexitException`;
 - for an error, a `GoError`.
 
 The exception's message is rendered lazily: Go's `Error()`/`String()` runs
@@ -774,7 +777,15 @@ Where S3.1b's code departs from the text above, and why:
 - **The run's end** interrupts the thread of every goroutine inside a
   foreign call (`SchedulerCore.terminate`), so an interruptible host wait
   ends; an uninterruptible one keeps its carrier (the known limitation of
-  §4, documented in limitations.md).
+  §4, documented in limitations.md). A bracket entered after the end is
+  refused (the entry reads the end after publishing its thread, the end
+  scans the threads after publishing itself).
+- **A callback's own failures:** its results and crossing exceptions are
+  made after it returned to the foreign part, so a conversion that fails
+  fails there; a stack overflow in its Go frames is reported as Go's fatal
+  one before it crosses the foreign frames (which may catch it).
+- **`SetMaxThreads`** below the carriers alive reports gc's fatal error and
+  unwinds its goroutine, as gc's `checkmcount` throws.
 - **Lazy messages.** The exception a callback's panic or error crosses as
   renders its text only when read (`getMessage`), through
   `GoContext.callFromHost`: on the same goroutine inside a foreign call,

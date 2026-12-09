@@ -253,7 +253,12 @@ final class RuntimeIntrinsics {
      */
     @TruffleBoundary
     static long runtime_setMaxThreads(Node node, long n) {
-        return GoProcess.get(node).scheduler().setMaxThreads((int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, n)));
+        graalgo.sched.SchedulerCore s = GoProcess.get(node).scheduler();
+        int prev = s.setMaxThreads((int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, n)));
+        if (s.overThreadLimit()) {
+            throw new GoProcess.Fatal(); // reported; no deferred call runs (gc throw)
+        }
+        return prev;
     }
 
     /** {@code runtime/debug.setPanicOnFault(bool) bool}: the goroutine's flag, the previous value returned. */

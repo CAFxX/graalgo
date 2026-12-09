@@ -310,3 +310,34 @@ func TestAsFunc(t *testing.T) {
 		t.Errorf("As[func()] of a non-executable: %v, want ErrType", err)
 	}
 }
+
+// panicky is an error whose Error method panics.
+type panicky struct{}
+
+func (panicky) Error() string { panic("no text") }
+
+// TestCallbackErrorText: Java reads the text of a callback's error (an
+// ExecutionException formats its cause) on the calling goroutine, inside
+// the foreign call; an Error method that panics gives a text saying so,
+// never a panic in the Java frames.
+func TestCallbackErrorText(t *testing.T) {
+	t.Parallel()
+	must := checker(t)
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{errCallback, errCallback.Error()},
+		{panicky{}, "message unavailable"},
+	} {
+		task := must(class(t, "java.util.concurrent.FutureTask").New(func() (any, error) { return nil, c.err }))
+		if _, err := task.Invoke("run"); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		_, err := task.Invoke("get")
+		var e *polyglot.Error
+		if !errors.As(err, &e) || e.Type != "java.util.concurrent.ExecutionException" || !strings.Contains(e.Message, c.want) {
+			t.Errorf("get: %v, want an ExecutionException whose message has %q", err, c.want)
+		}
+	}
+}

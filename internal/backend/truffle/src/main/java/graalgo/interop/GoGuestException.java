@@ -1,5 +1,6 @@
 package graalgo.interop;
 
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage;
 import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.interop.InteropLibrary;
@@ -39,6 +40,7 @@ abstract class GoGuestException extends AbstractTruffleException {
     }
 
     @Override
+    @TruffleBoundary
     public final String getMessage() {
         if (render == null) {
             return super.getMessage();
@@ -62,6 +64,7 @@ abstract class GoGuestException extends AbstractTruffleException {
     }
 
     @ExportMessage
+    @TruffleBoundary
     Object toDisplayString(@SuppressWarnings("unused") boolean allowSideEffects) {
         return getMessage();
     }

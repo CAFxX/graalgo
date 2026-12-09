@@ -147,8 +147,68 @@ public final class ForeignBracketTest {
     }
 
     /**
-     * A short foreign call keeps its P: no retake, no hand-off, the same P before and after
-     * (the monitor is off, so the property is not at the mercy of the OS scheduler).
+     * The same protocol under real concurrency: a holder thread enters and exits foreign calls
+     * (spinning a random while in them) against a monitor thread that retakes whatever word it
+     * reads, and hands a retaken P back the way the scheduler does (the holder waits for it, as
+     * its slow exit does). Every winner of a claim takes the ownership token, which must be free:
+     * at no time do two threads own the P. Both outcomes must occur many times (not vacuous).
+     */
+    public void testRetakeProtocolConcurrent() throws Exception {
+        P p = new P(0);
+        AtomicReference<Thread> owner = new AtomicReference<>();
+        Semaphore handBack = new Semaphore(0);
+        AtomicInteger retakes = new AtomicInteger();
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread monitor = Thread.ofPlatform().start(() -> {
+            Thread me = Thread.currentThread();
+            while (!done.get()) {
+                long seq = p.foreignSeq();
+                if (seq != 0 && p.claimForeign(seq)) {
+                    if (!owner.compareAndSet(null, me)) {
+                        failed.compareAndSet(null, new AssertionError("a retake won a P that " + owner.get() + " owns"));
+                        return;
+                    }
+                    retakes.incrementAndGet();
+                    owner.set(null);
+                    handBack.release(); // the P goes back to the holder, its next owner
+                }
+            }
+        });
+        Random r = new Random(SEED);
+        Thread me = Thread.currentThread();
+        owner.set(me);
+        int exits = 0;
+        try {
+            for (int i = 0; i < 2_000_000 && (exits < 1_000 || retakes.get() < 1_000) && failed.get() == null; i++) {
+                check(owner.compareAndSet(me, null), "the holder entered a call without owning its P");
+                long seq = p.publishForeign(i);
+                for (int spin = r.nextInt(64); spin > 0; spin--) {
+                    Thread.onSpinWait();
+                }
+                if (p.claimForeign(seq)) {
+                    exits++;
+                } else {
+                    check(handBack.tryAcquire(TIMEOUT_SECONDS, TimeUnit.SECONDS), "a retaken P never came back");
+                }
+                check(owner.compareAndSet(null, me), "the holder took back a P that " + owner.get() + " owns");
+            }
+        } finally {
+            done.set(true);
+            monitor.join();
+        }
+        if (failed.get() != null) {
+            throw new AssertionError(failed.get());
+        }
+        check(exits >= 1_000 && retakes.get() >= 1_000, "seed " + SEED + ": exits " + exits + ", retakes "
+                + retakes.get() + " (one outcome never occurred: vacuous)");
+    }
+
+    /**
+     * A short foreign call keeps its P (the cost proxy of ADR-0026's test strategy): through the
+     * foreign part the P stays the goroutine's, published as foreign, and the carrier is not
+     * counted blocked — no hand-off and no spare carrier, which the eager {@code ioEnter} it
+     * replaced paid on every call. The monitor is off, so nothing but the bracket acts on the P.
      */
     public void testShortCallKeepsItsP() throws Exception {
         for (boolean carrier : new boolean[] {true, false}) {
@@ -161,13 +221,16 @@ public final class ForeignBracketTest {
                     for (int i = 0; i < 10_000; i++) {
                         check(s.enterForeign() == 1, "level 1");
                         check(h.inForeign && h.status() == GoroutineHandle.SYSCALL, "in the foreign part");
+                        check(h.p == before && before.foreignSeq() == h.foreignSeq && h.foreignSeq != 0,
+                                "the P is not the call's");
+                        check(!carrier || s.carriersForTest().blockedForTest() == 0, "the carrier counts as blocked");
                         s.exitForeign();
                         check(!h.inForeign && h.foreignDepth == 0 && h.status() == GoroutineHandle.RUNNING,
                                 "back in Go");
+                        check(before.foreignSeq() == 0, "the P is still foreign");
                     }
                     check(h.p == before, "the P changed");
                 });
-                check(stat(s, "retakes") == 0 && stat(s, "slowExits") == 0, "hand-offs: " + s.foreignStats());
             } finally {
                 s.terminate(5_000);
             }
@@ -405,6 +468,12 @@ public final class ForeignBracketTest {
                 }
                 check(callbacks.get() > 0, "no callback ran");
                 check(s.procs().maxHeld() <= 2, "Ps held: " + s.procs().maxHeld() + " > GOMAXPROCS 2");
+                // Quiescent: every P back (none lost to a retake) and every blocked carrier
+                // counted back (retake, slow exit and abandon balance).
+                awaitTrue(() -> s.procs().held() == 0, "every P idle");
+                if (carrier) {
+                    awaitTrue(() -> s.carriersForTest().blockedForTest() == 0, "no carrier counted blocked");
+                }
             } finally {
                 s.terminate(5_000);
             }
@@ -495,7 +564,10 @@ public final class ForeignBracketTest {
         try {
             onGoroutine(t, () -> { });
             check(t.carriersForTest().aliveCarriers() >= 1, "a carrier");
+            t.setMaxThreads(1_000);
+            check(!t.overThreadLimit() && !t.exitRequested().isDone(), "a limit above the carriers alive");
             t.setMaxThreads(0);
+            check(t.overThreadLimit(), "a limit below the carriers alive is not exceeded");
             check(t.exitRequested().get(TIMEOUT_SECONDS, TimeUnit.SECONDS) == 2, "a limit below the carriers alive");
         } finally {
             t.terminate(5_000);
