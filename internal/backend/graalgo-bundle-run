@@ -59,6 +59,11 @@ done
 # part of the runtime's correctness, and an embedder must not copy them.
 # EXTRA_CLASSPATH goes after the runtime's: an embedder cannot shadow a runtime
 # class, and an archive of the runtime's class path still maps.
+# `--capabilities LIST` (first, from the launcher stub of a program whose bundle
+# records capabilities, ADR-0026 §2): with `polyglot`, every guest language
+# installed under truffle/lib/guest/<language id>/ joins the class path, and
+# -Dgraalgo.guests names them (graalgo.launcher.GoPolyglot permits them). A
+# program without capabilities starts exactly as one that never had them.
 # A JVM that runs Go programs as its process takes their signals as gc does
 # (graalgo.syscall.Signals). Bash cannot block signals (and unblocks SIGCHLD),
 # so such a JVM is started by the launcher stub at the front of a linked program,
@@ -67,6 +72,26 @@ done
 # the program's own, or for a batch that of its first program. An embedding host
 # (--host) keeps the JVM's own signals.
 STUB_NAME=graalgo-stub:jvm
+GUEST_FLAGS=()
+if [ "${1-}" = --capabilities ]; then
+  [ $# -ge 2 ] || { echo "usage: graalgo-bundle-run --capabilities LIST EXECUTABLE ARGV0 [args...]" >&2; exit 2; }
+  case ",$2," in
+    *,polyglot,*)
+      GUESTS=
+      for dir in "$HERE"/truffle/lib/guest/*/; do
+        [ -d "$dir" ] || continue
+        found=
+        for jar in "$dir"*.jar; do
+          [ -e "$jar" ] || continue
+          CP="$CP:$jar"
+          found=1
+        done
+        [ -z "$found" ] || GUESTS="${GUESTS:+$GUESTS,}$(basename -- "$dir")"
+      done
+      GUEST_FLAGS=("-Dgraalgo.guests=$GUESTS") ;;
+  esac
+  shift 2
+fi
 # A stub that does not know the name runs its program instead, and so comes
 # back here with the name as the program's argv[0]: refuse, do not loop. (One
 # that records an older runner runs on that one: rebuild such programs.)
@@ -116,5 +141,5 @@ fi
 exec "${START[@]}" "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData -XX:G1HeapRegionSize=32m \
   -Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1 ${GRAALGO_JAVA_OPTS:-} \
   --sun-misc-unsafe-memory-access=allow "${SR[@]}" \
-  -Djava.io.tmpdir="${TMPDIR:-/tmp}" \
+  -Djava.io.tmpdir="${TMPDIR:-/tmp}" "${GUEST_FLAGS[@]}" \
   -cp "$CP" "$MAIN" "$@"

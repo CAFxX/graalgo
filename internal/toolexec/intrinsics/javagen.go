@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -50,6 +51,12 @@ func (t *Table) Java() string {
 	p("    private IntrinsicTable() {}\n\n")
 	p("    public static final int VERSION = %d;\n", t.Version)
 	p("    public static final String HASH = \"%x\";\n\n", t.Hash[:])
+	quoted := make([]string, len(Capabilities))
+	for i, c := range Capabilities {
+		quoted[i] = strconv.Quote(c)
+	}
+	p("    /** The capabilities a registry entry may carry (ADR-0026 §2), sorted. */\n")
+	p("    public static final java.util.List<String> CAPABILITIES = java.util.List.of(%s);\n\n", strings.Join(quoted, ", "))
 	p("    /** The root node implementing {@code symbol}, or null if it is not registered. */\n")
 	p("    public static RootNode root(GoLanguage language, String symbol) {\n")
 	p("        switch (symbol) {\n")

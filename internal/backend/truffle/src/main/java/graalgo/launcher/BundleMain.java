@@ -38,8 +38,15 @@ public final class BundleMain {
         SchedulerCore.ownProcess();
         Signals.ownProcess();
         int status;
+        java.util.List<String> capabilities;
+        try {
+            capabilities = graalgo.go.loader.Program.capabilities(bundle);
+        } catch (IllegalArgumentException e) {
+            fail("graalgo: " + args[0] + ": " + e.getMessage());
+            return;
+        }
         try (Context context = GoPolyglot.newContext(gomaxprocs(),
-                java.util.Arrays.copyOfRange(args, 1, args.length))) {
+                java.util.Arrays.copyOfRange(args, 1, args.length), capabilities)) {
             Source source = Source.newBuilder(GoLanguage.ID, ByteSequence.create(bundle), args[0])
                     .mimeType(GoLanguage.BUNDLE_MIME).buildLiteral();
             status = context.eval(source).asInt();

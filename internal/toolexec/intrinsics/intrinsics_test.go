@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -72,10 +73,37 @@ func TestParseErrors(t *testing.T) {
 		"version 1\nintrinsic a.F C int\n":                                "not a function type key",
 		"version 1\nintrinsic a.F 9C func()\n":                            "not a Java identifier",
 		"version 1\nbogus a.F C func()\n":                                 "unknown declaration",
+		"version 1\nintrinsic a.F C func() @nope\n":                       "unknown capability @nope",
+		"version 1\nreplace a.F C func() @java\n":                         "carries no capability",
+		"version 1\nintrinsic a.F C @java\n":                              "want `intrinsic SYMBOL CLASS SIGNATURE [@CAPABILITY]`",
 	} {
 		if _, err := Parse(text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Parse(%q) = %v, want error containing %q", text, err, want)
 		}
+	}
+}
+
+// A capability tag is the entry's last field, never part of its signature,
+// and the hash covers it: a bundle linked against other grants is refused.
+func TestCapability(t *testing.T) {
+	tab, err := Parse("version 1\nintrinsic a.F C func(int) (string, bool) @polyglot # x\nmethod a.T.M C func() @java\nintrinsic a.G C func()\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sym, want := range map[string]string{"a.F": "polyglot", "a.T.M": "java", "a.G": ""} {
+		if e, _ := tab.Lookup(sym); e.Capability != want || strings.Contains(e.Sig, "@") {
+			t.Errorf("%s: capability %q, signature %q; want %q", sym, e.Capability, e.Sig, want)
+		}
+	}
+	other, err := Parse("version 1\nintrinsic a.F C func(int) (string, bool) @java\nmethod a.T.M C func() @java\nintrinsic a.G C func()\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Hash == tab.Hash {
+		t.Errorf("the registry hash does not cover the capability")
+	}
+	if !slices.IsSorted(Capabilities) || !strings.Contains(tab.Java(), `CAPABILITIES = java.util.List.of("java", "polyglot");`) {
+		t.Errorf("Capabilities %q unsorted or not generated", Capabilities)
 	}
 }
 

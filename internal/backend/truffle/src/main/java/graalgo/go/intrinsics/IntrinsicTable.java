@@ -17,7 +17,10 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "b0b6c6210fdc6266";
+    public static final String HASH = "d438572f809dd9ae";
+
+    /** The capabilities a registry entry may carry (ADR-0026 §2), sorted. */
+    public static final java.util.List<String> CAPABILITIES = java.util.List.of("java", "polyglot");
 
     /** The root node implementing {@code symbol}, or null if it is not registered. */
     public static RootNode root(GoLanguage language, String symbol) {

@@ -35,8 +35,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * body and without a binding was unreachable at link time; calling it is the linker's
  * "undefined" error, at run time.
  *
- * <p>Bundle wire format ({@code internal/toolexec/bundle}): {@code "GGBN" | version | runner |
- * main package | count | x* | modinfo | goroot | resolution | count | (import path | GIR)*} with
+ * <p>Bundle wire format ({@code internal/toolexec/bundle}): {@code "GGBN" | version | count |
+ * capability* | runner | main package | count | x* | modinfo | goroot | resolution | count |
+ * (import path | GIR)*} with
  * {@code resolution := registry version | registry hash | count | (package | name | intrinsic |
  * target package | target name)* | count | (package | name | target package | target name)*},
  * unsigned varints and length-prefixed bytes.
@@ -75,18 +76,42 @@ public final class Program {
         return godebugDefault;
     }
 
-    /** Decodes a bundle; function bodies stay undecoded. */
-    public static Program load(GoLanguage language, byte[] bundle) {
-        Program p = new Program(language);
-        int[] pos = {0};
+    /** The bundle format version this runtime reads ({@code internal/toolexec/bundle}). */
+    private static final long BUNDLE_VERSION = 5;
+
+    /**
+     * The capabilities a bundle records (ADR-0026 §2: the capability tags of the registry entries
+     * its link bound, sorted), read from its front without decoding the rest: what a standalone
+     * launch grants the program ({@code graalgo.launcher.GoPolyglot}).
+     *
+     * @throws IllegalArgumentException not a bundle this runtime reads
+     */
+    public static List<String> capabilities(byte[] bundle) {
+        return header(bundle, new int[1]);
+    }
+
+    /** Checks the magic and version, and reads the capabilities; {@code pos} ends past them. */
+    private static List<String> header(byte[] bundle, int[] pos) {
         if (bundle.length < 4 || bundle[0] != 'G' || bundle[1] != 'G' || bundle[2] != 'B' || bundle[3] != 'N') {
             throw new IllegalArgumentException("not a graalgo bundle (bad magic)");
         }
         pos[0] = 4;
         long version = uvarint(bundle, pos);
-        if (version != 4) {
-            throw new IllegalArgumentException("bundle version " + version + ", this runtime reads 4");
+        if (version != BUNDLE_VERSION) {
+            throw new IllegalArgumentException("bundle version " + version + ", this runtime reads " + BUNDLE_VERSION);
         }
+        List<String> caps = new ArrayList<>();
+        for (long n = uvarint(bundle, pos); n > 0; n--) {
+            caps.add(string(bundle, pos));
+        }
+        return List.copyOf(caps);
+    }
+
+    /** Decodes a bundle; function bodies stay undecoded. */
+    public static Program load(GoLanguage language, byte[] bundle) {
+        Program p = new Program(language);
+        int[] pos = {0};
+        header(bundle, pos);
         bytes(bundle, pos);
         String mainPath = new String(bytes(bundle, pos), StandardCharsets.UTF_8);
         // link -X settings: the link applied them to the packages' initializers (toolexec-design

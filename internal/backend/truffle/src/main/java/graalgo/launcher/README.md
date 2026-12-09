@@ -14,7 +14,11 @@ The embeddings that run a linked program (a bundle) on the JVM.
   protocol are in its javadoc. Its planted hazards:
   [test/m1r/batch.sh](../../../../../../../../test/m1r/batch.sh).
 - `GoPolyglot` — how both build a context; embedders that change streams or
-  tools start from its builder. `BundleMain.readBundle` is the public way to
+  tools start from its builder. A standalone program gets the interop grants
+  its bundle's capabilities name, nothing more (ADR-0026 §7: `polyglot` —
+  guest languages and the polyglot bindings; `java` — host class lookup by
+  package allow-list, `java`/`javax` plus `-Dgraalgo.hostClasses=`, and
+  public host access without method scoping). `BundleMain.readBundle` is the public way to
   the bundle of a linked executable (an `IOException` for a malformed one);
   `graalgo-bundle-run --classpath` / `--host` compile and run an embedder
   against the runtime with its JVM flags

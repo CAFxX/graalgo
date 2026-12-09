@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -56,8 +57,15 @@ func main() {
 	}
 	// The runner receives the executable (it locates the bundle through
 	// the trailer) followed by the program's own argv, argv[0] as this
-	// process was invoked included: os.Args of the Go program.
-	argv := append([]string{runner, exe}, os.Args...)
+	// process was invoked included: os.Args of the Go program. A program
+	// whose bundle records capabilities (ADR-0026 §2) has them named first:
+	// the class path is fixed at the JVM's start, so the runner adds the
+	// guest jars for `polyglot`. Without capabilities the argv is as it was.
+	argv := []string{runner}
+	if caps := b.Resolution.Capabilities; len(caps) > 0 {
+		argv = append(argv, "--capabilities", strings.Join(caps, ","))
+	}
+	argv = append(append(argv, exe), os.Args...)
 	fatal(syscall.Exec(runner, argv, os.Environ()))
 }
 

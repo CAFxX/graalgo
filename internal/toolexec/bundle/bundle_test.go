@@ -20,7 +20,8 @@ func TestRoundTripThroughExecutable(t *testing.T) {
 				{Pkg: "main", Name: "now", Intrinsic: "runtime.nanotime"},
 				{Pkg: "sync", Name: "runtime_Semacquire", TargetPkg: "runtime", TargetName: "sync_runtime_Semacquire"},
 			},
-			Vars: []VarAlias{{Pkg: "math/bits", Name: "overflowError", TargetPkg: "runtime", TargetName: "overflowError"}},
+			Vars:         []VarAlias{{Pkg: "math/bits", Name: "overflowError", TargetPkg: "runtime", TargetName: "overflowError"}},
+			Capabilities: []string{"java", "polyglot"},
 		},
 		Packages: []Package{
 			{ImportPath: "example.com/m/lib", IR: []byte{1, 2, 3}},
@@ -47,6 +48,20 @@ func TestRoundTripThroughExecutable(t *testing.T) {
 		got.Packages[0].ImportPath != "example.com/m/lib" || !reflect.DeepEqual(got.Packages[0].IR, []byte{1, 2, 3}) ||
 		got.Packages[1].ImportPath != "main" || len(got.Packages[1].IR) != 0 {
 		t.Fatalf("round trip mismatch: %+v", got)
+	}
+}
+
+// The capabilities lead the bundle, right after its version: a launcher
+// reads them without decoding the rest (graalgo.launcher.BundleMain).
+func TestCapabilitiesFirst(t *testing.T) {
+	enc := Encode(&Bundle{Runner: "r", Main: "main", Resolution: Resolution{Capabilities: []string{"polyglot"}}})
+	want := append([]byte(bundleMagic), version, 1, byte(len("polyglot")))
+	want = append(want, "polyglot"...)
+	if !reflect.DeepEqual(enc[:len(want)], want) {
+		t.Errorf("bundle starts % x, want % x", enc[:len(want)], want)
+	}
+	if got, err := Decode(Encode(&Bundle{Runner: "r"})); err != nil || got.Resolution.Capabilities != nil {
+		t.Errorf("no capabilities: %v, %v", got.Resolution.Capabilities, err)
 	}
 }
 

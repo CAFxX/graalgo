@@ -561,7 +561,10 @@ output := ELF launcher stub (prebuilt, static, gc-compiled)
           | bundle
           | trailer (bundle offset, length, "GGB1")
 bundle := manifest | per-package GIR files, concatenated, uncompressed
-          (as built: bundle/ format version 4 carries runner, main package,
+          (as built: bundle/ format version 5 carries, first, the
+          capabilities of the registry entries the link bound (ADR-0026
+          §2: what a standalone launch grants, and whether the guest jars
+          join the class path), then runner, main package,
           the link -X settings, the main module's modinfo, the link's
           GOROOT (cmd/link's "$GOROOT" expansion in std file names,
           BUG-0190), the resolved table and the package table)

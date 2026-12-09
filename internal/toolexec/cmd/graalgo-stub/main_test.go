@@ -90,6 +90,20 @@ func TestLaunchChain(t *testing.T) {
 	}
 
 	write(t, filepath.Join(dir, "manifest"), []byte("1\t"+dir+"\t./prog\t/dev/null\n"))
+	// A program with capabilities, on a copy of the runner whose installation
+	// has a guest language (ADR-0026 §2).
+	inst := filepath.Join(dir, "inst/graalgo-bundle-run")
+	if data, err := os.ReadFile(runner); err != nil {
+		t.Fatal(err)
+	} else {
+		write(t, inst, data)
+	}
+	write(t, filepath.Join(dir, "inst/truffle/lib/guest/js/js-language.jar"), nil)
+	write(t, filepath.Join(dir, "inst/truffle/lib/guest/empty/README"), nil)
+	polyglotProg := filepath.Join(dir, "polyglot-prog")
+	write(t, polyglotProg, linkedWith(t, stub, inst, []string{"java", "polyglot"}))
+	javaProg := filepath.Join(dir, "java-prog")
+	write(t, javaProg, linkedWith(t, stub, inst, []string{"java"}))
 	write(t, filepath.Join(dir, "empty"), nil)
 	// A relative path that bash's exec would read as an option.
 	write(t, filepath.Join(dir, "-out/prog"), linked(t, stub, runner))
@@ -105,10 +119,33 @@ func TestLaunchChain(t *testing.T) {
 			[]string{"graalgo.launcher.BundleMain", "-out/prog", "invoked-as"}},
 		"runner with a batch": {[]string{runner, "--batch", filepath.Join(dir, "manifest"), "results"},
 			[]string{"graalgo.launcher.BundleBatchMain", filepath.Join(dir, "manifest"), "results"}},
+		"program with polyglot": {[]string{polyglotProg, "a"},
+			[]string{"-cp", "<cp>", "graalgo.launcher.BundleMain", polyglotProg, polyglotProg, "a"}},
+		"program with java only": {[]string{javaProg, "a"},
+			[]string{"-cp", "<cp>", "graalgo.launcher.BundleMain", javaProg, javaProg, "a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			checkOwn(t, run(t, tc.argv...), tc.tail...)
+			l := run(t, tc.argv...)
+			// The guest jars and the guest list come with `polyglot` only; a
+			// program without it starts exactly as before.
+			guestJar := filepath.Join(dir, "inst/truffle/lib/guest/js/js-language.jar")
+			var cp string
+			for i, a := range l.args {
+				if a == "-cp" && i+1 < len(l.args) {
+					cp = l.args[i+1]
+					l.args[i+1] = "<cp>"
+				}
+			}
+			polyglot := name == "program with polyglot"
+			if strings.Contains(cp, guestJar) != polyglot || slices.Contains(l.args, "-Dgraalgo.guests=js") != polyglot ||
+				(!polyglot && slices.ContainsFunc(l.args, func(a string) bool { return strings.HasPrefix(a, "-Dgraalgo.guests") })) {
+				t.Errorf("class path %q, arguments %q", cp, l.args)
+			}
+			if !strings.HasPrefix(name, "program with") {
+				tc.tail = append([]string{"-cp", "<cp>"}, tc.tail...)
+			}
+			checkOwn(t, l, tc.tail...)
 		})
 	}
 	t.Run("embedding host", func(t *testing.T) {
@@ -124,9 +161,10 @@ func TestLaunchChain(t *testing.T) {
 		argv []string
 		want string
 	}{
-		"runner alone":      {[]string{runner}, "usage:"},
-		"an empty batch":    {[]string{runner, "--batch", filepath.Join(dir, "empty"), "results"}, "usage:"},
-		"a stub of another": {[]string{runner, prog, jvmStubName, "java"}, "rebuild it"},
+		"runner alone":       {[]string{runner}, "usage:"},
+		"an empty batch":     {[]string{runner, "--batch", filepath.Join(dir, "empty"), "results"}, "usage:"},
+		"a stub of another":  {[]string{runner, prog, jvmStubName, "java"}, "rebuild it"},
+		"capabilities alone": {[]string{runner, "--capabilities"}, "usage:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -151,11 +189,17 @@ func TestLaunchChain(t *testing.T) {
 // linked is stub with a bundle appended, as graalgo-tool link writes it.
 func linked(t *testing.T, stub, runner string) []byte {
 	t.Helper()
+	return linkedWith(t, stub, runner, nil)
+}
+
+// linkedWith is linked, the bundle recording capabilities.
+func linkedWith(t *testing.T, stub, runner string, capabilities []string) []byte {
+	t.Helper()
 	front, err := os.ReadFile(stub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enc := bundle.Encode(&bundle.Bundle{Runner: runner, Main: "main"})
+	enc := bundle.Encode(&bundle.Bundle{Runner: runner, Main: "main", Resolution: bundle.Resolution{Capabilities: capabilities}})
 	return append(append(front, enc...), bundle.Trailer(int64(len(front)), int64(len(enc)))...)
 }
 

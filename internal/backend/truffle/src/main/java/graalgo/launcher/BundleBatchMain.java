@@ -141,7 +141,13 @@ public final class BundleBatchMain {
         for (int i = 0; i < e.args().size(); i++) {
             argv[i + 1] = e.args().get(i);
         }
-        Context context = GoPolyglot.newContext(BundleMain.gomaxprocs(), argv);
+        java.util.List<String> capabilities;
+        try {
+            capabilities = graalgo.go.loader.Program.capabilities(bundle);
+        } catch (IllegalArgumentException ex) {
+            return internalError(ex);
+        }
+        Context context = GoPolyglot.newContext(BundleMain.gomaxprocs(), argv, capabilities);
         AtomicBoolean timedOut = new AtomicBoolean();
         CountDownLatch done = new CountDownLatch(1);
         Thread watchdog = Thread.ofPlatform().daemon().name("batch-watchdog").start(() -> {

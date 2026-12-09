@@ -14,6 +14,11 @@ mask the program was started with
 neither the block nor keep one (it unblocks SIGCHLD), and `env
 --block-signal` needs coreutils 8.31.
 
+A bundle that records capabilities (ADR-0026 §2: `polyglot`, `java`) has
+them passed first, `--capabilities LIST`: the runner adds the installed guest
+languages' jars to the class path for `polyglot` (the class path is fixed at
+the JVM's start). A program without capabilities is exec'd exactly as before.
+
 **Not here:** the bundle format ([../../bundle/](../../bundle/)).
 
 **Test:** `go test ./cmd/graalgo-stub` (the launch chain through the runner,

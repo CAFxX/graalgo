@@ -13,6 +13,7 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +41,19 @@ type Entry struct {
 	// `# TEMPORARY (BUG-NNNN)`: a stop-gap that bug retires. Not part of
 	// the registry hash.
 	Temporary string
+	// Capability is the capability a program that links the entry needs
+	// from its standalone launch (one of Capabilities), or "" (ADR-0026 §2:
+	// the launcher grants access and adds guest jars by capability, never
+	// by package name).
+	Capability string
 }
+
+// Capabilities are the capabilities an entry may carry, sorted:
+// `polyglot` (the embedder's polyglot bindings and guest languages,
+// graalgo/polyglot) and `java` (host class lookup and host access,
+// graalgo/java). graalgo.launcher.GoPolyglot grants each; a test there holds
+// it to the generated IntrinsicTable.CAPABILITIES.
+var Capabilities = []string{"java", "polyglot"}
 
 // temporaryRE is the marker of a temporary entry in a trailing comment.
 var temporaryRE = regexp.MustCompile(`^\s*TEMPORARY \((BUG-[0-9]{4})\)\s*$`)
@@ -114,10 +127,21 @@ func Parse(text string) (*Table, error) {
 			}
 			t.Version = v
 		case "intrinsic", "replace", "method":
-			if len(f) < 4 {
-				return nil, fail("want `%s SYMBOL CLASS SIGNATURE`", f[0])
+			capability := ""
+			if last := f[len(f)-1]; strings.HasPrefix(last, "@") {
+				capability, f = last[1:], f[:len(f)-1]
+				if !slices.Contains(Capabilities, capability) {
+					return nil, fail("unknown capability @%s (known: %s)", capability, strings.Join(Capabilities, ", "))
+				}
+				if f[0] == "replace" {
+					return nil, fail("a replace entry takes the place of a Go body any program may link: it carries no capability")
+				}
 			}
-			e := Entry{Symbol: f[1], Class: f[2], Sig: strings.Join(f[3:], " "), Replace: f[0] == "replace", Method: f[0] == "method", Temporary: temporary}
+			if len(f) < 4 {
+				return nil, fail("want `%s SYMBOL CLASS SIGNATURE [@CAPABILITY]`", f[0])
+			}
+			e := Entry{Symbol: f[1], Class: f[2], Sig: strings.Join(f[3:], " "), Replace: f[0] == "replace", Method: f[0] == "method",
+				Temporary: temporary, Capability: capability}
 			if !strings.Contains(e.Symbol, ".") {
 				return nil, fail("symbol %q has no package", e.Symbol)
 			}
@@ -152,7 +176,7 @@ func Parse(text string) (*Table, error) {
 	fmt.Fprintf(h, "version %d\n", t.Version)
 	for i, e := range t.Entries {
 		t.bySym[e.Symbol] = i
-		fmt.Fprintf(h, "%q %q %q %v %v\n", e.Symbol, e.Class, e.Sig, e.Replace, e.Method)
+		fmt.Fprintf(h, "%q %q %q %v %v %q\n", e.Symbol, e.Class, e.Sig, e.Replace, e.Method, e.Capability)
 	}
 	copy(t.Hash[:], h.Sum(nil))
 	return t, nil

@@ -6,8 +6,10 @@
 //
 //	stub ELF | bundle | trailer
 //	trailer := bundle offset (8 bytes LE) | bundle length (8 bytes LE) | "GGB1"
-//	bundle  := "GGBN" | version | runner | main package | count | x* | modinfo
-//	           | goroot | resolution | count | package*
+//	bundle  := "GGBN" | version | count | capability* | runner | main package
+//	           | count | x* | modinfo | goroot | resolution | count | package*
+//	capability := a capability of the resolution (intrinsics.Capabilities),
+//	           first so that a launcher reads it without decoding the rest
 //	x       := "importpath.name=value" (a link -X setting)
 //	resolution := registry version | registry hash | count | func* | count | var*
 //	func    := package | name | intrinsic | target package | target name
@@ -29,7 +31,7 @@ import (
 const (
 	bundleMagic  = "GGBN"
 	trailerMagic = "GGB1"
-	version      = 4
+	version      = 5
 	trailerLen   = 8 + 8 + len(trailerMagic)
 )
 
@@ -74,6 +76,11 @@ type Resolution struct {
 	// the link resolved against; the runtime refuses any other.
 	RegistryVersion uint64
 	RegistryHash    string
+	// Capabilities are the capability tags of the registry entries the link
+	// bound, sorted and distinct (ADR-0026 §2): what a standalone launch
+	// grants the program, and whether the guest jars join its class path.
+	// Encoded at the front of the bundle.
+	Capabilities []string
 	// Funcs binds functions that are not their own Go body; Vars are the
 	// variables that share another variable's storage. Both are sorted by
 	// (Pkg, Name).
@@ -101,6 +108,10 @@ type VarAlias struct {
 func Encode(b *Bundle) []byte {
 	out := []byte(bundleMagic)
 	out = binary.AppendUvarint(out, version)
+	out = binary.AppendUvarint(out, uint64(len(b.Resolution.Capabilities)))
+	for _, c := range b.Resolution.Capabilities {
+		out = appendBytes(out, []byte(c))
+	}
 	out = appendBytes(out, []byte(b.Runner))
 	out = appendBytes(out, []byte(b.Main))
 	out = binary.AppendUvarint(out, uint64(len(b.X)))
@@ -198,7 +209,12 @@ func Decode(data []byte) (*Bundle, error) {
 	if v := d.uvarint(); d.err == nil && v != version {
 		return nil, fmt.Errorf("bundle: unsupported version %d (this build reads %d)", v, version)
 	}
-	b := &Bundle{Runner: string(d.bytes()), Main: string(d.bytes())}
+	b := &Bundle{}
+	nc := d.uvarint()
+	for i := uint64(0); i < nc && d.err == nil; i++ {
+		b.Resolution.Capabilities = append(b.Resolution.Capabilities, string(d.bytes()))
+	}
+	b.Runner, b.Main = string(d.bytes()), string(d.bytes())
 	nx := d.uvarint()
 	for i := uint64(0); i < nx && d.err == nil; i++ {
 		b.X = append(b.X, string(d.bytes()))

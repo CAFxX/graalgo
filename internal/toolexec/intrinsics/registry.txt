@@ -37,6 +37,14 @@
 #       receiver, an Object, before the arguments. The linker refuses a
 #       function bound to a `method` entry and a method bound to another.
 #
+# An `intrinsic` or `method` declaration may end with `@CAPABILITY`, one of
+# `polyglot` or `java` (ADR-0026 §2): the linker records the capabilities of
+# the entries a program links in its bundle, and the standalone launch grants
+# the program only those (graalgo.launcher.GoPolyglot) and adds the guest
+# jars only for `polyglot` (graalgo-stub, graalgo-bundle-run). A program that
+# links no such entry starts exactly as one that never could. Nothing names a
+# package: the capability travels with the entry.
+#
 # A declaration whose trailing comment is `TEMPORARY (BUG-NNNN)` is a
 # stop-gap the named bug of docs/dev/bugs.md retires; the marker is only
 # valid on a declaration line, and a test (TestTemporaryEntries) fails when

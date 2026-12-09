@@ -14,6 +14,7 @@ package link
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -350,6 +351,18 @@ func Resolve(files []*ir.File, reg *intrinsics.Table) (*bundle.Resolution, error
 		}
 		return a.Name < b.Name
 	})
+	// The capabilities of the entries the link bound (ADR-0026 §2): what
+	// the standalone launch grants. A bound entry is in the program even
+	// when unreachable, so the grant is the package's, not the call's.
+	for _, f := range res.Funcs {
+		if f.Intrinsic == "" {
+			continue
+		}
+		if e, _ := reg.Lookup(f.Intrinsic); e.Capability != "" && !slices.Contains(res.Capabilities, e.Capability) {
+			res.Capabilities = append(res.Capabilities, e.Capability)
+		}
+	}
+	sort.Strings(res.Capabilities)
 	return res, nil
 }
 

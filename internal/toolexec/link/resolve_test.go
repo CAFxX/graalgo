@@ -268,6 +268,28 @@ func TestMethodEntries(t *testing.T) {
 	}
 }
 
+// The capabilities are those of the entries the link bound — reachable or
+// not (the package is in the program) — sorted and distinct; a replaced body
+// or a Go body brings none.
+func TestCapabilities(t *testing.T) {
+	reg := registry(t, "intrinsic p.a C func() @polyglot\nintrinsic p.b C func() @polyglot\nintrinsic j.c C func() @java\nintrinsic r.d C func()\n")
+	res, problems := resolve(t, reg,
+		newPkg("main").fn("main", 0, "", "func()", "p.a", "r.d"),
+		newPkg("p").fn("a", bodyless, "", "func()").fn("b", bodyless, "", "func()"),
+		newPkg("j").fn("c", bodyless, "", "func()"), // linked, never called
+		newPkg("r").fn("d", bodyless, "", "func()"))
+	if problems != nil {
+		t.Fatal(problems)
+	}
+	if want := []string{"java", "polyglot"}; !reflect.DeepEqual(res.Capabilities, want) {
+		t.Errorf("capabilities %q, want %q", res.Capabilities, want)
+	}
+	res, _ = resolve(t, reg, newPkg("main").fn("main", 0, "", "func()", "r.d"), newPkg("r").fn("d", bodyless, "", "func()"))
+	if res.Capabilities != nil {
+		t.Errorf("a program without tagged entries has capabilities %q", res.Capabilities)
+	}
+}
+
 func TestVariableAliases(t *testing.T) {
 	reg := registry(t, "")
 	res, problems := resolve(t, reg,
