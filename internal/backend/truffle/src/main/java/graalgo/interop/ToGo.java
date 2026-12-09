@@ -26,8 +26,9 @@ import java.util.ArrayList;
  * slices and arrays and host hashes to maps, element by element (copies); to an interface, the
  * natural Go type ({@code bool}, {@code int}, {@code float64}, {@code string}, a view's own) when
  * that type implements it; to a {@code graalgo/polyglot.Value}, or to an interface when no Go
- * type is natural, a handle ({@link Foreign}: a program that imports the package). Anything else
- * — host objects to structs, host functions to funcs (S3.1b) — is unsupported.
+ * type is natural, a handle ({@link Foreign}: a program that imports the package); an executable
+ * to a func type, an adapter that calls it ({@link Foreign#adapter}, in such a program). Anything
+ * else — host objects to structs — is unsupported.
  */
 final class ToGo {
     private ToGo() {}

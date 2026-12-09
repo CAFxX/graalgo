@@ -304,12 +304,6 @@ func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAcce
   - **Test.** A model test (unit, no Go) runs random interleavings of
     entry, exit, retake and monitor sleep or wake against a reference
     model. Every P has exactly one owner, and no exit is lost.
-  - **Before the retake lands** (S3.1a, host-only), the bracket uses the
-    existing eager `ioEnter`, which is correct but slower. `ioEnter` is
-    non-reentrant, which is fine because S3.1a has no callbacks. A host
-    that calls a Go func during an S3.1a call gets S2's refusal, which
-    reaches Go as a defined `*Error`; S3.1a tests this, and S3.1b replaces
-    it with real callbacks.
 - **Nesting.** Brackets nest per goroutine, with a depth and a stack of
   the guests entered. A callback leaves the bracket the way the exit path
   does (the CAS above): it reacquires a P if the P was retaken. Returning
@@ -350,8 +344,8 @@ func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAcce
   its carrier (its P is retaken), like a cgo call. Carriers held by guest
   calls are bounded by `go.MaxGuestContexts` (§6). Host calls are bounded,
   as gc's cgo calls are, by the runtime thread limit
-  (`debug.SetMaxThreads`, default 10000). A grep found no such limit in
-  graalgo's carrier pool; S3.1b confirms and adds it.
+  (`debug.SetMaxThreads`, default 10000) on the carriers alive: the one
+  that would exceed it is gc's fatal "thread exhaustion".
 - **Thread mode** (opt-in, one thread per goroutine): the rules hold. A
   goroutine is its own Truffle thread, so its enter state moves with it
   and it needs no pin. Every goroutine that calls a guest joins that inner
@@ -590,6 +584,9 @@ callback's defers, then the guest's handlers, then the outer Go defers.
 | A callback waits on a goroutine that waits for the same guest | a Go deadlock: `fatal error: all goroutines are asleep` when nothing else runs, otherwise a stuck pair, as with a `sync.Mutex` |
 | Goroutine X owns guest A and wants B while Y owns B and wants A (via callbacks) | lock-order deadlock, as with two `sync.Mutex`es; documented: take guests in a fixed order |
 | A guest loops or blocks forever | its goroutine stays pinned and its P is retaken, so the program goes on; `Close` or the run's end stops it |
+| A host call blocks forever (a `take()` nobody feeds) | its P is retaken and its carrier stays held, as a cgo call holds its M; the run's end interrupts the threads of goroutines in foreign calls, so an interruptible wait ends, and one that ignores interrupts keeps its thread until it returns |
+| Foreign calls hold more carriers than `debug.SetMaxThreads` | gc's `fatal error: thread exhaustion`, exit 2 |
+| A goroutine waits forever after the program handed a Go func out | it waits: deadlock detection stands down once foreign code may call Go, as gc's does once cgo callbacks are possible |
 | `Close` while the owner is in a Go callback or nested deeper than one level | `Close` waits (Go park) until the owner is back at its outermost guest level; never unwinds Go frames; waits until the run ends if the owner never gets back |
 | The guest exits by itself while Go callback frames are nested inside it | those intermediate Go frames unwind without their defers, as an exit does (row 2c); the outermost caller gets `ErrClosed` |
 | The guest throws | `*Error`; a Go panic or Goexit that went through resumes |
@@ -742,6 +739,59 @@ Where S3.1a's code departs from the text above, and why:
   interrupt, or an `Error` once the context is torn down); the goroutine's
   own end does the bookkeeping. The classification is
   `Foreign.classify`, unit-tested row by row (`ForeignTest`).
+
+## Implementation notes (S3.1b)
+
+Where S3.1b's code departs from the text above, and why:
+
+- **The P word** is a sequence number, not a state: `0` while Go runs on
+  the P, the call's `seq` (`P.publishForeign`) while it is foreign, and
+  both the exit and the retake CAS it back to `0` (`P.claimForeign`); a
+  retaken P is then the scheduler's ordinary idle P, so no `IDLE` state is
+  needed. `since` is a second field written before the word.
+- **The monitor** (`graalgo.sched.Sysmon`) is a daemon platform thread
+  started at the first foreign call, not an `Env`-created Truffle thread:
+  it runs no guest code and never enters the context, as the timer and
+  deadlock-check threads do not. It sleeps after a few polls find no P
+  foreign, and an entry wakes it (a Dekker pair: entry publishes then
+  reads `sleeping`, the monitor sets `sleeping` then rescans). A retake
+  counts the held carrier as blocked (`Carriers.beginBlocking`, as
+  `ioEnter` does) so a spare carrier takes the P.
+- **Classification order:** the run's end, JVM resource errors and
+  non-exception throwables (rows 1, 8, 9) are rethrown before any crossing
+  record is consulted, so a recorded Goexit never masks them; then rows
+  3–5 (the record of the bracket's level), then 6–7. A record is cleared
+  when its bracket classifies.
+- **Abandon.** A bracket left by what unwinds the goroutine without Go
+  frames running (rows 1, 8, 9) is abandoned: a P still held stays held
+  for the goroutine's end, a retaken one is let go. A callback that never
+  returns to the foreign part (Java swallowed its panic) leaves the
+  bracket in Go; `exitForeign` then keeps or reacquires the P.
+- **Deadlock detection** stands down for the rest of the run once a Go
+  func is converted to an executable (`ToInterop`'s FUNC row), as gc's
+  `checkdead` does once a cgo callback's extra M exists: a host thread may
+  call it at any time.
+- **The run's end** interrupts the thread of every goroutine inside a
+  foreign call (`SchedulerCore.terminate`), so an interruptible host wait
+  ends; an uninterruptible one keeps its carrier (the known limitation of
+  §4, documented in limitations.md).
+- **Lazy messages.** The exception a callback's panic or error crosses as
+  renders its text only when read (`getMessage`), through
+  `GoContext.callFromHost`: on the same goroutine inside a foreign call,
+  else on a new one. A message that cannot be rendered says so.
+- **The func adapter** reports a failure through a Go function the package
+  registers with its `Value` type (`register(Value{}, fail)`), which makes
+  the `error`; `failure` gained the callback's Go error (row 5), so an
+  `*Error` unwraps to it.
+- **A running program's** functions may now be called from any host thread
+  (S2's path); when the program exits during such a call, the caller gets
+  a `GoRefusal` (a library's context still exits hard).
+- **The common `ForkJoinPool`** erases a worker's thread locals between
+  tasks, Truffle's safepoint state among them: a callback from its second
+  task on fails (BUG-0430). The tests use an explicit executor.
+- **Bracket cost**, an empty call in carrier mode (`ForeignBracketCostTest`,
+  2026-12-09, dev host): 42 ns, against 160 ns for S3.1a's eager
+  `ioEnter`/`ioExit`.
 
 ## Consequences
 

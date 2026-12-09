@@ -36,22 +36,28 @@ import java.util.function.Predicate;
  * <p>A {@code polyglot.Value} holds a {@link Handle} in its one {@code unsafe.Pointer} field; the
  * package registers the Value type ({@link #register}), and the conversions ({@link ToGo},
  * {@link ToInterop}) recognize it by that registration. Every operation is an interop message
- * sent in a foreign-call bracket on the calling goroutine — here the eager one, the scheduler's
- * {@code ioEnter}/{@code ioExit} (S3.1a; S3.1b replaces it with the lazy bracket) — and returns
- * its result or a {@link Failure}, which the package turns into its errors. What the message
- * threw is classified once, at the bracket (ADR-0026 §5; rows 2–5 come with guests and
- * callbacks):
+ * sent in the lazy foreign-call bracket on the calling goroutine ({@link #call}; the scheduler's
+ * {@code enterForeign}/{@code exitForeign}: the goroutine keeps its P unless the call lasts) and
+ * returns its result or a {@link Failure}, which the package turns into its errors. What the
+ * message threw is classified once, at the bracket (ADR-0026 §5; row 2 comes with guests, S3.2),
+ * in this order:
  *
  * <ol>
- *   <li>the run's end (the context's interrupt, cancellation or hard exit): rethrown unchanged
- *       with the bracket abandoned; the goroutine ends with the run;
- *   <li value="6">an interop exception: a {@link Failure} of kind {@link #EXCEPTION}, its type,
- *       message, stack and causes captured now;
- *   <li>a refused message ({@link InteropException}): a {@link Failure} of its kind;
- *   <li>a Java {@code OutOfMemoryError} or {@code StackOverflowError}: rethrown to the
- *       goroutine's own fatal handling;
- *   <li>anything else: rethrown, a fatal internal error with its Java stack — never swallowed.
+ *   <li>the run's end (the context's interrupt, cancellation or hard exit), a Java {@code Error}
+ *       and anything that is not a guest exception (rows 1, 8, 9): rethrown unchanged with the
+ *       bracket abandoned, whatever a callback recorded;
+ *   <li value="3">a callback's panic whose own exception came back unhandled: the panic resumes;
+ *   <li>a callback's {@code runtime.Goexit}: it resumes however the call ended;
+ *   <li>a callback's error whose own exception came back unhandled: a {@link Failure} that
+ *       carries the error, so the {@code *Error} unwraps to it;
+ *   <li>an interop exception: a {@link Failure} of kind {@link #EXCEPTION}, its type, message,
+ *       stack and causes captured now;
+ *   <li>a refused message ({@link InteropException}): a {@link Failure} of its kind.
  * </ol>
+ *
+ * <p>Rows 3–5 read the {@link Crossing} record of the bracket's nesting level, which the callback
+ * wrote ({@link GoFunction}). {@link #adapter} makes a Go func of an executable ({@code As} into
+ * a func type).
  */
 public final class Foreign {
     private Foreign() {}

@@ -133,8 +133,11 @@ restores and fetches the pinned jars is
       is what a polyglot host sees of a Go library (`go.RunMain=false`,
       ADR-0025 S2: the module and package objects, the typed value views,
       the conversions both ways, the guest exceptions) and the runtime of
-      Go calling out (`Foreign`: ADR-0026's handles, bracket and
-      classification). `GoLanguage`
+      Go calling out (`Foreign`: ADR-0026's handles, bracket, classification
+      and func adapter; `Crossing`: what a callback's panic, Goexit or error
+      left for its bracket); the scheduler's half of the bracket is
+      `SchedulerCore.enterForeign` and the monitor that retakes a P,
+      `graalgo.sched.Sysmon`. `GoLanguage`
       parses a linked bundle (`application/x-graalgo-bundle`) with the node
       package; the runner of linked executables is
       [graalgo-bundle-run](../internal/backend/graalgo-bundle-run)

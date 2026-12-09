@@ -694,7 +694,7 @@ endef
 JT_TRUFFLE_PROPS := -Dgraalgo.repo.dir="$(CURDIR)"
 JAVA_FAST_TRUFFLE := graalgo.runtime.SliceGrowthTest graalgo.go.types.LeafTableTest graalgo.go.types.LeafIndexTest graalgo.go.runtime.PtrConvTest graalgo.go.values.ValueEqualityTest graalgo.go.runtime.HandlesTest graalgo.go.runtime.EnvironTest graalgo.go.nodes.KeyOpsTest graalgo.go.nodes.EntryPollTest graalgo.go.nodes.StackBoundTest graalgo.go.nodes.FrameEnvTest graalgo.go.nodes.SourcesTest graalgo.go.intrinsics.BytealgKernelTest graalgo.go.intrinsics.CrcKernelTest graalgo.go.intrinsics.SyscallIntrinsicsTest graalgo.launcher.BundleReadTest graalgo.launcher.GoPolyglotTest graalgo.interop.ForeignTest graalgo.go.runtime.GodebugTest graalgo.conventions.NodeConventionsTest
 JAVA_SLOW_TRUFFLE := graalgo.runtime.GcDifferentialTest graalgo.go.runtime.GodebugBundleTest graalgo.launcher.BundleOsArgsTest
-JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.PQueueTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.sched.ForeignBracketTest graalgo.sched.TeardownContextTest graalgo.syscall.BlockingCallTest graalgo.syscall.EntryTest graalgo.syscall.PartTest graalgo.syscall.SignalsTest graalgo.syscall.SpawnTest graalgo.syscall.StdioTest graalgo.sched.JfrParkCostTest
+JAVA_FAST_RUNTIME := graalgo.jfr.JfrRegistrationTest graalgo.sched.audit.PinAuditTest graalgo.sched.SchedulerCoreTest graalgo.sched.PQueueTest graalgo.sched.LifecycleTest graalgo.sched.ChannelTest graalgo.runtime.SelectAtomicityTest graalgo.runtime.SelectModelTest graalgo.runtime.WaiterQueueTest graalgo.sched.ChannelDifferentialTest graalgo.sched.IoSlotsTest graalgo.go.values.GcVisibilityTest graalgo.jfr.JfrEventsTest graalgo.sched.WakeupRaceStressTest graalgo.sched.CarriersTest graalgo.sched.ForeignBracketTest graalgo.sched.ForeignBracketCostTest graalgo.sched.TeardownContextTest graalgo.syscall.BlockingCallTest graalgo.syscall.EntryTest graalgo.syscall.PartTest graalgo.syscall.SignalsTest graalgo.syscall.SpawnTest graalgo.syscall.StdioTest graalgo.sched.JfrParkCostTest
 JAVA_SLOW_RUNTIME := graalgo.runtime.TimerTest graalgo.runtime.GcTortureTest
 java-test-classes: build
 	$(MAKE) -C internal/backend/truffle out/test-classes/.built
@@ -711,7 +711,7 @@ java-test-lists-check:
 # Under gates.py --cover (COVERAGE_AGENT) the classes run instrumented,
 # except the ones that assert on the cost of the code they run: the agent
 # rewrites that code, so their verdict comes from a plain JVM.
-JAVA_TIMED := graalgo.jfr.JfrEventsTest graalgo.sched.JfrParkCostTest
+JAVA_TIMED := graalgo.jfr.JfrEventsTest graalgo.sched.JfrParkCostTest graalgo.sched.ForeignBracketCostTest
 test-java-fast: java-test-classes java-test-lists-check
 	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(JAVA_FAST_TRUFFLE),$(JT_TRUFFLE_PROPS) $(COVERAGE_AGENT))
 	$(call run_java_tests,truffle,$(JT_TRUFFLE_CP),$(filter-out $(JAVA_TIMED),$(JAVA_FAST_RUNTIME)),$(COVERAGE_AGENT))
