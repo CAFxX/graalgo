@@ -378,7 +378,7 @@ public final class Data {
     }
 
     /** {@code make([]T, len, cap)}. */
-    public static final class MakeSlice extends Ref {
+    public static final class MakeSlice extends Ref implements Ctl.SizedWork {
         @Child private I64 len;
         @Child private I64 cap;
         private final int np;

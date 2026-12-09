@@ -8,7 +8,6 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.nodes.LoopNode;
 import com.oracle.truffle.api.nodes.Node;
-import com.oracle.truffle.api.nodes.NodeUtil;
 import com.oracle.truffle.api.nodes.RepeatingNode;
 import com.oracle.truffle.api.nodes.RootNode;
 import com.oracle.truffle.api.profiles.CountingConditionProfile;
@@ -149,11 +148,16 @@ public final class Ctl {
 
     /**
      * A node whose work grows with an operand's size and never polls: a copy, an append of a
-     * slice or string, a concatenation, a string conversion, a clear, a write. A loop strip
+     * slice or string, a concatenation, a string conversion, a {@code make} of a slice, a
+     * clear, a write. A loop strip
      * counts it as {@link Repeat#SIZED_WORK_NODES} node executions, so a strip runs few of them
-     * between polls whatever their operands. A call is not one (its callee polls at entry), nor
-     * a value copy (its size is the type's, fixed), nor an append of elements (amortized
-     * constant: its growth copies are paid once per doubling).
+     * between polls whatever their operands, and its function polls at entry
+     * ({@link Calls.FuncRoot}), so a strip that calls a leaf doing it is bounded too. A call is
+     * not one (its callee polls at entry), nor an append of elements (amortized constant: its
+     * growth copies are paid once per doubling). Not marked, known gaps: string comparisons
+     * (marking them would collapse the strips of every string {@code switch}), a value copy,
+     * zeroing or comparison of a large array type (its size is fixed by the type but not small:
+     * it needs a per-instance weight), and a map's size hint.
      */
     public interface SizedWork {}
 
@@ -220,8 +224,12 @@ public final class Ctl {
             if (node == null) {
                 return 0;
             }
-            return NodeUtil.countNodes(node)
-                    + (long) (SIZED_WORK_NODES - 1) * NodeUtil.countNodes(node, n -> n instanceof SizedWork);
+            long[] w = {0};
+            node.accept(n -> {
+                w[0] += n instanceof SizedWork ? SIZED_WORK_NODES : 1;
+                return true;
+            });
+            return w[0];
         }
 
         @Override
@@ -277,8 +285,8 @@ public final class Ctl {
          * iterations, so the compiler shares and hoists what the body only reads (a package
          * variable's value, a string's fields: performance.md §8.10); the strip counter is the
          * only extra work. The preemption bound is {@link #strip}'s. A strip the condition ends
-         * reports the iterations it ran and ends the loop; one left by break, return or panic
-         * reports none.
+         * or a jump (break, return, goto) reports the iterations it ran and ends the loop; one
+         * left by a panic reports none.
          */
         private boolean stripWhile(VirtualFrame frame) {
             int k = 0;
@@ -291,6 +299,7 @@ public final class Ctl {
                     body.executeVoid(frame);
                 } catch (Jump j) {
                     if (j != cont) {
+                        reportIterations(this, k);
                         throw j;
                     }
                 }

@@ -66,10 +66,12 @@ public final class Calls {
 
     /**
      * A Go function body. Its entry polls the scheduler safepoint (GG-SCHED-0007) only when the
-     * body contains a call: loops poll at their back-edges or strip ends, so a function without
-     * calls runs a bounded stretch of code before its first poll, and every recursion cycle
-     * passes through the entry of a function that does call (gc's analogue: a leaf function
-     * has no stack-bound check in its prologue).
+     * body contains a call or {@link Ctl.SizedWork}: loops poll at their back-edges or strip
+     * ends, so a function without either runs a bounded stretch of code before its first poll,
+     * and every recursion cycle passes through the entry of a function that does call (gc's
+     * analogue: a leaf function has no stack-bound check in its prologue). A sized operation
+     * polls at its function's entry so that a strip calling a leaf that copies still runs a
+     * bounded amount of work unpolled (performance.md §8.10).
      */
     public static class FuncRoot extends RootNode implements Positions.Root {
         private final Positions positions;
@@ -85,7 +87,7 @@ public final class Calls {
             this.prologue = prologue;
             this.body = new Body(body);
             this.result = result;
-            this.poll = calls(body) || calls(result) || callsAny(prologue);
+            this.poll = pollsAtEntry(body) || pollsAtEntry(result) || pollsAtEntryAny(prologue);
             this.stackCost = 200 + 16 * descriptor.getNumberOfSlots();
         }
 
@@ -95,24 +97,25 @@ public final class Calls {
         }
 
         /**
-         * Whether {@code n}'s subtree can call Go code: a call, deferred or {@code go} call, or
-         * range-over-func loop. Intrinsics are calls of their own roots, so they count.
+         * Whether {@code n}'s subtree can call Go code (a call, deferred or {@code go} call, or
+         * range-over-func loop; intrinsics are calls of their own roots, so they count) or does
+         * {@link Ctl.SizedWork}.
          */
-        static boolean calls(Node n) {
+        static boolean pollsAtEntry(Node n) {
             if (n == null) {
                 return false;
             }
             if (n instanceof Call || n instanceof CallClosure || n instanceof IfaceCall || n instanceof Prepared
                     || n instanceof graalgo.go.nodes.RangeFunc || n instanceof Dispatch || n instanceof IfaceDispatch
-                    || n instanceof DirectCallNode || n instanceof IndirectCallNode) {
+                    || n instanceof DirectCallNode || n instanceof IndirectCallNode || n instanceof Ctl.SizedWork) {
                 return true;
             }
-            return !NodeUtil.forEachChild(n, c -> !calls(c));
+            return !NodeUtil.forEachChild(n, c -> !pollsAtEntry(c));
         }
 
-        private static boolean callsAny(Node[] ns) {
+        private static boolean pollsAtEntryAny(Node[] ns) {
             for (Node n : ns) {
-                if (calls(n)) {
+                if (pollsAtEntry(n)) {
                     return true;
                 }
             }
@@ -175,7 +178,7 @@ public final class Calls {
             return r;
         }
 
-        /** Whether the entry polls (tests: a function without calls does not). */
+        /** Whether the entry polls (tests: a function without calls or sized work does not). */
         public final boolean pollsAtEntry() {
             return poll;
         }

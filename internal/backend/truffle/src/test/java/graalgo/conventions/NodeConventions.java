@@ -828,6 +828,7 @@ public final class NodeConventions {
      * A read of a static field through a {@code VarHandle} (findStaticVarHandle): a {@code get*}
      * access mode with no coordinates. It reads a mutable static as GETSTATIC does, so S2 covers
      * it; a handle to an instance field or an array element takes the receiver or the array.
+     * Not seen: a static getter {@code MethodHandle}, or {@code Unsafe} with a static base.
      */
     private static boolean staticHandleRead(InvokeInstruction ii) {
         return ii.owner().asInternalName().equals("java/lang/invoke/VarHandle")

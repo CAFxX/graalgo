@@ -46,6 +46,29 @@ public final class EntryPollTest {
         }
     }
 
+    /** A strip calling a leaf that copies stays bounded: the leaf polls at entry. */
+    public void testSizedWorkPollsAtEntry() {
+        check(true, root(new Ctl.Block(new Stmt[] {assign(), new Sized()}), null), "sized work");
+        check(true, root(loop(new Sized()), null), "sized work in a loop");
+    }
+
+    /** The node kinds whose work grows with an operand are marked (dropping one fails here). */
+    public void testSizedNodeKinds() {
+        Class<?>[] sized = {Data.CopySlice.class, Data.CopyStr.class, Data.AppendSlice.class, Data.AppendStr.class,
+            Data.StrConv.class, Data.MakeSlice.class, Data.ClearSlice.class, Data.ClearMap.class, Data.Print.class,
+            Arith.Concat.class};
+        for (Class<?> c : sized) {
+            if (!Ctl.SizedWork.class.isAssignableFrom(c)) {
+                throw new AssertionError(c.getName() + " is not Ctl.SizedWork");
+            }
+        }
+        for (Class<?> c : new Class<?>[] {Data.AppendPrim.class, Data.AppendRef.class, Data.AppendFlat.class}) {
+            if (Ctl.SizedWork.class.isAssignableFrom(c)) {
+                throw new AssertionError(c.getName() + " appends elements (amortized constant), yet is SizedWork");
+            }
+        }
+    }
+
     public void testCallFreeBodiesDoNotPoll() {
         check(false, root(new Ctl.Block(new Stmt[] {assign()}), new N.ReadI64(SLOT)), "straight line");
         check(false, root(loop(assign()), null), "loop without calls");
@@ -69,15 +92,38 @@ public final class EntryPollTest {
         for (int t = 0; t < 2000; t++) {
             int k = r.nextInt(t < 1000 ? 16 : 20_000);
             int s = r.nextInt(3) == 0 ? 0 : r.nextInt(6);
-            Stmt[] stmts = new Stmt[k + s];
-            for (int i = 0; i < stmts.length; i++) {
-                stmts[i] = i < k ? assign() : new Sized();
+            // The sized nodes sit directly in the body, nested in a block of their own, or in the
+            // post statement; each wrapper is one more node.
+            Stmt[] stmts = new Stmt[k];
+            for (int i = 0; i < k; i++) {
+                stmts[i] = assign();
+            }
+            Stmt[] sizedStmts = new Stmt[s];
+            for (int i = 0; i < s; i++) {
+                sizedStmts[i] = new Sized();
+            }
+            int where = s == 0 ? 0 : r.nextInt(3);
+            Stmt body;
+            Stmt post = null;
+            int nodes;
+            if (where == 0) {
+                Stmt[] all = java.util.Arrays.copyOf(stmts, k + s);
+                System.arraycopy(sizedStmts, 0, all, k, s);
+                body = new Ctl.Block(all);
+                nodes = 1 + 2 * k + s;
+            } else {
+                Stmt[] all = java.util.Arrays.copyOf(stmts, k + 1);
+                all[k] = new Ctl.Block(sizedStmts);
+                body = where == 1 ? new Ctl.Block(all) : new Ctl.Block(stmts);
+                post = where == 2 ? new Ctl.Block(sizedStmts) : null;
+                nodes = 2 + 2 * k + s;
             }
             boolean counted = r.nextBoolean();
             N.Bool cond = counted ? null : new N.ConstBool(true);
-            int strip = Ctl.Repeat.stripLength(cond, new Ctl.Block(stmts), null);
-            String what = "seed " + seed + " case " + t + " (k=" + k + ", s=" + s + ", counted=" + counted + "): strip " + strip;
-            int nodes = 1 + 2 * k + s + (counted ? 0 : 1);
+            int strip = Ctl.Repeat.stripLength(cond, body, post);
+            String what = "seed " + seed + " case " + t + " (k=" + k + ", s=" + s + ", where=" + where + ", counted="
+                    + counted + "): strip " + strip;
+            nodes += counted ? 0 : 1;
             if (strip < 1 || strip > Ctl.Repeat.STRIP_MAX || Integer.bitCount(strip) != 1) {
                 throw new AssertionError(what + " is not a power of two in [1, STRIP_MAX]");
             }

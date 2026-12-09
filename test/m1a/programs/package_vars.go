@@ -4,8 +4,9 @@ package main
 // through an object it holds as a constant (performance.md §8.10), so every
 // read must still see the latest write — its own, a callee's, a pointer's, a
 // closure's, another goroutine's after a handoff. Each check runs in a loop
-// long enough to compile, so interpreted and compiled code are both held to
-// gc's output.
+// long enough that its code may compile (not guaranteed under background
+// compilation: test/jit/peguard's guardGlobals is the compiled check), and
+// the output is held to gc's.
 
 type point struct{ x, y int }
 

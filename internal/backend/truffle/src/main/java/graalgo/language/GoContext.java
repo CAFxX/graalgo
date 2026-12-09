@@ -236,6 +236,18 @@ public final class GoContext {
     @CompilationFinal private Run run = new Run(null, Assumption.create("GoContext.process"));
 
     /**
+     * Whether this context has run a second bundle. From then on {@link #process} reads
+     * {@link #current} and folds nothing, so compiled code no longer depends on the run: one
+     * invalidation in a context's life, not one per run (each would discard almost all compiled
+     * code, and a call target recompiled past {@code compiler.MaximumCompilations} stays
+     * interpreted for good: playbook §6.5).
+     */
+    @CompilationFinal private boolean rerun;
+
+    /** The current run's process, read once the context has rerun ({@link #rerun}). */
+    private volatile graalgo.go.runtime.GoProcess current;
+
+    /**
      * The JIT guard's planted violation (test/jit/run_pe_guard.sh): {@link #process} reads
      * {@link #run} out of line, a value compiled code cannot fold, as the volatile field it
      * replaced was.
@@ -260,10 +272,14 @@ public final class GoContext {
 
     /** The running bundle's context-level state; only valid while a bundle runs. */
     public graalgo.go.runtime.GoProcess process() {
+        if (rerun) {
+            return current;
+        }
         Run r = DYNAMIC_PROCESS ? runOutOfLine() : run;
         // Folds away where r is a constant and its run is current, and makes the compiled code
-        // depend on that; with a non-constant context it is one load and a test.
-        if (CompilerDirectives.inCompiledCode() && !r.current.isValid()) {
+        // depend on that; with a non-constant context r is an ordinary load, current when read.
+        if (CompilerDirectives.inCompiledCode() && CompilerDirectives.isPartialEvaluationConstant(r)
+                && !r.current.isValid()) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             return run.process;
         }
@@ -340,10 +356,16 @@ public final class GoContext {
                         program.godebugDefault(), graalgo.go.runtime.Environ.of(env.getEnvironment()),
                         absoluteExecutable(executable), stdio);
         Run previous = run;
-        run = new Run(p, Assumption.create("GoContext.process"));
+        // Invalidate, then publish (playbook §1.3): no code that folded the previous run outlives
+        // the write.
+        if (previous.process != null) {
+            rerun = true;
+        }
         if (!KEEP_STALE_RUN) {
             previous.current.invalidate();
         }
+        current = p;
+        run = new Run(p, Assumption.create("GoContext.process"));
         scheduler = sched;
         return p;
     }
