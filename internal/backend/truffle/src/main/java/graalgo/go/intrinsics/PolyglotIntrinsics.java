@@ -86,14 +86,14 @@ final class PolyglotIntrinsics {
     @TruffleBoundary
     static Object[] graalgo_polyglot_failure(Node node, Object f) {
         Foreign.Failure x = (Foreign.Failure) f;
-        return new Object[] {(long) x.kind, Str.of(x.type), Str.of(x.message), x.exception, x.cause,
-                (long) x.frames.length};
+        return new Object[] {(long) x.kind(), Str.of(x.type()), Str.of(x.message()), x.exception(), x.cause(),
+                (long) x.frames().length};
     }
 
     /** {@code frame(f, i) (language, function, file string, line int)}. */
     @TruffleBoundary
     static Object[] graalgo_polyglot_frame(Node node, Object f, long i) {
-        Foreign.Frame fr = ((Foreign.Failure) f).frames[(int) i];
+        Foreign.Frame fr = ((Foreign.Failure) f).frames()[(int) i];
         return new Object[] {Str.of(fr.language()), Str.of(fr.function()), Str.of(fr.file()), fr.line()};
     }
 }

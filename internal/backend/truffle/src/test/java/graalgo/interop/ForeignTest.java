@@ -90,8 +90,8 @@ public final class ForeignTest {
                 throw e;
             }));
             String detail = e.getMessage() == null ? "" : e.getMessage();
-            if (f.kind != (int) row[1] || !f.message.equals(detail) || f.exception != null || f.cause != null) {
-                throw new AssertionError(e + ": kind " + f.kind + ", message " + f.message);
+            if (f.kind() != (int) row[1] || !f.message().equals(detail) || f.exception() != null || f.cause() != null) {
+                throw new AssertionError(e + ": kind " + f.kind() + ", message " + f.message());
             }
         }
         // A message S3 never sends: a bug, not a refusal.
@@ -108,12 +108,12 @@ public final class ForeignTest {
         Foreign.Failure f = failure(Foreign.classify(NEVER, () -> {
             throw outer;
         }));
-        if (f.kind != Foreign.EXCEPTION || !f.message.equals("outer") || !f.type.isEmpty()
-                || ((Foreign.Handle) f.exception).value != outer) {
-            throw new AssertionError("outer: " + f.kind + " " + f.message + " " + f.type);
+        if (f.kind() != Foreign.EXCEPTION || !f.message().equals("outer") || !f.type().isEmpty()
+                || ((Foreign.Handle) f.exception()).value() != outer) {
+            throw new AssertionError("outer: " + f.kind() + " " + f.message() + " " + f.type());
         }
-        if (f.cause == null || !f.cause.message.equals("inner") || ((Foreign.Handle) f.cause.exception).value != inner
-                || f.cause.cause != null) {
+        if (f.cause() == null || !f.cause().message().equals("inner") || ((Foreign.Handle) f.cause().exception()).value() != inner
+                || f.cause().cause() != null) {
             throw new AssertionError("the cause was not captured");
         }
         Thrown chain = new Thrown("0", null);
@@ -124,7 +124,7 @@ public final class ForeignTest {
         int depth = 0;
         for (Foreign.Failure c = failure(Foreign.classify(NEVER, () -> {
             throw top;
-        })); c != null; c = c.cause) {
+        })); c != null; c = c.cause()) {
             depth++;
         }
         if (depth != Foreign.MAX_CAUSES + 1) {
@@ -152,8 +152,8 @@ public final class ForeignTest {
         Foreign.Failure f = failure(Foreign.classify(NEVER, () -> {
             throw new Unreadable(new Thrown("the getter threw", null));
         }));
-        if (f.kind != Foreign.EXCEPTION || !f.message.isEmpty()) {
-            throw new AssertionError(f.kind + " " + f.message);
+        if (f.kind() != Foreign.EXCEPTION || !f.message().isEmpty()) {
+            throw new AssertionError(f.kind() + " " + f.message());
         }
         NullPointerException bug = new NullPointerException();
         if (thrown(NEVER, new Unreadable(bug)) != bug) {

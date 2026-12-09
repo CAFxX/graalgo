@@ -52,13 +52,7 @@ public final class Foreign {
     private Foreign() {}
 
     /** What a {@code polyglot.Value} holds: one foreign object (S3.2 adds the guest it came from). */
-    static final class Handle {
-        final Object value;
-
-        Handle(Object value) {
-            this.value = value;
-        }
-    }
+    record Handle(Object value) {}
 
     /** The failure kinds; {@code graalgo/polyglot}'s {@code fail*} constants are the same numbers. */
     public static final int EXCEPTION = 1;
@@ -84,23 +78,7 @@ public final class Foreign {
      * exception, its meta-object's qualified name ({@code ""} when it has none), its message, its
      * frames (innermost first) and its cause; otherwise the refusal's detail as {@code message}.
      */
-    public static final class Failure {
-        public final int kind;
-        public final String type;
-        public final String message;
-        public final Object exception;
-        public final Frame[] frames;
-        public final Failure cause;
-
-        Failure(int kind, String type, String message, Object exception, Frame[] frames, Failure cause) {
-            this.kind = kind;
-            this.type = type;
-            this.message = message;
-            this.exception = exception;
-            this.frames = frames;
-            this.cause = cause;
-        }
-
+    public record Failure(int kind, String type, String message, Object exception, Frame[] frames, Failure cause) {
         static Failure refused(int kind, String detail) {
             return new Failure(kind, "", detail == null ? "" : detail, null, new Frame[0], null);
         }
@@ -154,7 +132,7 @@ public final class Foreign {
     }
 
     private static Object foreign(Object handle) {
-        return handle == null ? GoNil.INSTANCE : ((Handle) handle).value;
+        return handle == null ? GoNil.INSTANCE : ((Handle) handle).value();
     }
 
     /** The arguments of a call: a {@code []any}, each element converted by its dynamic type. */
@@ -355,10 +333,10 @@ public final class Foreign {
             return new Object[] {null, Failure.refused(ACCESS, "host class lookup is not granted")};
         }
         Object r = call(() -> env.lookupHostSymbol(n));
-        if (r instanceof Failure f && f.kind == EXCEPTION) {
+        if (r instanceof Failure f && f.kind() == EXCEPTION) {
             // Truffle's lookup error, the same for a class the filter refuses and one that does
             // not exist ("is not allowed or does not exist"): access.
-            return new Object[] {null, Failure.refused(ACCESS, f.message)};
+            return new Object[] {null, Failure.refused(ACCESS, f.message())};
         }
         return handle(r);
     }
