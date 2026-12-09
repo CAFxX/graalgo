@@ -152,7 +152,8 @@ var Spins int
 // Hold puts its goroutine in a lifecycle state, says "ready STATE" on stderr
 // and never returns: run (spinning), park (parked), read (in a read of the
 // standard input), child (waiting for a cat on the standard descriptors),
-// host (parked after a child wrote more than a pipe holds to stdout).
+// host (parked after a child wrote more than a pipe holds to stdout), guest
+// (in a guest's loop, called from a Go callback of a call of that guest).
 func Hold(state string) {
 	switch state {
 	case "run":
@@ -171,6 +172,17 @@ func Hold(state string) {
 		}
 		ready(state)
 		p.Wait()
+	case "guest":
+		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+		if err != nil {
+			panic(err)
+		}
+		call, loop := scenario(g, "call"), scenario(g, "loop")
+		_, err = call.Execute(func() {
+			ready(state)
+			loop.Execute()
+		})
+		panic("the guest's loop ended: " + errText(err))
 	case "host":
 		p, err := os.StartProcess("/bin/head", []string{"head", "-c", "300000", "/dev/zero"},
 			&os.ProcAttr{Files: []*os.File{nil, os.Stdout, os.Stderr}})

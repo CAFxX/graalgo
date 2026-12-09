@@ -55,7 +55,9 @@ final class LifecycleProbe {
         READ,
         CHILD,
         HOST,
-        SPIN;
+        SPIN,
+        /** In a guest (ADR-0026 §6): a Go callback of a guest's call, itself in a call of that guest. */
+        GUEST;
 
         String word() {
             return this == SPIN ? "run" : name().toLowerCase(java.util.Locale.ROOT);
@@ -190,6 +192,8 @@ final class LifecycleProbe {
     static int run(Source source, String exe) throws Exception {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("lifecycle");
         String trigger = dir.resolve("trigger").toString();
+        String guests = System.getProperty("graalgo.guests");
+        System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID); // GUEST's language
         try {
             Process mkfifo = new ProcessBuilder("mkfifo", trigger).inheritIO().start();
             if (!mkfifo.waitFor(DEADLINE_SECONDS, TimeUnit.SECONDS) || mkfifo.exitValue() != 0) {
@@ -197,6 +201,11 @@ final class LifecycleProbe {
             }
             return run(source, exe, trigger);
         } finally {
+            if (guests == null) {
+                System.clearProperty("graalgo.guests");
+            } else {
+                System.setProperty("graalgo.guests", guests);
+            }
             java.nio.file.Files.deleteIfExists(dir.resolve("trigger"));
             java.nio.file.Files.delete(dir);
         }
@@ -264,6 +273,8 @@ final class LifecycleProbe {
         final AtomicReference<Value> callBack = new AtomicReference<>();
         /** The library's exit race forced ({@link ExitRace}) for the event, else null. */
         final ExitRace race;
+        /** The scenario language's loops entered before the cell (GUEST waits for one more). */
+        final int loopsBefore = graalgo.scenario.ScenarioLanguage.loops();
         boolean hung;
 
         Cell(Source source, String exe, String trigger, Mode mode, State state, Event event, boolean forceExitRace) {
@@ -280,12 +291,13 @@ final class LifecycleProbe {
         /** Null when the cell did what {@link #expected} says, else what it did. */
         String run() throws Exception {
             Context.Builder b;
+            List<String> grants = state == State.GUEST ? List.of("polyglot") : List.of();
             if (mode == Mode.PROGRAM) {
                 String word = event.name().toLowerCase(java.util.Locale.ROOT);
                 b = GoPolyglot.newContextBuilder(2, event.inGo() ? new String[] {exe, state.word(), word, trigger}
-                        : new String[] {exe, state.word(), word});
+                        : new String[] {exe, state.word(), word}, grants);
             } else {
-                b = GoPolyglot.newContextBuilder(2, new String[] {exe}).option("go.RunMain", "false");
+                b = GoPolyglot.newContextBuilder(2, new String[] {exe}, grants).option("go.RunMain", "false");
             }
             OutputStream o = state == State.HOST ? new Failing(out, callBack) : out;
             Context c = b.in(in).out(o).err(err).environment(Map.of()).build();
@@ -389,6 +401,9 @@ final class LifecycleProbe {
             if (race != null && race.missed() != null) {
                 wrong.add(race.missed());
             }
+            if (state == State.GUEST && graalgo.scenario.ScenarioLanguage.live() != 0) {
+                wrong.add(graalgo.scenario.ScenarioLanguage.live() + " guest(s) open after the run's end");
+            }
             return wrong.isEmpty() ? null : String.join("; ", wrong);
         }
 
@@ -416,6 +431,8 @@ final class LifecycleProbe {
             return switch (state) {
                 case READ -> in.awaitAsked(running);
                 case CHILD -> out.await("ping", 1, running); // cat echoed: both pumps live
+                // In the guest's loop, not on its way there.
+                case GUEST -> graalgo.scenario.ScenarioLanguage.awaitLoops(loopsBefore + 1, DEADLINE_SECONDS * 1000);
                 default -> true;
             };
         }

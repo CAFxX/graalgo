@@ -94,6 +94,20 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
         return LOOPS.get();
     }
 
+    /** Waits until {@link #loops} reaches {@code n}, for at most {@code millis}: whether it did. */
+    public static boolean awaitLoops(int n, long millis) throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
+        synchronized (LOOPS) {
+            for (long left = millis; LOOPS.get() < n; left = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())) {
+                if (left <= 0) {
+                    return false;
+                }
+                LOOPS.wait(left);
+            }
+        }
+        return true;
+    }
+
     private static final AtomicInteger LOOPS = new AtomicInteger();
 
     /** The environment of the scenario context {@code location} runs in (a hook's). */
@@ -278,7 +292,10 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
                     TruffleSafepoint.setBlockedThreadInterruptible(this, CountDownLatch::await, new CountDownLatch(1));
                     throw new IllegalStateException("scenario block: the latch opened");
                 case "loop":
-                    LOOPS.incrementAndGet();
+                    synchronized (LOOPS) {
+                        LOOPS.incrementAndGet();
+                        LOOPS.notifyAll();
+                    }
                     for (;;) {
                         TruffleSafepoint.poll(this);
                     }
