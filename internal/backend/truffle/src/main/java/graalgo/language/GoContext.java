@@ -233,6 +233,18 @@ public final class GoContext {
      */
     @CompilationFinal private Run run;
 
+    /**
+     * The JIT guard's planted violation (test/jit/run_pe_guard.sh): {@link #process} reads
+     * {@link #run} out of line, a value compiled code cannot fold, as the volatile field it
+     * replaced was.
+     */
+    private static final boolean DYNAMIC_PROCESS = Boolean.getBoolean("graalgo.go.dynamicProcess");
+
+    @TruffleBoundary
+    private Run runOutOfLine() {
+        return run;
+    }
+
     /** The program's argv ({@code os.Args}): {@code argv[0]} as invoked, then its arguments. */
     public String[] applicationArguments() {
         return env.getApplicationArguments();
@@ -240,7 +252,7 @@ public final class GoContext {
 
     /** The running bundle's context-level state; only valid while a bundle runs. */
     public graalgo.go.runtime.GoProcess process() {
-        Run r = run;
+        Run r = DYNAMIC_PROCESS ? runOutOfLine() : run;
         if (r == null) {
             return null;
         }

@@ -23,7 +23,7 @@
 #     docs/arch/performance.md §8.8, §8.9);
 #   - (every mode) a package's variable object is not a constant of a
 #     compiled function: graalgo.go.assertConstantGlobals turns that into a
-#     failed compilation (§8.10; planted with engine.ForceCodeSharing);
+#     failed compilation (§8.10; planted with graalgo.go.dynamicProcess);
 # the hot mode also fails when a guard* function or an OSR loop never
 # finishes compiling (a silent fallback to the interpreter is a
 # regression too). Compilation is synchronous (BackgroundCompilation=
@@ -152,14 +152,15 @@ if [ "$fail" -eq 0 ]; then
       fi
     done
   fi
-  # The constant-globals check's planted violation: with code sharing forced,
-  # the context — and so every package's variable object — is no constant of
-  # the compiled code, and guardGlobals' compilation must fail.
+  # The constant-globals check's planted violation: with the context's run
+  # read as a load compiled code cannot fold (graalgo.go.dynamicProcess, the
+  # volatile field it was), no package's variable object is a constant, and
+  # guardGlobals' compilation must fail.
   if [ "$fail" -eq 0 ]; then
-    run_mode shared -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS -Dpolyglot.engine.ForceCodeSharing=true 2>/dev/null
+    run_mode dynproc -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS -Dgraalgo.go.dynamicProcess=true 2>/dev/null
     fail=0 # run_mode failed it on the planted failure; the verdict is below
-    if ! grep -q '^\[engine\] opt failed .*main\.guardGlobals[[:space:]]' "$WORK/shared.err"; then
-      echo "peguard: under the planted violation (engine.ForceCodeSharing) guardGlobals compiled — the constant-globals check cannot fail" >&2
+    if ! grep -q '^\[engine\] opt failed .*main\.guardGlobals[[:space:]]' "$WORK/dynproc.err"; then
+      echo "peguard: under the planted violation (graalgo.go.dynamicProcess) guardGlobals compiled — the constant-globals check cannot fail" >&2
       fail=1
     fi
   fi
