@@ -1,5 +1,6 @@
 package graalgo.go.types;
 
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import java.util.function.Supplier;
@@ -29,7 +30,13 @@ public final class Method {
     public final boolean ofPointer;
     public final int mode;
     private final Supplier<RootCallTarget> targetSupplier;
-    private volatile RootCallTarget target;
+    /**
+     * The call target once resolved, in an immutable holder: a plain (racy) read sees null or
+     * the whole target as its resolver left it (final-field semantics), so compiled code reads
+     * it without the barrier a volatile field is (NodeConventions S3), and folds it where the
+     * method is a constant.
+     */
+    @CompilationFinal private Resolved resolved;
     private final Supplier<GoType> sigSupplier;
     private volatile GoType sig;
 
@@ -85,17 +92,19 @@ public final class Method {
         return s;
     }
 
+    private record Resolved(RootCallTarget target) {}
+
     /** The method's call target (built on first use). */
     public RootCallTarget target() {
-        RootCallTarget t = target;
-        return t != null ? t : resolve();
+        Resolved r = resolved;
+        return r != null ? r.target : resolve();
     }
 
     @TruffleBoundary
     private synchronized RootCallTarget resolve() {
-        if (target == null) {
-            target = targetSupplier.get();
+        if (resolved == null) {
+            resolved = new Resolved(targetSupplier.get());
         }
-        return target;
+        return resolved.target;
     }
 }

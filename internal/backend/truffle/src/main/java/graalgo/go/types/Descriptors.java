@@ -205,7 +205,7 @@ public final class Descriptors {
     private static long fo(GoType s, String name) {
         for (Field f : s.u().fields) {
             if (f.name.equals(name)) {
-                return f.gcOff;
+                return f.gcOff();
             }
         }
         throw new IllegalStateException("internal/abi: " + s.key + " has no field " + name);
@@ -397,11 +397,10 @@ public final class Descriptors {
                 return x == 0 || u.len == 0 ? 0 : u.elem.gcSize() * (u.len - 1) + x;
             }
             case GoType.STRUCT:
-                u.gcSize();
                 for (int i = u.fields.length - 1; i >= 0; i--) {
                     long x = ptrBytes(u.fields[i].type);
                     if (x > 0) {
-                        return u.fields[i].gcOff + x;
+                        return u.fields[i].gcOff() + x;
                     }
                 }
                 return 0;
@@ -430,9 +429,8 @@ public final class Descriptors {
                 }
                 break;
             case GoType.STRUCT:
-                u.gcSize();
                 for (Field f : u.fields) {
-                    fillMask(f.type, off + f.gcOff, mask);
+                    fillMask(f.type, off + f.gcOff(), mask);
                 }
                 break;
             default:
@@ -472,8 +470,8 @@ public final class Descriptors {
                 for (int i = 0; i < fs.length; i++) {
                     int a = alg(fs[i].type);
                     if (a == ALG_MEM) {
-                        long end = fs[i].gcOff + fs[i].type.gcSize();
-                        long next = i + 1 < fs.length ? fs[i + 1].gcOff : size;
+                        long end = fs[i].gcOff() + fs[i].type.gcSize();
+                        long next = i + 1 < fs.length ? fs[i + 1].gcOff() : size;
                         if (fs[i].name.equals("_") || end != next) {
                             a = ALG_SPECIAL;
                         }
@@ -863,18 +861,17 @@ public final class Descriptors {
         }
         lf.add(new Field("t", "", table.basic(GoType.UNSAFE_POINTER), false, ""));
         GoType layout = table.imageLayout(lf.toArray(new Field[0]));
-        layout.gcSize();
         for (Field f : layout.fields) {
             long want = switch (f.name) {
                 case "k" -> 0;
                 case "u" -> b;
                 case "d" -> c;
                 case "m" -> d;
-                default -> f.gcOff;
+                default -> f.gcOff();
             };
-            if (f.gcOff != want) {
+            if (f.gcOff() != want) {
                 throw new IllegalStateException("descriptor layout of " + t.key + ": section " + f.name + " at byte "
-                        + f.gcOff + ", gc writes it at " + want);
+                        + f.gcOff() + ", gc writes it at " + want);
             }
         }
         Flat img = layout.zeroFlat();
@@ -943,8 +940,8 @@ public final class Descriptors {
             case K_MAP -> {
                 GoType group = mapGroup(u);
                 GoType slot = group.fields[1].type.elem;
-                long keysOff = group.gcSize() == 0 ? 0 : group.fields[1].gcOff;
-                long elemOff = slot.gcSize() == 0 ? 0 : slot.fields[1].gcOff;
+                long keysOff = group.gcSize() == 0 ? 0 : group.fields[1].gcOff();
+                long elemOff = slot.gcSize() == 0 ? 0 : slot.fields[1].gcOff();
                 putRef(img, fo(ks, "Key"), get(u.mapKey));
                 putRef(img, fo(ks, "Elem"), get(u.elem));
                 putRef(img, fo(ks, "Group"), get(group));
@@ -1010,7 +1007,7 @@ public final class Descriptors {
                     putRef(img, at + fo(dataElem, "Name") + nameBytes,
                             name(f.name, f.tag, isExported(f.name), f.embedded, null));
                     putRef(img, at + fo(dataElem, "Typ"), get(f.type));
-                    putInt(img, at + fo(dataElem, "Offset"), MUTATE.equals("offset") && i == 1 ? f.gcOff + 8 : f.gcOff);
+                    putInt(img, at + fo(dataElem, "Offset"), MUTATE.equals("offset") && i == 1 ? f.gcOff() + 8 : f.gcOff());
                 }
             }
             default -> { }

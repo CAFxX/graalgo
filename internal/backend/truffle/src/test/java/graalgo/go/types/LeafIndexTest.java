@@ -32,7 +32,7 @@ public final class LeafIndexTest {
         switch (u.kind) {
             case GoType.STRUCT:
                 for (Field f : u.fields) {
-                    leaves(f.type, off + f.gcOff, slots, out);
+                    leaves(f.type, off + f.gcOff(), slots, out);
                 }
                 break;
             case GoType.ARRAY:

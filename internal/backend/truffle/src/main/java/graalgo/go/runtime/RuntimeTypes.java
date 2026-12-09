@@ -119,10 +119,10 @@ public final class RuntimeTypes {
         GoType t = runtimeType("TypeAssertionError");
         Flat e = t.zeroFlat();
         GoType.Field[] f = t.u().fields;
-        e.refs[f[0].refOff] = iface == null ? null : table.descriptors.typeWord(iface);
-        e.refs[f[1].refOff] = concrete == null ? null : table.descriptors.typeWord(concrete);
-        e.refs[f[2].refOff] = table.descriptors.typeWord(asserted);
-        e.refs[f[3].refOff] = Str.of(missingMethod);
+        e.refs[f[0].refOff()] = iface == null ? null : table.descriptors.typeWord(iface);
+        e.refs[f[1].refOff()] = concrete == null ? null : table.descriptors.typeWord(concrete);
+        e.refs[f[2].refOff()] = table.descriptors.typeWord(asserted);
+        e.refs[f[3].refOff()] = Str.of(missingMethod);
         return new Iface(table.pointer(t), e);
     }
 

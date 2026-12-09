@@ -216,13 +216,12 @@ public final class PackageUnit {
             }
         }
         GoType t = table.struct(fields.toArray(new Field[0]));
-        t.nPrim();
         int k = 0;
         for (int i = 0; i < n; i++) {
             if (s.objects[i].kind() == Gir.SymKind.VAR) {
-                gp[i] = t.fields[k].primOff;
-                gr[i] = t.fields[k].refOff;
-                gb[i] = t.fields[k].byteOff;
+                gp[i] = t.fields[k].primOff();
+                gr[i] = t.fields[k].refOff();
+                gb[i] = t.fields[k].byteOff();
                 k++;
             }
         }

@@ -51,11 +51,10 @@ public final class Receivers {
         int[] path = m.path;
         for (int i = 0; i < path.length; i++) {
             GoType u = cur.u();
-            u.nPrim();
             Field f = u.fields[path[i]];
             GoType ft = f.type.u();
             if (ft.kind == GoType.POINTER) {
-                Object ptr = obj.refs[r + f.refOff];
+                Object ptr = obj.refs[r + f.refOff()];
                 if (ptr == null) {
                     if (i == path.length - 1 && m.ptrRecv) {
                         return null; // the embedded pointer is the receiver itself: not dereferenced (gc)
@@ -74,9 +73,9 @@ public final class Receivers {
                 }
                 cur = ft.elem;
             } else {
-                p += f.primOff;
-                r += f.refOff;
-                b += f.byteOff;
+                p += f.primOff();
+                r += f.refOff();
+                b += f.byteOff();
                 cur = f.type;
             }
         }

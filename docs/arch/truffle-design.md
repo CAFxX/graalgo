@@ -2209,6 +2209,7 @@ class file shows over the new node package (`graalgo.go.*`), the shared runtime
 | N8-typecase | an `execute*` method of a non-DSL node with `instanceof` tests of three or more types (a specialization set) |
 | S1-static | a static field that is not `final` |
 | S2-static-read | PE-reachable code that reads a non-final static |
+| S3-volatile-read | PE-reachable code that reads a `volatile` instance field: the read is a barrier no later read is shared or hoisted across ([performance.md §8.10–8.11](performance.md)); lazily resolved state goes in a `@CompilationFinal` plain field holding an immutable object (final-field semantics publish it) |
 | C1-final | a concrete class without subclasses that is not `final` |
 | R1-record | a class with only final fields, a constructor that only stores them and only accessor/`equals`/`hashCode`/`toString` methods that is not a record |
 | D2-limit | a `@Specialization` with guards and a value `@Cached` but no explicit `limit` |

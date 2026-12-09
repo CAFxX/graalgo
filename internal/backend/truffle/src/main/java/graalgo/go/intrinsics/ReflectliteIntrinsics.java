@@ -232,9 +232,9 @@ final class ReflectliteIntrinsics {
         Flat obj = ve.zeroFlat();
         for (GoType.Field f : ve.u().fields) {
             if (f.name.equals("Method")) {
-                Unsafe.storeValue(node, obj, f.gcOff, f.type, Str.of(method));
+                Unsafe.storeValue(node, obj, f.gcOff(), f.type, Str.of(method));
             } else if (f.name.equals("Kind")) {
-                Unsafe.storeValue(node, obj, f.gcOff, f.type, (long) kind);
+                Unsafe.storeValue(node, obj, f.gcOff(), f.type, (long) kind);
             }
         }
         return new Iface(types.pointer(ve), obj);

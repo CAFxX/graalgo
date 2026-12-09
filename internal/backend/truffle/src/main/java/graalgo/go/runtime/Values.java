@@ -202,10 +202,9 @@ public final class Values {
             }
             return true;
         }
-        u.nPrim();
         for (Field f : u.fields) {
-            if (!f.name.equals("_") && !slotEqual(f.type, a, pa + f.primOff, ra + f.refOff, ba + f.byteOff, b,
-                    pb + f.primOff, rb + f.refOff, bb + f.byteOff)) {
+            if (!f.name.equals("_") && !slotEqual(f.type, a, pa + f.primOff(), ra + f.refOff(), ba + f.byteOff(), b,
+                    pb + f.primOff(), rb + f.refOff(), bb + f.byteOff())) {
                 return false;
             }
         }
@@ -306,10 +305,9 @@ public final class Values {
             }
             return h;
         }
-        u.nPrim();
         for (Field f : u.fields) {
             if (!f.name.equals("_")) {
-                h = h * 31 + slotHash(f.type, a, p + f.primOff, r + f.refOff, b + f.byteOff);
+                h = h * 31 + slotHash(f.type, a, p + f.primOff(), r + f.refOff(), b + f.byteOff());
             }
         }
         return h;

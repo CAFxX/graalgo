@@ -105,7 +105,7 @@ public final class KeyOpsTest {
                 Flat o = u.zeroFlat();
                 if (u.kind == GoType.STRUCT) {
                     for (Field fl : u.fields) {
-                        Values.store(fl.type, o, fl.primOff, fl.refOff, fl.byteOff, value(fl.type, depth + 1));
+                        Values.store(fl.type, o, fl.primOff(), fl.refOff(), fl.byteOff(), value(fl.type, depth + 1));
                     }
                 } else {
                     GoType e = u.elem;

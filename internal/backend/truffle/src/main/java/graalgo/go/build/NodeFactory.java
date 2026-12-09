@@ -1003,9 +1003,9 @@ public final class NodeFactory {
             t.nPrim();
             Field fld = t.fields[(int) path[k]];
             LocMk parent = cur;
-            int fp = fld.primOff;
-            int fr = fld.refOff;
-            int fb = fld.byteOff;
+            int fp = fld.primOff();
+            int fr = fld.refOff();
+            int fb = fld.byteOff();
             cur = (p, r, b) -> parent.make(fp + p, fr + r, fb + b);
             GoType ft = fld.type.u();
             if (k < path.length - 1 && ft.kind == GoType.POINTER) {
@@ -2246,9 +2246,9 @@ public final class NodeFactory {
             for (long index : fi.path()) {
                 cur.nPrim();
                 Field f = cur.fields[(int) index];
-                p += f.primOff;
-                r += f.refOff;
-                b += f.byteOff;
+                p += f.primOff();
+                r += f.refOff();
+                b += f.byteOff();
                 cur = f.type.u();
             }
             inits[i] = init(ty(fi.value()), p, r, b, expr(fi.value()));
@@ -2458,7 +2458,7 @@ public final class NodeFactory {
             GoType ft = fld.type.u();
             // The offset is relative to the struct that holds f directly or through embedded
             // structs: a step through an embedded pointer starts over.
-            off = k < path.length - 1 && ft.kind == GoType.POINTER ? 0 : off + fld.gcOff;
+            off = k < path.length - 1 && ft.kind == GoType.POINTER ? 0 : off + fld.gcOff();
             t = ft.kind == GoType.POINTER && k < path.length - 1 ? ft.elem.u() : ft;
         }
         return off;

@@ -74,6 +74,7 @@ public final class NodeConventions {
         Map.entry("N8-typecase", "execute* method of a non-DSL node tests >= 3 types by instanceof (a DSL specialization set)"),
         Map.entry("S1-static", "static field is not final"),
         Map.entry("S2-static-read", "PE-reachable code reads a non-final static field (directly or through a VarHandle)"),
+        Map.entry("S3-volatile-read", "PE-reachable code reads a volatile field (a memory barrier: no later read is shared or hoisted)"),
         Map.entry("C1-final", "concrete class without subclasses is not final"),
         Map.entry("R1-record", "immutable carrier (final fields, accessor/equals/hashCode/toString only) is not a record"),
         Map.entry("D2-limit", "@Specialization with guards and a value @Cached has no explicit limit"),
@@ -756,6 +757,7 @@ public final class NodeConventions {
         Set<String> seen = new HashSet<>(entries);
         Map<String, Set<String>> hostile = new TreeMap<>();
         Map<String, Set<String>> staticReads = new TreeMap<>();
+        Map<String, Set<String>> volatileReads = new TreeMap<>();
         Map<String, String> parent = new HashMap<>();
         Map<String, String> via = new TreeMap<>();
         Map<String, Set<String>> cfWrites = new TreeMap<>();
@@ -797,6 +799,13 @@ public final class NodeConventions {
                     staticReads.computeIfAbsent(loc, y -> new TreeSet<>())
                         .add("VarHandle." + vi.name().stringValue() + " of a static field");
                 }
+                if (x instanceof FieldInstruction fi && fi.opcode() == Opcode.GETFIELD && report) {
+                    FieldModel f = field(fi.owner().asInternalName(), fi.name().stringValue());
+                    if (f != null && f.flags().has(AccessFlag.VOLATILE)) {
+                        volatileReads.computeIfAbsent(loc, y -> new TreeSet<>())
+                            .add(fi.owner().asInternalName().replace('/', '.') + "." + fi.name().stringValue());
+                    }
+                }
                 if (x instanceof FieldInstruction fi && fi.opcode() == Opcode.GETSTATIC && report) {
                     FieldModel f = field(fi.owner().asInternalName(), fi.name().stringValue());
                     if (f != null && !f.flags().has(AccessFlag.FINAL)) {
@@ -821,6 +830,7 @@ public final class NodeConventions {
         }
         hostile.forEach((loc, d) -> report("B3-boundary", loc, String.join(", ", d) + "; reached " + via.get(loc)));
         staticReads.forEach((loc, d) -> report("S2-static-read", loc, String.join(", ", d)));
+        volatileReads.forEach((loc, d) -> report("S3-volatile-read", loc, String.join(", ", d)));
         cfWrites.forEach((loc, d) -> report("B6-invalidate", loc, String.join(", ", d)));
     }
 

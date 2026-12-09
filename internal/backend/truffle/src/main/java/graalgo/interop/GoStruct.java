@@ -103,7 +103,7 @@ final class GoStruct extends GoValue {
     @TruffleBoundary
     Object readMember(String member) throws UnknownIdentifierException {
         GoType.Field f = existingField(member);
-        return ToInterop.convert(f.type, Values.load(f.type, obj, prim + f.primOff, ref + f.refOff, byt + f.byteOff));
+        return ToInterop.convert(f.type, Values.load(f.type, obj, prim + f.primOff(), ref + f.refOff(), byt + f.byteOff()));
     }
 
     @ExportMessage
@@ -111,7 +111,7 @@ final class GoStruct extends GoValue {
     void writeMember(String member, Object value) throws UnknownIdentifierException, UnsupportedTypeException {
         GoType.Field f = existingField(member);
         Object v = ToGo.convert(f.type, value);
-        Values.store(f.type, obj, prim + f.primOff, ref + f.refOff, byt + f.byteOff, v);
+        Values.store(f.type, obj, prim + f.primOff(), ref + f.refOff(), byt + f.byteOff(), v);
     }
 
     @ExportMessage

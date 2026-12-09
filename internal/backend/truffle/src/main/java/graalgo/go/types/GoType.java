@@ -1,5 +1,6 @@
 package graalgo.go.types;
 
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import graalgo.go.values.Complex;
 import graalgo.go.values.Flat;
@@ -42,11 +43,15 @@ public final class GoType {
         public final GoType type;
         public final boolean embedded;
         public final String tag;
-        public int primOff;
-        public int refOff;
-        public int byteOff;
-        /** gc's byte offset of the field inside the struct ({@code unsafe.Offsetof}). */
-        public long gcOff;
+        /** The struct type whose field this is; set by its constructor. */
+        private GoType owner;
+        /**
+         * The offsets, set once by the owner's layout. Immutable, so a racy read sees null or
+         * all of them; null sends the reader to the owner's layout, which publishes them.
+         */
+        @CompilationFinal private Offsets offsets;
+
+        private record Offsets(int prim, int ref, int byt, long gc) {}
 
         public Field(String name, String pkg, GoType type, boolean embedded, String tag) {
             this.name = name;
@@ -54,6 +59,37 @@ public final class GoType {
             this.type = type;
             this.embedded = embedded;
             this.tag = tag;
+        }
+
+        private Offsets offsets() {
+            Offsets o = offsets;
+            return o != null ? o : laidOut();
+        }
+
+        @TruffleBoundary
+        private Offsets laidOut() {
+            owner.layoutSlow();
+            return offsets;
+        }
+
+        /** The field's first slot in its struct's prim region. */
+        public int primOff() {
+            return offsets().prim;
+        }
+
+        /** The field's first slot in its struct's reference region. */
+        public int refOff() {
+            return offsets().ref;
+        }
+
+        /** The field's first slot in its struct's byte region. */
+        public int byteOff() {
+            return offsets().byt;
+        }
+
+        /** gc's byte offset of the field inside the struct ({@code unsafe.Offsetof}). */
+        public long gcOff() {
+            return offsets().gc;
         }
     }
 
@@ -80,7 +116,13 @@ public final class GoType {
     public final String pkg;
     public final String name;
     public final GoType[] targs;
-    private volatile GoType under;
+    /**
+     * The underlying type, resolved on first use. A plain field: every field of a type is
+     * final, or published by its own lazy initialization, or racy by design (keyPlan,
+     * itabsById), so a racy read of the reference is safe, and compiled code reads it without
+     * the barrier of a volatile read (NodeConventions S3) and folds it for a constant type.
+     */
+    @CompilationFinal private GoType under;
     private Supplier<GoType> underSupplier;
     private Supplier<Map<String, Method>> valueMethodsSupplier;
     private Supplier<Map<String, Method>> ptrMethodsSupplier;
@@ -108,19 +150,30 @@ public final class GoType {
     public byte comparable;
     public static final byte COMPARABLE_YES = 1;
     public static final byte COMPARABLE_NO = 2;
-    // Layout, computed on first use (a struct may mention itself through pointers).
-    private volatile boolean laidOut;
-    private int nPrim;
-    private int nRef;
-    private int nByte;
-    /** gc's size and alignment of a value in bytes (linux/amd64), computed with the layout. */
-    private long gcSize;
-    private long gcAlign;
-    /** The frontend's gc layout facts for a defined type, checked against ours once. */
+
+    /**
+     * A type's slot counts per region and gc's size and alignment of a value in bytes
+     * (linux/amd64). Immutable, so a racy read of {@link #layout} sees null or all of it
+     * (final-field semantics).
+     */
+    private record Layout(int nPrim, int nRef, int nByte, long gcSize, long gcAlign) {}
+
+    /**
+     * The layout, computed on first use (a struct may mention itself through pointers) under
+     * {@link #lock} and never changed after: compiled code reads it without a barrier and
+     * folds it for a constant type (NodeConventions S3).
+     */
+    @CompilationFinal private Layout layout;
+    /** The frontend's gc layout facts for a defined type, until checked against ours. */
     private long[] expectedLayout;
+    /** Whether the frontend's facts were recorded (once: every mention carries the same). */
+    private boolean layoutExpected;
     /** A defined type's alignment as the frontend records it; 0: none recorded. */
     private long declaredAlign;
-    private Object[] zeroRefs;
+    /** The reference slots of a zero value, in a final field so that a racy read sees them filled. */
+    private record ZeroRefs(Object[] refs) {}
+
+    @CompilationFinal private ZeroRefs zeroRefs;
     private volatile GoType backing;
     private volatile String str;
     private final ConcurrentHashMap<GoType, Object> itabs = new ConcurrentHashMap<>();
@@ -177,6 +230,14 @@ public final class GoType {
         this.len = len;
         this.dir = dir;
         this.fields = fields;
+        if (fields != null) {
+            for (Field f : fields) {
+                if (f.owner != null) {
+                    throw new IllegalStateException("field " + f.name + " of " + key + " already belongs to " + f.owner.key);
+                }
+                f.owner = this;
+            }
+        }
         this.params = params;
         this.results = results;
         this.variadic = variadic;
@@ -317,49 +378,48 @@ public final class GoType {
     }
 
     public int nPrim() {
-        layout();
-        return nPrim;
+        return layout().nPrim;
     }
 
     public int nRef() {
-        layout();
-        return nRef;
+        return layout().nRef;
     }
 
     /** The number of byte-sized leaves of a value (the byte region, ADR-0015 decision 3). */
     public int nByte() {
-        layout();
-        return nByte;
+        return layout().nByte;
     }
 
     /**
-     * The layout, computed once (again after {@link #expectLayout} records gc's). The slow path
-     * is a boundary: partial evaluation of a node that asks a non-constant type for its layout
-     * must not inline the recursion through defined types ("Too deep inlining" failed the
-     * compilation of functions slicing an array of a defined type).
+     * The layout, computed once. The slow path is a boundary: partial evaluation of a node
+     * that asks a non-constant type for its layout must not inline the recursion through
+     * defined types ("Too deep inlining" failed the compilation of functions slicing an array
+     * of a defined type).
      */
-    private void layout() {
-        if (!laidOut) {
-            layoutSlow();
-        }
+    private Layout layout() {
+        Layout l = layout;
+        return l != null ? l : layoutSlow();
     }
 
     @TruffleBoundary
-    private void layoutSlow() {
+    private Layout layoutSlow() {
         if (kind != NAMED) {
-            computeLayout();
-            return;
+            synchronized (lock) {
+                return computeLayoutLocked();
+            }
         }
-        GoType t = u();
-        nPrim = t.nPrim();
-        nRef = t.nRef();
-        nByte = t.nByte;
-        gcSize = t.gcSize;
-        gcAlign = declaredAlign > 0 ? declaredAlign : t.gcAlign;
-        if (expectedLayout != null) {
-            checkExpectedLayout(t);
+        // A defined type's layout is its underlying type's, aligned as the frontend declares.
+        Layout t = u().layout();
+        synchronized (lock) {
+            if (layout == null) {
+                layout = new Layout(t.nPrim, t.nRef, t.nByte, t.gcSize, declaredAlign > 0 ? declaredAlign : t.gcAlign);
+                if (expectedLayout != null) {
+                    checkExpectedLayout(u(), expectedLayout);
+                    expectedLayout = null;
+                }
+            }
+            return layout;
         }
-        laidOut = true;
     }
 
     /**
@@ -372,39 +432,41 @@ public final class GoType {
      * <p>The recorded alignment is authoritative: gc gives some zero-size types of its own
      * library a larger alignment than their structure has (the 64-bit alignment marker of
      * {@code sync/atomic}), which no structural rule can know. For a type with a size the
-     * recorded and the computed alignment must agree.
+     * recorded and the computed alignment must agree. Every mention of the type carries the
+     * same facts, so only the first is recorded; a layout is never recomputed (compiled code
+     * folds it), so facts that arrive after it was computed are checked against it at once.
      */
     public void expectLayout(long size, long align, long[] offsets) {
         synchronized (lock) {
-            if (expectedLayout == null) {
-                long[] e = new long[2 + offsets.length];
-                e[0] = size;
-                e[1] = align;
-                System.arraycopy(offsets, 0, e, 2, offsets.length);
+            if (layoutExpected || kind != NAMED) {
+                return;
+            }
+            layoutExpected = true;
+            long[] e = new long[2 + offsets.length];
+            e[0] = size;
+            e[1] = align;
+            System.arraycopy(offsets, 0, e, 2, offsets.length);
+            if (layout == null) {
                 expectedLayout = e;
                 declaredAlign = align;
-                if (kind == NAMED) {
-                    laidOut = false;
-                }
+                return;
             }
+            if (layout.gcAlign != align) {
+                throw new IllegalStateException("gc layout of " + key + ": alignment " + align
+                        + " recorded after the backend laid the type out with alignment " + layout.gcAlign);
+            }
+            checkExpectedLayout(u(), e);
         }
     }
 
     @TruffleBoundary
-    private void checkExpectedLayout(GoType t) {
-        long[] e;
-        synchronized (lock) {
-            e = expectedLayout;
-            expectedLayout = null;
-        }
-        if (e == null) {
-            return;
-        }
-        boolean ok = e[0] == t.gcSize && (e[1] == t.gcAlign || e[0] == 0);
+    private void checkExpectedLayout(GoType t, long[] e) {
+        Layout l = t.layout();
+        boolean ok = e[0] == l.gcSize && (e[1] == l.gcAlign || e[0] == 0);
         if (t.kind == STRUCT) {
             ok &= e.length - 2 == t.fields.length;
             for (int i = 0; ok && i < t.fields.length; i++) {
-                ok = t.fields[i].gcOff == e[2 + i];
+                ok = t.fields[i].gcOff() == e[2 + i];
             }
         }
         if (!ok) {
@@ -413,21 +475,14 @@ public final class GoType {
             for (int i = 2; i < e.length; i++) {
                 sb.append(' ').append(e[i]);
             }
-            sb.append("; the backend computes size ").append(t.gcSize).append(" align ").append(t.gcAlign)
+            sb.append("; the backend computes size ").append(l.gcSize).append(" align ").append(l.gcAlign)
                     .append(" offsets");
             if (t.kind == STRUCT) {
                 for (Field f : t.fields) {
-                    sb.append(' ').append(f.gcOff);
+                    sb.append(' ').append(f.gcOff());
                 }
             }
             throw new IllegalStateException(sb.toString());
-        }
-    }
-
-    @TruffleBoundary
-    private void computeLayout() {
-        synchronized (lock) {
-            computeLayoutLocked();
         }
     }
 
@@ -439,11 +494,12 @@ public final class GoType {
      * The slot layout and, with it, gc's layout (cmd/compile's CalcSize, which
      * {@code go/types.SizesFor("gc", "amd64")} mirrors): fields at their alignment, the size
      * rounded up to the alignment, and one byte of padding after a zero-size last field of a
-     * struct that is not itself zero-size.
+     * struct that is not itself zero-size. A struct's field offsets are published before its
+     * layout.
      */
-    private void computeLayoutLocked() {
-        if (laidOut) {
-            return;
+    private Layout computeLayoutLocked() {
+        if (layout != null) {
+            return layout;
         }
         int p = 0;
         int r = 0;
@@ -483,27 +539,26 @@ public final class GoType {
                 align = 8;
             }
             case ARRAY -> {
-                p = Math.toIntExact(len * elem.nPrim());
-                r = Math.toIntExact(len * elem.nRef());
-                b = Math.toIntExact(len * elem.nByte);
-                size = Math.multiplyExact(len, elem.gcSize);
-                align = elem.gcAlign;
+                Layout e = elem.layout();
+                p = Math.toIntExact(len * e.nPrim);
+                r = Math.toIntExact(len * e.nRef);
+                b = Math.toIntExact(len * e.nByte);
+                size = Math.multiplyExact(len, e.gcSize);
+                align = e.gcAlign;
             }
             case STRUCT -> {
                 long off = 0;
                 align = 1;
                 long last = 0;
                 for (Field f : fields) {
-                    f.primOff = p;
-                    f.refOff = r;
-                    f.byteOff = b;
-                    p += f.type.nPrim();
-                    r += f.type.nRef();
-                    b += f.type.nByte;
-                    long a = f.type.gcAlign;
+                    Layout ft = f.type.layout();
+                    long a = ft.gcAlign;
                     off = roundUp(off, a);
-                    f.gcOff = off;
-                    last = f.type.gcSize;
+                    f.offsets = new Field.Offsets(p, r, b, off);
+                    p += ft.nPrim;
+                    r += ft.nRef;
+                    b += ft.nByte;
+                    last = ft.gcSize;
                     off += last;
                     align = Math.max(align, a);
                 }
@@ -518,12 +573,8 @@ public final class GoType {
                 size = align = 8;
             }
         }
-        nPrim = p;
-        nRef = r;
-        nByte = b;
-        gcSize = size;
-        gcAlign = align;
-        laidOut = true;
+        layout = new Layout(p, r, b, size, align);
+        return layout;
     }
 
     /** The zero value in carrier form, boxed; a fresh object for struct and array types. */
@@ -560,8 +611,8 @@ public final class GoType {
     /** The reference slots of a zero value (shared template: clone before use). */
     public Object[] zeroRefs() {
         GoType t = u();
-        Object[] z = t.zeroRefs;
-        return z != null ? z : t.buildZeroRefs();
+        ZeroRefs z = t.zeroRefs;
+        return z != null ? z.refs : t.buildZeroRefs();
     }
 
     @TruffleBoundary
@@ -570,9 +621,9 @@ public final class GoType {
             if (zeroRefs == null) {
                 Object[] z = new Object[nRef()];
                 fillZero(this, z, 0);
-                zeroRefs = z;
+                zeroRefs = new ZeroRefs(z);
             }
-            return zeroRefs;
+            return zeroRefs.refs;
         }
     }
 
@@ -607,14 +658,12 @@ public final class GoType {
 
     /** gc's size of a value in bytes ({@code unsafe.Sizeof}). */
     public long gcSize() {
-        layout();
-        return gcSize;
+        return layout().gcSize;
     }
 
     /** gc's alignment of a value in bytes ({@code unsafe.Alignof} of a variable). */
     public long gcAlign() {
-        layout();
-        return gcAlign;
+        return layout().gcAlign;
     }
 
     // ---------------------------------------------------------------- leaf table
@@ -735,13 +784,13 @@ public final class GoType {
             case STRUCT:
                 for (int k = t.fields.length - 1; k >= 0; k--) {
                     Field f = t.fields[k];
-                    if (off >= f.gcOff) {
+                    if (off >= f.gcOff()) {
                         // The last field that starts at or before the byte; past its end: padding.
                         if (f.type.gcSize() == 0 && k > 0) {
                             continue;
                         }
-                        return f.type.leafAt(off - f.gcOff, base + f.gcOff, p + f.primOff, r + f.refOff,
-                                b + f.byteOff);
+                        return f.type.leafAt(off - f.gcOff(), base + f.gcOff(), p + f.primOff(), r + f.refOff(),
+                                b + f.byteOff());
                     }
                 }
                 return null;
@@ -837,9 +886,9 @@ public final class GoType {
             case STRUCT:
                 for (int f = t.fields.length - 1; f >= 0; f--) {
                     Field fld = t.fields[f];
-                    int start = fld.primOff + fld.refOff + fld.byteOff;
+                    int start = fld.primOff() + fld.refOff() + fld.byteOff();
                     if (k >= start && fld.type.nLeaves() > 0) {
-                        return fld.gcOff + fld.type.gcOffOfLeaf(k - start);
+                        return fld.gcOff() + fld.type.gcOffOfLeaf(k - start);
                     }
                 }
                 throw new IllegalStateException("leaf " + k + " of " + key);

@@ -593,9 +593,9 @@ final class ReflectIntrinsics {
         for (int i = 0; i < n; i++) {
             int p = s.prim() + i * ct.nPrim();
             int r = s.ref() + i * ct.nRef();
-            long dir = s.base().prims[p + ct.fields[0].primOff];
-            Object ch = s.base().refs[r + ct.fields[2].refOff];
-            Object val = s.base().refs[r + ct.fields[3].refOff];
+            long dir = s.base().prims[p + ct.fields[0].primOff()];
+            Object ch = s.base().refs[r + ct.fields[2].refOff()];
+            Object val = s.base().refs[r + ct.fields[3].refOff()];
             vals[i] = val;
             if (dir == 3) {
                 def = i;
@@ -626,7 +626,7 @@ final class ReflectIntrinsics {
         }
         int chosen = order[k];
         boolean recvOk = false;
-        long dir = s.base().prims[s.prim() + chosen * ct.nPrim() + ct.fields[0].primOff];
+        long dir = s.base().prims[s.prim() + chosen * ct.nPrim() + ct.fields[0].primOff()];
         if (dir == 2) {
             recvOk = ChanOps.selectRecvOk();
             GoType elem = chanElem(chans[chosen]);

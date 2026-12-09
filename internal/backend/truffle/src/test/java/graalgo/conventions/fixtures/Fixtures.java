@@ -139,6 +139,19 @@ public final class Fixtures {
         }
     }
 
+    /** S3-volatile-read: a lazily initialized volatile field of a runtime object, read on a compiled path. */
+    public static final class LazyHolder {
+        volatile Object value;
+    }
+
+    public static final class ReadsVolatile extends Node {
+        private final LazyHolder holder = new LazyHolder();
+
+        public Object execute() {
+            return holder.value;
+        }
+    }
+
     /** C1-final: no subclass, not final. */
     public static class NotFinal {
         void m() {

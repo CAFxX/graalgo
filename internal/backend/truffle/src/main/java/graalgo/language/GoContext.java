@@ -244,8 +244,13 @@ public final class GoContext {
      */
     @CompilationFinal private boolean rerun;
 
-    /** The current run's process, read once the context has rerun ({@link #rerun}). */
-    private volatile graalgo.go.runtime.GoProcess current;
+    /**
+     * The current run's process, read once the context has rerun ({@link #rerun}). Published
+     * as {@link #run} is (written by the eval thread before the run's first goroutine starts),
+     * so a plain field: a volatile read here was a barrier on every package-variable access of
+     * a rerun context (NodeConventions S3).
+     */
+    private graalgo.go.runtime.GoProcess current;
 
     /**
      * The JIT guard's planted violation (test/jit/run_pe_guard.sh): {@link #process} reads

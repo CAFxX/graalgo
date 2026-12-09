@@ -62,7 +62,6 @@ public final class KeyPlan {
         if (u.kind != GoType.STRUCT && u.kind != GoType.ARRAY) {
             return null;
         }
-        u.nPrim(); // lay out: field offsets are computed lazily
         List<int[]> leaves = new ArrayList<>();
         if (!collect(u, 0, 0, 0, leaves)) {
             return null;
@@ -109,9 +108,8 @@ public final class KeyPlan {
         GoType u = t.u();
         switch (u.kind) {
             case GoType.STRUCT:
-                u.nPrim();
                 for (Field f : u.fields) {
-                    if (!f.name.equals("_") && !collect(f.type, p + f.primOff, r + f.refOff, b + f.byteOff, out)) {
+                    if (!f.name.equals("_") && !collect(f.type, p + f.primOff(), r + f.refOff(), b + f.byteOff(), out)) {
                         return false;
                     }
                 }
