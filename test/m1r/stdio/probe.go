@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"graalgo/polyglot"
 	"io"
 	"os"
 	"os/exec"
@@ -54,6 +55,28 @@ func main() {
 		f.Close()
 		b, err := os.ReadFile(path)
 		fmt.Fprintf(os.Stderr, "file: %q %v\n", b, err)
+	case "guest-dup2":
+		// A guest's output follows descriptor 1 where the program points it (ADR-0026 §6).
+		path := os.Args[2]
+		f, err := os.Create(path)
+		if err != nil {
+			panic(err)
+		}
+		print := guestScenario("print")
+		print.Execute("guest to the stream\n")
+		if err := syscall.Dup2(int(f.Fd()), 1); err != nil {
+			panic(err)
+		}
+		print.Execute("guest to the file\n")
+		f.Close()
+		b, err := os.ReadFile(path)
+		fmt.Fprintf(os.Stderr, "file: %q %v\n", b, err)
+	case "guest-close":
+		print := guestScenario("print")
+		print.Execute("guest open\n")
+		os.Stdout.Close()
+		_, err := print.Execute("lost\n")
+		fmt.Fprintln(os.Stderr, "guest write after close:", err)
 	case "child":
 		cmd := exec.Command("/bin/sh", "-c", "echo child says hi; cat; echo child err >&2")
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -107,4 +130,17 @@ func unmodelled() {
 		err := syscall.Sendmsg(sp[0], b, syscall.UnixRights(rights...), nil, 0)
 		fmt.Println("rights:", len(rights), rights[len(rights)-1] < 3, err)
 	}
+}
+
+// guestScenario is a scenario of a new guest of the test-only scenario language.
+func guestScenario(name string) polyglot.Value {
+	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+	if err != nil {
+		panic(err)
+	}
+	v, err := g.Eval("scenario", name)
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

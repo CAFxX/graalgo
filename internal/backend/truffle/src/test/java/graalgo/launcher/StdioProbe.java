@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
@@ -60,7 +61,9 @@ public final class StdioProbe {
         String[] argv = new String[args.length + 1];
         argv[0] = exe;
         System.arraycopy(args, 0, argv, 1, args.length);
-        try (Context context = GoPolyglot.newContextBuilder(2, argv).in(new ByteArrayInputStream(input))
+        // The guest scenarios need the polyglot capability, with the scenario language installed.
+        List<String> grants = args[0].startsWith("guest") ? List.of("polyglot") : List.of();
+        try (Context context = GoPolyglot.newContextBuilder(2, argv, grants).in(new ByteArrayInputStream(input))
                 .out(out).err(err).build()) {
             return new Run(context.eval(source).asInt(), null, null);
         } catch (PolyglotException e) {
@@ -205,6 +208,18 @@ public final class StdioProbe {
         check(dup2.status == 0 && dup2.outText().equals("to the stream\n")
                 && dup2.errText().equals("file: \"to the file\\n\" <nil>\n"), "dup2: " + dup2);
         Files.delete(file);
+
+        System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID);
+        Path guestFile = Path.of(args[1], "guest-dup2.txt");
+        Run guestDup2 = run(new byte[0], "guest-dup2", guestFile.toString());
+        check(guestDup2.status == 0 && guestDup2.outText().equals("guest to the stream\n")
+                && guestDup2.errText().equals("file: \"guest to the file\\n\" <nil>\n"), "guest-dup2: " + guestDup2);
+        Files.delete(guestFile);
+        Run guestClose = run(new byte[0], "guest-close");
+        check(guestClose.status == 0 && guestClose.outText().equals("guest open\n")
+                && guestClose.errText().equals("guest write after close: scenario.Error: write: bad file descriptor "
+                        + "(EBADF): descriptor 1 is closed\n"), "guest-close: " + guestClose);
+        System.clearProperty("graalgo.guests");
 
         Run child = run("fed to the child\n".getBytes(StandardCharsets.UTF_8), "child");
         check(child.status == 0
