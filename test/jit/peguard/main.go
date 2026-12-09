@@ -110,14 +110,34 @@ func guardPtrs(ps []particle) int {
 // bytes an element (docs/arch/performance.md §8.8); &ps[i] built as the
 // element's Flat at offset zero and a Ptr elsewhere made it materialize the
 // pointer where the two merge, 128 bytes a pair (§8.9).
-func allocFree(guard func([]particle) int, ps []particle) bool {
-	var m0, m1 runtime.MemStats
-	runtime.ReadMemStats(&m0)
-	for r := 0; r < 100; r++ {
-		guard(ps)
+//
+// TotalAlloc counts every thread's allocation (the runtime's own included), and
+// the bound is about 25 KB: a one-off allocation by another thread, or by the
+// first window's lazy initialization, must not fail the guard (it did once on
+// CI, BUG-0399's neighbour). The smallest of five windows is judged: a
+// regression allocates in every one of them. It returns that smallest delta.
+func allocFree(guard func([]particle) int, ps []particle) (bool, uint64) {
+	best := ^uint64(0)
+	for w := 0; w < 5; w++ {
+		var m0, m1 runtime.MemStats
+		runtime.ReadMemStats(&m0)
+		for r := 0; r < 100; r++ {
+			guard(ps)
+		}
+		runtime.ReadMemStats(&m1)
+		best = min(best, m1.TotalAlloc-m0.TotalAlloc)
 	}
-	runtime.ReadMemStats(&m1)
-	return m1.TotalAlloc-m0.TotalAlloc < uint64(100*len(ps))
+	return best < uint64(100*len(ps)), best
+}
+
+// report prints a guard's verdict as gc's run prints it (expected.txt), and
+// only when it fails, the evidence the diff against it then shows.
+func report(name string, guard func([]particle) int, ps []particle) {
+	ok, best := allocFree(guard, ps)
+	fmt.Println(name, "allocation-free:", ok)
+	if !ok {
+		fmt.Println("  smallest of 5 windows of 100 runs allocated", best, "bytes")
+	}
 }
 
 // guardAppend: append, slices, strings.Builder.
@@ -241,6 +261,6 @@ func main() {
 		total += int(guardUnsafe(vals, many))
 	}
 	fmt.Println(total)
-	fmt.Println("guardValues allocation-free:", allocFree(guardValues, make([]particle, 4096)))
-	fmt.Println("guardPtrs allocation-free:", allocFree(guardPtrs, make([]particle, 256)))
+	report("guardValues", guardValues, make([]particle, 4096))
+	report("guardPtrs", guardPtrs, make([]particle, 256))
 }
