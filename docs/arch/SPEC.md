@@ -146,9 +146,11 @@ enforced by measurement (GG-0042), not asserted.
 Full interop with shared data types `[DECIDED]`, built on `org.graalvm.polyglot`.
 Host access (Go calling Java) is the embedder's `HostAccess` policy when graalgo
 is embedded, and an allow-listed public access only when a standalone program
-imports `graalgo/java` (§4.3) `[DECIDED]` 2026-11-18. The sharpest edge — view vs copy at the boundary — is decided
-per type in §4.3 with copy as the default. A Java exception crossing into Go is a
-Go `error`, never a Go panic `[DECIDED]`.
+links `graalgo/java`'s class lookup (its bundle's `java` capability, §4.3)
+`[DECIDED]` 2026-11-18, amended by ADR-0026 (2026-12-09). The sharpest edge —
+view vs copy at the boundary — is decided per type by §4.3's table. A foreign
+exception (Java's, a guest language's) crossing into Go is a Go `error`
+(`*polyglot.Error`), never a Go panic `[DECIDED]`.
 
 ### 2.5 Three execution modes (GG-0006, GG-0060)
 
@@ -890,21 +892,29 @@ this table is):
 | other slices | `java.util.List` via `ProxyArray` | view, copy on explicit request |
 | maps | `java.util.Map` via `ProxyObject` | view, copy on explicit request |
 | `error` | `RuntimeException` proxy (value + message + Go stack) | copy |
-| Java `Throwable` | Go `error` (`Message()`, `JavaStack()`, `Unwrap()`) | copy |
+| a foreign exception (Java `Throwable`, a guest's error) | `*polyglot.Error` (`Type`, `Message`, `Stack`: every language's frames; `Unwrap`: the cause; `Value`: the exception object) | captured when it crosses |
 | `func` | lambda / functional interface (`ProxyExecutable`) | adapter, generated |
 | channel | opaque handle (`Send`/`Recv`/`Close`) | handle, never a `BlockingQueue` |
+| `polyglot.Value` | the foreign object it holds | handle; a foreign value with no natural Go type crosses into an interface as one |
 
-**View-vs-copy defaults to copy**; views are explicit and documented per call
-`[DECIDED]` — view-vs-copy is the sharpest edge in the contract. Go-from-Java is
+**View-vs-copy is per the table** `[DECIDED]` (ADR-0026 D10, 2026-12-09; it
+replaced "defaults to copy, views are explicit": one conversion table, S2's, in
+both directions) — view-vs-copy is the sharpest edge in the contract. Go calling
+out is two added std packages `[DECIDED]` (ADR-0026 D1): `graalgo/polyglot`
+(`Value`, `As`, `Error`, the sentinels, the polyglot bindings; language-neutral)
+and `graalgo/java` (class lookup). Go-from-Java is
 annotation/codegen-driven at build time (closed-world-friendly: no runtime
 reflection scanning, which also keeps the native-image reachability story
 tractable). **Host access** `[DECIDED]` 2026-11-18 (supersedes "defaults to
 `SCOPED`-like scoping, never `ALL`"): *embedded* — the embedder's `HostAccess`
 policy is used as given (graalgo's embedding helpers default to `SCOPED`);
-*standalone* — only if the program imports `graalgo/java` does the launcher
-enable host class lookup and public access restricted to an allow-list of
-packages (default `java.*`, `javax.*`, extensible by a launcher flag); a program
-that does not import it gets no host access. `ALL` is never used. The "Java"
+*standalone* — the launcher grants exactly the capabilities the program's
+bundle records, which the registry entries it links carry (ADR-0026 §2, §7):
+`java` (`graalgo/java`'s class lookup) enables host class lookup restricted to
+an allow-list of packages (default `java.*`, `javax.*`, extensible by
+`-Dgraalgo.hostClasses`) and public access without method scoping; `polyglot`
+(the bindings, guests) enables the polyglot bindings and the installed guest
+languages; a program with neither gets no access. `ALL` is never used. The "Java"
 column wording above (`Proxy*` vs polyglot `Value`) is pending (truffle-design
 A3). Language features cross the boundary only by explicit decision per
 release (T2 §4.5).

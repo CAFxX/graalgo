@@ -29,6 +29,7 @@ compiled from upstream's source on graalgo's runtime fork.
 | add a differential program | [test/m1a/programs/](../test/m1a/programs/) (no imports), [test/m1r/programs/](../test/m1r/programs/) (std), [test/m1c/programs/](../test/m1c/programs/) (sync/time/syscalls), [test/m1w13/programs/](../test/m1w13/programs/) (`unsafe`); a fuzz reproducer → [test/fuzz/repro/](../test/fuzz/repro/) | the dir's `run.sh` / make target |
 | change what `go test` does (testing, flag, test binaries) | upstream's source through the path; the runtime's side in [stdlib/fork/runtime/](../stdlib/fork/runtime/) and [graalgo/go/runtime/](../internal/backend/truffle/src/main/java/graalgo/go/runtime/) | `make test-gotest` ([test/gotest/](../test/gotest/run.sh)) |
 | add a snapshot-corpus program | [test/differential/corpus/](../test/differential/corpus/README.md) (gc snapshot in [test/snapshots/](../test/snapshots/): `make snapshot`) | `make snapshot-check SNAPSHOT_PROGRAMS=…` |
+| let Go call Java or another language (`graalgo/polyglot`, `graalgo/java`) | the packages [stdlib/add/graalgo/](../stdlib/add/graalgo/); their intrinsics in [registry.txt](../internal/toolexec/intrinsics/registry.txt) (capability tags); the runtime [graalgo/interop/Foreign.java](../internal/backend/truffle/src/main/java/graalgo/interop/Foreign.java); the launch's grants [GoPolyglot.java](../internal/backend/truffle/src/main/java/graalgo/launcher/GoPolyglot.java); design [ADR-0026](dev/adr/ADR-0026-go-calls-out.md) | `make test-regression` (the packages' tests), `make test-m1r` (`PolyglotProbe`) |
 | add or run an example (a demo per feature, CI-checked) | [examples/](../examples/README.md) (layout of an example there); gate `make test-examples` ([test/examples/run.sh](../test/examples/run.sh)), structure [check_examples.py](../.github/scripts/check_examples.py); blocked embedding examples: BUG-0242, BUG-0243 in [bugs.md](dev/bugs.md) | `make test-examples`, `make check-repo` |
 | run the gates | [Makefile](../Makefile) header; `make quick` (inner loop, minutes, not evidence), `make check-repo` (docs-only, no JVM), `make check`, `make all` (per-push), `make pre-land` (before a lane reports done: `all` + external links + harness self-test + drift, timed); [AGENTS.md](../AGENTS.md) §2 | — |
 | write tests / measure coverage | the standing test rules, baseline and plan: [test-standards.md](dev/test-standards.md) | `make coverage`; `make pre-land` and CI collect it from the gates (floors: [coverage-floors.json](../test/coverage-floors.json))) |
@@ -54,7 +55,7 @@ compiled from upstream's source on graalgo's runtime fork.
    |                                 2. go/types over the same files
    |                                 3. emit GIR              internal/toolexec/emit  -> ir (schema.txt)
    |                                 4. append GIR to archive internal/toolexec/archive
-   |   stdlib source: upstream GOROOT + fork  stdlib/fork, stdlib/patches  via internal/toolexec/fork
+   |   stdlib source: upstream GOROOT + fork  stdlib/fork, stdlib/patches, stdlib/add  via internal/toolexec/fork
    v
  graalgo-tool link          internal/toolexec/link (resolution vs intrinsics/registry.txt), bundle/
    | writes: graalgo-stub (internal/toolexec/cmd/graalgo-stub) + appended bundle = the executable
@@ -66,6 +67,7 @@ compiled from upstream's source on graalgo's runtime fork.
    -> graalgo.go.{nodes,values,types,intrinsics,runtime}
    -> runtime: graalgo.sched, graalgo.runtime, graalgo.safepoint, graalgo.jfr, graalgo.syscall (Panama)
    <- polyglot host (go.RunMain=false): graalgo.interop (module object, value views)
+   -> calling out (graalgo/polyglot, graalgo/java in stdlib/add): graalgo.interop.Foreign
 ```
 
 ## Names

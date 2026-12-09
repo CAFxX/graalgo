@@ -339,3 +339,24 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   (an empty pipe, a full one, a terminal waiting for input) is handed to a
   thread outside the scheduler; ready descriptors — regular files always —
   cost one downcall.
+
+## Calling out: `graalgo/polyglot`, `graalgo/java` (ADR-0026 S3.1a)
+
+- **Host values only.** A program reaches Java classes (`java.Class`), the
+  values the embedder or a language put in the polyglot bindings, and what
+  those return. Guest contexts (`polyglot.NewGuest`, `Eval`) are S3.2, and the
+  GraalJS pin with its example S3.3.
+- **No callbacks yet.** Java calling a Go func that Go handed it, during the
+  call (`ArrayList.forEach`) or later, gets the refusal of a host call from a
+  thread that runs Go; Go sees it as an `*polyglot.Error` and the Java call
+  ends. S3.1b runs such a callback on the calling goroutine. `As` into a func
+  type is S3.1b too (`ErrType` until then).
+- **Every foreign call gives up its P** (the eager bracket, as a blocking
+  system call), even a short `Get` or `Len`; S3.1b keeps the P unless the
+  call lasts.
+- **A host call that blocks forever in Java code** (a `take()` nobody
+  feeds) holds its carrier: the context's interrupt and cancellation reach
+  host code only when it returns to Truffle, so they wait for it too.
+- **`java.Class`** reports a class that does not exist as `ErrAccess`, as one
+  the filter refuses: Truffle's lookup does not tell them apart. A Java frame
+  of an `*Error`'s stack has no language id (`Frame.Language` is "").

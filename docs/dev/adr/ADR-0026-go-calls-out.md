@@ -713,6 +713,33 @@ S3.1a, S3.1b and S3.2 do not depend on the pin. S3.3 does.
   allow-list.
 - ADR-0025 S3: superseded by this ADR.
 
+## Implementation notes (S3.1a)
+
+Where S3.1a's code departs from the text above, and why:
+
+- **Registration** takes `Value{}` in an `any` (its dynamic type is the
+  descriptor), not `reflect.TypeOf(Value{})`: the package need not import
+  `reflect`.
+- **Capability tags** are on the entries that need a grant, not on every
+  entry of the packages: `importSymbol`/`exportSymbol` carry `polyglot`,
+  `java.class` carries `java`, and the `Value` operations carry none (they
+  act on values the program already holds). Tagging every entry would give
+  a program that only uses `graalgo/java` the `polyglot` capability through
+  the package's `init`, and with it the guest class path.
+- **`Import`/`Export`** read and write members of the bindings object
+  (`Env.getPolyglotBindings`): `Env.importSymbol` throws a
+  `NullPointerException` on 25.0.4.1.1 when nothing has created the bindings
+  yet. An unbound name is `ErrUnknownMember`.
+- **`java.Class`**: Truffle's lookup reports a class the filter refuses and
+  one that does not exist with one message, so both are `ErrAccess`.
+- **S2's refusal** of a host call from a thread that runs Go is now a guest
+  exception (`graalgo.interop.GoRefusal`), so it reaches Go as an `*Error`
+  instead of an internal error.
+- **Row 1** is `SchedulerCore.endsRun`, a pure predicate (the context's
+  interrupt, or an `Error` once the context is torn down); the goroutine's
+  own end does the bookkeeping. The classification is
+  `Foreign.classify`, unit-tested row by row (`ForeignTest`).
+
 ## Consequences
 
 - A Go program can embed JavaScript and call it both ways with Go's

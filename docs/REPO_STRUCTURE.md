@@ -132,7 +132,9 @@ restores and fetches the pinned jars is
       [graalgo/interop/](../internal/backend/truffle/src/main/java/graalgo/interop/)
       is what a polyglot host sees of a Go library (`go.RunMain=false`,
       ADR-0025 S2: the module and package objects, the typed value views,
-      the conversions both ways, the guest exceptions). `GoLanguage`
+      the conversions both ways, the guest exceptions) and the runtime of
+      Go calling out (`Foreign`: ADR-0026's handles, bracket and
+      classification). `GoLanguage`
       parses a linked bundle (`application/x-graalgo-bundle`) with the node
       package; the runner of linked executables is
       [graalgo-bundle-run](../internal/backend/graalgo-bundle-run)
@@ -180,8 +182,14 @@ restores and fetches the pinned jars is
     [patches/os/](../stdlib/patches/os/) (`os.Executable` answers the linked
     executable, not the JVM that `/proc/self/exe` names) and
     [patches/syscall/](../stdlib/patches/syscall/) (the fork half of
-    `forkAndExecInChild1`, replaced by one `posix_spawn`, GG-0064). Which
-    packages are replaced or patched is exactly
+    `forkAndExecInChild1`, replaced by one `posix_spawn`, GG-0064).
+  - [add/](../stdlib/add/) — *added* packages, graalgo's own std packages
+    that must not exist upstream:
+    [add/graalgo/polyglot/](../stdlib/add/graalgo/polyglot/) and
+    [add/graalgo/java/](../stdlib/add/graalgo/java/), Go calling out
+    (ADR-0026; their body-less functions are registry intrinsics, their
+    tests run in `make test-regression`). Which
+    packages are replaced, patched or added is exactly
     what these directories contain: no tool has a package list, and
     [internal/toolexec/fork/](../internal/toolexec/fork/) refuses a fork
     that does not apply exactly to the tracked release.
@@ -296,7 +304,9 @@ restores and fetches the pinned jars is
     its standard descriptors (ADR-0025 S1, BUG-0240; `make test-m1r`);
     [interop.sh](../test/m1r/interop.sh) loads
     [interop/lib.go](../test/m1r/interop/lib.go) as a library and calls into
-    it from Java (ADR-0025 S2, BUG-0241; `make test-m1r`);
+    it from Java (ADR-0025 S2, BUG-0241; `make test-m1r`), and in the same
+    JVM `PolyglotProbe` has the library call out under the embedder's
+    policies (ADR-0026);
     [leak.sh](../test/m1r/leak.sh) runs
     [leak/cycle.go](../test/m1r/leak/cycle.go) in successive contexts of one
     JVM and fails on a leaked thread or live-heap growth (BUG-0052; same
@@ -369,7 +379,10 @@ restores and fetches the pinned jars is
     tested by the installed launcher (`graalgo test`,
     [run.sh](../test/regression/run.sh), planted failure included) via
     `make test-regression` (per push): a gate of the installation `make
-    graalgo` assembles. Self-contained repros are
+    graalgo` assembles, which also runs the tests of graalgo's own std
+    packages (`graalgo/polyglot`, `graalgo/java`) and checks the `graalgo`
+    build tag under stock gc
+    ([graalgo-tag/](../test/regression/graalgo-tag/)). Self-contained repros are
     `test/m1r/programs/regress_*.go` (`make test-m1r`) instead.
   - [examples/](../test/examples/run.sh) — the examples gate (`make
     test-examples`, per push): every [examples/](../examples/README.md) example

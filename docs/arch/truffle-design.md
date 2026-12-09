@@ -1099,8 +1099,8 @@ exception's member `value`, no types as package members and no `getScope`.
 
 1. **Go nodes never call `InteropLibrary` on Go values.** Interop appears in
    exactly three places: the exports on Go value classes (code that runs only
-   when a foreign caller or a tool sends a message), the intrinsic nodes
-   behind the `graalgo/java` package, and the two conversion nodes at the
+   when a foreign caller or a tool sends a message), the intrinsics behind
+   the `graalgo/polyglot` and `graalgo/java` packages, and the two conversion nodes at the
    boundary. Implementing `TruffleObject` is a marker and costs nothing.
 2. Go values are exported with `@ExportLibrary(InteropLibrary.class)` on the
    value classes themselves. `DynamicObject`/`Shape` is not used: Go types are
@@ -1133,7 +1133,7 @@ exception's member `value`, no types as package members and no `getScope`.
 | struct members | exported fields and promoted fields by Go name; unexported fields only with `includeInternal` (`isMemberInternal`), for debuggers; methods as invocable members | field values pass through the conversion nodes |
 | `[N]T` | `hasArrayElements`, fixed size | copy |
 | `[]byte` | `hasArrayElements` **and** `hasBufferElements`/`readBufferByte`…; `value.as(byte[].class)` copies | SPEC: bulk copy by default; the buffer messages are the explicit view |
-| other slices | `hasArrayElements`, `getArraySize`, `readArrayElement`, `writeArrayElement` (in `len`), not insertable/removable | view of the backing array; `java.Of` / the typed conversions copy unless the view is requested (§5.5) |
+| other slices | `hasArrayElements`, `getArraySize`, `readArrayElement`, `writeArrayElement` (in `len`), not insertable/removable | view of the backing array (SPEC §4.3's table; `polyglot.As` copies back into Go) |
 | `map[K]V` | `hasHashEntries`, `getHashSize`, `isHashEntryReadable/Modifiable/Insertable/Removable`, `readHashValue`, `writeHashEntry`, `removeHashEntry`, `getHashEntriesIterator` | view; keys converted with `ToGoNode(K)`; iteration order randomized per iterator as in Go. Maps never export members, also for string keys. |
 | `func` | `GoFunc` exports `isExecutable`, `execute`, `hasExecutableName`, `getExecutableName`, `hasSourceLocation` | arguments converted per parameter type (signature from the target's root node), arity checked (`ArityException`); results per §5.3 |
 | channel | opaque object with invocable members `Send`, `Recv`, `TryRecv`, `Close`, `Len`, `Cap` | handle (SPEC: never a `BlockingQueue`) |
@@ -1192,24 +1192,25 @@ and a `@TruffleBoundary` uncached path `[PROTO]`:
 | `runtime.Goexit` on a foreign thread | converted to a `GoErrorException`; `Goexit` never crosses the boundary as a `ControlFlowException` |
 | fatal error (stack overflow, concurrent map write, deadlock) | context closed with exit status 2 |
 
-**Go → host.** A host method call made through `graalgo/java` catches, at the
-intrinsic node, any exception for which `InteropLibrary.isException` holds
-(host exceptions and other languages' exceptions) and returns it as a Go
-`error` of type `*java.Throwable` (§5.5). **It is never a Go panic** (SPEC
-§2.4). Host `Error`s that are not exceptions in the interop sense
-(`StackOverflowError`, `OutOfMemoryError`, internal errors) are not converted.
+**Go → host.** A foreign call made through `graalgo/polyglot` classifies, at
+its bracket, any exception for which `InteropLibrary.isException` holds (host
+exceptions and other languages' exceptions) and returns it as a Go `error` of
+type `*polyglot.Error` (§5.5; ADR-0026 §5) — unless it is the run's end
+(interrupt, cancellation, hard exit), which is rethrown. **It is never a Go
+panic** (SPEC §2.4). Host `Error`s that are not exceptions in the interop
+sense (`StackOverflowError`, `OutOfMemoryError`, internal errors) are not
+converted.
 
-**Scheduler interplay.** A goroutine in a host call keeps its P, like
-a short cgo call. The call node sets `G.inHostCall` around the call (two
-field writes); the monitor thread of §2.7 hands the P to another
-goroutine if a host call outlasts the quantum — gc's `sysmon` retaking a P
-from a long syscall. Host code that calls back into Go on the same thread
-continues on the same `G`.
+**Scheduler interplay** (ADR-0026 §4). A goroutine in a foreign call keeps
+its P, like a short cgo call, and a monitor retakes the P if the call lasts —
+gc's `sysmon` retaking a P from a long syscall (S3.1b; until then the bracket
+is the eager `ioEnter`, which gives the P up on entry). Host code that calls
+back into Go on the same thread continues on the same goroutine (S3.1b; until
+then S2's refusal, which reaches Go as an `*Error`).
 
 **Thread safety.** Views expose Go's own data-race rules to Java: unsynchronized
 concurrent slice access is a race, concurrent map mutation is a fatal error.
-The contract documents this per view (SPEC §4.3: "views are explicit and
-documented per call").
+The contract documents this per view (SPEC §4.3's table).
 
 ### 5.4 The module object and the embedding API
 
@@ -1249,66 +1250,61 @@ build generates the interfaces and the proxy registrations from the bundle's
 export list — a small generator in the link step, specified with TR-9, not
 here.
 
-### 5.5 The `graalgo/java` package (GG-0003)
+### 5.5 The `graalgo/polyglot` and `graalgo/java` packages (GG-0003)
 
-An ordinary Go package shipped in graalgo's `GOROOT`
-(`$GOROOT/src/graalgo/java`), whose body-less functions resolve to Java
-intrinsics by the toolexec design's rule D9 — no name is special-cased in the
-tool. Under stock gc the package does not link, which is the intended
-"additive" behaviour.
+Two added std packages in graalgo's `GOROOT` (`stdlib/add/graalgo/polyglot`,
+`stdlib/add/graalgo/java`; ADR-0026, which replaced this section's earlier
+sketch: its `Of`/`View` are dropped for S2's one conversion table, D10, and
+`Func[F]` is `As` into a func type, S3.1b). Their body-less functions resolve
+to registry intrinsics by the toolexec design's rule D9 — no name is
+special-cased in the tool. Under stock gc they are not in std, which is the
+intended "additive" behaviour; the `graalgo` build tag selects a program's
+files that use them.
 
 ```go
-package java
+package polyglot
 
-// Value is a handle to a host (Java) or foreign polyglot object.
-// The zero Value is Java null.
-type Value struct{ ref any }
-
-func Class(name string) (Value, error)         // Env.lookupHostSymbol; ErrHostAccess if not allowed
-func Import(symbol string) (Value, error)      // polyglot bindings (Env.importSymbol)
-func Export(symbol string, v any) error
+type Value struct{ _ [0]func(); h unsafe.Pointer } // the zero Value is null; Same is identity
 
 func (v Value) IsNull() bool
-func (v Value) Call(method string, args ...any) (Value, error)   // invokeMember
-func (v Value) Invoke(args ...any) (Value, error)                // execute (lambdas)
+func (v Value) Execute(args ...any) (Value, error)               // execute
+func (v Value) Invoke(member string, args ...any) (Value, error) // invokeMember
 func (v Value) New(args ...any) (Value, error)                   // instantiate
 func (v Value) Get(member string) (Value, error)                 // readMember
-func (v Value) Set(member string, x any) error
-func (v Value) Len() (int, error)
-func (v Value) Index(i int) (Value, error)
-func (v Value) SetIndex(i int, x any) error
-func (v Value) String() string                                   // toDisplayString
+func (v Value) Set(member string, x any) error                   // writeMember
+func (v Value) Members() ([]string, error)                       // getMembers
+func (v Value) Len() (int, error)                                // getArraySize
+func (v Value) Index(i int) (Value, error)                       // readArrayElement
+func (v Value) SetIndex(i int, x any) error                      // writeArrayElement
+func (v Value) Same(w Value) bool                                // isIdentical
+func (v Value) String() string                                   // asString, else toDisplayString
+func As[T any](v Value) (T, error)                               // S2's ToGo into T
+func Import(name string) (Value, error)                          // the polyglot bindings
+func Export(name string, x any) error
 
-// Conversions follow SPEC §4.3: copy by default.
-func Of(x any) Value                           // Go → Java, copy (string → java.lang.String, []byte → byte[], …)
-func View(x any) Value                         // explicit view for slices and maps
-func As[T any](v Value) (T, error)             // Java → Go, copy; T = string, []byte, []E, map[K]V, numeric, bool, Value
-func Func[F any](v Value) (F, error)           // Java lambda / functional interface → Go func of type F
+type Error struct{ Value Value; Type, Message string; Stack []Frame } // isException, captured; Unwrap: the cause
+var ErrAccess, ErrUnsupported, ErrUnknownMember, ErrIndex, ErrArity, ErrType, … error
 
-// Throwable is the Go error for a Java exception.
-type Throwable struct{ … }
-func (t *Throwable) Error() string             // class name + ": " + message
-func (t *Throwable) Message() string
-func (t *Throwable) JavaStack() []string
-func (t *Throwable) Unwrap() error             // cause, as *Throwable, or nil
-func (t *Throwable) Value() Value              // the exception object
+package java
+
+func Class(name string) (polyglot.Value, error) // Env.lookupHostSymbol; ErrAccess unless allowed
 ```
 
-- Each body-less function is an intrinsic node using
-  `@CachedLibrary(limit = "3") InteropLibrary`; `Class` uses
-  `env.lookupHostSymbol`, host objects are recognized with `env.isHostObject`
-  and unwrapped only inside the runtime (`env.asHostObject`) where a Java type
-  is required (`As[[]byte]` on a host `byte[]`).
-- `As` and `Func` are generic functions; under the toolexec design's run-time
-  instantiation (D6) each instantiation gets its own tree, so the target Go
-  type is a PE constant in the conversion node. `Func[F]` builds a `GoFunc`
-  whose target is a thunk that converts arguments, calls
-  `InteropLibrary.execute` and converts the result; a Java exception becomes
-  the trailing `error` result if `F` has one, else a panic with the
-  `*Throwable` (the one place a Java exception can surface as a panic, because
-  the Go signature gives it nowhere else to go; documented).
-- Go `func` → Java: `java.Of(f)` is the `GoFunc` itself; `HostAccess` lets the
-  host coerce an executable to a functional interface.
+- A `Value` holds a `graalgo.interop.Foreign` handle in its `unsafe.Pointer`
+  (dereferencing it is the runtime's checkptr-class fatal error); the JVM keeps
+  the foreign object alive, so there is no handle table. The package's `init`
+  registers its `Value` type with the runtime (an intrinsic taking `Value{}`
+  in an `any`, stored per Go context); `ToGo` makes a handle for that type and
+  for an interface of a non-primitive foreign value, and `ToInterop` passes a
+  handle's foreign object. Nothing recognizes the type by name.
+- `As` is ordinary Go over one body-less `convert(h, &t)`: the target type is
+  the pointer's element, so no intrinsic is generic.
+- Every operation is one interop message sent in a foreign-call bracket on
+  the calling goroutine (S3.1a: the scheduler's eager `ioEnter`/`ioExit`;
+  S3.1b: the lazy bracket). What it threw is classified once, at the bracket
+  (ADR-0026 §5): the run's end is rethrown, an interop exception becomes an
+  `*Error` captured inside the bracket, a refused message its sentinel, and
+  anything else is fatal with its Java stack.
 - Typed bindings (`graalgo java-bind java.util.ArrayList` generating Go
   wrapper types over `Value`) are build-time code generation and need no
   runtime support beyond the above; later work.
@@ -1324,17 +1320,26 @@ callback parameters. The decided policy:
 - **Embedded** (`Context` created by a Java application): the embedder's
   `HostAccess` is used as given; the documented recommendation and the
   default in graalgo's own embedding helpers is `SCOPED`. `java.Class` fails
-  with `ErrHostAccess` unless `allowHostClassLookup` permits the class.
+  with `ErrAccess` unless `allowHostClassLookup` permits the class, and
+  `polyglot.Import`/`Export` unless the policy grants bindings access.
 - **Standalone** (`go run`, a built executable): the program is as trusted as
-  any Go binary. If and only if the bundle's manifest records an import of
-  `graalgo/java`, the launcher enables host class lookup and a `HostAccess`
-  built from `SCOPED` with public access to an allow-list of packages
-  (default `java.*`, `javax.*`; extended by a launcher flag). Programs that do
-  not import the package get no host access at all.
+  any Go binary. The launcher grants exactly the capabilities the bundle
+  records — those of the registry entries the program links (ADR-0026 §2, §7;
+  `graalgo.launcher.GoPolyglot`). `java` (`java.Class`): host class lookup
+  through an allow-list of packages (default `java.*`, `javax.*`; extended by
+  `-Dgraalgo.hostClasses`) and a `HostAccess` built from `SCOPED` with public
+  access and **method scoping off** (a Go func handed to Java, an executor's
+  task, stays valid after the call), plus interop's array, list, map,
+  iterable, iterator and buffer kinds. `polyglot` (the bindings, guests): the
+  polyglot bindings, the installed guest languages (the stub adds their jars
+  to the class path only then) with eval from Go, and inner-context options.
+  A program with neither gets no access at all. On 25.0.4.1.1 the allow-list
+  only filters lookup: a reachable `java.lang.Class` gets past it, which is
+  why this is scoping and not a boundary.
 
 This relaxes "never `ALL`" for standalone programs in substance if not in
 name; the owner accepted that because a standalone Go program is as trusted as
-any Go binary, and access is opt-in through the import.
+any Go binary, and access is opt-in through what the program links.
 
 ## 6. Instrumentation and tooling (GG-0024, GG-0008)
 
@@ -1965,7 +1970,7 @@ graalgo.nodes      GoNode, ExprNode + typed families, StmtNode, wrappers
   .builtin         len/cap/append/copy/clear/delete/min/max/new/make/panic/recover/print
 graalgo.interop    ToInteropNode, ToGoNode, GoErrorException, module/package objects,
                    scope objects (NodeLibrary), language views
-graalgo.java       intrinsics behind the graalgo/java package
+graalgo.interop.Foreign  the runtime behind graalgo/polyglot and graalgo/java (ADR-0026)
 graalgo.intrinsics intrinsic registry and the runtime-facade intrinsic nodes (toolexec design §5.3)
 graalgo.runtime    scheduler, channels, timers, panics, GoPanics, static helper classes
                    (GoStrings, GoSlices, GoMaps) — boundary or allow-listed methods only
