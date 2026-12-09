@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * verifies: GG-0072 (forward and inverse leaf tables against gc's layout)
@@ -171,6 +172,67 @@ public final class LeafTableTest {
         check(table.basic(GoType.FLOAT32).leafAt(0).region() == GoType.R_PRIM, "float32", "region");
         check(table.basic(GoType.STRING).leafAt(0).region() == GoType.R_REF, "string", "region");
         check(table.basic(GoType.COMPLEX64).leafAt(0).region() == GoType.R_REF, "complex64", "region");
+    }
+
+    /**
+     * The frontend's layout facts of a defined type ({@code GoType.expectLayout}) against the
+     * backend's layout, recorded before and after the type is laid out: facts that agree pass,
+     * facts that disagree fail at the layout (and keep failing), a failed late check never
+     * becomes accepted by an equal later mention, and conflicting facts fail.
+     */
+    public void testLayoutFacts() {
+        long[] ok = {0, 8};
+        // Facts before the layout: checked when it is computed.
+        GoType t = defined(1);
+        t.expectLayout(16, 8, ok);
+        check(t.gcSize() == 16 && t.gcAlign() == 8, "early facts", "pass");
+        t.expectLayout(16, 8, ok); // an equal later mention
+        GoType bad = defined(2);
+        bad.expectLayout(24, 8, ok);
+        fails(bad::gcSize, "the backend computes size 16", "early wrong size");
+        fails(bad::gcSize, "the backend computes size 16", "early wrong size, again");
+        // Facts after the layout: checked at once.
+        GoType late = defined(3);
+        check(late.gcSize() == 16, "late facts", "layout");
+        late.expectLayout(16, 8, ok);
+        late.expectLayout(16, 8, ok);
+        GoType lateBad = defined(4);
+        lateBad.gcSize();
+        fails(() -> lateBad.expectLayout(16, 8, new long[] {0, 4}), "offsets 0 4", "late wrong offset");
+        fails(() -> lateBad.expectLayout(16, 8, new long[] {0, 4}), "offsets 0 4", "late wrong offset, again");
+        GoType lateAlign = defined(5);
+        lateAlign.gcSize();
+        fails(() -> lateAlign.expectLayout(16, 4, ok), "recorded after the backend laid", "late alignment");
+        // Different facts for one type.
+        GoType conflict = defined(6);
+        conflict.expectLayout(16, 8, ok);
+        fails(() -> conflict.expectLayout(16, 8, new long[] {0, 4}), "conflicting facts", "conflict");
+        // A zero-size type takes the recorded alignment (sync/atomic's align64); an unnamed type
+        // ignores facts.
+        GoType empty = table.named("p", "E", new GoType[0], () -> table.struct(new Field[0]), Map::of, Map::of);
+        empty.expectLayout(0, 8, new long[0]);
+        check(empty.gcSize() == 0 && empty.gcAlign() == 8, "zero-size", "declared alignment");
+        GoType st = defined(7).u();
+        st.expectLayout(99, 1, ok);
+        check(st.gcSize() == 16, "unnamed", "facts ignored");
+    }
+
+    /** {@code p.T<i>}, a defined struct {int8; int64}: size 16, alignment 8, offsets 0 and 8. */
+    private GoType defined(int i) {
+        return table.named("p", "T" + i, new GoType[0],
+                () -> table.struct(new Field[] {new Field("a", "p", table.basic(GoType.INT8), false, ""),
+                    new Field("b", "p", table.basic(GoType.INT64), false, "")}),
+                Map::of, Map::of);
+    }
+
+    private static void fails(Runnable r, String message, String what) {
+        try {
+            r.run();
+        } catch (IllegalStateException e) {
+            check(e.getMessage().contains(message), what, "message: " + e.getMessage());
+            return;
+        }
+        throw new AssertionError(what + ": no failure");
     }
 
     private static int matching(String line) {

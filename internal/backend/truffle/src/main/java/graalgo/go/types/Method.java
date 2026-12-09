@@ -31,12 +31,13 @@ public final class Method {
     private final Supplier<RootCallTarget> targetSupplier;
     /**
      * The call target once resolved. A plain field, so compiled code reads it without the
-     * barrier a volatile field is (NodeConventions S3); a racy read is safe because the target
-     * reaches its root node through a final field, built before the target, and the only root
-     * state set later is a hint ({@code FuncRoot.readOnlyReceiver}) whose stale default is the
-     * copying receiver. Not an immutable holder: its extra load cost a megamorphic interface
-     * call 6 % (performance.md §8.11). Not {@code @CompilationFinal}: a folded null would send
-     * compiled code to the synchronized resolver on every call.
+     * barrier a volatile field is (NodeConventions S3). A racy read is safe because the target
+     * reaches its root node through a final field, and all of the root's state is set when it is
+     * built, before {@code getCallTarget} (NodeFactory's root builder); root state set after
+     * that must be final or published safely by other means. Not an immutable holder: its extra
+     * load cost a megamorphic interface call 5 % (performance.md §8.11). Not
+     * {@code @CompilationFinal}: a folded null would send compiled code to the synchronized
+     * resolver on every call.
      */
     private RootCallTarget target;
     private final Supplier<GoType> sigSupplier;

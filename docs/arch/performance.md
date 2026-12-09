@@ -1093,8 +1093,9 @@ real program. It then took the volatile reads of §8.10's "Next".
    2.0–2.3 ms a round against gc's 0.38). In the profile, argument
    profiling is ~10 % and the receiver adaptation ~11 %; the rest is the
    call sequence itself.
-2. The volatile fields `GoType.laidOut` and `under` and `Method.target`
-   were read on compiled paths. These reads are barriers, as §8.10 found
+2. The volatile fields `GoType.laidOut` and `under`, `Method.target` and
+   `GoContext.current` were read on compiled paths (and `zeroRefs`, a plain
+   array, was published without a happens-before edge). These reads are barriers, as §8.10 found
    for `process`. A volatile-free upper bound (the fields made plain,
    unsafely, as a probe only) moved no suite program beyond noise
    (geomean ×0.996 against master). These reads therefore cost nothing
@@ -1123,14 +1124,14 @@ real program. It then took the volatile reads of §8.10's "Next".
 3. *`NodeConventions` S3*: code reachable by partial evaluation must not
    read a volatile field. It ships with a planted violation and has no
    allowlist entry. Its blind spots are VarHandle volatile access modes
-   (used only by the Go atomics intrinsics, by design) and reads inside JDK
-   classes.
+   (on compiled paths only the Go atomics intrinsics use them, by design)
+   and reads inside JDK classes.
 
 **Tried and dropped.**
 - The function-value `Dispatch` cache at 8 as well: geomean ×0.941 against
   ×0.936 with only the interface cache, and `workerpool` +25 % (3 reps).
   No program needs it.
-- `Method.target` in an immutable holder record: ifacemega16 +6 % (5 reps:
+- `Method.target` in an immutable holder record: ifacemega16 +5 % (5 reps:
   2.39–2.41 ms against 2.27–2.29 for a plain field and 2.26–2.27 for the
   volatile one). The plain field is safe because the target reaches its
   root through a final field.
@@ -1150,8 +1151,10 @@ The other 27 programs are within −5 % … +4 % on the best round (`matmul`
 ×0.997, 1.012, 1.004 and 1.020 in a 5-rep rerun against master, so they
 are noise. `ifacemega16`'s lane figure is the 5-rep A/B of the final
 `Method.target`. The realistic programs (§8, 3 reps, and 20 s windows for
-`jsonrt`, `tmplrender`, `reqpipe` and `regexscan`) moved within noise:
-best round ×0.82–1.07 in the 5 s windows, ×0.95–1.02 in the 20 s ones.
+`jsonrt`, `tmplrender`, `reqpipe` and `regexscan`) did not move beyond
+their noise: in the 5 s windows best round ×0.82–1.07 (these programs
+are still warming up there, and `jsonrt`'s and `reqpipe`'s medians move
+±30 % between reps of one jar); in the 20 s windows ×0.95–1.02.
 
 **Guards.**
 - [peguard](../../test/jit/peguard/main.go) `guardIface8`: an 8-type
