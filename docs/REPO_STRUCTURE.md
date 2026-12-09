@@ -97,6 +97,9 @@ restores and fetches the pinned jars is
       (language, node package, linked-program tests over
       `graalgo.test.Bundles`) and `graalgo.sched.SchedTestRunner`
       (scheduler/runtime: also the pin-audit smoke's suite);
+      [src/scenario/java/](../internal/backend/truffle/src/scenario/java/graalgo/scenario/ScenarioLanguage.java)
+      holds the test-only guest language `scenario` (ADR-0026 §8), compiled
+      into the test classes with the whole DSL processor;
       `make test-java-fast`/`test-java-slow`/`test` run their classes (the
       module Makefile has no `test` target). The Truffle jars are pinned in
       [lib/](../internal/backend/truffle/lib/) and fetched there

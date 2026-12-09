@@ -40,12 +40,16 @@ SRC_MAIN := $(shell find src/main/java -name '*.java')
 SRC_GIR := $(shell find ../gir/src/main/java -name '*.java')
 SRC_RES := $(shell find src/main/resources -type f 2>/dev/null)
 SRC_TEST := $(shell find src/test/java -name '*.java')
+SRC_SCENARIO := $(shell find src/scenario -name '*.java')
 SRC_SMOKE := $(shell find src/smoke -name '*.java')
 # The source directories are prerequisites too, and every compile starts from
 # an empty class directory: removing a source changes only its directory, and
 # a kept class would pass here and fail on a clean tree (BUG-0211).
 DIRS_MAIN := $(shell find src/main ../gir/src/main -type d)
 DIRS_TEST := $(shell find src/test -type d)
+DIRS_SCENARIO := $(shell find src/scenario -type d)
+# The language-provider service file a language registration writes.
+PROVIDERS := META-INF/services/com.oracle.truffle.api.provider.TruffleLanguageProvider
 DIRS_SMOKE := $(shell find src/smoke -type d)
 OUT_MAIN := out/classes
 OUT_TEST := out/test-classes
@@ -102,15 +106,21 @@ $(OUT_SMOKE)/.built: $(SRC_SMOKE) $(DIRS_SMOKE) lib/SHA256SUMS.txt | jars
 # The module runners (graalgo.test.Runner, graalgo.sched.SchedTestRunner)
 # are class registries: the top-level `make test-java-fast` /
 # `test-java-slow` / `test` run their classes on the right classpaths.
-$(OUT_TEST)/.built: $(SRC_TEST) $(DIRS_TEST) $(OUT_MAIN)/.built
+$(OUT_TEST)/.built: $(SRC_TEST) $(SRC_SCENARIO) $(DIRS_TEST) $(DIRS_SCENARIO) $(OUT_MAIN)/.built
 	rm -rf $(OUT_TEST)
 	mkdir -p $(OUT_TEST)
-	@# Only the language registration runs over the tests (TeardownContextTest's probe
-	@# language): the DSL processor would reject conventions/fixtures, which break its
-	@# rules on purpose.
-	$(JAVAC) $(JAVAC_FLAGS) -cp "$(RUN_CP)" -processorpath "$(CP)" \
+	@# The scenario language (ADR-0026 §8, a test-only guest) exports interop, so the whole
+	@# DSL processor runs over it; over the tests only the language registration runs
+	@# (TeardownContextTest's probe language): the DSL processor would reject
+	@# conventions/fixtures, which break its rules on purpose. Both registrations write the
+	@# language-provider service file: the scenario's lines are kept and appended.
+	$(JAVAC) $(JAVAC_FLAGS) -cp "$(RUN_CP)" -processorpath "$(CP)" -d $(OUT_TEST) $(SRC_SCENARIO)
+	mv $(OUT_TEST)/$(PROVIDERS) $(OUT_TEST)/providers.scenario
+	$(JAVAC) $(JAVAC_FLAGS) -cp "$(OUT_TEST):$(RUN_CP)" -processorpath "$(CP)" \
 		-processor com.oracle.truffle.dsl.processor.LanguageRegistrationProcessor \
 		-d $(OUT_TEST) $(SRC_TEST)
+	cat $(OUT_TEST)/providers.scenario >>$(OUT_TEST)/$(PROVIDERS)
+	rm $(OUT_TEST)/providers.scenario
 	touch $(OUT_TEST)/.built
 
 # Grep gates (done-gate 5 discipline).
