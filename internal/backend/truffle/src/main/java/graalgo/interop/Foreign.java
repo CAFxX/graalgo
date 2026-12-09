@@ -22,6 +22,7 @@ import graalgo.go.values.Slice;
 import graalgo.go.values.Str;
 import graalgo.language.GoContext;
 import graalgo.sched.SchedulerCore;
+import java.util.function.Predicate;
 
 /**
  * Go calling out (ADR-0026): the runtime side of {@code graalgo/polyglot} and
@@ -107,7 +108,7 @@ public final class Foreign {
 
     /** A message sent to foreign code. */
     @FunctionalInterface
-    private interface Message {
+    interface Message {
         Object send() throws InteropException;
     }
 
@@ -377,7 +378,7 @@ public final class Foreign {
         sched.ioEnter();
         boolean back = false;
         try {
-            Object r = classify(sched, m);
+            Object r = classify(sched::endsRun, m);
             back = true;
             return r;
         } finally {
@@ -389,17 +390,21 @@ public final class Foreign {
         }
     }
 
-    private static Object classify(SchedulerCore sched, Message m) {
+    /**
+     * Sends {@code m} and classifies what it threw (ADR-0026 §5): {@code endsRun} tells the run's
+     * end (row 1) from the foreign code's own failure. Package-private for {@code ForeignTest}.
+     */
+    static Object classify(Predicate<Throwable> endsRun, Message m) {
         try {
             return m.send();
         } catch (InteropException e) {
             return refusal(e); // row 7
         } catch (RuntimeException | Error t) {
-            if (sched.endsRun(t)) {
+            if (endsRun.test(t)) {
                 throw t; // row 1
             }
             if (t instanceof AbstractTruffleException && lib(t).isException(t)) {
-                return exception(sched, t, 0); // row 6
+                return exception(endsRun, t, 0); // row 6
             }
             throw t; // rows 8 and 9
         }
@@ -426,45 +431,48 @@ public final class Foreign {
     }
 
     /** Row 6: an interop exception, captured now (inside the bracket: reading it may run its language). */
-    private static Failure exception(SchedulerCore sched, Object e, int depth) {
+    private static Failure exception(Predicate<Throwable> endsRun, Object e, int depth) {
         InteropLibrary l = lib(e);
-        String type = describe(sched, () -> l.hasMetaObject(e) ? GENERIC.getMetaQualifiedName(l.getMetaObject(e)) : null);
-        String message = describe(sched, () -> l.hasExceptionMessage(e) ? l.getExceptionMessage(e) : l.toDisplayString(e));
-        Frame[] frames = frames(sched, e, l);
+        String type = describe(endsRun, () -> l.hasMetaObject(e) ? GENERIC.getMetaQualifiedName(l.getMetaObject(e)) : null);
+        String message = describe(endsRun, () -> l.hasExceptionMessage(e) ? l.getExceptionMessage(e) : l.toDisplayString(e));
+        Frame[] frames = frames(endsRun, e, l);
         Failure cause = null;
         if (depth < MAX_CAUSES) {
-            Object c = describeObject(sched, () -> l.hasExceptionCause(e) ? l.getExceptionCause(e) : null);
+            Object c = describeObject(endsRun, () -> l.hasExceptionCause(e) ? l.getExceptionCause(e) : null);
             if (c != null) {
-                cause = exception(sched, c, depth + 1);
+                cause = exception(endsRun, c, depth + 1);
             }
         }
         return new Failure(EXCEPTION, type, message, new Handle(e), frames, cause);
     }
 
-    private static Frame[] frames(SchedulerCore sched, Object e, InteropLibrary l) {
-        Object trace = describeObject(sched, () -> l.hasExceptionStackTrace(e) ? l.getExceptionStackTrace(e) : null);
+    private static Frame[] frames(Predicate<Throwable> endsRun, Object e, InteropLibrary l) {
+        Object trace = describeObject(endsRun, () -> l.hasExceptionStackTrace(e) ? l.getExceptionStackTrace(e) : null);
         if (trace == null) {
             return new Frame[0];
         }
-        Object n = describeObject(sched, () -> lib(trace).getArraySize(trace));
+        Object n = describeObject(endsRun, () -> lib(trace).getArraySize(trace));
         int count = n == null ? 0 : (int) Math.min((long) n, MAX_FRAMES);
+        if (count == 0) {
+            return new Frame[0];
+        }
         Env env = GoContext.get(null).env();
         java.util.ArrayList<Frame> out = new java.util.ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             int at = i;
-            Object el = describeObject(sched, () -> lib(trace).readArrayElement(trace, at));
+            Object el = describeObject(endsRun, () -> lib(trace).readArrayElement(trace, at));
             if (el != null) {
-                out.add(frame(sched, env, el));
+                out.add(frame(endsRun, env, el));
             }
         }
         return out.toArray(Frame[]::new);
     }
 
-    private static Frame frame(SchedulerCore sched, Env env, Object el) {
+    private static Frame frame(Predicate<Throwable> endsRun, Env env, Object el) {
         InteropLibrary l = lib(el);
-        Object language = describeObject(sched, () -> l.hasLanguage(el) ? env.getLanguageInfo(l.getLanguage(el)).getId() : null);
-        String function = describe(sched, () -> l.hasExecutableName(el) ? l.getExecutableName(el) : null);
-        Object at = describeObject(sched, () -> l.hasSourceLocation(el) ? l.getSourceLocation(el) : null);
+        Object language = describeObject(endsRun, () -> l.hasLanguage(el) ? env.getLanguageInfo(l.getLanguage(el)).getId() : null);
+        String function = describe(endsRun, () -> l.hasExecutableName(el) ? l.getExecutableName(el) : null);
+        Object at = describeObject(endsRun, () -> l.hasSourceLocation(el) ? l.getSourceLocation(el) : null);
         String file = "";
         long line = 0;
         if (at instanceof SourceSection s && s.isAvailable()) {
@@ -476,8 +484,8 @@ public final class Foreign {
     }
 
     /** A part of an exception: an interop string as text, {@code ""} when there is none. */
-    private static String describe(SchedulerCore sched, Message m) {
-        Object x = describeObject(sched, m);
+    private static String describe(Predicate<Throwable> endsRun, Message m) {
+        Object x = describeObject(endsRun, m);
         if (x == null) {
             return "";
         }
@@ -493,13 +501,13 @@ public final class Foreign {
      * (a guest's message getter may throw), and a describing failure leaves the part out — unless
      * it is the run's end or not an interop exception (rows 1, 8, 9: rethrown).
      */
-    private static Object describeObject(SchedulerCore sched, Message m) {
+    private static Object describeObject(Predicate<Throwable> endsRun, Message m) {
         try {
             return m.send();
         } catch (InteropException ex) {
             return null;
         } catch (RuntimeException | Error t) {
-            if (!sched.endsRun(t) && t instanceof AbstractTruffleException && lib(t).isException(t)) {
+            if (!endsRun.test(t) && t instanceof AbstractTruffleException && lib(t).isException(t)) {
                 return null;
             }
             throw t;
