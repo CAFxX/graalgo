@@ -375,7 +375,7 @@ public final class Arith {
             return a.re() == b.re() && a.im() == b.im();
         }
     }
-    public abstract static class Concat extends BinRef {
+    public abstract static class Concat extends BinRef implements Ctl.SizedWork {
         @Specialization
         static Object op(Str a, Str b) {
             return Str.concat(a, b);

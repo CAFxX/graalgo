@@ -147,11 +147,27 @@ public final class Ctl {
         }
     }
 
+    /**
+     * A node whose work grows with an operand's size and never polls: a copy, an append of a
+     * slice or string, a concatenation, a string conversion, a clear, a write. A loop strip
+     * counts it as {@link Repeat#SIZED_WORK_NODES} node executions, so a strip runs few of them
+     * between polls whatever their operands. A call is not one (its callee polls at entry), nor
+     * a value copy (its size is the type's, fixed), nor an append of elements (amortized
+     * constant: its growth copies are paid once per doubling).
+     */
+    public interface SizedWork {}
+
     static final class Repeat extends Node implements RepeatingNode {
         /** Upper bound of the iterations of one strip. */
         static final int STRIP_MAX = 1024;
         /** Node executions of the body and post statement one strip may run without a poll. */
         static final int STRIP_NODES = 1 << 15;
+        /**
+         * What a {@link SizedWork} node counts for in {@link #STRIP_NODES}: one in an iteration
+         * bounds the strip to at most 16 iterations, so a strip runs at most that many such
+         * operations unpolled.
+         */
+        static final int SIZED_WORK_NODES = STRIP_NODES / 16;
 
         @Child private Bool cond;
         @Child private Stmt body;
@@ -191,13 +207,21 @@ public final class Ctl {
          * {@link #STRIP_NODES} divided by the size of one iteration (the condition of a loop that
          * is not counted included), as a power of two at most {@link #STRIP_MAX}: what an
          * iteration runs beyond its own nodes is inner loops and calls, and those poll
-         * themselves (back-edges, strip ends, function entries).
+         * themselves (back-edges, strip ends, function entries), and {@link SizedWork}, which
+         * weighs {@link #SIZED_WORK_NODES}.
          */
-        private static int stripLength(Bool cond, Stmt body, Stmt post) {
-            int nodes = NodeUtil.countNodes(body) + (post == null ? 0 : NodeUtil.countNodes(post))
-                    + (cond == null ? 0 : NodeUtil.countNodes(cond));
-            int n = Math.min(STRIP_MAX, STRIP_NODES / Math.max(1, nodes));
-            return n <= 1 ? 1 : Integer.highestOneBit(n);
+        static int stripLength(Bool cond, Stmt body, Stmt post) {
+            long nodes = weight(body) + weight(post) + weight(cond);
+            long n = Math.min(STRIP_MAX, STRIP_NODES / Math.max(1, nodes));
+            return n <= 1 ? 1 : Integer.highestOneBit((int) n);
+        }
+
+        private static long weight(Node node) {
+            if (node == null) {
+                return 0;
+            }
+            return NodeUtil.countNodes(node)
+                    + (long) (SIZED_WORK_NODES - 1) * NodeUtil.countNodes(node, n -> n instanceof SizedWork);
         }
 
         @Override
@@ -249,18 +273,16 @@ public final class Ctl {
         /**
          * One strip of a loop that is not counted, in compiled code: at most {@link #strip}
          * iterations, each testing {@code cond} first, then one poll. Like {@link #strip} it
-         * takes the poll's slow-path call — a memory kill — out of the iterations, so the
-         * compiler shares and hoists what the body only reads (a package variable's value, a
-         * string's fields: performance.md §8.10). Each iteration still does the poll's fast-path
-         * test ({@link Safepoint#due}) and ends the strip when the epoch moved, so a quantum
-         * expiry or an exit is noticed after one iteration, as with a poll per iteration,
-         * whatever the body costs (a copy, a concatenation, a write). A strip the condition ends
+         * takes the poll's volatile read and slow-path call — memory kills — out of the
+         * iterations, so the compiler shares and hoists what the body only reads (a package
+         * variable's value, a string's fields: performance.md §8.10); the strip counter is the
+         * only extra work. The preemption bound is {@link #strip}'s. A strip the condition ends
          * reports the iterations it ran and ends the loop; one left by break, return or panic
          * reports none.
          */
         private boolean stripWhile(VirtualFrame frame) {
             int k = 0;
-            do {
+            while (k < strip) {
                 if (!profile.profile(cond == null || cond.executeBoolean(frame))) {
                     reportIterations(this, k);
                     return false;
@@ -276,8 +298,8 @@ public final class Ctl {
                     post.executeVoid(frame);
                 }
                 k++;
-            } while (k < strip && !Safepoint.due(this));
-            reportIterations(this, k - 1);
+            }
+            reportIterations(this, strip - 1);
             Safepoint.poll(this);
             return true;
         }

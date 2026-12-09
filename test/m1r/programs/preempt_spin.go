@@ -4,9 +4,8 @@
 // condition, one testing a package variable, one whose body is a large copy),
 // one whose only safepoints are function entries (recursion, no loop), and
 // two counted loops (a three-clause for and a range over an int). Compiled
-// code strip-mines the loops: one poll per strip of iterations, a loop that
-// is not counted ending its strip at the first iteration after the epoch
-// moved (performance.md §8.10). The worker main waits for runs only if all
+// code strip-mines the loops: one poll per strip of iterations, a short strip
+// where the body copies (performance.md §8.10). The worker main waits for runs only if all
 // are preempted at their quantum; a build whose back-edge, strip or
 // function-entry poll is missing hangs here, and run.sh's timeout fails it.
 // Main's return must then freeze the spinners (exit at the next poll).

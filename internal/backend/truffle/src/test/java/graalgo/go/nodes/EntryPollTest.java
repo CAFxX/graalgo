@@ -12,7 +12,7 @@ import graalgo.go.runtime.Positions;
  * code. Its absence for a call-free body is the optimization; its presence wherever a call
  * hides — nested in a loop, in the result expression, in a deferred or {@code go} call — is
  * what keeps every recursion cycle polling (test/m1r/programs/preempt_spin.go is the
- * end-to-end check).
+ * end-to-end check). And the loop poll's strip bound: how much work a strip runs unpolled.
  */
 public final class EntryPollTest {
     private static final FrameDescriptor FD;
@@ -49,6 +49,48 @@ public final class EntryPollTest {
     public void testCallFreeBodiesDoNotPoll() {
         check(false, root(new Ctl.Block(new Stmt[] {assign()}), new N.ReadI64(SLOT)), "straight line");
         check(false, root(loop(assign()), null), "loop without calls");
+    }
+
+    /** A node whose work grows with its operands ({@link Ctl.SizedWork}), with no operand. */
+    private static final class Sized extends Stmt implements Ctl.SizedWork {
+        @Override
+        public void executeVoid(com.oracle.truffle.api.frame.VirtualFrame frame) {}
+    }
+
+    /**
+     * Over random iterations of {@code k} assignments (two nodes each) and {@code s} sized-work
+     * nodes, a strip is a power of two up to STRIP_MAX, runs at most STRIP_NODES node executions
+     * (or is one iteration), and runs at most 16 sized operations: a copy or a concatenation in
+     * a loop body cannot run a thousand times between polls (performance.md §8.10).
+     */
+    public void testStripBoundsWork() {
+        long seed = 0x5713_b0d5L;
+        java.util.Random r = new java.util.Random(seed);
+        for (int t = 0; t < 2000; t++) {
+            int k = r.nextInt(t < 1000 ? 16 : 20_000);
+            int s = r.nextInt(3) == 0 ? 0 : r.nextInt(6);
+            Stmt[] stmts = new Stmt[k + s];
+            for (int i = 0; i < stmts.length; i++) {
+                stmts[i] = i < k ? assign() : new Sized();
+            }
+            boolean counted = r.nextBoolean();
+            N.Bool cond = counted ? null : new N.ConstBool(true);
+            int strip = Ctl.Repeat.stripLength(cond, new Ctl.Block(stmts), null);
+            String what = "seed " + seed + " case " + t + " (k=" + k + ", s=" + s + ", counted=" + counted + "): strip " + strip;
+            int nodes = 1 + 2 * k + s + (counted ? 0 : 1);
+            if (strip < 1 || strip > Ctl.Repeat.STRIP_MAX || Integer.bitCount(strip) != 1) {
+                throw new AssertionError(what + " is not a power of two in [1, STRIP_MAX]");
+            }
+            if (strip > 1 && (long) strip * nodes > Ctl.Repeat.STRIP_NODES) {
+                throw new AssertionError(what + " runs more than STRIP_NODES node executions");
+            }
+            if ((long) strip * s > 16) {
+                throw new AssertionError(what + " runs more than 16 sized operations unpolled");
+            }
+            if (s == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX && strip != Ctl.Repeat.STRIP_MAX) {
+                throw new AssertionError(what + ": a small iteration gets the longest strip");
+            }
+        }
     }
 
     public void testEveryCallSitePolls() {

@@ -123,7 +123,7 @@ public final class Data {
     }
 
     /** The string conversions; {@code kind} selects the helper at construction. */
-    public abstract static class StrConv extends Ref {
+    public abstract static class StrConv extends Ref implements Ctl.SizedWork {
         @Child protected Expr x;
 
         StrConv(Expr x) {
@@ -752,7 +752,7 @@ public final class Data {
     }
 
     /** {@code append(s, t...)}. */
-    public static final class AppendSlice extends AppendBase {
+    public static final class AppendSlice extends AppendBase implements Ctl.SizedWork {
         @Child private Expr tail;
 
         public AppendSlice(Expr slice, GoType elem, Expr tail) {
@@ -776,7 +776,7 @@ public final class Data {
     }
 
     /** {@code append([]byte, string...)}. */
-    public static final class AppendStr extends AppendBase {
+    public static final class AppendStr extends AppendBase implements Ctl.SizedWork {
         @Child private Expr tail;
 
         public AppendStr(Expr slice, GoType elem, Expr tail) {
@@ -798,7 +798,7 @@ public final class Data {
     }
 
     /** {@code copy(dst, src)} on slices (overlap-safe: arraycopy). */
-    public static final class CopySlice extends I64 {
+    public static final class CopySlice extends I64 implements Ctl.SizedWork {
         @Child private Expr dst;
         @Child private Expr src;
         private final int np;
@@ -828,7 +828,7 @@ public final class Data {
     }
 
     /** {@code copy([]byte, string)}. */
-    public static final class CopyStr extends I64 {
+    public static final class CopyStr extends I64 implements Ctl.SizedWork {
         @Child private Expr dst;
         @Child private Expr src;
 
@@ -849,7 +849,7 @@ public final class Data {
         }
     }
 
-    public static final class ClearSlice extends Stmt {
+    public static final class ClearSlice extends Stmt implements Ctl.SizedWork {
         @Child private Expr slice;
         private final int np;
         private final int nr;
@@ -975,7 +975,7 @@ public final class Data {
         }
     }
 
-    public static final class ClearMap extends Stmt {
+    public static final class ClearMap extends Stmt implements Ctl.SizedWork {
         @Child private Expr m;
 
         public ClearMap(Expr m) {
@@ -1094,7 +1094,7 @@ public final class Data {
     // ---------------------------------------------------------------- print
 
     /** {@code print}/{@code println}: formats behind a boundary, writes to the context's stderr. */
-    public static final class Print extends Stmt {
+    public static final class Print extends Stmt implements Ctl.SizedWork {
         @CompilationFinal(dimensions = 1) private final GoType[] types;
         @Children private final Expr[] args;
         private final boolean newline;

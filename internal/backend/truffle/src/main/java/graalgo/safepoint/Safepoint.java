@@ -12,8 +12,8 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
  * this is a no-op — Phase-1 parity.
  *
  * <p><strong>JIT shape</strong> (WP-POLLCOST): {@code poll()} sits on every
- * function entry and loop back-edge, so its fast path is one opaque load
- * of {@code SchedulerCore.pollEpochOpaque()} (a plain load on x86) compared with
+ * function entry and loop back-edge, so its fast path is one volatile load
+ * of {@code SchedulerCore.pollEpoch()} (a plain load on x86) compared with
  * the epoch the calling thread saw at its last full poll — no store, no
  * countdown. The full quantum check ({@code
  * SchedulerCore.pollCurrentThreadStatic}: ThreadLocal handle lookup,
@@ -75,44 +75,25 @@ public final class Safepoint {
         poll(lang.threadSlot());
     }
 
-    /**
-     * Whether the next {@link #poll(com.oracle.truffle.api.nodes.Node)} of {@code node}'s thread
-     * would be full: the epoch moved (a tick, an exit, a forced full poll). A loop that polls once
-     * per strip ends the strip early on it ({@code Ctl.Repeat#stripWhile}), so a quantum expiry
-     * or an exit is still noticed after one iteration. It is the poll's fast path without the
-     * call: no memory kill inside the loop. Always true for a language-less root.
-     */
-    public static boolean due(com.oracle.truffle.api.nodes.Node node) {
-        graalgo.language.GoLanguage lang =
-                node.getRootNode().getLanguage(graalgo.language.GoLanguage.class);
-        if (lang == null) {
-            return true;
-        }
-        return com.oracle.truffle.api.CompilerDirectives.injectBranchProbability(
-                com.oracle.truffle.api.CompilerDirectives.SLOWPATH_PROBABILITY,
-                lang.threadSlot().pollEpoch != graalgo.sched.SchedulerCore.pollEpochOpaque());
-    }
-
     /** {@link #poll(com.oracle.truffle.api.nodes.Node)} with the thread's slot in hand. */
     public static void poll(graalgo.language.GoThreadSlot slot) {
+        int epoch = graalgo.sched.SchedulerCore.pollEpoch();
         if (com.oracle.truffle.api.CompilerDirectives.injectBranchProbability(
-                com.oracle.truffle.api.CompilerDirectives.FASTPATH_PROBABILITY,
-                slot.pollEpoch == graalgo.sched.SchedulerCore.pollEpochOpaque())) {
+                com.oracle.truffle.api.CompilerDirectives.FASTPATH_PROBABILITY, slot.pollEpoch == epoch)) {
             return;
         }
-        fullInto(slot);
+        fullInto(slot, epoch);
     }
 
     /**
-     * The full poll from a slot-holding root. It re-reads the epoch volatile (the fast path's
-     * read was opaque), so its check sees what was written before the bump. Its result is stored
-     * in the slot of the thread that runs the goroutine when the check returns: a quantum park
-     * inside it may move the goroutine to another carrier, and the slot read before the call is
-     * then another goroutine's (a store there would undo that carrier's forced full poll).
+     * The full poll from a slot-holding root. Its result is stored in the slot of the thread
+     * that runs the goroutine when the check returns: a quantum park inside it may move the
+     * goroutine to another carrier, and the slot read before the call is then another
+     * goroutine's (a store there would undo that carrier's forced full poll).
      */
     @TruffleBoundary(allowInlining = false)
-    private static void fullInto(graalgo.language.GoThreadSlot slot) {
-        int seen = full(graalgo.sched.SchedulerCore.pollEpoch());
+    private static void fullInto(graalgo.language.GoThreadSlot slot, int epoch) {
+        int seen = full(epoch);
         graalgo.language.GoThreadSlot now = graalgo.sched.SchedulerCore.currentPollSlot();
         (now != null ? now : slot).pollEpoch = seen;
     }
