@@ -289,8 +289,10 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
    stack in `reqpipe`/`jsonrt`, but removing the entry poll and the stack
    bound recovers only ~9 % on `reqpipe`: the rest is the `Object[]`
    convention, argument-type checks and the call sequence itself).
-   `fib` 1.7× (3.2× gc+PGO's inlining), `ifacemega` 6–8× (7 MB/round of
-   argument arrays).
+   `fib` 1.7× (3.2× gc+PGO's inlining), `ifacemega16` 5.9× (a megamorphic
+   site: one indirect Truffle call, ~6–7 ns, and an argument array per
+   call; §8.11). Up to 8 types a site's inline cache keeps them (§8.11:
+   `ifacemega` 6× → 1.1×).
 5. **Strings** (`striter` 1.9×, `bytesops` 2.2×, `strconv` 1.65× since §8.10;
    they were 4.9×, 3.3× and 1.75×).
 6. **Warmup** (default 4 s window: 5.6× steady vs 3.3–3.8× in the 20 s
@@ -299,7 +301,7 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
 
 Older items still open: value-struct layouts (the single-region idea of the
 2026-11-20 analysis is now item 3's fix), recursion inlining policy (4),
-megamorphic per-site caches over 3 entries (4), strip-mined loop
+strip-mined loop
 vectorization parity (`matmul` 1.6×), splitting in real programs.
 
 ## 6. Where beating gc is plausible, and where it is not
@@ -1004,10 +1006,8 @@ pinning, benchmarks run without the gate lock):
   kills), +12 % with a plain one, `workerpool` +35–50 % (5 reps, load
   6–18). The sized-work weight bounds the work instead.
 - Weighting element appends as sized work: `sliceappend` +25 %.
-- A conventions rule flagging every volatile read on a compiled path: 12
-  findings (`GoType` layout and `u`, `Method.target`, atomic intrinsics),
-  more than the shrink-only `java-conventions` ratchet allows. Left as next
-  work.
+- A conventions rule flagging every volatile read on a compiled path: on
+  since §8.11 (S3).
 
 **Result.** Master against the lane's tip over the whole suite: interleaved, 3 reps,
 load 29 → 17, all legs at `nice -n 10`, benchmarks run without the gate lock.
@@ -1061,11 +1061,116 @@ the strips.
   `VarHandle`.
 
 **Next.**
-- `GoType`'s lazily initialized volatile fields (`layout`, `u`) and
-  `Method.target` are read on compiled paths: each read is a barrier like
-  the one removed here.
 - `striter`'s remaining gap (1.9× gc) is not diagnosed yet.
-- `bytesops` 2×, `ifacemega` 6× (§5 item 4), `fannkuch` 1.5×.
+- `bytesops` 2×, `fannkuch` 1.5× (`ifacemega`: §8.11).
 - Known gaps of the sized-work weight: string comparisons (marking them
   would collapse every string `switch`'s strips) and value copies of large
   array types (they need a per-instance weight).
+
+### 8.11 Lane perf-next2 (2026-12-09): interface inline caches, no volatile reads on compiled paths
+
+**Baseline.** Master `3f7ebeecd`, suite of §4.1. The measurements were
+interleaved, 3 reps unless stated otherwise, with host load between 6 and
+20 (`uptime`; other sessions share the host). graalgo ran at `nice -n 19`
+(suite.py) and gc at 0, with no pinning. The benchmarks ran without the
+gate lock. The worst programs on the best round, ×gc: `ifacemega` 5.9,
+`bytesops` 2.0, `chanpingpong` 2.1, `strbuild` 2.2, `structs` 2.2, `striter`
+1.8. The best-round noise between legs of one jar is ±2 %; on
+sub-millisecond programs the median noise is ±15 %. The lane took
+`ifacemega` first, because a site that sees many dynamic types is what
+`io.Reader`, `http.Handler`, `sort.Interface` and `error` look like in a
+real program. It then took the volatile reads of §8.10's "Next".
+
+**Diagnosis.**
+1. `ifacemega`'s one call site sees 8 types. `IfaceDispatch`'s inline cache
+   held 3, so every call took the megamorphic path: an itab lookup, the
+   receiver adaptation, and an `IndirectCallNode` call. The JIT graph of
+   that path shows the call as `OptimizedCallTarget.callIndirect`, which
+   profiles the argument types (a loop over the `Object[]`) and crosses a
+   call boundary into a compiled callee with its own prologue. It allocates
+   an argument array per call that cannot be escape-analyzed away. That
+   costs ~6–7 ns a call on a site past every cache (a 16-type probe:
+   2.0–2.3 ms a round against gc's 0.38). In the profile, argument
+   profiling is ~10 % and the receiver adaptation ~11 %; the rest is the
+   call sequence itself.
+2. The volatile fields `GoType.laidOut` and `under` and `Method.target`
+   were read on compiled paths. These reads are barriers, as §8.10 found
+   for `process`. A volatile-free upper bound (the fields made plain,
+   unsafely, as a probe only) moved no suite program beyond noise
+   (geomean ×0.996 against master). These reads therefore cost nothing
+   measurable today. The lane removed them anyway, for the memory-model
+   fixes and for the S3 rule below that keeps them out.
+
+**Changes.**
+1. *An interface inline cache of 8 entries* (`Calls.IfaceDispatch.CACHE_LIMIT`,
+   TruffleRuby's dispatch limit). A site with up to 8 dynamic types inlines
+   each callee behind a type check. Past 8 it stays megamorphic as before.
+   A library site sees the union of the program's types, so 3 was too few
+   for `io.Writer`-like interfaces.
+2. *Lazily initialized type state without volatile reads.*
+   - `GoType`'s layout is an immutable `Layout` record and a struct field's
+     offsets are an immutable `Offsets` record on the field, set when its
+     struct is laid out. Both are read with plain loads; a racy read sees
+     null or the whole record, by final-field semantics. They replace a
+     volatile flag over mutable ints, under which an offset read through
+     a `Field` had no happens-before edge to its writer.
+   - `under` and `zeroRefs` (also a record now) are plain fields, and so
+     are `Method.target` and `GoContext.current`.
+   - None of these fields is `@CompilationFinal`: a folded null would send
+     compiled code to the synchronized slow path on every execution.
+   - A defined type's gc layout facts are recorded once and compared on
+     every later mention.
+3. *`NodeConventions` S3*: code reachable by partial evaluation must not
+   read a volatile field. It ships with a planted violation and has no
+   allowlist entry. Its blind spots are VarHandle volatile access modes
+   (used only by the Go atomics intrinsics, by design) and reads inside JDK
+   classes.
+
+**Tried and dropped.**
+- The function-value `Dispatch` cache at 8 as well: geomean ×0.941 against
+  ×0.936 with only the interface cache, and `workerpool` +25 % (3 reps).
+  No program needs it.
+- `Method.target` in an immutable holder record: ifacemega16 +6 % (5 reps:
+  2.39–2.41 ms against 2.27–2.29 for a plain field and 2.26–2.27 for the
+  volatile one). The plain field is safe because the target reaches its
+  root through a final field.
+
+**Result.** The lane's tip against master over the whole suite:
+interleaved, 3 reps, load 10 → 20, benchmarks run without the gate lock.
+
+| ms, best round | gc | master | lane | lane/master | lane ×gc |
+|---|---:|---:|---:|---:|---:|
+| `ifacemega` | 0.380 | 2.253 | 0.423 | 0.19 | 1.11 |
+| `ifacemega16` (new) | 0.380 | 2.261 | 2.27 | 1.00 | 5.97 |
+| geomean, 28 programs | | | | 0.940 (median 0.961) | 1.21 → 1.14 |
+
+The other 27 programs are within −5 % … +4 % on the best round (`matmul`
+×0.95 best, ×1.03 median). Those above +2 %
+(`bytesops` 1.04, `nbody` 1.03, `sliceappend` 1.03, `mutex` 1.03) measured
+×0.997, 1.012, 1.004 and 1.020 in a 5-rep rerun against master, so they
+are noise. `ifacemega16`'s lane figure is the 5-rep A/B of the final
+`Method.target`. The realistic programs (§8, 3 reps, and 20 s windows for
+`jsonrt`, `tmplrender`, `reqpipe` and `regexscan`) moved within noise:
+best round ×0.82–1.07 in the 5 s windows, ×0.95–1.02 in the 20 s ones.
+
+**Guards.**
+- [peguard](../../test/jit/peguard/main.go) `guardIface8`: an 8-type
+  interface site in a hot loop must be allocation-free when compiled (the
+  smallest of 5 windows: BUG-0400). The plant `graalgo.go.ifaceCacheLimit=7`
+  must make it allocate while `guardValues` stays allocation-free. Every
+  allocation plant's failing guard must also have compiled.
+- [iface_cache_growth.go](../../test/m1a/programs/iface_cache_growth.go)
+  (m1a, gc as the oracle) grows two sites one type at a time past the
+  cache, through every receiver kind: read-only and writing value
+  receivers, large arrays, pointers, embedded values and pointers, a nil
+  pointer receiver, and a promoted method through a nil embedded pointer
+  that panics.
+- `NodeConventions` S3 (above), with `Fixtures.ReadsVolatile` as its plant.
+
+**Next.**
+- A megamorphic site still costs ~6–7 ns a call (`ifacemega16` 6× gc): the
+  `Object[]` calling convention, argument profiling and the indirect call
+  (§5 item 4). Candidates are a per-site hashed cache of direct calls
+  keyed by type id, and a receiver adaptation that the itab precomputes.
+- `striter`'s rune loop (`StrDecode`) is 2.4× gc; `bytesops` 2×,
+  `chanpingpong` 2×, `strbuild` and `structs` 2.2×.
