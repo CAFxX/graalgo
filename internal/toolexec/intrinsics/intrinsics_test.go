@@ -75,6 +75,7 @@ func TestParseErrors(t *testing.T) {
 		"version 1\nbogus a.F C func()\n":                                 "unknown declaration",
 		"version 1\nintrinsic a.F C func() @nope\n":                       "unknown capability @nope",
 		"version 1\nreplace a.F C func() @java\n":                         "carries no capability",
+		"version 1\nmethod a.T.M C func() @java\n":                        "a method entry carries no capability",
 		"version 1\nintrinsic a.F C @java\n":                              "want `intrinsic SYMBOL CLASS SIGNATURE [@CAPABILITY]`",
 	} {
 		if _, err := Parse(text); err == nil || !strings.Contains(err.Error(), want) {
@@ -86,16 +87,16 @@ func TestParseErrors(t *testing.T) {
 // A capability tag is the entry's last field, never part of its signature,
 // and the hash covers it: a bundle linked against other grants is refused.
 func TestCapability(t *testing.T) {
-	tab, err := Parse("version 1\nintrinsic a.F C func(int) (string, bool) @polyglot # x\nmethod a.T.M C func() @java\nintrinsic a.G C func()\n")
+	tab, err := Parse("version 1\nintrinsic a.F C func(int) (string, bool) @polyglot # x\nintrinsic a.H C func() @java\nmethod a.T.M C func()\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for sym, want := range map[string]string{"a.F": "polyglot", "a.T.M": "java", "a.G": ""} {
+	for sym, want := range map[string]string{"a.F": "polyglot", "a.H": "java", "a.T.M": ""} {
 		if e, _ := tab.Lookup(sym); e.Capability != want || strings.Contains(e.Sig, "@") {
 			t.Errorf("%s: capability %q, signature %q; want %q", sym, e.Capability, e.Sig, want)
 		}
 	}
-	other, err := Parse("version 1\nintrinsic a.F C func(int) (string, bool) @java\nmethod a.T.M C func() @java\nintrinsic a.G C func()\n")
+	other, err := Parse("version 1\nintrinsic a.F C func(int) (string, bool) @java\nintrinsic a.H C func() @java\nmethod a.T.M C func()\n")
 	if err != nil {
 		t.Fatal(err)
 	}

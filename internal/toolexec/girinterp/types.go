@@ -277,10 +277,8 @@ func (in *Interp) skipKeyCheck(t ir.Type) bool {
 	return false
 }
 
-// qualified is a name in a type key, as ir.TypeKeyer writes it: an
-// unexported name carries its package, the blank name never does.
 func qualified(pkg, name string) string {
-	if pkg == "" || name == "_" {
+	if pkg == "" {
 		return name
 	}
 	return pkg + "." + name
@@ -331,7 +329,13 @@ func (p *Pkg) build(id ir.TypeID, e *env) *RType {
 				kb.WriteString("embed ")
 				sb.WriteString(ft.Str)
 			} else {
-				kb.WriteString(qualified(f.Pkg, f.Name) + " ")
+				// As ir.TypeKeyer: an unexported field name carries its package,
+				// the blank one never does.
+				if f.Name == "_" {
+					kb.WriteString("_ ")
+				} else {
+					kb.WriteString(qualified(f.Pkg, f.Name) + " ")
+				}
 				sb.WriteString(f.Name + " " + ft.Str)
 			}
 			kb.WriteString(ft.Key)

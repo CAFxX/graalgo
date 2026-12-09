@@ -76,8 +76,8 @@ type Resolution struct {
 	// the link resolved against; the runtime refuses any other.
 	RegistryVersion uint64
 	RegistryHash    string
-	// Capabilities are the capability tags of the registry entries the link
-	// bound, sorted and distinct (ADR-0026 §2): what a standalone launch
+	// Capabilities are the capability tags of the bound registry entries the
+	// program reaches, sorted and distinct (ADR-0026 §2): what a standalone launch
 	// grants the program, and whether the guest jars join its class path.
 	// Encoded at the front of the bundle.
 	Capabilities []string

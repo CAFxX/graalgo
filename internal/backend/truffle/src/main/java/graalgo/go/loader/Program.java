@@ -80,8 +80,8 @@ public final class Program {
     private static final long BUNDLE_VERSION = 5;
 
     /**
-     * The capabilities a bundle records (ADR-0026 §2: the capability tags of the registry entries
-     * its link bound, sorted), read from its front without decoding the rest: what a standalone
+     * The capabilities a bundle records (ADR-0026 §2: the capability tags of the bound registry
+     * entries the program reaches, sorted), read from its front without decoding the rest: what a standalone
      * launch grants the program ({@code graalgo.launcher.GoPolyglot}).
      *
      * @throws IllegalArgumentException not a bundle this runtime reads

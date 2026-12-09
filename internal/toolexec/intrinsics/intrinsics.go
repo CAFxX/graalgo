@@ -41,7 +41,7 @@ type Entry struct {
 	// `# TEMPORARY (BUG-NNNN)`: a stop-gap that bug retires. Not part of
 	// the registry hash.
 	Temporary string
-	// Capability is the capability a program that links the entry needs
+	// Capability is the capability a program that reaches the entry needs
 	// from its standalone launch (one of Capabilities), or "" (ADR-0026 §2:
 	// the launcher grants access and adds guest jars by capability, never
 	// by package name).
@@ -135,6 +135,12 @@ func Parse(text string) (*Table, error) {
 				}
 				if f[0] == "replace" {
 					return nil, fail("a replace entry takes the place of a Go body any program may link: it carries no capability")
+				}
+				if f[0] == "method" {
+					// The link grants the capabilities of the entries the program
+					// reaches; reflection can call a method the reachability pass
+					// does not see, so its grant would be missing.
+					return nil, fail("a method entry carries no capability: reflection reaches methods the link does not")
 				}
 			}
 			if len(f) < 4 {

@@ -259,8 +259,11 @@ public final class InteropProbe {
         try (Context c = GoPolyglot.newContextBuilder(2, new String[] {plain}).option("go.RunMain", "false").build()) {
             Value kind = c.eval(s).getMember("main").getMember("Kind");
             check(kind.execute(7).asString().equals("int"), "a number into the plain library's interface");
-            expect(IllegalArgumentException.class, () -> kind.execute(ProxyArray.fromArray(1)),
-                    "a host array in an interface, no Value type");
+            IllegalArgumentException refused = expect(IllegalArgumentException.class,
+                    () -> kind.execute(ProxyArray.fromArray(1)), "a host array in an interface, no Value type");
+            // ToGo's refusal of a value with no Go type: no "(why)" suffix, unlike a dynamic
+            // type that does not implement the interface.
+            check(refused.getMessage().contains(" as Go interface {} Provided arguments"), () -> "the refusal: " + refused.getMessage());
         }
     }
 

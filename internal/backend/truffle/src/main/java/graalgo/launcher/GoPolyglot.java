@@ -15,7 +15,7 @@ import org.graalvm.polyglot.PolyglotAccess;
  * {@code Context.eval} runs the program and returns its exit status.
  *
  * <p>A standalone program gets only the access its bundle's capabilities name (ADR-0026 §7, the
- * capability tags of the registry entries its link bound): {@code polyglot} — the context permits
+ * capability tags of the bound registry entries the program reaches): {@code polyglot} — the context permits
  * Go and the guest languages the launcher put on the class path, Go may evaluate them and use the
  * polyglot bindings, and inner contexts may take options; {@code java} — host class lookup by an
  * allow-list of packages and public host access without method scoping. A program without
