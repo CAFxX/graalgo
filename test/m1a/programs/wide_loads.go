@@ -30,10 +30,14 @@ func le32Shuffled(b []byte) uint32 {
 }
 
 // At an offset, signed results (the top byte sets the sign), a wider result.
-func at3(b []byte) int32  { return int32(b[3]) | int32(b[4])<<8 | int32(b[5])<<16 | int32(b[6])<<24 }
-func s16(b []byte) int16  { return int16(b[1]) | int16(b[0])<<8 }
-func s64(b []byte) int64  { return int64(b[0]) | int64(b[1])<<8 | int64(b[2])<<16 | int64(b[3])<<24 | int64(b[4])<<32 | int64(b[5])<<40 | int64(b[6])<<48 | int64(b[7])<<56 }
-func wide(b []byte) uint64 { return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 }
+func at3(b []byte) int32 { return int32(b[3]) | int32(b[4])<<8 | int32(b[5])<<16 | int32(b[6])<<24 }
+func s16(b []byte) int16 { return int16(b[1]) | int16(b[0])<<8 }
+func s64(b []byte) int64 {
+	return int64(b[0]) | int64(b[1])<<8 | int64(b[2])<<16 | int64(b[3])<<24 | int64(b[4])<<32 | int64(b[5])<<40 | int64(b[6])<<48 | int64(b[7])<<56
+}
+func wide(b []byte) uint64 {
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24
+}
 func str32(s string) uint32 {
 	return uint32(s[0]) | uint32(s[1])<<8 | uint32(s[2])<<16 | uint32(s[3])<<24
 }
@@ -57,7 +61,9 @@ func signedElems(b []int8) int32 {
 func extra(b []byte, x uint32) uint32 {
 	return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24 | x
 }
-func narrow(b []byte) uint16 { return uint16(b[0]) | uint16(b[1])<<8 | uint16(b[2])<<16 | uint16(b[3])<<24 }
+func narrow(b []byte) uint16 {
+	return uint16(b[0]) | uint16(b[1])<<8 | uint16(b[2])<<16 | uint16(b[3])<<24
+}
 
 func try(name string, f func()) {
 	defer func() {
@@ -93,7 +99,9 @@ func main() {
 
 	// A captured slice (its local is boxed).
 	c := b[2:12]
-	get := func() uint64 { return uint64(c[0]) | uint64(c[1])<<8 | uint64(c[2])<<16 | uint64(c[3])<<24 | uint64(c[4])<<32 | uint64(c[5])<<40 | uint64(c[6])<<48 | uint64(c[7])<<56 }
+	get := func() uint64 {
+		return uint64(c[0]) | uint64(c[1])<<8 | uint64(c[2])<<16 | uint64(c[3])<<24 | uint64(c[4])<<32 | uint64(c[5])<<40 | uint64(c[6])<<48 | uint64(c[7])<<56
+	}
 	println(get())
 	c = c[1:]
 	println(get())
