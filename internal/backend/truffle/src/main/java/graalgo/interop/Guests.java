@@ -44,10 +44,13 @@ public final class Guests {
         return null;
     }
 
-    /** Whether the calling thread is inside a guest that is exiting (row 2c) or closed. */
-    synchronized boolean exitingHere() {
+    /**
+     * Whether the calling thread is inside a guest other than {@code except} (null: any) that is
+     * exiting (row 2c) or closed.
+     */
+    synchronized boolean exitingHere(Guest except) {
         for (Guest g : open) {
-            if (g.exitingHere()) {
+            if (g != except && g.exitingHere()) {
                 return true;
             }
         }

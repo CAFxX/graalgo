@@ -807,16 +807,21 @@ func (t *guestT) closeDeep() {
 		res <- err
 	}()
 	<-in
-	closed := make(chan error)
-	go func() { closed <- g.Close() }()
-	// Waited for, unbounded: the closer parked in Close.
-	for !strings.Contains(allStacks(), "[polyglot guest close]") {
+	// Two closers: one closes the guest, the other finds it closed (ErrClosed).
+	closed := make(chan error, 2)
+	for range 2 {
+		go func() { closed <- g.Close() }()
+	}
+	// Waited for, unbounded: both closers parked in Close.
+	for strings.Count(allStacks(), "[polyglot guest close]") < 2 {
 		runtime.Gosched()
 	}
 	release <- true
 	err := <-res
 	t.check("the owner's call around a close at depth 2", err == nil || errors.Is(err, polyglot.ErrClosed), err)
-	t.check("Close at depth 2", <-closed == nil, "error")
+	e1, e2 := <-closed, <-closed
+	t.check("Close at depth 2, twice at once", (e1 == nil) != (e2 == nil) && errors.Is(errors.Join(e1, e2), polyglot.ErrClosed),
+		fmt.Sprint(e1, " / ", e2))
 	t.check("every Go defer ran", outer == 1 && inner == 1, fmt.Sprint(outer, inner))
 	// Go code goes on: no cancellation of the closed guest fires in it.
 	c := make(chan int, 1)

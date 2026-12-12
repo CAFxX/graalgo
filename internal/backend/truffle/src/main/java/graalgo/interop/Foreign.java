@@ -686,12 +686,15 @@ public final class Foreign {
         } catch (RuntimeException | Error t) {
             g.guest = outer;
             if (owner == null || sched.endsRun(t) || sched.isExiting() || t instanceof VirtualMachineError
-                    || !owner.closedUnder() || !owner.outermost(level)) {
+                    || !owner.closedUnder() || !owner.outermost(level) || owner.otherExitingHere()) {
                 if (owner != null) {
                     owner.exit(null, false);
                 }
                 sched.abandonForeign();
-                throw t; // rows 1 (an exit decided included), 8, 9; a nested bracket of a guest that closed (2c)
+                // Rows 1 (an exit decided included), 8, 9; a nested bracket of a guest that closed
+                // (2c); another guest's exit crossing this one's frames, closing or not, on its
+                // way to that guest's callback (Go's fatal error there).
+                throw t;
             }
             // Rows 2b, 2c: the guest closed under its outermost bracket; what Truffle threw for it
             // ("... leaks outside ...") arrives once the inner context is closed.
@@ -731,7 +734,7 @@ public final class Foreign {
             return;
         }
         GoProcess p = GoContext.get(null).process();
-        if (p != null && p.guests.exitingHere()) {
+        if (p != null && p.guests.exitingHere(null)) {
             sched.fatalError("a guest exited while Go code it called was running");
         }
     }

@@ -844,9 +844,9 @@ Where S3.1b's code departs from the text above, and why:
   while the program is exiting (row 1).
 - **A guest's exit from another thread** (a thread it created under
   `AllowThreads`) reaches its owner wherever the owner is. In the guest's own
-  frames, at any depth, it unwinds as row 2c: Truffle runs `onExited` on every
-  thread whose call meets the exit at an inner context's boundary (not on the
-  exiting thread), so the Go frames it passes are suspended at a call. In Go
+  frames, at any depth, it unwinds as row 2c: Truffle runs `onExited` on each
+  thread whose call meets the exit at an inner context's boundary (which need
+  not be the exiting thread), so the Go frames it passes are suspended at a call. In Go
   frames, or in the runtime's Java code under a callback, it would leave
   whatever that code was in the middle of — a Go wait's registration (a
   channel's waiter, a semaphore's) — behind. That is Go's fatal error instead
@@ -856,7 +856,9 @@ Where S3.1b's code departs from the text above, and why:
   whose `onExited` has not run) fired there. In a second guest's frames under
   that callback it is the same fatal error: Truffle runs the second guest's
   `onExited` for an exit that is not its own, which closes nothing (only a
-  guest whose own context is closed takes it). `Close` racing such an exit
+  guest whose own context is closed, with no other exiting guest entered on
+  the thread, takes it), and its bracket lets Truffle's "leaks outside"
+  exception through even when the second guest is being closed meanwhile. `Close` racing such an exit
   either closes the guest first (nil) or finds it closing (`ErrClosed`,
   without the status while no call met the exit yet); a `Close` that waited
   for the owner and finds the guest closed meanwhile is `ErrClosed` too.

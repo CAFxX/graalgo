@@ -62,11 +62,16 @@ public final class Guest {
 
     /**
      * Whether the calling thread is inside the guest's inner context while it exits or after it
-     * closed ({@code isClosed} covers an exit, a cancellation and a close under way).
+     * closed ({@code isClosed} covers an exit or a cancellation under way, not other closes).
      */
     boolean exitingHere() {
         TruffleContext c = context;
         return c != null && c.isActive() && c.isClosed();
+    }
+
+    /** Whether the calling thread is inside another guest that is exiting or closed (row 2c). */
+    boolean otherExitingHere() {
+        return registry.exitingHere(this);
     }
 
     // --- construction and Eval ---
@@ -360,7 +365,7 @@ public final class Guest {
     /**
      * Cancels the inner context: false when it was closed already, or is closing another way (its
      * own exit — which a thread of the guest may have started with no call to notice it yet —
-     * or the run's end; {@code isClosed} covers a close under way): Truffle's refusal then is no
+     * or the run's end; {@code isClosed} covers an exit or a cancellation under way): Truffle's refusal then is no
      * failure.
      */
     private boolean cancel(Node node, String why) {
@@ -395,16 +400,20 @@ public final class Guest {
     }
 
     /**
-     * {@code onExited}: the guest exited by itself (row 2c). Truffle runs it on every thread
-     * whose call meets an exit at the inner context's boundary (so possibly more than once), not
-     * on the exiting thread — and for any context's exit crossing it: another guest's, whose
-     * thread exited it while this thread ran in this guest's frames under its callback. Only an
-     * exit of this guest's own context, which is closed from the exit on, closes it.
+     * {@code onExited}: the guest exited by itself (row 2c). Truffle runs it on each thread whose
+     * call meets an exit at the inner context's boundary into a context that is not exiting
+     * itself (so possibly more than once; that need not be the exiting thread) — and for any
+     * context's exit crossing it: another guest's, whose thread exited it while this thread ran
+     * in this guest's frames under its callback. Only an exit of this guest's own context closes
+     * it: its context is closed from the exit on, and no other exiting guest is still entered
+     * here (this guest may be closed for another reason, a cancellation, while another's exit
+     * crosses it). Otherwise Truffle throws on ("... leaks outside ...") and the exiting guest's
+     * callback turns it into Go's fatal error ({@link Foreign#callbackUnwound}).
      */
     void exited(int status) {
         TruffleContext c = context;
-        if (c == null || !c.isClosed()) {
-            return; // another context's exit: it unwinds on, to a callback of the exiting guest
+        if (c == null || !c.isClosed() || otherExitingHere()) {
+            return;
         }
         List<GuestLock.Waiter> wake = new ArrayList<>(2);
         synchronized (lock) {
