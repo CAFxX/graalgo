@@ -1,5 +1,6 @@
 package graalgo.launcher;
 
+import graalgo.language.GoContext;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,6 +30,9 @@ import org.graalvm.polyglot.Value;
  * of {@link InteropProbe}, which runs it; each cell's outcomes — the eval's or the call's under
  * way, the event's own, what follows (the next eval, the next call), the close — are compared
  * with {@link #expected}. Every wait is for a condition, with a deadline that only a hang reaches.
+ *
+ * <p>Then the library's exit and panic cells again with the exit race forced ({@link ExitRace},
+ * BUG-0460): the call under way decides only once the exiting call's exit is under way.
  */
 final class LifecycleProbe {
     private LifecycleProbe() {}
@@ -200,6 +204,7 @@ final class LifecycleProbe {
     private static int run(Source source, String exe, String trigger) throws Exception {
         List<String> failures = new ArrayList<>();
         int cells = 0;
+        boolean hung = false;
         matrix:
         for (Mode mode : Mode.values()) {
             for (Event event : Event.values()) {
@@ -208,16 +213,29 @@ final class LifecycleProbe {
                         continue;
                     }
                     cells++;
-                    Cell cell = new Cell(source, exe, trigger, mode, state, event);
+                    Cell cell = new Cell(source, exe, trigger, mode, state, event, false);
                     String verdict = cell.run();
                     if (verdict != null) {
                         failures.add(mode + " x " + event + " x " + state + ": " + verdict);
                     }
                     if (cell.hung) {
+                        hung = true;
                         break matrix; // a hung run may hold the process's program slot: stop here
                     }
                 }
             }
+        }
+        for (Event event : new Event[] {Event.EXIT, Event.PANIC}) {
+            if (hung) {
+                break;
+            }
+            cells++;
+            Cell cell = new Cell(source, exe, trigger, Mode.LIBRARY, State.PARK, event, true);
+            String verdict = cell.run();
+            if (verdict != null) {
+                failures.add(Mode.LIBRARY + " x " + event + " x " + State.PARK + " (exit race forced): " + verdict);
+            }
+            hung = cell.hung;
         }
         if (!failures.isEmpty()) {
             throw new AssertionError("lifecycle matrix, " + failures.size() + " of " + cells + " cells failed:\n  "
@@ -239,15 +257,18 @@ final class LifecycleProbe {
         final Watched err = new Watched();
         final Gate in;
         final AtomicReference<Value> callBack = new AtomicReference<>();
+        /** The library's exit race forced ({@link ExitRace}) for the event, else null. */
+        final ExitRace race;
         boolean hung;
 
-        Cell(Source source, String exe, String trigger, Mode mode, State state, Event event) {
+        Cell(Source source, String exe, String trigger, Mode mode, State state, Event event, boolean forceExitRace) {
             this.source = source;
             this.exe = exe;
             this.trigger = trigger;
             this.mode = mode;
             this.state = state;
             this.event = event;
+            this.race = forceExitRace ? new ExitRace(out) : null;
             this.in = new Gate(state == State.CHILD ? "ping\n" : "");
         }
 
@@ -288,6 +309,10 @@ final class LifecycleProbe {
                             : hang("the state was not reached");
                 }
                 Value lib = m;
+                if (race != null) {
+                    race.arm();
+                    race.watch(running);
+                }
                 ev = switch (event) {
                     case INTERRUPT -> outcome(() -> {
                         c.interrupt(Duration.ofSeconds(DEADLINE_SECONDS));
@@ -334,6 +359,7 @@ final class LifecycleProbe {
                     return null;
                 });
             } finally {
+                GoContext.onExit(null);
                 in.release();
                 if (!hung) {
                     try {
@@ -354,6 +380,9 @@ final class LifecycleProbe {
             }
             if (state == State.HOST && !err.text().contains("ready host write /dev/stdout: input/output error")) {
                 wrong.add("the failed write's error: " + err.text());
+            }
+            if (race != null && race.missed() != null) {
+                wrong.add(race.missed());
             }
             return wrong.isEmpty() ? null : String.join("; ", wrong);
         }
@@ -414,7 +443,11 @@ final class LifecycleProbe {
         }
 
         private Outcome outcome(Callable<?> step) throws InterruptedException {
-            return await(async(step));
+            CompletableFuture<Outcome> f = async(step);
+            if (race != null) {
+                race.watch(f);
+            }
+            return await(f);
         }
     }
 
@@ -446,8 +479,20 @@ final class LifecycleProbe {
         return sb.toString();
     }
 
-    /** An output stream whose text can be awaited. */
+    /** An output stream whose text can be awaited, and whose flush by a hard exit can be held. */
     private static final class Watched extends ByteArrayOutputStream {
+        /** Runs when a hard exit's notification ({@code GoLanguage.exitContext}) flushes the stream. */
+        volatile Runnable onExitFlush;
+
+        @Override
+        public void flush() {
+            Runnable hook = onExitFlush;
+            if (hook != null && StackWalker.getInstance().walk(frames -> frames.anyMatch(
+                    f -> f.getClassName().equals("graalgo.language.GoLanguage") && f.getMethodName().equals("exitContext")))) {
+                hook.run();
+            }
+        }
+
         @Override
         public synchronized void write(byte[] b, int off, int len) {
             super.write(b, off, len);
@@ -489,6 +534,93 @@ final class LifecycleProbe {
                 k++;
             }
             return k;
+        }
+    }
+
+    /**
+     * BUG-0460's interleaving, forced: two library calls under way, the one that holds the state
+     * and the one that exits (or panics), both see the program's exit ({@link GoContext.ExitStep}).
+     * The first to decide goes on to the context's hard exit; the other decides only once that
+     * exit's notification ran ({@code GoLanguage.exitContext} flushing the output: the exiting
+     * thread has let the library's hold go), and the notification is held until that call ended
+     * or took the hard exit itself. It must end in the same exit (ADR-0025 Lifecycle: the exit
+     * wins), decided before the context is exiting, so that the polyglot layer cannot turn another
+     * outcome into the exit on its way out.
+     */
+    private static final class ExitRace implements java.util.function.Consumer<GoContext.ExitStep> {
+        private final Watched out;
+        private int deciding;
+        private int hardExits;
+        private boolean notified;
+        private boolean ended;
+        private String missed;
+
+        ExitRace(Watched out) {
+            this.out = out;
+        }
+
+        /** Installs the seams, just before the event. */
+        void arm() {
+            out.onExitFlush = this::exitNotified;
+            GoContext.onExit(this);
+        }
+
+        /** {@code call} is one of the two calls: its end lets a held notification go. */
+        void watch(CompletableFuture<Outcome> call) {
+            call.whenComplete((r, t) -> callEnded());
+        }
+
+        @Override
+        public synchronized void accept(GoContext.ExitStep step) {
+            switch (step) {
+                case DECIDING -> {
+                    if (deciding++ > 0) {
+                        await(() -> notified, "the first call's hard exit never ran its notification");
+                    }
+                }
+                case HARD_EXIT -> {
+                    hardExits++;
+                    notifyAll();
+                }
+            }
+        }
+
+        private synchronized void exitNotified() {
+            if (notified) {
+                return;
+            }
+            notified = true;
+            notifyAll();
+            await(() -> ended || hardExits >= 2, "the second call neither ended nor took the hard exit");
+        }
+
+        private synchronized void callEnded() {
+            ended = true;
+            notifyAll();
+        }
+
+        /** Waits (holding this) until {@code until}; at the deadline records {@code what} and goes on. */
+        private void await(java.util.function.BooleanSupplier until, String what) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DEADLINE_SECONDS);
+            try {
+                long left;
+                while (!until.getAsBoolean() && (left = deadline - System.nanoTime()) > 0) {
+                    TimeUnit.NANOSECONDS.timedWait(this, left);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (!until.getAsBoolean() && missed == null) {
+                missed = "exit race: " + what;
+            }
+        }
+
+        /** Null when both calls decided, the second one after the first one's exit began; else what happened. */
+        synchronized String missed() {
+            if (missed == null && deciding < 2) {
+                return "exit race: " + deciding + " of 2 calls saw the exit";
+            }
+            return missed;
         }
     }
 

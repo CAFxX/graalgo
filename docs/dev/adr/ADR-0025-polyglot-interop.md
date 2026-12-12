@@ -313,7 +313,14 @@ refuses it before Go sees it): 54, one context each — and compares the
 outcome under way, the event's, what follows (the next `eval`, the next
 call) and the close with the table, the polyglot layer's and graalgo's texts
 pinned. Every event comes once the state is held — a program's own exit or
-panic too: its `main` waits for a byte the probe writes to a FIFO then. In carrier mode (the default) a library
+panic too: its `main` waits for a byte the probe writes to a FIFO then. A
+library's exit and panic with a call under way run once more with the exit
+race forced (BUG-0460; the seams of `GoContext.onExit`): every call that
+sees the exit decides how it ends, and the probe holds the second one until
+the first one's hard exit has let the library's hold go and its notification
+flushed the output, and that notification until the second call has
+decided; it must still end `isExit()`: that the context is a library's is a
+fact of the context, never of its hold. 56 cells in all. In carrier mode (the default) a library
 always has a carrier for an interrupt to reach; in the opt-in thread mode it
 has no Go thread while no goroutine lives, and an interrupt then ends
 nothing (BUG-0346; the bundle probes run carrier mode only).

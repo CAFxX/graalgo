@@ -149,18 +149,26 @@ public final class GoContext {
      * A library context's hold on the process-global runtime (ADR-0025 S2): its scheduler stays
      * installed and the program slot claimed from the eval until the context closes. The
      * scheduler that was installed before, restored on release; meaningful only while
-     * {@link #library} holds. Guarded by {@code this}.
+     * {@link #holdsLibrary}. Guarded by {@code this}.
      */
     private SchedulerCore installedBefore;
-    /** Whether this context holds a library (an eval under {@code go.RunMain=false}). */
+    /** Whether the library's hold is still to be let go ({@link #releaseLibrary}). Guarded by {@code this}. */
+    private boolean holdsLibrary;
+    /**
+     * Whether this context is a library's (an eval under {@code go.RunMain=false}): set once, by
+     * that eval before any call can reach the library, and never cleared. A call under way reads
+     * it to decide how the program's exit ends it ({@link #callFromHost}) while another call's
+     * hard exit may be letting the hold go: a flag cleared with the hold made that call a running
+     * program's, ending it in a refusal instead of the exit (BUG-0460).
+     */
     private volatile boolean library;
 
     /** Ends a library context's hold ({@link #installedBefore}); idempotent. */
     private synchronized void releaseLibrary() {
-        if (!library) {
+        if (!holdsLibrary) {
             return;
         }
-        library = false;
+        holdsLibrary = false;
         SchedulerCore.install(installedBefore);
         installedBefore = null;
         releaseRun(this);
@@ -401,6 +409,7 @@ public final class GoContext {
             // The first and only run of this context: a library context refuses a second eval.
             // Set after the run it guards, so a thread that sees it (volatile) sees the run too.
             library = true;
+            holdsLibrary = true;
             if (p.stdio != null) {
                 // A run ended from outside with no call under way: nobody waits for it, and its
                 // children must not go on taking the input and writing to the streams until the
@@ -428,6 +437,26 @@ public final class GoContext {
      * one after another, so it is normally there already.
      */
     private static final long OWN_EVENT_MILLIS = 2_000;
+
+    /** The steps of a run's end by its exit at which {@link #exitSeam} runs. */
+    public enum ExitStep {
+        /** A host call saw the program's exit and is about to decide how it ends ({@link #callFromHost}). */
+        DECIDING,
+        /** A thread takes the context's hard exit ({@link #hardExit}). */
+        HARD_EXIT
+    }
+
+    /**
+     * Runs at each {@link ExitStep} on the thread that takes it: a test seam, through which
+     * LifecycleProbe forces BUG-0460's interleaving (one call decides only once another call's
+     * hard exit is under way). A no-op outside tests.
+     */
+    private static volatile java.util.function.Consumer<ExitStep> exitSeam = step -> {};
+
+    /** Installs {@link #exitSeam} (null: the no-op); for tests only. */
+    public static void onExit(java.util.function.Consumer<ExitStep> seam) {
+        exitSeam = seam != null ? seam : step -> {};
+    }
 
     /**
      * A call into Go from foreign code (ADR-0025 S2, ADR-0026 §4). On the thread of a goroutine
@@ -486,6 +515,7 @@ public final class GoContext {
         // interrupt that follows the exit may overtake (ADR-0025 Lifecycle: the exit wins).
         java.util.concurrent.CompletableFuture<Integer> decided = sched.exitRequested();
         if (decided.isDone()) {
+            exitSeam.accept(ExitStep.DECIDING);
             if (library) {
                 hardExit(decided.join());
             }
@@ -561,6 +591,7 @@ public final class GoContext {
      * {@code getExitStatus()} is {@code status}; the standalone launcher exits with it.
      */
     private void hardExit(int status) {
+        exitSeam.accept(ExitStep.HARD_EXIT);
         terminatePrevious();
         releaseLibrary();
         truffleContext.closeExited(null, status);
