@@ -187,6 +187,55 @@ public final class LifecycleTest {
         }
     }
 
+    /**
+     * A foreign call's interrupt is judged once, at the call's boundary, while the guest whose
+     * object it is still lives, and the goroutine ends as the teardown ends it: nothing asks
+     * again. By then the run's end may have closed that guest, and Truffle refuses any message to
+     * an object of a closed inner context ("... leaks outside to a non-cancelled context"): asked
+     * again, the goroutine's end failed on it and halted the carrier (a real-JS lifecycle cell
+     * under coverage, 2026-12-12). Both verdicts: the interrupt ends the run as an interrupt; a
+     * failure while the run exits ends only the goroutine.
+     */
+    public void testAForeignFailureAtTheRunsEndIsJudgedOnce() throws Exception {
+        class Interrupt extends RuntimeException {
+            private static final long serialVersionUID = 1L;
+        }
+        for (boolean interrupt : new boolean[] {true, false}) {
+            SchedulerCore sched = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+            java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+            sched.interruptForTest(e -> {
+                if (asked.incrementAndGet() > 1) {
+                    throw new IllegalStateException("asked again: the guest is closed");
+                }
+                return e instanceof Interrupt;
+            });
+            PrintStream oldErr = System.err;
+            ByteArrayOutputStream err = new ByteArrayOutputStream();
+            System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            try {
+                sched.start();
+                sched.spawn(() -> {
+                    if (!interrupt) {
+                        sched.requestExit(0); // the run exits; then a guest's failure reaches here
+                    }
+                    RuntimeException failure = interrupt ? new Interrupt() : new IllegalArgumentException("guest");
+                    throw sched.endedInForeign(sched.endsRun(failure)); // Foreign's outermost bracket
+                });
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (asked.get() == 0 || !sched.isExiting()) {
+                    assertTrue(System.nanoTime() < deadline, "the scheduler did not stop: " + err);
+                    Thread.onSpinWait();
+                }
+                assertTrue(sched.terminate(10_000).isEmpty(), "goroutines did not stop");
+            } finally {
+                System.setErr(oldErr);
+            }
+            assertTrue(err.size() == 0 && !sched.crashed(), "reported as a crash: " + err);
+            assertTrue(asked.get() == 1 && sched.interrupted() == interrupt && sched.exitRequested().isDone() != interrupt,
+                    "interrupt " + interrupt + ": asked " + asked + ", interrupted " + sched.interrupted());
+        }
+    }
+
     // ---------- fatal panic ----------
 
     /** An uncaught panic in a non-main goroutine prints and exits 2 at once. */

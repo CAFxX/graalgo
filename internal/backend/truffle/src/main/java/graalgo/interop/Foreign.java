@@ -682,12 +682,20 @@ public final class Foreign {
             r = classify(sched::endsRun, m, g, level);
         } catch (RuntimeException | Error t) {
             g.guest = outer;
-            if (owner == null || sched.endsRun(t) || sched.isExiting() || t instanceof VirtualMachineError
-                    || !owner.closedUnder() || !owner.outermost(level) || owner.otherExitingHere()) {
+            boolean endsRun = sched.endsRun(t);
+            boolean outermost = owner != null && owner.outermost(level);
+            if (owner == null || endsRun || sched.isExiting() || t instanceof VirtualMachineError
+                    || !owner.closedUnder() || !outermost || owner.otherExitingHere()) {
                 if (owner != null) {
                     owner.exit(null, false);
                 }
                 sched.abandonForeign();
+                if (outermost && t instanceof RuntimeException && (endsRun || sched.isExiting())) {
+                    // Row 1 out of a guest: what it threw is its context's (the interrupt crossing
+                    // it, or its failure while the run exits), and the run's end closes that
+                    // context; judged here, not again by the goroutine's end.
+                    throw sched.endedInForeign(endsRun);
+                }
                 // Rows 1 (an exit decided included), 8, 9; a nested bracket of a guest that closed
                 // (2c); another guest's exit crossing this one's frames, closing or not, on its
                 // way to that guest's callback (Go's fatal error there).

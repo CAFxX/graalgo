@@ -164,12 +164,32 @@ public final class SchedulerCore {
         if (!isInterrupt && !(t instanceof Error && tornDown.getAsBoolean())) {
             return false;
         }
+        endFromOutside(isInterrupt);
+        return true;
+    }
+
+    private void endFromOutside(boolean isInterrupt) {
         if (isInterrupt && !exitCode.isDone()) {
             interrupted = true; // a decided exit is the run's end, whatever follows it
         }
         markExiting();
         endedFromOutside.complete(null); // after both: a waiter it wakes sees them
-        return true;
+    }
+
+    /**
+     * What a goroutine throws instead of the exception a foreign call into a guest failed with
+     * once the run is ending ({@code interrupt}: the context's interrupt, judged by {@link
+     * #endsRun} at the call's boundary; otherwise the run is exiting): it ends the goroutine as
+     * {@link #terminate} does, and the run's end is recorded as {@link #endedByHost} would. The
+     * guest's exception must not travel on: the run's end closes the guest, and Truffle refuses
+     * any message to an object of a closed inner context ("... leaks outside to a non-cancelled
+     * context"), so the goroutine's end could not judge it again.
+     */
+    public GoroutineTerminated endedInForeign(boolean interrupt) {
+        if (interrupt) {
+            endFromOutside(true);
+        }
+        return TERMINATED;
     }
 
     /**

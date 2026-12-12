@@ -944,6 +944,9 @@ Where S3.1b's code departs from the text above, and why:
 - **A write to a closed descriptor** from JavaScript's `console` is
   swallowed by GraalJS (the scenario's `print` reports `EBADF`): the
   language's choice; the descriptor routing is the same adapter.
+- **Found by real JS:** BUG-0481, an interrupt crossing a guest's frames
+  judged again after the run's end closed the guest; the outermost bracket
+  now judges once (`SchedulerCore.endedInForeign`).
 - **Not done:** the weekly JavaScript metamorphic oracle of the test
   strategy (`json.Marshal` against `JSON.stringify`), BUG-0480.
 - **Cost.** `test-m1r`'s interop JVM: the JS leg 0.8–1.0 s wall, 3.3–4.0 s
