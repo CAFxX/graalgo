@@ -244,7 +244,7 @@ public final class GoContext {
         SchedulerCore s = new SchedulerCore(gomaxprocs, SchedulerCore.DEFAULT_QUANTUM_NANOS,
                 goroutineThreads(carrierStack),
                 language.threadSlot::get, carrierMode);
-        s.bindContext(this::closing, GoContext::isInterrupt);
+        s.bindContext(this::closing, e -> isInterrupt(e, s::isExiting));
         return s;
     }
 
@@ -715,14 +715,16 @@ public final class GoContext {
 
     /**
      * Whether {@code e} is the polyglot layer's interrupt of a context ({@code Context.interrupt}).
-     * Total, as the handlers that ask need (a goroutine's or a carrier's end): only a Truffle
-     * exception can be the interrupt, and one that crossed out of a guest the run's end has closed
-     * refuses every message (Truffle throws {@code IllegalStateException}, "... leaks outside to a
-     * non-cancelled context": {@code InnerContextContractTest}). That one is no interrupt here:
-     * a guest closes only once the run is ending, so the caller's exiting branch decides (BUG-0481).
+     * Only a Truffle exception can be. One that crossed out of a guest refuses every message once
+     * the guest is closed (Truffle throws {@code IllegalStateException}, "... leaks outside to a
+     * non-cancelled context": {@code InnerContextContractTest}); once the run is ending ({@code
+     * runEnding}: it closes every guest) that is no interrupt, and the caller's exiting branch
+     * decides — so the handlers that ask then (a goroutine's or a carrier's end) never fail on it
+     * (BUG-0481). Before, it is rethrown: the asking paths hold the guest's lock or the run's
+     * end, and a refusal there is a bug to see, not an answer.
      */
     @TruffleBoundary
-    public static boolean isInterrupt(RuntimeException e) {
+    public static boolean isInterrupt(RuntimeException e, java.util.function.BooleanSupplier runEnding) {
         if (!(e instanceof AbstractTruffleException)) {
             return false;
         }
@@ -731,8 +733,11 @@ public final class GoContext {
             return interop.isException(e) && interop.getExceptionType(e) == ExceptionType.INTERRUPT;
         } catch (UnsupportedMessageException unreachable) {
             throw new IllegalStateException(unreachable);
-        } catch (IllegalStateException closedGuest) {
-            return false;
+        } catch (IllegalStateException refused) {
+            if (runEnding.getAsBoolean()) {
+                return false;
+            }
+            throw refused;
         }
     }
 

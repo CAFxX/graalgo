@@ -683,25 +683,23 @@ public final class Foreign {
         } catch (RuntimeException | Error t) {
             g.guest = outer;
             // Exiting first: once the run ends it closes the guests, and asking about a closed
-            // guest's exception is pointless (endsRun answers false for it).
+            // guest's exception is pointless. Exiting is read again after the question: a run's
+            // end that lands between the two (and closes the guest, so the question answers
+            // false) is then seen.
             boolean endsRun = !sched.isExiting() && sched.endsRun(t);
-            boolean outermost = owner != null && owner.outermost(level);
-            if (owner == null || endsRun || sched.isExiting() || t instanceof VirtualMachineError
-                    || !owner.closedUnder() || !outermost || owner.otherExitingHere()) {
+            boolean exiting = sched.isExiting();
+            Failed failed = owner == null ? Failed.RETHROW
+                    : failed(t, endsRun || exiting, owner.outermost(level), owner.closedUnder(), owner.otherExitingHere());
+            if (failed != Failed.CLOSED) {
                 if (owner != null) {
                     owner.exit(null, false);
                 }
                 sched.abandonForeign();
-                if (endsGoroutine(outermost, t, endsRun, sched.isExiting())) {
+                if (failed == Failed.END_GOROUTINE) {
                     throw sched.endedInForeign(endsRun);
                 }
-                // Rows 1 (an exit decided included), 8, 9; a nested bracket of a guest that closed
-                // (2c); another guest's exit crossing this one's frames, closing or not, on its
-                // way to that guest's callback (Go's fatal error there).
                 throw t;
             }
-            // Rows 2b, 2c: the guest closed under its outermost bracket; what Truffle threw for it
-            // ("... leaks outside ...") arrives once the inner context is closed.
             clearCrossing(g, level);
             g.defers = defers;
             g.panic = panic;
@@ -743,16 +741,40 @@ public final class Foreign {
         }
     }
 
+    /** What a bracket into a guest does with what its call threw ({@link #failed}). */
+    enum Failed {
+        /** Rows 2b, 2c: the guest closed under its outermost bracket; the call returns ErrClosed. */
+        CLOSED,
+        /**
+         * Row 1 at the outermost bracket: the run is ending and what the guest threw belongs to
+         * the guest's context, which the run's end closes, so nothing may ask about it later: the
+         * goroutine ends as the teardown ends it ({@link SchedulerCore#endedInForeign}, BUG-0481).
+         */
+        END_GOROUTINE,
+        /**
+         * Everything else travels on unchanged: row 1 in a nested bracket (the guest frames above
+         * unwind as they would) or as an {@code Error} (the Go context's own cancellation, a JVM
+         * error); rows 8 and 9; a nested bracket of a guest that closed (2c); another guest's exit
+         * crossing this one's frames, closing or not, on its way to that guest's callback (Go's
+         * fatal error there).
+         */
+        RETHROW
+    }
+
     /**
-     * Whether a failure of a call into a guest ends the goroutine at its outermost bracket
-     * ({@link SchedulerCore#endedInForeign}) instead of travelling on (row 1, BUG-0481): the run
-     * is ending ({@code endsRun}: the interrupt, judged at the bracket; or the run exits) and what
-     * the guest threw is an exception of the guest's context, which the run's end closes, so
-     * nothing may ask about it later. A nested bracket rethrows (the guest's frames above unwind
-     * as they would), and an {@code Error} is the Go context's own cancellation or a JVM error.
+     * ADR-0026 §5 for a call into a guest that threw {@code t} past {@link #classify}: {@code
+     * runEnds} (row 1: the interrupt judged at the bracket, or the run exits), whether this is the
+     * goroutine's {@code outermost} bracket for the guest, whether the guest {@code closed} under
+     * it, and whether {@code otherExiting}: another guest's exit is crossing its frames.
      */
-    static boolean endsGoroutine(boolean outermost, Throwable t, boolean endsRun, boolean exiting) {
-        return outermost && t instanceof RuntimeException && (endsRun || exiting);
+    static Failed failed(Throwable t, boolean runEnds, boolean outermost, boolean closed, boolean otherExiting) {
+        if (runEnds) {
+            return outermost && t instanceof RuntimeException ? Failed.END_GOROUTINE : Failed.RETHROW;
+        }
+        if (t instanceof VirtualMachineError || !closed || !outermost || otherExiting) {
+            return Failed.RETHROW;
+        }
+        return Failed.CLOSED;
     }
 
     /** {@link #call} for a host call: no guest, no lock. */

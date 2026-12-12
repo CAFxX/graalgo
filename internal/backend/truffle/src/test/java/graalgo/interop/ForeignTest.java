@@ -154,6 +154,48 @@ public final class ForeignTest {
         }
     }
 
+    /**
+     * ADR-0026 §5 for what a call into a guest threw past the classification ({@link
+     * Foreign#failed}), row by row; then every combination against the table's precedence: row 1
+     * first (the run's end), then a JVM error, then rows 2b/2c only at the outermost bracket of a
+     * guest that closed with no other guest's exit crossing it.
+     */
+    public void testFailed() {
+        RuntimeException guest = new RuntimeException("the guest's (or Truffle's for its close)");
+        Error cancel = new Error("the Go context's cancellation");
+        Error vm = new StackOverflowError();
+        record Row(String row, Throwable t, boolean runEnds, boolean outermost, boolean closed, boolean other,
+                Foreign.Failed want) {}
+        for (Row r : new Row[] {
+            new Row("1: the interrupt at the outermost bracket", guest, true, true, false, false, Foreign.Failed.END_GOROUTINE),
+            new Row("1: the run exits while the guest closes", guest, true, true, true, false, Foreign.Failed.END_GOROUTINE),
+            new Row("1: in a nested bracket", guest, true, false, false, false, Foreign.Failed.RETHROW),
+            new Row("1: the Go context's cancellation", cancel, true, true, false, false, Foreign.Failed.RETHROW),
+            new Row("2b/2c: closed under the outermost bracket", guest, false, true, true, false, Foreign.Failed.CLOSED),
+            new Row("2c: closed, a nested bracket", guest, false, false, true, false, Foreign.Failed.RETHROW),
+            new Row("another guest's exit crossing", guest, false, true, true, true, Foreign.Failed.RETHROW),
+            new Row("a JVM error in a closed guest", vm, false, true, true, false, Foreign.Failed.RETHROW),
+            new Row("8/9: the guest open", guest, false, true, false, false, Foreign.Failed.RETHROW),
+        }) {
+            Foreign.Failed got = Foreign.failed(r.t(), r.runEnds(), r.outermost(), r.closed(), r.other());
+            if (got != r.want()) {
+                throw new AssertionError("row " + r.row() + ": " + got + ", want " + r.want());
+            }
+        }
+        for (Throwable t : new Throwable[] {guest, cancel, vm}) {
+            for (int bits = 0; bits < 16; bits++) {
+                boolean runEnds = (bits & 1) != 0, outermost = (bits & 2) != 0, closed = (bits & 4) != 0,
+                        other = (bits & 8) != 0;
+                Foreign.Failed got = Foreign.failed(t, runEnds, outermost, closed, other);
+                boolean ends = got == Foreign.Failed.END_GOROUTINE, absorbs = got == Foreign.Failed.CLOSED;
+                if (ends != (runEnds && outermost && t == guest)
+                        || absorbs && (runEnds || !outermost || !closed || other || t == vm)) {
+                    throw new AssertionError(t + " " + Integer.toBinaryString(bits) + ": " + got);
+                }
+            }
+        }
+    }
+
     /** A part that cannot be read is left out; a bug while reading it is not swallowed. */
     public void testDescribing() {
         Foreign.Failure f = failure(classify(NEVER, () -> {

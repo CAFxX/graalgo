@@ -130,7 +130,8 @@ public final class InnerContextContractTest {
      * An exception that crossed out of a guest refuses every message once the guest is closed
      * (Truffle throws {@code IllegalStateException}, "... leaks outside to a non-cancelled
      * context"), and {@link graalgo.language.GoContext#isInterrupt}, which a goroutine's and a
-     * carrier's end ask, answers false for it instead of throwing (BUG-0481).
+     * carrier's end ask once the run is ending, answers false for it instead of throwing; before, the
+     * refusal is rethrown (BUG-0481).
      */
     public void testAClosedGuestsExceptionRefusesMessagesAndIsNoInterrupt() {
         inCreator((node, env) -> {
@@ -143,7 +144,7 @@ public final class InnerContextContractTest {
                 crossed = e;
             }
             check(crossed != null && LIB.isException(crossed), "a guest's exception crossed: " + crossed);
-            check(!graalgo.language.GoContext.isInterrupt(crossed), "a guest's exception is no interrupt");
+            check(!graalgo.language.GoContext.isInterrupt(crossed, () -> false), "a guest's exception is no interrupt");
             AtomicReference<Throwable> failed = new AtomicReference<>();
             join(node, closer(env, g, () -> true, failed));
             check(failed.get() == null && g.isClosed(), "closeCancelled: " + failed.get());
@@ -155,8 +156,15 @@ public final class InnerContextContractTest {
             }
             check(refused instanceof IllegalStateException && String.valueOf(refused.getMessage()).contains("leaks outside"),
                     "a closed guest's exception, asked: " + refused);
-            check(!graalgo.language.GoContext.isInterrupt(crossed), "asked after the close: no interrupt, and no throw");
-            check(!graalgo.language.GoContext.isInterrupt(new IllegalStateException("host")), "a host exception");
+            check(!graalgo.language.GoContext.isInterrupt(crossed, () -> true), "asked once the run ends: no interrupt, no throw");
+            Throwable early = null;
+            try {
+                graalgo.language.GoContext.isInterrupt(crossed, () -> false);
+            } catch (Throwable t) {
+                early = t;
+            }
+            check(early instanceof IllegalStateException, "asked while the run goes on, the refusal is no answer: " + early);
+            check(!graalgo.language.GoContext.isInterrupt(new IllegalStateException("host"), () -> false), "a host exception");
             return 0;
         });
     }

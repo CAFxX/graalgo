@@ -209,29 +209,33 @@ public final class LifecycleTest {
                 }
                 return e instanceof Interrupt;
             });
+            java.util.concurrent.CountDownLatch thrown = new java.util.concurrent.CountDownLatch(1);
             PrintStream oldErr = System.err;
             ByteArrayOutputStream err = new ByteArrayOutputStream();
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
             try {
                 sched.start();
                 sched.spawn(() -> {
-                    if (!interrupt) {
-                        sched.requestExit(0); // the run exits; then a guest's failure reaches here
+                    // Foreign's outermost bracket: the interrupt is judged there; once the run
+                    // exits nothing is asked (Foreign.failed: row 1 either way).
+                    boolean endsRun;
+                    if (interrupt) {
+                        endsRun = sched.endsRun(new Interrupt());
+                    } else {
+                        sched.requestExit(0);
+                        endsRun = false;
                     }
-                    RuntimeException failure = interrupt ? new Interrupt() : new IllegalArgumentException("guest");
-                    throw sched.endedInForeign(sched.endsRun(failure)); // Foreign's outermost bracket
+                    thrown.countDown();
+                    throw sched.endedInForeign(endsRun);
                 });
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-                while (asked.get() == 0 || !sched.isExiting()) {
-                    assertTrue(System.nanoTime() < deadline, "the scheduler did not stop: " + err);
-                    Thread.onSpinWait();
-                }
+                assertTrue(thrown.await(20, TimeUnit.SECONDS), "the goroutine did not run");
                 assertTrue(sched.terminate(10_000).isEmpty(), "goroutines did not stop");
             } finally {
                 System.setErr(oldErr);
             }
-            assertTrue(err.size() == 0 && !sched.crashed(), "reported as a crash: " + err);
-            assertTrue(asked.get() == 1 && sched.interrupted() == interrupt && sched.exitRequested().isDone() != interrupt,
+            assertTrue(err.size() == 0 && !sched.crashed() && sched.isExiting(), "reported as a crash: " + err);
+            assertTrue(asked.get() == (interrupt ? 1 : 0) && sched.interrupted() == interrupt
+                    && sched.exitRequested().isDone() != interrupt,
                     "interrupt " + interrupt + ": asked " + asked + ", interrupted " + sched.interrupted());
         }
     }
