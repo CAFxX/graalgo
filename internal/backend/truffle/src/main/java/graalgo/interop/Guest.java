@@ -365,8 +365,8 @@ public final class Guest {
     /**
      * Cancels the inner context: false when it was closed already, or is closing another way (its
      * own exit — which a thread of the guest may have started with no call to notice it yet —
-     * or the run's end; {@code isClosed} covers an exit or a cancellation under way): Truffle's refusal then is no
-     * failure.
+     * or the run's end; {@code isClosed} covers an exit or a cancellation under way): Truffle's
+     * refusal then is no failure.
      */
     private boolean cancel(Node node, String why) {
         TruffleContext c = context;
