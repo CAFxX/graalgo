@@ -174,6 +174,12 @@ public final class InteropProbe {
         System.err.println("interop probe: guests, " + PolyglotProbe.guests(source, exe, seed) + " checks");
         com.sun.management.OperatingSystemMXBean os =
                 (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+        long jsStart = System.nanoTime();
+        long jsCpu = os.getProcessCpuTime();
+        int jsChecks = PolyglotProbe.js(source, exe, seed);
+        System.err.printf("interop probe: real JS, %d checks in %d ms (%d ms CPU)%n", jsChecks,
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - jsStart),
+                TimeUnit.NANOSECONDS.toMillis(os.getProcessCpuTime() - jsCpu));
         long lifecycleStart = System.nanoTime();
         long lifecycleCpu = os.getProcessCpuTime();
         int cells = LifecycleProbe.run(source, exe);

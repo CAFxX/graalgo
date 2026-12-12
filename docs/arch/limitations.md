@@ -340,14 +340,21 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   thread outside the scheduler; ready descriptors — regular files always —
   cost one downcall.
 
-## Calling out: `graalgo/polyglot`, `graalgo/java` (ADR-0026 S3.1, S3.2)
+## Calling out: `graalgo/polyglot`, `graalgo/java` (ADR-0026 S3)
 
-- **No guest language ships yet.** `polyglot.NewGuest` works with any
-  language the embedder installed and permitted; the standalone launcher
-  installs none until the GraalJS pin (S3.3), so there `NewGuest` returns
-  `ErrNotInstalled`.
+- **JavaScript is the one guest language that ships** (GraalJS, plain
+  ECMAScript: no Node.js runtime, no `process`). Python is not pinned
+  (BUG-0243): `NewGuest` of `python` returns `ErrNotInstalled`. An embedder's
+  context offers whatever languages the embedder installed and permitted.
+- **A guest's first context costs about a second** (GraalJS starting in the
+  JVM; later guests take tens of milliseconds). Only programs that import
+  `graalgo/polyglot` pay it: the launcher puts the GraalJS jars on the class
+  path of no other program.
+- **A JavaScript guest exits only through `quit(n)`**, a shell builtin that
+  needs the guest option `js.shell=true`; it then closes the guest as any
+  guest's own exit does (below).
 - **A guest's exit unwinds Go frames without their deferred calls.** When a
-  guest exits by itself (Python's `os._exit`) inside a Go callback of a call
+  guest exits by itself (JavaScript's `quit(n)`) inside a Go callback of a call
   of that guest, the Go frames between the exit and the outermost call into
   the guest unwind as an exit unwinds them: their `defer`s do not run, and a
   lock they held stays held. The outermost caller gets `ErrClosed` and goes
@@ -389,5 +396,4 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   (BUG-0430). Such a wait cannot run a thread-local action of the context
   (a debugger's suspension); the run's end still ends it.
 - **`java.Class`** reports a class that does not exist as `ErrAccess`, as one
-  the filter refuses: Truffle's lookup does not tell them apart. A Java frame
-  of an `*Error`'s stack has no language id (`Frame.Language` is "").
+  the filter refuses: Truffle's lookup does not tell them apart.

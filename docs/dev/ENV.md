@@ -13,8 +13,9 @@ Pinned 2026-10-03; host layout updated 2026-11-18 for the current box.
   - sha256 `76007c309f821aaf435bce63162ea0395587fc77350801c81643fe7feea37276`
     (verified against the published `.sha256`; note it is a bare hash, not `sha256sum -c` format)
 - Third-party jars: not in git. The first build downloads them from Maven
-  Central (~23 MB per checkout) and every build checks them; a mirror and
-  offline use: [LIB.md](../../internal/backend/truffle/lib/LIB.md).
+  Central (~23 MB per checkout, plus 49 MB of GraalJS for the guest language:
+  ~3 s cold here) and every build checks them (~0.1 s); a mirror and offline
+  use: [LIB.md](../../internal/backend/truffle/lib/LIB.md).
 - OS: linux/amd64. Running a program needs bash 4.4 or later and coreutils'
   `env`, `dirname` and `readlink`, any version
   ([graalgo-bundle-run](../../internal/backend/graalgo-bundle-run)). The tests

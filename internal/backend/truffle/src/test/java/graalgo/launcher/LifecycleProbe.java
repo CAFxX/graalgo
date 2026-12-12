@@ -57,7 +57,17 @@ final class LifecycleProbe {
         HOST,
         SPIN,
         /** In a guest (ADR-0026 §6): a Go callback of a guest's call, itself in a call of that guest. */
-        GUEST;
+        GUEST,
+        /**
+         * GUEST with a real language: in a JavaScript guest's endless loop, under a Go callback of
+         * that guest's call (ADR-0026 S3.3); only when GraalJS is on the class path.
+         */
+        JS;
+
+        /** Whether the state's goroutine is in a guest: the program needs the polyglot capability. */
+        boolean inGuest() {
+            return this == GUEST || this == JS;
+        }
 
         String word() {
             return this == SPIN ? "run" : name().toLowerCase(java.util.Locale.ROOT);
@@ -137,6 +147,9 @@ final class LifecycleProbe {
 
     /** The cells: the event x state of each mode, less the ones that cannot be (see {@link #applies}). */
     static boolean applies(Mode mode, State state, Event event) {
+        if (state == State.JS && !jsInstalled) {
+            return false;
+        }
         // A program's exit or panic is Go running: no state where no Go runs. A program has no
         // calls: its SPIN is its RUN.
         if (mode == Mode.PROGRAM && ((state == State.IDLE && event.inGo()) || state == State.SPIN)) {
@@ -188,12 +201,23 @@ final class LifecycleProbe {
 
     private static final long DEADLINE_SECONDS = 60;
 
+    /** GraalJS is on this JVM's class path: the {@link State#JS} cells run (set by {@link #run}). */
+    private static boolean jsInstalled;
+
     /** Runs every cell; returns the number of cells checked, or throws with every failing one. */
     static int run(Source source, String exe) throws Exception {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("lifecycle");
         String trigger = dir.resolve("trigger").toString();
         String guests = System.getProperty("graalgo.guests");
-        System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID); // GUEST's language
+        try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create()) {
+            jsInstalled = engine.getLanguages().containsKey(PolyglotProbe.JS);
+        }
+        if (!jsInstalled) {
+            System.err.println("lifecycle matrix: its JS cells SKIPPED: no language '" + PolyglotProbe.JS
+                    + "' on the class path (the GraalJS jars of internal/backend/truffle/lib/guest/js)");
+        }
+        // GUEST's and JS's languages
+        System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID + (jsInstalled ? "," + PolyglotProbe.JS : ""));
         try {
             Process mkfifo = new ProcessBuilder("mkfifo", trigger).inheritIO().start();
             if (!mkfifo.waitFor(DEADLINE_SECONDS, TimeUnit.SECONDS) || mkfifo.exitValue() != 0) {
@@ -293,7 +317,7 @@ final class LifecycleProbe {
         /** Null when the cell did what {@link #expected} says, else what it did. */
         String run() throws Exception {
             Context.Builder b;
-            List<String> grants = state == State.GUEST ? List.of("polyglot") : List.of();
+            List<String> grants = state.inGuest() ? List.of("polyglot") : List.of();
             if (mode == Mode.PROGRAM) {
                 String word = event.name().toLowerCase(java.util.Locale.ROOT);
                 b = GoPolyglot.newContextBuilder(2, event.inGo() ? new String[] {exe, state.word(), word, trigger}

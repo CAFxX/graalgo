@@ -207,7 +207,8 @@ final class PolyglotProbe {
                     check(got.equals("ok"), () -> "guests, " + mode + " mode, seed " + seed + ":\n" + got);
                     check(graalgo.scenario.ScenarioLanguage.awaitLive(0, 10_000),
                             () -> "guests left open by the suite (" + mode + "): " + graalgo.scenario.ScenarioLanguage.live());
-                    String said = m.getMember("GuestSays").execute("from the guest").asString();
+                    String said = m.getMember("GuestSays").execute(graalgo.scenario.ScenarioLanguage.ID, "from the guest")
+                            .asString();
                     check(said.equals("ok"), () -> "a guest's output: " + said);
                     check(graalgo.scenario.ScenarioLanguage.live() == 1, () -> "the guest left open is not open");
                 }
@@ -227,6 +228,54 @@ final class PolyglotProbe {
             }
         }
         return checks;
+    }
+
+    /** The GraalJS language id: its jars under lib/guest/js (ADR-0026 §8), when installed. */
+    static final String JS = "js";
+
+    /**
+     * The guests' real-language leg (ADR-0026 S3.3): the library's {@code JSSuite} over GraalJS in
+     * each goroutine mode, in a context the launcher's {@code polyglot} capability builds with
+     * {@code graalgo.guests=js}, then a JavaScript guest's output in order with Go's writes. When
+     * this JVM has no JavaScript (the GraalJS jars not on its class path) the leg is skipped and
+     * says so on stderr: never silently. Returns the number of checks, 0 when skipped.
+     */
+    static int js(Source source, String exe, long seed) {
+        boolean installed;
+        try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create()) {
+            installed = engine.getLanguages().containsKey(JS);
+        }
+        if (!installed) {
+            System.err.println("interop probe: real JS SKIPPED: no language '" + JS
+                    + "' on the class path (the GraalJS jars of internal/backend/truffle/lib/guest/js)");
+            return 0;
+        }
+        String before = System.getProperty("graalgo.guests");
+        System.setProperty("graalgo.guests", JS);
+        int start = checks;
+        try {
+            for (String mode : new String[] {"carrier", "thread"}) {
+                ByteArrayOutputStream streams = new ByteArrayOutputStream();
+                try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
+                        .option("go.RunMain", "false").option("go.MaxGuestContexts", "6")
+                        .option("go.GoroutineThreads", mode).out(streams).err(streams).build()) {
+                    Value m = c.eval(source).getMember("main");
+                    String got = m.getMember("JSSuite").execute(seed).asString();
+                    check(got.equals("ok"), () -> "JavaScript guests, " + mode + " mode, seed " + seed + ":\n" + got);
+                    String said = m.getMember("GuestSays").execute(JS, "from js").asString();
+                    check(said.equals("ok"), () -> "a JavaScript guest's output: " + said);
+                }
+                String out = streams.toString(StandardCharsets.UTF_8);
+                check(out.equals("go before\nfrom js\ngo after\n"), () -> "the streams with JavaScript (" + mode + "): " + out);
+            }
+        } finally {
+            if (before == null) {
+                System.clearProperty("graalgo.guests");
+            } else {
+                System.setProperty("graalgo.guests", before);
+            }
+        }
+        return checks - start;
     }
 
     /**

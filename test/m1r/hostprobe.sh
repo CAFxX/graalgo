@@ -36,12 +36,17 @@ hostprobe_link() {
 }
 
 # hostprobe_java <JVM args, class and its args>: the backend and test classes on
-# the class path. $HOSTPROBE_DEFAULTS are flags $GRAALGO_JAVA_OPTS may override.
+# the class path, and with HOSTPROBE_GUESTS=1 the installed guest languages'
+# jars (lib/guest/*/: the runner's class path for a `polyglot` program).
+# $HOSTPROBE_DEFAULTS are flags $GRAALGO_JAVA_OPTS may override.
 # The timeout only ends a hung JVM (the probe judges its own bounds): generous,
 # so that a loaded host is not a failure (BUG-0320).
 hostprobe_java() {
     local cp="$BK/truffle/out/test-classes:$BK/truffle/out/classes" jar
     for jar in "$BK"/truffle/lib/*.jar; do cp="$cp:$jar"; done
+    if [ "${HOSTPROBE_GUESTS:-}" = 1 ]; then
+        for jar in "$BK"/truffle/lib/guest/*/*.jar; do [ -e "$jar" ] && cp="$cp:$jar"; done
+    fi
     # shellcheck disable=SC2086
     timeout 300 "$GRAALVM_HOME/bin/java" --enable-native-access=ALL-UNNAMED \
         --add-exports java.base/jdk.internal.vm=ALL-UNNAMED -Xss32m -XX:-UsePerfData \

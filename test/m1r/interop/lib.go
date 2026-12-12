@@ -153,7 +153,8 @@ var Spins int
 // and never returns: run (spinning), park (parked), read (in a read of the
 // standard input), child (waiting for a cat on the standard descriptors),
 // host (parked after a child wrote more than a pipe holds to stdout), guest
-// (in a guest's loop, called from a Go callback of a call of that guest).
+// (in a guest's loop, called from a Go callback of a call of that guest), js
+// (guest's, with JavaScript).
 func Hold(state string) {
 	switch state {
 	case "run":
@@ -181,6 +182,26 @@ func Hold(state string) {
 		_, err = call.Execute(func() {
 			ready(state)
 			loop.Execute()
+		})
+		panic("the guest's loop ended: " + errText(err))
+	case "js":
+		// The loop writes the ready line itself, after main heard of it: from the line on the
+		// goroutine is in JavaScript's frames.
+		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"js"}})
+		if err != nil {
+			panic(err)
+		}
+		call, loop := (&guestT{lang: "js", src: behaviours["js"]}).fn(g, "call"), polyglot.Value{}
+		if loop, err = g.Eval("js", "(heard) => { heard(); console.error('ready js'); for (;;) {} }"); err != nil {
+			panic(err)
+		}
+		_, err = call.Execute(func() {
+			loop.Execute(func() {
+				select {
+				case readied <- struct{}{}:
+				default:
+				}
+			})
 		})
 		panic("the guest's loop ended: " + errText(err))
 	case "host":
@@ -528,27 +549,146 @@ func outcome(err error) string {
 // the failures, one per line; sync is the probe's host object whose await
 // returns once a guest's "blocked" hook is in the guest's frames.
 func GuestSuite(sync polyglot.Value, seed int) string {
-	t := &guestT{}
+	t := &guestT{lang: "scenario", errType: "scenario.Error"}
 	t.config()
-	t.roundTrip(uint64(seed))
+	t.common(uint64(seed))
+	t.closeInFrames(sync)
+	t.closeRefusesCallbacks(sync)
+	t.exitThreads()
+	t.guestThreads()
+	return t.result()
+}
+
+// JSSuite is GuestSuite's real-language leg (PolyglotProbe, when the GraalJS
+// jars are installed): the checks that need no scenario hook, run against
+// JavaScript (jsBehaviours), plus what only a real language shows.
+func JSSuite(seed int) string {
+	t := &guestT{lang: "js", src: behaviours["js"], errType: "Error",
+		options: map[string]string{"js.shell": "true"}} // quit(n): a guest's own exit
+	t.common(uint64(seed))
+	t.closeInLoop()
+	t.jsValues()
+	t.jsErrors()
+	return t.result()
+}
+
+// closeInLoop: Close from another goroutine while the owner runs the guest's
+// endless loop, entered right after a Go callback said so. Whether the Close
+// finds the owner still in that callback (it waits, then cancels) or in the
+// loop (it cancels at once), the call ends with ErrClosed and Close with nil.
+func (t *guestT) closeInLoop() {
+	g := t.guest(polyglot.Config{})
+	loop, err := g.Eval(t.lang, "(f) => { f(); for (;;) {} }")
+	if err != nil {
+		panic(err)
+	}
+	in, res := make(chan bool), make(chan error)
+	go func() {
+		_, err := loop.Execute(func() { in <- true })
+		res <- err
+	}()
+	<-in
+	t.check("Close of a guest in its endless loop", g.Close() == nil, "error")
+	err = <-res
+	t.check("the loop's call", errors.Is(err, polyglot.ErrClosed), err)
+}
+
+// jsValues: D10's views and copies seen from JavaScript: it writes a slice's
+// element and a struct's field through Go's views, a string's copy is its own.
+func (t *guestT) jsValues() {
+	g := t.guest(polyglot.Config{})
+	defer g.Close()
+	xs, p := []int{1, 2, 3}, &Point{X: 1, Y: 2}
+	write, err := g.Eval(t.lang, "(xs, p) => { xs[1] = 20; p.X = 10; return xs.length + p.Y }")
+	if err != nil {
+		panic(err)
+	}
+	v, err := write.Execute(xs, p)
+	n, err2 := polyglot.As[int](v)
+	t.check("JavaScript writing Go's slice and struct views", err == nil && err2 == nil && n == 5 && xs[1] == 20 && p.X == 10,
+		fmt.Sprint(err, err2, n, xs, *p))
+	upper, err := g.Eval(t.lang, "(s) => s.toUpperCase()")
+	if err != nil {
+		panic(err)
+	}
+	s := "gö"
+	got := asString(upper.Execute(s))
+	t.check("a string through JavaScript", got == "GÖ" && s == "gö", got)
+	sum, err := g.Eval(t.lang, "(f) => f(1, 2) + f(3, 4)")
+	if err != nil {
+		panic(err)
+	}
+	v, err = sum.Execute(func(a, b int) int { return a * b })
+	n, err2 = polyglot.As[int](v)
+	t.check("a Go func with typed parameters called by JavaScript", err == nil && err2 == nil && n == 14, fmt.Sprint(err, err2, n))
+}
+
+// jsErrors: a JavaScript error as a *polyglot.Error: its type and message
+// (said once in Error()), and its stack, with JavaScript's frames and its Go
+// caller's.
+func (t *guestT) jsErrors() {
+	g := t.guest(polyglot.Config{})
+	defer g.Close()
+	_, err := g.Eval(t.lang, "function f() { return null.x }\nf()")
+	var e *polyglot.Error
+	if !errors.As(err, &e) {
+		t.check("a TypeError", false, err)
+		return
+	}
+	t.check("a TypeError's type and message", e.Type == "TypeError" && strings.Contains(e.Message, "null") &&
+		e.Error() == e.Message && strings.Count(e.Error(), "TypeError") == 1, err)
+	jsFrame, goFrame := false, false
+	for _, f := range e.Stack {
+		jsFrame = jsFrame || (f.Language == t.lang && f.Function == "f" && f.Line == 1)
+		goFrame = goFrame || (f.Language == "go" && strings.HasSuffix(f.Function, ".jsErrors"))
+	}
+	t.check("a JavaScript error's stack: its frames and its Go caller's", jsFrame && goFrame, fmt.Sprintf("%+v", e.Stack))
+}
+
+// common is the suite of every guest language.
+func (t *guestT) common(seed uint64) {
+	t.roundTrip(seed)
 	t.crossings()
 	t.wrongGuest()
 	t.limit()
 	t.closeIdle()
-	t.closeInFrames(sync)
 	t.closeInCallback()
-	t.closeRefusesCallbacks(sync)
 	t.closeDeep()
-	t.contention(uint64(seed))
+	t.contention(seed)
 	t.exits()
-	t.guestThreads()
+}
+
+// behaviours are the scenario language's behaviours (ScenarioLanguage's
+// Javadoc) in each real language: the source of each by its name. The
+// scenario language's own are their names.
+var behaviours = map[string]map[string]string{"js": {
+	"identity":      "(x) => x",
+	"call":          "(f, ...a) => f(...a)",
+	"throw":         "(m) => { throw new Error(m) }",
+	"catch-report":  "(f, ...a) => { try { return f(...a) } catch (e) { return String(e) } }",
+	"catch-rethrow": "(f, ...a) => { try { return f(...a) } catch (e) { throw e } }",
+	"catch-swallow": "(f, ...a) => { try { f(...a) } catch (e) {} return 'swallowed' }",
+	"catch-other":   "(f, ...a) => { try { return f(...a) } catch (e) { throw new Error('other') } }",
+	"loop":          "() => { for (;;) {} }",
+	"exit":          "(n) => quit(n)",
+	"object":        "({ m() { return 1 } })",
+	"print":         "(s) => console.log(s.replace(/\\n$/, ''))", // console.log ends the line itself
+}}
+
+type guestT struct {
+	lang    string            // the guest language
+	src     map[string]string // its source of each behaviour; nil: the name (the scenario language)
+	errType string            // the type of its "throw" behaviour's exception
+	options map[string]string // every guest's options
+	fails   []string
+}
+
+func (t *guestT) result() string {
 	if len(t.fails) == 0 {
 		return "ok"
 	}
 	return strings.Join(t.fails, "\n")
 }
-
-type guestT struct{ fails []string }
 
 func (t *guestT) check(what string, ok bool, got any) {
 	if !ok {
@@ -558,7 +698,10 @@ func (t *guestT) check(what string, ok bool, got any) {
 
 func (t *guestT) guest(cfg polyglot.Config) *polyglot.Guest {
 	if cfg.Languages == nil {
-		cfg.Languages = []string{"scenario"}
+		cfg.Languages = []string{t.lang}
+	}
+	if cfg.Options == nil {
+		cfg.Options = t.options
 	}
 	g, err := polyglot.NewGuest(cfg)
 	if err != nil {
@@ -578,6 +721,23 @@ func through[T any](f polyglot.Value, x any) (any, error) {
 
 func scenario(g *polyglot.Guest, name string) polyglot.Value {
 	v, err := g.Eval("scenario", name)
+	if err != nil {
+		panic("Eval " + name + ": " + err.Error())
+	}
+	return v
+}
+
+// fn is the behaviour name of the scenario language (its Javadoc) in the
+// suite's language.
+func (t *guestT) fn(g *polyglot.Guest, name string) polyglot.Value {
+	src, ok := name, true
+	if t.src != nil {
+		src, ok = t.src[name]
+	}
+	if !ok {
+		panic("no " + t.lang + " behaviour " + name)
+	}
+	v, err := g.Eval(t.lang, src)
 	if err != nil {
 		panic("Eval " + name + ": " + err.Error())
 	}
@@ -632,12 +792,12 @@ func (t *guestT) config() {
 func (t *guestT) roundTrip(seed uint64) {
 	g := t.guest(polyglot.Config{})
 	defer g.Close()
-	id := scenario(g, "identity")
+	id := t.fn(g, "identity")
 	r := rand.New(rand.NewPCG(seed, 2))
 	for i := 0; i < 200; i++ {
 		var x, back any
 		var err error
-		switch r.IntN(4) {
+		switch r.IntN(5) {
 		case 0:
 			x = r.Int64()
 			back, err = through[int64](id, x)
@@ -647,11 +807,14 @@ func (t *guestT) roundTrip(seed uint64) {
 		case 2:
 			x = strconv.Itoa(r.Int())
 			back, err = through[string](id, x)
+		case 3:
+			x = randomText(r)
+			back, err = through[string](id, x)
 		default:
 			x = r.IntN(2) == 0
 			back, err = through[bool](id, x)
 		}
-		t.check(fmt.Sprintf("identity(%#v) (seed %d)", x, seed), err == nil && back == x, fmt.Sprint(back, err))
+		t.check(fmt.Sprintf("%s identity(%#v) (seed %d)", t.lang, x, seed), err == nil && back == x, fmt.Sprint(back, err))
 	}
 	v, err := id.Execute(id)
 	t.check("a guest's own value back from it", err == nil && v.Same(id), err)
@@ -662,11 +825,25 @@ func (t *guestT) roundTrip(seed uint64) {
 	}
 }
 
+// randomText is up to 8 runes of every plane but the surrogates: valid UTF-8,
+// so it crosses as a Java string and back unchanged.
+func randomText(r *rand.Rand) string {
+	var b strings.Builder
+	for n := r.IntN(9); n > 0; n-- {
+		c := rune(r.IntN(0x10FFFF + 1))
+		if c >= 0xD800 && c <= 0xDFFF {
+			c = 'a' + c%26
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
 // crossings: ADR-0026 §5 through an inner context.
 func (t *guestT) crossings() {
 	g := t.guest(polyglot.Config{})
 	defer g.Close()
-	call := scenario(g, "call")
+	call := t.fn(g, "call")
 	got := func() (r any) {
 		defer func() { r = recover() }()
 		call.Execute(func() { panic("boom") })
@@ -676,15 +853,25 @@ func (t *guestT) crossings() {
 	mine := errors.New("mine")
 	_, err := call.Execute(func() error { return mine })
 	t.check("a callback's error comes back as itself", errors.Is(err, mine), err)
-	_, err = scenario(g, "throw").Execute("thrown")
+	_, err = t.fn(g, "throw").Execute("thrown")
 	var e *polyglot.Error
-	t.check("a guest exception", errors.As(err, &e) && e.Type == "scenario.Error" && e.Message == "thrown", err)
-	report := asString(scenario(g, "catch-report").Execute(func() { panic("seen") }))
+	t.check("a guest exception", errors.As(err, &e) && e.Type == t.errType && strings.HasSuffix(e.Message, "thrown"), err)
+	report := asString(t.fn(g, "catch-report").Execute(func() { panic("seen") }))
 	t.check("a callback's panic read by the guest", strings.Contains(report, "seen"), report)
+	got = func() (r any) {
+		defer func() { r = recover() }()
+		t.fn(g, "catch-rethrow").Execute(func() { panic("again") })
+		return nil
+	}()
+	t.check("a callback's panic rethrown by the guest resumes", got == "again", got)
+	_, err = t.fn(g, "catch-other").Execute(func() { panic("hidden") })
+	t.check("a guest that throws another exception for a panic: its own wins", errors.As(err, &e) && strings.HasSuffix(e.Message, "other"), err)
+	swallowed := asString(t.fn(g, "catch-swallow").Execute(func() { panic("gone") }))
+	t.check("a callback's panic the guest swallowed", swallowed == "swallowed", swallowed)
 	done := make(chan bool)
 	go func() {
 		defer func() { done <- true }()
-		scenario(g, "catch-swallow").Execute(func() { runtime.Goexit() })
+		t.fn(g, "catch-swallow").Execute(func() { runtime.Goexit() })
 		done <- false
 	}()
 	t.check("a Goexit through a guest that swallows it", <-done, "the goroutine went on")
@@ -696,18 +883,18 @@ func (t *guestT) wrongGuest() {
 	defer a.Close()
 	b := t.guest(polyglot.Config{})
 	defer b.Close()
-	other := scenario(b, "object")
-	_, err := scenario(a, "identity").Execute(other)
+	other := t.fn(b, "object")
+	_, err := t.fn(a, "identity").Execute(other)
 	t.check("a value of another guest", errors.Is(err, polyglot.ErrWrongGuest), err)
-	t.check("a value of another guest by Set", errors.Is(scenario(a, "object").Set("x", other), polyglot.ErrWrongGuest), "")
-	t.check("a value of another guest by SetIndex", errors.Is(scenario(a, "object").SetIndex(0, other), polyglot.ErrWrongGuest), "")
-	_, err = scenario(a, "object").Invoke("m", 1, other)
+	t.check("a value of another guest by Set", errors.Is(t.fn(a, "object").Set("x", other), polyglot.ErrWrongGuest), "")
+	t.check("a value of another guest by SetIndex", errors.Is(t.fn(a, "object").SetIndex(0, other), polyglot.ErrWrongGuest), "")
+	_, err = t.fn(a, "object").Invoke("m", 1, other)
 	t.check("a value of another guest by Invoke", errors.Is(err, polyglot.ErrWrongGuest), err)
-	_, err = scenario(a, "object").New(other)
+	_, err = t.fn(a, "object").New(other)
 	t.check("a value of another guest by New", errors.Is(err, polyglot.ErrWrongGuest), err)
 	t.check("a guest's value to the bindings", errors.Is(polyglot.Export("guestValue", other), polyglot.ErrWrongGuest), "")
-	t.check("values of two guests are never the same", !other.Same(scenario(a, "object")), "same")
-	v, err := scenario(b, "identity").Execute(other)
+	t.check("values of two guests are never the same", !other.Same(t.fn(a, "object")), "same")
+	v, err := t.fn(b, "identity").Execute(other)
 	t.check("a guest's value into its own guest", err == nil && v.Same(other), err)
 }
 
@@ -715,7 +902,7 @@ func (t *guestT) wrongGuest() {
 func (t *guestT) limit() {
 	var open []*polyglot.Guest
 	for {
-		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{t.lang}})
 		if err != nil {
 			t.check("past the limit", errors.Is(err, polyglot.ErrLimit) && len(open) == 6, fmt.Sprint(len(open), " ", err))
 			break
@@ -727,7 +914,7 @@ func (t *guestT) limit() {
 		}
 	}
 	open[0].Close()
-	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{t.lang}})
 	t.check("a guest after a Close under the limit", err == nil, err)
 	if g != nil {
 		g.Close()
@@ -740,10 +927,10 @@ func (t *guestT) limit() {
 // closeIdle: a guest nobody is in closes at once, and is closed from then on.
 func (t *guestT) closeIdle() {
 	g := t.guest(polyglot.Config{})
-	id := scenario(g, "identity")
+	id := t.fn(g, "identity")
 	t.check("Close", g.Close() == nil, "error")
 	t.check("a second Close", errors.Is(g.Close(), polyglot.ErrClosed), "")
-	_, err := g.Eval("scenario", "identity")
+	_, err := g.Eval(t.lang, "1")
 	t.check("Eval after Close", errors.Is(err, polyglot.ErrClosed), err)
 	_, err = id.Execute(1)
 	t.check("a closed guest's value", errors.Is(err, polyglot.ErrClosed), err)
@@ -811,7 +998,7 @@ func (t *guestT) closeRefusesCallbacks(sync polyglot.Value) {
 // guest, the close goes ahead.
 func (t *guestT) closeInCallback() {
 	g := t.guest(polyglot.Config{})
-	call := scenario(g, "call")
+	call := t.fn(g, "call")
 	in, release := make(chan bool), make(chan bool)
 	var busy, nested error
 	res := make(chan error)
@@ -822,7 +1009,7 @@ func (t *guestT) closeInCallback() {
 			<-release
 			// The closer waits for this callback: once it is closing, calls are refused at entry.
 			// Waited for unbounded: a yield from a callback lets the closer run.
-			for _, nested = g.Eval("scenario", "identity"); nested == nil; _, nested = g.Eval("scenario", "identity") {
+			for _, nested = g.Eval(t.lang, "1"); nested == nil; _, nested = g.Eval(t.lang, "1") {
 				runtime.Gosched()
 			}
 		})
@@ -837,7 +1024,7 @@ func (t *guestT) closeInCallback() {
 	t.check("a call into a closing guest", errors.Is(nested, polyglot.ErrClosed), nested)
 	t.check("the owner's call around the deferred close", err == nil || errors.Is(err, polyglot.ErrClosed), err)
 	t.check("the deferred Close", <-closed == nil, "error")
-	_, err = g.Eval("scenario", "identity")
+	_, err = g.Eval(t.lang, "1")
 	t.check("Eval after the deferred close", errors.Is(err, polyglot.ErrClosed), err)
 }
 
@@ -846,7 +1033,7 @@ func (t *guestT) closeInCallback() {
 // Go defer runs, and no cancellation reaches Go code afterwards.
 func (t *guestT) closeDeep() {
 	g := t.guest(polyglot.Config{})
-	call := scenario(g, "call")
+	call := t.fn(g, "call")
 	in, release := make(chan bool), make(chan bool)
 	outer, inner := 0, 0
 	res := make(chan error)
@@ -965,7 +1152,7 @@ func allStacks() string {
 func (t *guestT) contention(seed uint64) {
 	g := t.guest(polyglot.Config{})
 	defer g.Close()
-	call, id := scenario(g, "call"), scenario(g, "identity")
+	call, id := t.fn(g, "call"), t.fn(g, "identity")
 	in, release, done := make(chan bool), make(chan bool), make(chan error)
 	go func() {
 		_, err := call.Execute(func() { in <- true; <-release })
@@ -1029,11 +1216,11 @@ func (t *guestT) contention(seed uint64) {
 // their deferred calls, as an exit unwinds them.
 func (t *guestT) exits() {
 	g := t.guest(polyglot.Config{})
-	_, err := scenario(g, "exit").Execute(3)
+	_, err := t.fn(g, "exit").Execute(3)
 	t.check("a guest's exit", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 3"), err)
 	t.check("Close of an exited guest", errors.Is(g.Close(), polyglot.ErrClosed), "")
 	g = t.guest(polyglot.Config{})
-	call, exit := scenario(g, "call"), scenario(g, "exit")
+	call, exit := t.fn(g, "call"), t.fn(g, "exit")
 	innerDefer, after, outerDefer := false, false, false
 	func() {
 		defer func() { outerDefer = true }()
@@ -1051,11 +1238,27 @@ func (t *guestT) exits() {
 		panic("after")
 	}()
 	t.check("panics after an exit", r == "after", r)
-	// A thread of the guest exits it while no Go code is nested inside: the guest's calls are
-	// ErrClosed from then on (the exit is noticed at the next call, or unwinds the one under way).
-	g = t.guest(polyglot.Config{Allow: polyglot.AllowThreads, Options: map[string]string{"scenario.Threads": "multi"}})
+	// The owner's own exit unwinds through a second guest's frames (g1, Go, g2, Go, g1 exits):
+	// g1 closes, g2 stays open and usable.
+	g1, g2 := t.guest(polyglot.Config{}), t.guest(polyglot.Config{})
+	defer g2.Close()
+	exit1, call2 := t.fn(g1, "exit"), t.fn(g2, "call")
+	_, err = t.fn(g1, "call").Execute(func() {
+		call2.Execute(func() { exit1.Execute(9) })
+	})
+	t.check("an exit through another guest's frames", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 9"), err)
+	v, err := t.fn(g2, "identity").Execute(4)
+	n, err2 := polyglot.As[int](v)
+	t.check("the other guest after the exit", err == nil && err2 == nil && n == 4, fmt.Sprint(err, err2, n))
+}
+
+// exitThreads: a thread of the guest exits it while no Go code is nested
+// inside: the guest's calls are ErrClosed from then on (the exit is noticed at
+// the next call, or unwinds the one under way).
+func (t *guestT) exitThreads() {
+	g := t.guest(polyglot.Config{Allow: polyglot.AllowThreads, Options: map[string]string{"scenario.Threads": "multi"}})
 	id := scenario(g, "identity")
-	_, err = scenario(g, "exit-thread").Execute(6)
+	_, err := scenario(g, "exit-thread").Execute(6)
 	for err == nil { // waited for, unbounded: the thread's exit
 		runtime.Gosched()
 		_, err = id.Execute(1)
@@ -1066,29 +1269,19 @@ func (t *guestT) exits() {
 	scenario(g, "exit-thread").Execute(8)
 	err = g.Close()
 	t.check("Close racing a guest thread's exit", err == nil || errors.Is(err, polyglot.ErrClosed), err)
-	// The owner's own exit unwinds through a second guest's frames (g1, Go, g2, Go, g1 exits):
-	// g1 closes, g2 stays open and usable.
-	g1, g2 := t.guest(polyglot.Config{}), t.guest(polyglot.Config{})
-	defer g2.Close()
-	exit1, call2 := scenario(g1, "exit"), scenario(g2, "call")
-	_, err = scenario(g1, "call").Execute(func() {
-		call2.Execute(func() { exit1.Execute(9) })
-	})
-	t.check("an exit through another guest's frames", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 9"), err)
-	v, err := scenario(g2, "identity").Execute(4)
-	n, err2 := polyglot.As[int](v)
-	t.check("the other guest after the exit", err == nil && err2 == nil && n == 4, fmt.Sprint(err, err2, n))
 }
 
-// GuestSays writes a line before and after a guest's line s, and leaves the
-// guest open: the run's end closes it.
-func GuestSays(s string) string {
-	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}})
+// GuestSays writes a line before and after a line s of a guest of lang (the
+// scenario language or JavaScript), and leaves the guest open: the run's end
+// closes it.
+func GuestSays(lang, s string) string {
+	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{lang}})
 	if err != nil {
 		return err.Error()
 	}
+	t := &guestT{lang: lang, src: behaviours[lang]}
 	os.Stdout.WriteString("go before\n")
-	if _, err := scenario(g, "print").Execute(s + "\n"); err != nil {
+	if _, err := t.fn(g, "print").Execute(s + "\n"); err != nil {
 		return err.Error()
 	}
 	os.Stdout.WriteString("go after\n")

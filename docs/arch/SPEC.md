@@ -914,7 +914,9 @@ bundle records, which the registry entries it reaches carry (ADR-0026 §2, §7):
 an allow-list of packages (default `java.*`, `javax.*`, extensible by
 `-Dgraalgo.hostClasses`) and public access without method scoping; `polyglot`
 (the bindings, guests) enables the polyglot bindings and the installed guest
-languages; a program with neither gets no access. `ALL` is never used. The "Java"
+languages, which the launcher puts on that program's class path only — GraalJS
+is pinned and installed `[DECIDED]` (ADR-0026 D9, S3.3, 2026-12-12), GraalPy is
+not (BUG-0243); a program with neither gets no access. `ALL` is never used. The "Java"
 column wording above (`Proxy*` vs polyglot `Value`) is pending (truffle-design
 A3). Language features cross the boundary only by explicit decision per
 release (T2 §4.5).

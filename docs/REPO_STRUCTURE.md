@@ -315,8 +315,9 @@ restores and fetches the pinned jars is
     [interop/lib.go](../test/m1r/interop/lib.go) as a library and calls into
     it from Java (ADR-0025 S2, BUG-0241; `make test-m1r`), and in the same
     JVM `PolyglotProbe` has the library call out under the embedder's
-    policies and run its guest suite over the scenario language in both
-    goroutine modes (ADR-0026), and [interop/plain.go](../test/m1r/interop/plain.go),
+    policies and run its guest suite over the scenario language and over
+    GraalJS (its real-JS leg, skipped with a line on stderr without the
+    jars) in both goroutine modes (ADR-0026), and [interop/plain.go](../test/m1r/interop/plain.go),
     a library without `graalgo/polyglot`, refuses a host value with no Go type;
     [leak.sh](../test/m1r/leak.sh) runs
     [leak/cycle.go](../test/m1r/leak/cycle.go) in successive contexts of one
