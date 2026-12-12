@@ -230,41 +230,31 @@ final class PolyglotProbe {
         return checks;
     }
 
-    /** The GraalJS language id: its jars under lib/guest/js (ADR-0026 §8), when installed. */
+    /** The GraalJS language id: its jars under lib/guest/js (ADR-0026 §8). */
     static final String JS = "js";
 
     /**
-     * Whether GraalJS is on this JVM's class path. When it is not, the {@code leg} that needs it
-     * is skipped and says so on stderr — unless {@code -Dgraalgo.test.requireJs=true} (the gate
-     * passes it whenever the jars are fetched): then a missing JavaScript is a failure, so a
-     * broken class path cannot turn the real-JS checks off unnoticed.
+     * Fails unless GraalJS is on this JVM's class path: the pin is tracked and {@code make build}
+     * fetches it, so a JVM without it is a broken class path, never a reason to skip the real-JS
+     * checks (that would turn them off unnoticed).
      */
-    static boolean jsInstalled(String leg) {
-        boolean installed;
+    static void requireJs(String leg) {
         try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create()) {
-            installed = engine.getLanguages().containsKey(JS);
-        }
-        if (!installed) {
-            String why = "no language '" + JS + "' on the class path (the GraalJS jars of internal/backend/truffle/lib/guest/js)";
-            if (Boolean.getBoolean("graalgo.test.requireJs")) {
-                throw new AssertionError(leg + ": " + why + ", but graalgo.test.requireJs is set");
+            if (!engine.getLanguages().containsKey(JS)) {
+                throw new AssertionError(leg + ": no language '" + JS
+                        + "' on the class path (the GraalJS jars of internal/backend/truffle/lib/guest/js: make build fetches them)");
             }
-            System.err.println(leg + " SKIPPED: " + why);
         }
-        return installed;
     }
 
     /**
      * The guests' real-language leg (ADR-0026 S3.3): the library's {@code JSSuite} over GraalJS in
      * each goroutine mode, in a context the launcher's {@code polyglot} capability builds with
-     * {@code graalgo.guests=js}, then a JavaScript guest's output in order with Go's writes. When
-     * this JVM has no JavaScript (the GraalJS jars not on its class path) the leg is skipped and
-     * says so on stderr: never silently. Returns the number of checks, 0 when skipped.
+     * {@code graalgo.guests=js}, then a JavaScript guest's output in order with Go's writes (see
+     * {@link #requireJs}). Returns the number of checks.
      */
     static int js(Source source, String exe, long seed) {
-        if (!jsInstalled("interop probe: real JS")) {
-            return 0;
-        }
+        requireJs("interop probe: real JS");
         String before = System.getProperty("graalgo.guests");
         System.setProperty("graalgo.guests", JS);
         int start = checks;

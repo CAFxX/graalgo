@@ -147,9 +147,6 @@ final class LifecycleProbe {
 
     /** The cells: the event x state of each mode, less the ones that cannot be (see {@link #applies}). */
     static boolean applies(Mode mode, State state, Event event) {
-        if (state == State.JS && !jsInstalled) {
-            return false;
-        }
         // A program's exit or panic is Go running: no state where no Go runs. A program has no
         // calls: its SPIN is its RUN.
         if (mode == Mode.PROGRAM && ((state == State.IDLE && event.inGo()) || state == State.SPIN)) {
@@ -201,17 +198,14 @@ final class LifecycleProbe {
 
     private static final long DEADLINE_SECONDS = 60;
 
-    /** GraalJS is on this JVM's class path: the {@link State#JS} cells run (set by {@link #run}). */
-    private static boolean jsInstalled;
-
     /** Runs every cell; returns the number of cells checked, or throws with every failing one. */
     static int run(Source source, String exe) throws Exception {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("lifecycle");
         String trigger = dir.resolve("trigger").toString();
         String guests = System.getProperty("graalgo.guests");
-        jsInstalled = PolyglotProbe.jsInstalled("lifecycle matrix: its JS cells");
+        PolyglotProbe.requireJs("lifecycle matrix: its JS cells");
         // GUEST's and JS's languages
-        System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID + (jsInstalled ? "," + PolyglotProbe.JS : ""));
+        System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID + "," + PolyglotProbe.JS);
         try {
             Process mkfifo = new ProcessBuilder("mkfifo", trigger).inheritIO().start();
             if (!mkfifo.waitFor(DEADLINE_SECONDS, TimeUnit.SECONDS) || mkfifo.exitValue() != 0) {
@@ -423,6 +417,9 @@ final class LifecycleProbe {
             }
             // The context's close awaits its runs' guests' close: none of this cell's is left (a
             // count over the JVM, so measured against the cell's start: a leak is its cell's alone).
+            // It counts scenario guests only; a JS cell's guest that does not close fails the
+            // context's close itself (GoContext awaits every guest of the run, whatever its
+            // language), and JSSuite's noneOpen checks the JS slots.
             int leaked = graalgo.scenario.ScenarioLanguage.live() - liveBefore;
             if (leaked != 0) {
                 wrong.add(leaked + " guest(s) open after the run's end");

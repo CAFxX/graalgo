@@ -646,12 +646,15 @@ func (t *guestT) jsErrors() {
 	t.check("a JavaScript error's stack: its frames and its Go caller's", jsFrame && goFrame, fmt.Sprintf("%+v", e.Stack))
 }
 
+// probeGuestLimit is go.MaxGuestContexts in the probe's contexts.
+const probeGuestLimit = 6
+
 // noneOpen: every guest the suite made is closed (each check closes its
-// guests, by Close, an exit or a cancellation): as many as the limit (6 in the
-// probe's context) open again.
+// guests, by Close, an exit or a cancellation): as many as the limit open
+// again.
 func (t *guestT) noneOpen() {
 	var open []*polyglot.Guest
-	for range 6 {
+	for range probeGuestLimit {
 		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{t.lang}})
 		if err != nil {
 			t.check(fmt.Sprintf("a guest left open by the suite: guest %d of the limit", len(open)+1), false, err)
@@ -918,17 +921,17 @@ func (t *guestT) wrongGuest() {
 	t.check("a guest's value into its own guest", err == nil && v.Same(other), err)
 }
 
-// limit: go.MaxGuestContexts (6 in the probe's context).
+// limit: go.MaxGuestContexts (probeGuestLimit).
 func (t *guestT) limit() {
 	var open []*polyglot.Guest
 	for {
 		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{t.lang}})
 		if err != nil {
-			t.check("past the limit", errors.Is(err, polyglot.ErrLimit) && len(open) == 6, fmt.Sprint(len(open), " ", err))
+			t.check("past the limit", errors.Is(err, polyglot.ErrLimit) && len(open) == probeGuestLimit, fmt.Sprint(len(open), " ", err))
 			break
 		}
 		open = append(open, g)
-		if len(open) > 6 {
+		if len(open) > probeGuestLimit {
 			t.check("the limit", false, len(open))
 			break
 		}

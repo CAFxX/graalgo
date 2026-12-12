@@ -137,8 +137,11 @@ S1 — a program's descriptors 0–2 are the context's `Env.in/out/err`
 (`go.Stdio=context`; the launchers keep the process's, BUG-0240 fixed).
 S2 — under `go.RunMain=false` an eval returns the module object; exported
 functions, variables and constants cross as typed views (`graalgo.interop`),
-panics and errors as guest exceptions (BUG-0241 fixed). Open: Go calling out
-(S3, BUG-0242; designed in [ADR-0026](../dev/adr/ADR-0026-go-calls-out.md)), exported types (BUG-0311), opaque kinds (BUG-0312), the TCK
+panics and errors as guest exceptions (BUG-0241 fixed). Go calling out
+works since [ADR-0026](../dev/adr/ADR-0026-go-calls-out.md) S3.1a–S3.3
+(BUG-0242 fixed: `graalgo/polyglot`, `graalgo/java`, GraalJS pinned). Open:
+a Python guest (BUG-0243), a guest value laundered through a host object
+(BUG-0440), exported types (BUG-0311), opaque kinds (BUG-0312), the TCK
 (BUG-0313).
 
 ### PB §12 — tooling

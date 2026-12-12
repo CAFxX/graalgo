@@ -7,9 +7,8 @@
 # ADR's lifecycle matrix on the same file as a program and as a library
 # (graalgo.launcher.LifecycleProbe). One JVM, one build. Run by `make test-m1r`.
 # The guests' real-language leg (PolyglotProbe.js, LifecycleProbe's JS cells)
-# needs the GraalJS jars on the class path (`make build` fetches them): with the
-# jars fetched, a JVM that does not see them fails (graalgo.test.requireJs);
-# without them the leg is skipped, and says so.
+# needs the GraalJS jars on the class path (`make build` fetches them); a JVM
+# that does not see them fails, never skips.
 #
 # Usage: test/m1r/interop.sh
 # Env:   as test/m1r/run.sh; -Dgraalgo.test.seed=N in GRAALGO_JAVA_OPTS replays
@@ -21,9 +20,7 @@ hostprobe_build interop InteropProbe interop/lib.go
 hostprobe_link plain interop/plain.go "$TMP/plain"
 status=0
 # The lifecycle matrix forces BUG-0460's exit race through GoContext's exit seam.
-require_js=false
-compgen -G "$BK/truffle/lib/guest/js/*.jar" >/dev/null && require_js=true
-HOSTPROBE_GUESTS=1 hostprobe_java -Dgraalgo.test.requireJs=$require_js -Dgraalgo.test.exitSeam='graalgo.launcher.LifecycleProbe$ExitSeam' \
+HOSTPROBE_GUESTS=1 hostprobe_java -Dgraalgo.test.exitSeam='graalgo.launcher.LifecycleProbe$ExitSeam' \
     graalgo.launcher.InteropProbe "$TMP/probe" "$TMP/plain" </dev/null \
     >"$TMP/probe.out" 2>"$TMP/probe.err" || status=$?
 infra_check_run m1r-interop "$status" "$TMP/probe.err"
