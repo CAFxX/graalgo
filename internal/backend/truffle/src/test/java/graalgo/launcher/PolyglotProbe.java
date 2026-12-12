@@ -154,7 +154,7 @@ final class PolyglotProbe {
     /**
      * Guests (ADR-0026 S3.2) in each goroutine mode: the library's {@code GuestSuite} over the
      * scenario language, in a context that grants it (the launcher's {@code polyglot} capability
-     * with {@code graalgo.guests=scenario}, {@code go.MaxGuestContexts=6}); then a guest left open
+     * with {@code graalgo.guests=scenario}, {@code go.MaxGuestContexts=}{@link #GUEST_LIMIT}); then a guest left open
      * writes to the context's stream (in order with Go's own writes) and closes with the
      * context. Returns the number of checks.
      */
@@ -199,7 +199,7 @@ final class PolyglotProbe {
             for (String mode : new String[] {"carrier", "thread"}) {
                 ByteArrayOutputStream streams = new ByteArrayOutputStream();
                 try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
-                        .option("go.RunMain", "false").option("go.MaxGuestContexts", "6")
+                        .option("go.RunMain", "false").option("go.MaxGuestContexts", Integer.toString(GUEST_LIMIT))
                         .option("go.GoroutineThreads", mode).allowHostAccess(HostAccess.ALL).out(streams).err(streams)
                         .build()) {
                     Value m = c.eval(source).getMember("main");
@@ -229,6 +229,9 @@ final class PolyglotProbe {
         }
         return checks;
     }
+
+    /** go.MaxGuestContexts of the guests' contexts: the library's {@code probeGuestLimit}. */
+    static final int GUEST_LIMIT = 6;
 
     /** The GraalJS language id: its jars under lib/guest/js (ADR-0026 §8). */
     static final String JS = "js";
@@ -262,7 +265,7 @@ final class PolyglotProbe {
             for (String mode : new String[] {"carrier", "thread"}) {
                 ByteArrayOutputStream streams = new ByteArrayOutputStream();
                 try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
-                        .option("go.RunMain", "false").option("go.MaxGuestContexts", "6")
+                        .option("go.RunMain", "false").option("go.MaxGuestContexts", Integer.toString(GUEST_LIMIT))
                         .option("go.GoroutineThreads", mode).out(streams).err(streams).build()) {
                     Value m = c.eval(source).getMember("main");
                     String got = m.getMember("JSSuite").execute(seed).asString();

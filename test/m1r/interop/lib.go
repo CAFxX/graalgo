@@ -545,7 +545,7 @@ func outcome(err error) string {
 
 // Guests (ADR-0026 S3.2; PolyglotProbe), in a context that permits the
 // test-only scenario language (graalgo.scenario.ScenarioLanguage) and sets
-// go.MaxGuestContexts to 6. GuestSuite runs every check and returns "ok" or
+// go.MaxGuestContexts to probeGuestLimit. GuestSuite runs every check and returns "ok" or
 // the failures, one per line; sync is the probe's host object whose await
 // returns once a guest's "blocked" hook is in the guest's frames.
 func GuestSuite(sync polyglot.Value, seed int) string {
@@ -646,7 +646,8 @@ func (t *guestT) jsErrors() {
 	t.check("a JavaScript error's stack: its frames and its Go caller's", jsFrame && goFrame, fmt.Sprintf("%+v", e.Stack))
 }
 
-// probeGuestLimit is go.MaxGuestContexts in the probe's contexts.
+// probeGuestLimit is go.MaxGuestContexts in the probe's contexts
+// (PolyglotProbe.GUEST_LIMIT).
 const probeGuestLimit = 6
 
 // noneOpen: every guest the suite made is closed (each check closes its

@@ -419,7 +419,7 @@ final class LifecycleProbe {
             // count over the JVM, so measured against the cell's start: a leak is its cell's alone).
             // It counts scenario guests only; a JS cell's guest that does not close fails the
             // context's close itself (GoContext awaits every guest of the run, whatever its
-            // language), and JSSuite's noneOpen checks the JS slots.
+            // language); PolyglotProbe's JS leg (JSSuite's noneOpen) checks JS guests separately.
             int leaked = graalgo.scenario.ScenarioLanguage.live() - liveBefore;
             if (leaked != 0) {
                 wrong.add(leaked + " guest(s) open after the run's end");
