@@ -165,6 +165,12 @@ public final class EntryPollTest {
             if ((long) strip * c > Ctl.Repeat.STRIP_MAX) {
                 throw new AssertionError(what + " runs more than STRIP_MAX calls unpolled");
             }
+            // A call must not cost much more than an iteration: a strip of a small body runs at
+            // least an eighth of STRIP_MAX calls (a charge of 256 node executions, which
+            // cost deflate 5-10 %, gets 1/16: performance.md §8.13).
+            if (s == 0 && c > 0 && k <= 4 && (long) strip * c * 8 <= Ctl.Repeat.STRIP_MAX) {
+                throw new AssertionError(what + " runs at most STRIP_MAX/8 calls a strip");
+            }
             if (s == 0 && c == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX
                     && strip != Ctl.Repeat.STRIP_MAX) {
                 throw new AssertionError(what + ": a small iteration gets the longest strip");

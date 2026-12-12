@@ -7,7 +7,8 @@
 // entered again, and run in goroutines that hand off through channels at
 // GOMAXPROCS(1); chains of callees that call, defer, recover, copy and
 // append run inlined in hot loops, as do wrappers of O(n) intrinsics (which
-// poll at entry); a defer chain built in a loop runs with a poll per record.
+// poll at entry); a defer chain built in a loop runs with a poll per record;
+// both run beside a CPU-bound goroutine, so those polls yield.
 // gc is the oracle.
 package main
 
@@ -185,19 +186,29 @@ func sized(n int) int {
 	t := 0
 	for i := 0; i < n; i++ {
 		t += strings.IndexByte(s, 'z') + bytes.Count(b[i%64:], []byte{'a'}) + strings.Compare(s[i%8:], s)
-		if bytes.Equal(b[:i%512], b[:i%512]) {
-			t++
-		}
+		t += bytes.Index(b[i%64:], []byte("hz"))
 	}
 	return t
 }
 
 func main() {
 	runtime.GOMAXPROCS(1)
+	// A CPU-bound goroutine runs beside deferChain and sized, so that their
+	// polls (per defer record, at sized intrinsics' entries) yield at quantum
+	// expiry and resume, possibly on another carrier.
+	bg := make(chan int)
+	go func() {
+		s := 0
+		for i := 0; i < 300000; i++ {
+			s += collatz(i%3000 + 1)
+		}
+		bg <- s
+	}()
 	for _, n := range []int{0, 1, 7, 3000} {
 		fmt.Println("deferChain", n, deferChain(n))
 	}
 	fmt.Println("sized", sized(20000))
+	fmt.Println("background", <-bg)
 	sum := 0
 	for i := 1; i < 3000; i++ {
 		sum += collatz(i)

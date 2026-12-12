@@ -142,6 +142,46 @@ func TestSized(t *testing.T) {
 	}
 }
 
+// constantWorkSlices are the registry's entries that take a slice and are not
+// `+sized`, each with the reason its work does not grow with the slice
+// between two polls.
+var constantWorkSlices = map[string]string{
+	"reflect.rselect":              "a select: its cases are the statement's, and it parks",
+	"reflect.callFunc":             "a call: the slices are its arguments, and the Go callee polls at entry",
+	"reflect.callMethodByName":     "a call: the slices are its arguments, and the Go callee polls at entry",
+	"reflect.typeFuncOf":           "a type constructor: once per type (interned), its parameters",
+	"reflect.typeStructOf":         "a type constructor: once per type (interned), its fields",
+	"graalgo/polyglot.execute":     "a foreign call: the slice is its arguments",
+	"graalgo/polyglot.invoke":      "a foreign call: the slice is its arguments",
+	"graalgo/polyglot.instantiate": "a foreign call: the slice is its arguments",
+	"graalgo/polyglot.newGuest":    "a guest context's creation: its options",
+}
+
+// Every entry that takes a slice is `+sized` or listed in constantWorkSlices
+// with its reason: a new O(n) intrinsic cannot slip in unmarked
+// (performance.md §8.13), and a listed entry must still exist unmarked.
+func TestSizedSlices(t *testing.T) {
+	for _, e := range Registry.Entries {
+		params, _, err := SplitSig(e.Sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slice := slices.ContainsFunc(params, func(p string) bool { return strings.HasPrefix(p, "[]") })
+		_, listed := constantWorkSlices[e.Symbol]
+		if slice && !e.Sized && !listed {
+			t.Errorf("%s takes a slice: mark it `+sized` or list it in constantWorkSlices with the reason", e.Symbol)
+		}
+		if listed && (e.Sized || !slice) {
+			t.Errorf("%s is in constantWorkSlices but is sized or takes no slice", e.Symbol)
+		}
+	}
+	for sym := range constantWorkSlices {
+		if _, ok := Registry.Lookup(sym); !ok {
+			t.Errorf("constantWorkSlices lists %s, which the registry does not", sym)
+		}
+	}
+}
+
 // A method's Java implementation takes the receiver before the arguments of
 // its signature; a function's does not.
 func TestMethodReceiver(t *testing.T) {

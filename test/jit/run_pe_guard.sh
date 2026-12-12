@@ -23,9 +23,10 @@
 #     docs/arch/performance.md §8.8, §8.9);
 #   - guardGoto and guardCont (a goto loop and a loop left by continue,
 #     holding a pointer and a struct value per pass) allocate when compiled
-#     (performance.md §8.12; planted with graalgo.go.keepDeadSlots, and for
-#     guardGoto with graalgo.go.gotoPolls=back: a poll at every backward
-#     jump, the strip lost), or
+#     (performance.md §8.12; planted with graalgo.go.keepDeadSlots), or
+#     guardGoto allocates under graalgo.go.keepDeadSlots alone (§8.13: the
+#     strip keeps the kept slot's values virtual; planted with
+#     graalgo.go.gotoPolls=back, a poll at every backward jump), or
 #     guardWide's encoding/binary word reads are not combined into one read
 #     each (its graph against one built with graalgo.go.noWideLoads), or the
 #     inlined callees of guardPoll or the forward jumps of guardJumps poll
@@ -148,15 +149,17 @@ if [ "$fail" -eq 0 ]; then
   # The allocation checks' planted violations, one run each, so that each
   # proves its own check can fail: without dead-slot clearing
   # (graalgo.go.keepDeadSlots) the compiled guardValues allocates (and so does
-  # guardPtrs), and so does guardGoto when every backward jump polls
-  # (graalgo.go.gotoPolls=back: since §8.13 only a strip's last jump polls, and
-  # partial escape analysis materializes the values a kept slot merges on that
-  # path alone); with the canonical pointer at a run-time offset
+  # guardPtrs) and guardCont, while guardGoto must not: since §8.13 only a
+  # strip's last backward jump polls, and partial escape analysis
+  # materializes the values a kept slot merges on that path alone. A lost
+  # strip fails that check, as the plant gotoback shows (every backward jump
+  # polls: graalgo.go.gotoPolls=back); with the canonical pointer at a run-time offset
   # (graalgo.go.canonicalPtr) the compiled guardPtrs does and guardValues not;
   # with an interface inline cache of 7 entries (graalgo.go.ifaceCacheLimit)
   # guardIface8's site goes megamorphic and allocates an argument array a call.
   if [ "$fail" -eq 0 ]; then
-    run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true \
+    run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true 2>/dev/null
+    run_mode gotoback -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true \
       -Dgraalgo.go.gotoPolls=back 2>/dev/null
     run_mode canonptr -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.canonicalPtr=true 2>/dev/null
     # (noWideLoads, pollInlined and gotoPolls=all are the graph-size plants
@@ -164,12 +167,17 @@ if [ "$fail" -eq 0 ]; then
     run_mode icache7 -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS -Dgraalgo.go.ifaceCacheLimit=7 \
       -Dgraalgo.go.noWideLoads=true -Dgraalgo.go.pollInlined=true -Dgraalgo.go.gotoPolls=all 2>/dev/null
     fail=0 # run_mode failed them on the planted output; the verdict is the lines below
-    for want in 'keepdead guardValues false' 'keepdead guardGoto false' 'keepdead guardCont false' \
+    for want in 'keepdead guardValues false' 'keepdead guardGoto true' 'keepdead guardCont false' \
+        'gotoback guardGoto false' \
         'canonptr guardPtrs false' 'canonptr guardValues true' \
         'icache7 guardIface8 false' 'icache7 guardValues true'; do
       set -- $want
       if ! grep -qx "$2 allocation-free: $3" "$WORK/$1.out"; then
-        echo "peguard: under the planted violation $1, $2 allocation-free is not $3 — the allocation check cannot fail" >&2
+        if [ "$3" = true ] && [ "$2" = guardGoto ]; then
+          echo "peguard: under keepDeadSlots the compiled guardGoto allocates — its goto loop no longer polls once per strip (§8.13)" >&2
+        else
+          echo "peguard: under the planted violation $1, $2 allocation-free is not $3 — the allocation check cannot fail" >&2
+        fi
         fail=1
       fi
       # A guard that allocates because it never compiled proves nothing.
@@ -192,7 +200,7 @@ if [ "$fail" -eq 0 ]; then
   #   guardJumps  no poll at forward jumps (§8.13): with a poll at every jump
   #               (gotoPolls=all; measured 193 against 341). That backward
   #               jumps poll once per strip is keepdead's guardGoto check:
-  #               with a poll at each (gotoPolls=back) it allocates.
+  #               with a poll at each (gotoback) it allocates.
   if [ "$fail" -eq 0 ]; then
     # ir <guard> <mode>: the guard's last Tier 2 root graph size in the mode's trace.
     ir() { grep "^\[engine\] opt done .*main\.$1[[:space:]]*|Tier 2|" "$WORK/$2.err" \

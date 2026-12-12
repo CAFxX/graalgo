@@ -177,7 +177,7 @@ intrinsic sync/atomic.runtime_procUnpin AtomicIntrinsics func()
 # reflectlite itself is upstream's source. ------------------------------------
 intrinsic internal/reflectlite.resolveNameOff ReflectliteIntrinsics func(unsafe.Pointer, int32) unsafe.Pointer
 intrinsic internal/reflectlite.resolveTypeOff ReflectliteIntrinsics func(unsafe.Pointer, int32) unsafe.Pointer
-intrinsic internal/reflectlite.unsafe_New     ReflectliteIntrinsics func(*internal/abi.Type) unsafe.Pointer
+intrinsic internal/reflectlite.unsafe_New     ReflectliteIntrinsics func(*internal/abi.Type) unsafe.Pointer +sized
 intrinsic internal/reflectlite.typedmemmove   ReflectliteIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer) +sized
 intrinsic internal/reflectlite.ifaceE2I       ReflectliteIntrinsics func(*internal/abi.Type, interface {}, unsafe.Pointer)
 intrinsic internal/reflectlite.chanlen        ReflectliteIntrinsics func(unsafe.Pointer) int
@@ -193,10 +193,10 @@ replace internal/reflectlite.pkgPath ReflectliteIntrinsics func(internal/abi.Nam
 # BUG-0047). The facade's Caller, Callers, CallersFrames and FuncForPC are Go
 # over these: callers walks the goroutine's Go frames, funcInfo and
 # pcFileLine decode the pcs it reports (graalgo/go/runtime/Stacks.java).
-intrinsic runtime.callers    RuntimeIntrinsics func(int, []uintptr) int
+intrinsic runtime.callers    RuntimeIntrinsics func(int, []uintptr) int +sized
 intrinsic runtime.funcInfo   RuntimeIntrinsics func(uintptr) (string, uintptr)
 intrinsic runtime.pcFileLine RuntimeIntrinsics func(uintptr) (string, int)
-intrinsic runtime.Stack      RuntimeIntrinsics func([]uint8, bool) int
+intrinsic runtime.Stack      RuntimeIntrinsics func([]uint8, bool) int +sized
 
 # ============================================================================
 # M1c lane (wt/m1c): sync semaphores and notify lists, internal/bytealg,
@@ -363,7 +363,7 @@ intrinsic reflect.resolveTypeOff ReflectIntrinsics func(unsafe.Pointer, int32) u
 intrinsic reflect.resolveTextOff ReflectIntrinsics func(unsafe.Pointer, int32) unsafe.Pointer
 intrinsic reflect.addReflectOff  ReflectIntrinsics func(unsafe.Pointer) int32
 intrinsic reflect.compiledTypelinks ReflectIntrinsics func() ([]*internal/abi.Type, [][]*internal/abi.Type)
-intrinsic reflect.unsafe_New     ReflectIntrinsics func(*internal/abi.Type) unsafe.Pointer
+intrinsic reflect.unsafe_New     ReflectIntrinsics func(*internal/abi.Type) unsafe.Pointer +sized
 intrinsic reflect.typedmemmove   ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer) +sized
 intrinsic reflect.ifaceE2I       ReflectIntrinsics func(*internal/abi.Type, interface {}, unsafe.Pointer)
 intrinsic reflect.chanlen        ReflectIntrinsics func(unsafe.Pointer) int
@@ -381,7 +381,7 @@ intrinsic reflect.typedarrayclear ReflectIntrinsics func(*internal/abi.Type, uns
 intrinsic reflect.typedslicecopy  ReflectIntrinsics func(*internal/abi.Type, internal/unsafeheader.Slice, internal/unsafeheader.Slice) int +sized
 intrinsic reflect.growslice       ReflectIntrinsics func(*internal/abi.Type, internal/unsafeheader.Slice, int) internal/unsafeheader.Slice +sized
 intrinsic reflect.unsafeslice     ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, int)
-intrinsic reflect.makemap         ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer
+intrinsic reflect.makemap         ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer +sized
 intrinsic reflect.mapaccess       ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer) unsafe.Pointer
 intrinsic reflect.mapaccess_faststr ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, string) unsafe.Pointer
 intrinsic reflect.mapassign0      ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer, unsafe.Pointer)
@@ -389,7 +389,7 @@ intrinsic reflect.mapassign_faststr0 ReflectIntrinsics func(*internal/abi.Type, 
 intrinsic reflect.mapdelete       ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer)
 intrinsic reflect.mapdelete_faststr ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, string)
 intrinsic reflect.mapclear        ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer) +sized
-intrinsic reflect.makechan        ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer
+intrinsic reflect.makechan        ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer +sized
 intrinsic reflect.chancap         ReflectIntrinsics func(unsafe.Pointer) int
 intrinsic reflect.chanrecv        ReflectIntrinsics func(unsafe.Pointer, bool, unsafe.Pointer) (bool, bool)
 intrinsic reflect.chansend0       ReflectIntrinsics func(unsafe.Pointer, unsafe.Pointer, bool) bool

@@ -155,7 +155,9 @@ public final class Ctl {
      * ({@link Calls.FuncRoot}), so a strip that calls a leaf doing it is bounded too. A call is
      * not one, nor an append of elements (amortized constant: its
      * growth copies are paid once per doubling). Not marked, known gaps: string comparisons
-     * (marking them would collapse the strips of every string {@code switch}), a value copy,
+     * (marking them would collapse the strips of every string {@code switch}; since an inlined
+     * callee no longer polls at entry, performance.md §8.13, a strip can also run
+     * {@link Repeat#STRIP_MAX} of them inside the inlined calls it makes), a value copy,
      * zeroing or comparison of a large array type (its size is fixed by the type but not small:
      * it needs a per-instance weight), and a map's size hint.
      */
@@ -410,7 +412,7 @@ public final class Ctl {
             for (Stmt st : stmts) {
                 nodes += Repeat.weight(st);
             }
-            this.strip = GOTO_POLLS.equals("strip") ? Repeat.stripOf(nodes) : 1;
+            this.strip = GOTO_STRIPS ? Repeat.stripOf(nodes) : 1;
         }
 
         /**
@@ -420,6 +422,7 @@ public final class Ctl {
          * {@code all} at every jump, forward ones included, as before §8.13.
          */
         private static final String GOTO_POLLS = System.getProperty("graalgo.go.gotoPolls", "strip");
+        private static final boolean GOTO_STRIPS = GOTO_POLLS.equals("strip");
         private static final boolean POLL_EVERY_JUMP = GOTO_POLLS.equals("all");
 
         static {
