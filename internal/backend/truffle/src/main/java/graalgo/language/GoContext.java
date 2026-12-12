@@ -438,7 +438,7 @@ public final class GoContext {
      */
     private static final long OWN_EVENT_MILLIS = 2_000;
 
-    /** The steps of a run's end by its exit at which {@link #exitSeam} runs. */
+    /** The steps of a run's end by its exit at which {@link #EXIT_SEAM} runs. */
     public enum ExitStep {
         /** A host call saw the program's exit and is about to decide how it ends ({@link #callFromHost}). */
         DECIDING,
@@ -449,13 +449,21 @@ public final class GoContext {
     /**
      * Runs at each {@link ExitStep} on the thread that takes it: a test seam, through which
      * LifecycleProbe forces BUG-0460's interleaving (one call decides only once another call's
-     * hard exit is under way). A no-op outside tests.
+     * hard exit is under way). The class named by {@code -Dgraalgo.test.exitSeam} (a
+     * {@code Consumer<ExitStep>} with a public no-argument constructor); a no-op without it.
      */
-    private static volatile java.util.function.Consumer<ExitStep> exitSeam = step -> {};
+    private static final java.util.function.Consumer<ExitStep> EXIT_SEAM = exitSeam(System.getProperty("graalgo.test.exitSeam"));
 
-    /** Installs {@link #exitSeam} (null: the no-op); for tests only. */
-    public static void onExit(java.util.function.Consumer<ExitStep> seam) {
-        exitSeam = seam != null ? seam : step -> {};
+    @SuppressWarnings("unchecked")
+    private static java.util.function.Consumer<ExitStep> exitSeam(String className) {
+        if (className == null) {
+            return step -> {};
+        }
+        try {
+            return (java.util.function.Consumer<ExitStep>) Class.forName(className).getConstructor().newInstance();
+        } catch (ReflectiveOperationException | ClassCastException e) {
+            throw new IllegalStateException("-Dgraalgo.test.exitSeam=" + className + ": not a Consumer<ExitStep> to build", e);
+        }
     }
 
     /**
@@ -515,7 +523,7 @@ public final class GoContext {
         // interrupt that follows the exit may overtake (ADR-0025 Lifecycle: the exit wins).
         java.util.concurrent.CompletableFuture<Integer> decided = sched.exitRequested();
         if (decided.isDone()) {
-            exitSeam.accept(ExitStep.DECIDING);
+            EXIT_SEAM.accept(ExitStep.DECIDING);
             if (library) {
                 hardExit(decided.join());
             }
@@ -591,7 +599,7 @@ public final class GoContext {
      * {@code getExitStatus()} is {@code status}; the standalone launcher exits with it.
      */
     private void hardExit(int status) {
-        exitSeam.accept(ExitStep.HARD_EXIT);
+        EXIT_SEAM.accept(ExitStep.HARD_EXIT);
         terminatePrevious();
         releaseLibrary();
         truffleContext.closeExited(null, status);

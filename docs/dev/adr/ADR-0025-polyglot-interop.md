@@ -315,7 +315,7 @@ call) and the close with the table, the polyglot layer's and graalgo's texts
 pinned. Every event comes once the state is held — a program's own exit or
 panic too: its `main` waits for a byte the probe writes to a FIFO then. A
 library's exit and panic with a call under way run once more with the exit
-race forced (BUG-0460; the seams of `GoContext.onExit`): every call that
+race forced (BUG-0460; `GoContext`'s exit seam, `-Dgraalgo.test.exitSeam`): every call that
 sees the exit decides how it ends, and the probe holds the second one until
 the first one's hard exit has let the library's hold go and its notification
 flushed the output, and that notification until the second call has

@@ -16,7 +16,9 @@
 hostprobe_build interop InteropProbe interop/lib.go
 hostprobe_link plain interop/plain.go "$TMP/plain"
 status=0
-hostprobe_java graalgo.launcher.InteropProbe "$TMP/probe" "$TMP/plain" </dev/null \
+# The lifecycle matrix forces BUG-0460's exit race through GoContext's exit seam.
+hostprobe_java -Dgraalgo.test.exitSeam='graalgo.launcher.LifecycleProbe$ExitSeam' \
+    graalgo.launcher.InteropProbe "$TMP/probe" "$TMP/plain" </dev/null \
     >"$TMP/probe.out" 2>"$TMP/probe.err" || status=$?
 infra_check_run m1r-interop "$status" "$TMP/probe.err"
 cat "$TMP/probe.err" >&2

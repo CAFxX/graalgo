@@ -202,6 +202,10 @@ final class LifecycleProbe {
     }
 
     private static int run(Source source, String exe, String trigger) throws Exception {
+        if (!ExitSeam.class.getName().equals(System.getProperty("graalgo.test.exitSeam"))) {
+            throw new AssertionError("run with -Dgraalgo.test.exitSeam=" + ExitSeam.class.getName()
+                    + " (the forced exit race, BUG-0460)");
+        }
         List<String> failures = new ArrayList<>();
         int cells = 0;
         boolean hung = false;
@@ -359,7 +363,7 @@ final class LifecycleProbe {
                     return null;
                 });
             } finally {
-                GoContext.onExit(null);
+                ExitSeam.armed = null;
                 in.release();
                 if (!hung) {
                     try {
@@ -538,6 +542,24 @@ final class LifecycleProbe {
     }
 
     /**
+     * GoContext's exit seam ({@code -Dgraalgo.test.exitSeam}, set by test/m1r/interop.sh): the
+     * armed cell's {@link ExitRace}, else nothing.
+     */
+    public static final class ExitSeam implements java.util.function.Consumer<GoContext.ExitStep> {
+        static volatile ExitRace armed;
+
+        public ExitSeam() {}
+
+        @Override
+        public void accept(GoContext.ExitStep step) {
+            ExitRace race = armed;
+            if (race != null) {
+                race.accept(step);
+            }
+        }
+    }
+
+    /**
      * BUG-0460's interleaving, forced: two library calls under way, the one that holds the state
      * and the one that exits (or panics), both see the program's exit ({@link GoContext.ExitStep}).
      * The first to decide goes on to the context's hard exit; the other decides only once that
@@ -547,7 +569,7 @@ final class LifecycleProbe {
      * wins), decided before the context is exiting, so that the polyglot layer cannot turn another
      * outcome into the exit on its way out.
      */
-    private static final class ExitRace implements java.util.function.Consumer<GoContext.ExitStep> {
+    private static final class ExitRace {
         private final Watched out;
         private int deciding;
         private int hardExits;
@@ -562,7 +584,7 @@ final class LifecycleProbe {
         /** Installs the seams, just before the event. */
         void arm() {
             out.onExitFlush = this::exitNotified;
-            GoContext.onExit(this);
+            ExitSeam.armed = this;
         }
 
         /** {@code call} is one of the two calls: its end lets a held notification go. */
@@ -570,8 +592,7 @@ final class LifecycleProbe {
             call.whenComplete((r, t) -> callEnded());
         }
 
-        @Override
-        public synchronized void accept(GoContext.ExitStep step) {
+        synchronized void accept(GoContext.ExitStep step) {
             switch (step) {
                 case DECIDING -> {
                     if (deciding++ > 0) {
