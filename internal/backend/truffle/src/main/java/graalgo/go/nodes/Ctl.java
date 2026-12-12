@@ -151,9 +151,9 @@ public final class Ctl {
      * slice or string, a concatenation, a string conversion, a {@code make} of a slice, a
      * clear, a write. A loop strip
      * counts it as {@link Repeat#SIZED_WORK_NODES} node executions, so a strip runs few of them
-     * between polls whatever their operands, and its function polls at entry
+     * between polls whatever their operands, and its function polls at entry, inlined or not
      * ({@link Calls.FuncRoot}), so a strip that calls a leaf doing it is bounded too. A call is
-     * not one (its callee polls at entry), nor an append of elements (amortized constant: its
+     * not one, nor an append of elements (amortized constant: its
      * growth copies are paid once per doubling). Not marked, known gaps: string comparisons
      * (marking them would collapse the strips of every string {@code switch}), a value copy,
      * zeroing or comparison of a large array type (its size is fixed by the type but not small:
@@ -172,6 +172,14 @@ public final class Ctl {
          * operations unpolled.
          */
         static final int SIZED_WORK_NODES = STRIP_NODES / 16;
+        /**
+         * What a call of Go code counts for in {@link #STRIP_NODES}. A callee inlined into the
+         * compiled loop does not poll at entry ({@link Calls.FuncRoot#execute}): its
+         * straight-line code runs in the strip, its loops poll themselves, and the calls it does
+         * not inline poll at their entries. This charge stands for that straight-line code, so a
+         * strip runs at most 128 calls unpolled.
+         */
+        static final int CALL_NODES = STRIP_NODES / 128;
 
         @Child private Bool cond;
         @Child private Stmt body;
@@ -210,23 +218,28 @@ public final class Ctl {
         /**
          * {@link #STRIP_NODES} divided by the size of one iteration (the condition of a loop that
          * is not counted included), as a power of two at most {@link #STRIP_MAX}: what an
-         * iteration runs beyond its own nodes is inner loops and calls, and those poll
-         * themselves (back-edges, strip ends, function entries), and {@link SizedWork}, which
+         * iteration runs beyond its own nodes is inner loops, which poll themselves (back-edges,
+         * strip ends), calls, which weigh {@link #CALL_NODES}, and {@link SizedWork}, which
          * weighs {@link #SIZED_WORK_NODES}.
          */
         static int stripLength(Bool cond, Stmt body, Stmt post) {
-            long nodes = weight(body) + weight(post) + weight(cond);
+            return stripOf(weight(body) + weight(post) + weight(cond));
+        }
+
+        /** {@link #STRIP_NODES} divided by {@code nodes}, as a power of two in [1, {@link #STRIP_MAX}]. */
+        static int stripOf(long nodes) {
             long n = Math.min(STRIP_MAX, STRIP_NODES / Math.max(1, nodes));
             return n <= 1 ? 1 : Integer.highestOneBit((int) n);
         }
 
-        private static long weight(Node node) {
+        /** The node executions a strip charges for one execution of {@code node}'s tree. */
+        static long weight(Node node) {
             if (node == null) {
                 return 0;
             }
             long[] w = {0};
             node.accept(n -> {
-                w[0] += n instanceof SizedWork ? SIZED_WORK_NODES : 1;
+                w[0] += n instanceof SizedWork ? SIZED_WORK_NODES : Calls.isGoCall(n) ? CALL_NODES : 1;
                 return true;
             });
             return w[0];
@@ -355,6 +368,15 @@ public final class Ctl {
      * matching branch, where the new program counter is a constant; a dispatch that returned the
      * target (a phi of constants after the merge) failed partial evaluation and left the whole
      * function interpreted.
+     *
+     * <p>A backward jump is the back-edge of the loop it makes, and polls like one (GG-SCHED-0007):
+     * in the interpreter at each one, in compiled code once per {@link #strip} of them, counted in
+     * the frame slot {@link #counter} (a Java local would be a partial-evaluation constant that
+     * changes at every jump, and merge explosion would never merge). Between two backward jumps
+     * the program counter only grows, so each statement runs at most once: a strip's weight is
+     * the statements' ({@link Repeat#weight}). The count lives as long as the function's frame,
+     * so a block re-entered by an enclosing loop does not start a fresh strip. A forward jump
+     * repeats nothing and does not poll.
      */
     public static final class GotoBlock extends Stmt {
         @Children private final Stmt[] stmts;
@@ -368,12 +390,33 @@ public final class Ctl {
          * at the loop a backward goto makes, and escape analysis would materialize both.
          */
         @CompilationFinal(dimensions = 2) private final int[][] deadAt;
+        /** The long slot counting the backward jumps since the last poll (compiled code). */
+        private final int counter;
+        /** Backward jumps per poll in compiled code: {@link Repeat#stripOf} the statements' weight. */
+        private final int strip;
 
-        public GotoBlock(Stmt[] stmts, Jump[] labels, int[] targets, int[][] deadAt) {
+        public GotoBlock(Stmt[] stmts, Jump[] labels, int[] targets, int[][] deadAt, int counter) {
             this.stmts = stmts;
             this.labels = labels;
             this.targets = targets;
             this.deadAt = deadAt;
+            this.counter = counter;
+            long nodes = 1;
+            for (Stmt st : stmts) {
+                nodes += Repeat.weight(st);
+            }
+            this.strip = POLL_EVERY_GOTO ? 1 : Repeat.stripOf(nodes);
+        }
+
+        /**
+         * {@code graalgo.go.pollEveryGoto}: every jump polls, as before strips (performance.md
+         * §8.13): the planted violation of the JIT guard's goto check (test/jit/run_pe_guard.sh).
+         */
+        private static final boolean POLL_EVERY_GOTO = Boolean.getBoolean("graalgo.go.pollEveryGoto");
+
+        /** Backward jumps per poll in compiled code (tests). */
+        int strip() {
+            return strip;
         }
 
         @Override
@@ -387,13 +430,13 @@ public final class Ctl {
                     stmts[pc].executeVoid(frame);
                     pc++;
                 } catch (Jump j) {
-                    Safepoint.poll(this);
+                    if (POLL_EVERY_GOTO) {
+                        Safepoint.poll(this);
+                    }
                     for (int i = 0; i < labels.length; i++) {
                         if (labels[i] == j) {
                             if (targets[i] <= pc) {
-                                // A backward goto is a loop's back-edge: count it like one, so
-                                // a goto loop's function reaches compilation (F-6.4).
-                                reportIterations(this, 1);
+                                backEdge(frame);
                             }
                             if (deadAt[i] != null) {
                                 for (int slot : deadAt[i]) {
@@ -406,6 +449,25 @@ public final class Ctl {
                     }
                     throw j;
                 }
+            }
+        }
+
+        /**
+         * A backward jump: counted like a loop's back-edge, so a goto loop's function reaches
+         * compilation (F-6.4), and polled once per strip in compiled code.
+         */
+        private void backEdge(VirtualFrame frame) {
+            reportIterations(this, 1);
+            if (strip > 1 && CompilerDirectives.inCompiledCode()) {
+                long k = frame.getLongStatic(counter) + 1;
+                if (k < strip) {
+                    frame.setLongStatic(counter, k);
+                    return;
+                }
+                frame.setLongStatic(counter, 0);
+            }
+            if (!POLL_EVERY_GOTO) {
+                Safepoint.poll(this);
             }
         }
     }

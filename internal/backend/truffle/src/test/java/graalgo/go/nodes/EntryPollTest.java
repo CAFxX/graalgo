@@ -46,10 +46,29 @@ public final class EntryPollTest {
         }
     }
 
-    /** A strip calling a leaf that copies stays bounded: the leaf polls at entry. */
+    /** A strip calling a leaf that copies stays bounded: the leaf polls at entry, inlined or not. */
     public void testSizedWorkPollsAtEntry() {
-        check(true, root(new Ctl.Block(new Stmt[] {assign(), new Sized()}), null), "sized work");
-        check(true, root(loop(new Sized()), null), "sized work in a loop");
+        checkInlined(true, root(new Ctl.Block(new Stmt[] {assign(), new Sized()}), null), "sized work");
+        checkInlined(true, root(loop(new Sized()), null), "sized work in a loop");
+        checkInlined(true, root(new Ctl.Block(new Stmt[] {new N.WriteRef(SLOT, call()), new Sized()}), null),
+                "sized work beside a call");
+    }
+
+    /**
+     * A body that calls but does no sized work polls at entry as a compilation root or
+     * interpreted, not inlined into a compiled caller (performance.md §8.13).
+     */
+    public void testCallingBodiesInlinedDoNotPoll() {
+        Calls.FuncRoot r = root(new Ctl.Block(new Stmt[] {assign(), new N.WriteRef(SLOT, call())}), null);
+        check(true, r, "calling body");
+        checkInlined(false, r, "calling body");
+        checkInlined(false, root(new Ctl.Block(new Stmt[0]), call()), "call in the result");
+    }
+
+    private static void checkInlined(boolean want, Calls.FuncRoot r, String what) {
+        if (r.pollsWhenInlined() != want) {
+            throw new AssertionError(what + ": pollsWhenInlined " + r.pollsWhenInlined() + ", want " + want);
+        }
     }
 
     /** The node kinds whose work grows with an operand are marked (dropping one fails here). */
@@ -81,10 +100,12 @@ public final class EntryPollTest {
     }
 
     /**
-     * Over random iterations of {@code k} assignments (two nodes each) and {@code s} sized-work
+     * Over random iterations of {@code k} assignments (two nodes each), {@code c} calls (each
+     * charged CALL_NODES for the inlined callee's straight-line code) and {@code s} sized-work
      * nodes, a strip is a power of two up to STRIP_MAX, runs at most STRIP_NODES node executions
-     * (or is one iteration), and runs at most 16 sized operations: a copy or a concatenation in
-     * a loop body cannot run a thousand times between polls (performance.md §8.10).
+     * (or is one iteration), at most 128 calls and at most 16 sized operations: a copy or a
+     * concatenation in a loop body cannot run a thousand times between polls (performance.md
+     * §8.10), nor can an inlined callee, which does not poll at entry (§8.13).
      */
     public void testStripBoundsWork() {
         long seed = 0x5713_b0d5L;
@@ -92,11 +113,16 @@ public final class EntryPollTest {
         for (int t = 0; t < 2000; t++) {
             int k = r.nextInt(t < 1000 ? 16 : 20_000);
             int s = r.nextInt(3) == 0 ? 0 : r.nextInt(6);
+            int c = r.nextInt(2) == 0 ? 0 : r.nextInt(5);
             // The sized nodes sit directly in the body, nested in a block of their own, or in the
-            // post statement; each wrapper is one more node.
-            Stmt[] stmts = new Stmt[k];
+            // post statement; each wrapper is one more node. A call is an assignment of its
+            // result (two nodes besides the call).
+            Stmt[] stmts = new Stmt[k + c];
             for (int i = 0; i < k; i++) {
                 stmts[i] = assign();
+            }
+            for (int i = k; i < k + c; i++) {
+                stmts[i] = new N.WriteRef(SLOT, call());
             }
             Stmt[] sizedStmts = new Stmt[s];
             for (int i = 0; i < s; i++) {
@@ -106,23 +132,26 @@ public final class EntryPollTest {
             Stmt body;
             Stmt post = null;
             int nodes;
+            int n = k + c;
             if (where == 0) {
-                Stmt[] all = java.util.Arrays.copyOf(stmts, k + s);
-                System.arraycopy(sizedStmts, 0, all, k, s);
+                Stmt[] all = java.util.Arrays.copyOf(stmts, n + s);
+                System.arraycopy(sizedStmts, 0, all, n, s);
                 body = new Ctl.Block(all);
-                nodes = 1 + 2 * k + s;
+                nodes = 1 + 2 * n + s;
             } else {
-                Stmt[] all = java.util.Arrays.copyOf(stmts, k + 1);
-                all[k] = new Ctl.Block(sizedStmts);
+                Stmt[] all = java.util.Arrays.copyOf(stmts, n + 1);
+                all[n] = new Ctl.Block(sizedStmts);
                 body = where == 1 ? new Ctl.Block(all) : new Ctl.Block(stmts);
                 post = where == 2 ? new Ctl.Block(sizedStmts) : null;
-                nodes = 2 + 2 * k + s;
+                nodes = 2 + 2 * n + s;
             }
+            // Each call is charged CALL_NODES in place of its own node.
+            nodes += c * (Ctl.Repeat.CALL_NODES - 1);
             boolean counted = r.nextBoolean();
             N.Bool cond = counted ? null : new N.ConstBool(true);
             int strip = Ctl.Repeat.stripLength(cond, body, post);
-            String what = "seed " + seed + " case " + t + " (k=" + k + ", s=" + s + ", where=" + where + ", counted="
-                    + counted + "): strip " + strip;
+            String what = "seed " + seed + " case " + t + " (k=" + k + ", c=" + c + ", s=" + s + ", where=" + where
+                    + ", counted=" + counted + "): strip " + strip;
             nodes += counted ? 0 : 1;
             if (strip < 1 || strip > Ctl.Repeat.STRIP_MAX || Integer.bitCount(strip) != 1) {
                 throw new AssertionError(what + " is not a power of two in [1, STRIP_MAX]");
@@ -133,8 +162,51 @@ public final class EntryPollTest {
             if ((long) strip * s > 16) {
                 throw new AssertionError(what + " runs more than 16 sized operations unpolled");
             }
+            if ((long) strip * c > 128) {
+                throw new AssertionError(what + " runs more than 128 calls unpolled");
+            }
             if (s == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX && strip != Ctl.Repeat.STRIP_MAX) {
                 throw new AssertionError(what + ": a small iteration gets the longest strip");
+            }
+        }
+    }
+
+    /**
+     * A goto block polls once per strip of backward jumps in compiled code; between two of them
+     * each statement runs at most once, so a strip of a seeded random block runs at most
+     * STRIP_NODES node executions (or is one jump), at most 128 calls and 16 sized operations.
+     */
+    public void testGotoStripBoundsWork() {
+        long seed = 0x60_70_5eedL;
+        java.util.Random r = new java.util.Random(seed);
+        for (int t = 0; t < 1000; t++) {
+            int k = r.nextInt(t < 500 ? 16 : 20_000);
+            int c = r.nextInt(3) == 0 ? r.nextInt(5) : 0;
+            int s = r.nextInt(3) == 0 ? r.nextInt(4) : 0;
+            Stmt[] stmts = new Stmt[k + c + s];
+            for (int i = 0; i < k; i++) {
+                stmts[i] = assign();
+            }
+            for (int i = k; i < k + c; i++) {
+                stmts[i] = new N.WriteRef(SLOT, call());
+            }
+            for (int i = k + c; i < stmts.length; i++) {
+                stmts[i] = new Sized();
+            }
+            int strip = new Ctl.GotoBlock(stmts, new Jump[0], new int[0], new int[0][], SLOT).strip();
+            long nodes = 1 + 2L * k + (Ctl.Repeat.CALL_NODES + 1L) * c + (long) Ctl.Repeat.SIZED_WORK_NODES * s;
+            String what = "seed " + seed + " case " + t + " (k=" + k + ", c=" + c + ", s=" + s + "): strip " + strip;
+            if (strip < 1 || strip > Ctl.Repeat.STRIP_MAX || Integer.bitCount(strip) != 1) {
+                throw new AssertionError(what + " is not a power of two in [1, STRIP_MAX]");
+            }
+            if (strip > 1 && strip * nodes > Ctl.Repeat.STRIP_NODES) {
+                throw new AssertionError(what + " runs more than STRIP_NODES node executions");
+            }
+            if ((long) strip * c > 128 || (long) strip * s > 16) {
+                throw new AssertionError(what + " runs more than 128 calls or 16 sized operations unpolled");
+            }
+            if (c == 0 && s == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX && strip != Ctl.Repeat.STRIP_MAX) {
+                throw new AssertionError(what + ": a small block gets the longest strip");
             }
         }
     }

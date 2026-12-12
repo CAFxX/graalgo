@@ -72,6 +72,14 @@ public final class Calls {
      * analogue: a leaf function has no stack-bound check in its prologue). A sized operation
      * polls at its function's entry so that a strip calling a leaf that copies still runs a
      * bounded amount of work unpolled (performance.md §8.10).
+     *
+     * <p>Inlined into a compiled caller, a body without sized work does not poll at entry
+     * (performance.md §8.13; HotSpot polls no inlined method either): the poll's volatile read is
+     * a memory barrier, and at every inlined entry it kept the compiler from sharing loads across
+     * the call. The work it bounded stays bounded: a recursion cycle leaves the compilation at the
+     * call it does not inline, whose callee polls as a compilation root or interpreted; the
+     * callee's loops poll themselves; and a loop strip charges each call {@link
+     * Ctl.Repeat#CALL_NODES} for the callee's straight-line code.
      */
     public static class FuncRoot extends RootNode implements Positions.Root {
         private final Positions positions;
@@ -79,6 +87,8 @@ public final class Calls {
         @Child private Stmt body;
         @Child private Expr result;
         private final boolean poll;
+        /** Whether the entry polls also when inlined into a compiled caller: the body does sized work. */
+        private final boolean pollInlined;
 
         public FuncRoot(GoLanguage language, FrameDescriptor descriptor, Positions positions, Stmt[] prologue,
                 Stmt body, Expr result) {
@@ -88,6 +98,7 @@ public final class Calls {
             this.body = new Body(body);
             this.result = result;
             this.poll = pollsAtEntry(body) || pollsAtEntry(result) || pollsAtEntryAny(prologue);
+            this.pollInlined = POLL_INLINED || sizedWork(body) || sizedWork(result) || sizedWorkAny(prologue);
             this.stackCost = 200 + 16 * descriptor.getNumberOfSlots();
         }
 
@@ -105,8 +116,7 @@ public final class Calls {
             if (n == null) {
                 return false;
             }
-            if (n instanceof Call || n instanceof CallClosure || n instanceof IfaceCall || n instanceof Prepared
-                    || n instanceof graalgo.go.nodes.RangeFunc || n instanceof Dispatch || n instanceof IfaceDispatch
+            if (isGoCall(n) || n instanceof Prepared || n instanceof Dispatch || n instanceof IfaceDispatch
                     || n instanceof DirectCallNode || n instanceof IndirectCallNode || n instanceof Ctl.SizedWork) {
                 return true;
             }
@@ -121,6 +131,29 @@ public final class Calls {
             }
             return false;
         }
+
+        /** Whether {@code n}'s subtree does {@link Ctl.SizedWork}. */
+        static boolean sizedWork(Node n) {
+            if (n == null) {
+                return false;
+            }
+            return n instanceof Ctl.SizedWork || !NodeUtil.forEachChild(n, c -> !sizedWork(c));
+        }
+
+        private static boolean sizedWorkAny(Node[] ns) {
+            for (Node n : ns) {
+                if (sizedWork(n)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * {@code graalgo.go.pollInlined}: inlined entries poll, as before performance.md §8.13 —
+         * the planted violation of the JIT guard's poll check (test/jit/run_pe_guard.sh).
+         */
+        private static final boolean POLL_INLINED = Boolean.getBoolean("graalgo.go.pollInlined");
 
         @CompilationFinal private boolean readOnlyReceiver;
 
@@ -183,6 +216,11 @@ public final class Calls {
             return poll;
         }
 
+        /** Whether the entry polls also when inlined into a compiled caller (tests). */
+        public final boolean pollsWhenInlined() {
+            return poll && pollInlined;
+        }
+
         /**
          * What a compiled call of this function adds to its goroutine's stack estimate, in bytes;
          * an interpreted one adds {@link #INTERPRETED_FRAMES} times as much (measured: compiled
@@ -214,20 +252,29 @@ public final class Calls {
         }
 
         /**
-         * The safepoint poll of a function's entry; the calling goroutine when the call is
-         * {@code counted} against its stack bound, else null (also outside a context). The
-         * goroutine is read before the poll, which may park it and resume it on another carrier:
-         * nothing carrier-local outlives the poll or the body (BUG-0360).
+         * The safepoint poll of a function's entry, skipped where the class comment says; the
+         * calling goroutine when the call is {@code counted} against its stack bound, else null
+         * (also outside a context). The goroutine is read before the poll, which may park it and
+         * resume it on another carrier: nothing carrier-local outlives the poll or the body
+         * (BUG-0360).
          */
         final G pollEntry(boolean counted) {
+            boolean polls = pollInlined || CompilerDirectives.inInterpreter() || CompilerDirectives.inCompilationRoot();
             GoLanguage language = getLanguage(GoLanguage.class);
             if (language == null) {
-                Safepoint.poll(this);
+                if (polls) {
+                    Safepoint.poll(this);
+                }
+                return null;
+            }
+            if (!counted && !polls) {
                 return null;
             }
             GoThreadSlot slot = language.threadSlot();
             G g = counted ? G.of(slot) : null;
-            Safepoint.poll(slot);
+            if (polls) {
+                Safepoint.poll(slot);
+            }
             return g;
         }
 
@@ -640,6 +687,15 @@ public final class Calls {
      * m1 corpora under {@code -Dgraalgo.go.forceSplit=true} must still match gc).
      */
     static final boolean FORCE_SPLIT = Boolean.getBoolean("graalgo.go.forceSplit");
+
+    /**
+     * Whether {@code n} calls Go code where it stands — a static, func-value or interface call,
+     * or a range-over-func loop — rather than through a child that does or after the statement
+     * (a deferred or {@code go} call): what a loop strip charges {@link Ctl.Repeat#CALL_NODES}.
+     */
+    static boolean isGoCall(Node n) {
+        return n instanceof Call || n instanceof CallClosure || n instanceof IfaceCall || n instanceof graalgo.go.nodes.RangeFunc;
+    }
 
     /** A call of a statically known function or method: a direct call, target built lazily. */
     public static final class Call extends N.CallRef {

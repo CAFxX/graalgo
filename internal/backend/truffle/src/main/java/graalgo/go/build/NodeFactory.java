@@ -2642,7 +2642,7 @@ public final class NodeFactory {
             targetsOf[i] = at.get(i);
             deadAt[i] = declaredRefSlots(ss, targetsOf[i]);
         }
-        return new Ctl.GotoBlock(out, jumps.toArray(new Jump[0]), targetsOf, deadAt);
+        return new Ctl.GotoBlock(out, jumps.toArray(new Jump[0]), targetsOf, deadAt, tempLong());
     }
 
     /**
