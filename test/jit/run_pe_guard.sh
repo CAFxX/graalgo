@@ -23,7 +23,8 @@
 #     docs/arch/performance.md §8.8, §8.9);
 #   - guardGoto and guardCont (a goto loop and a loop left by continue,
 #     holding a pointer and a struct value per pass) allocate when compiled
-#     (performance.md §8.12; planted with graalgo.go.keepDeadSlots), or
+#     (performance.md §8.12; planted with graalgo.go.keepDeadSlots, and
+#     graalgo.go.pollEveryGoto for guardGoto), or
 #     guardWide's encoding/binary word reads are not combined into one read
 #     each (its graph against one built with graalgo.go.noWideLoads), or the
 #     inlined callees of guardPoll or the forward jumps of guardJumps poll
@@ -146,12 +147,16 @@ if [ "$fail" -eq 0 ]; then
   # The allocation checks' planted violations, one run each, so that each
   # proves its own check can fail: without dead-slot clearing
   # (graalgo.go.keepDeadSlots) the compiled guardValues allocates (and so does
-  # guardPtrs); with the canonical pointer at a run-time offset
+  # guardPtrs), and so does guardGoto when its jumps poll too
+  # (graalgo.go.pollEveryGoto: since §8.13 only a strip's last jump polls, and
+  # partial escape analysis materializes the values a kept slot merges on that
+  # path alone); with the canonical pointer at a run-time offset
   # (graalgo.go.canonicalPtr) the compiled guardPtrs does and guardValues not;
   # with an interface inline cache of 7 entries (graalgo.go.ifaceCacheLimit)
   # guardIface8's site goes megamorphic and allocates an argument array a call.
   if [ "$fail" -eq 0 ]; then
-    run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true 2>/dev/null
+    run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true \
+      -Dgraalgo.go.pollEveryGoto=true 2>/dev/null
     run_mode canonptr -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.canonicalPtr=true 2>/dev/null
     # (noWideLoads, pollInlined and pollEveryGoto are the graph-size plants
     # below; they change no allocation.)
