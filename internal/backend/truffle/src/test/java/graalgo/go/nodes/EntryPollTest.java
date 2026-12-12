@@ -103,7 +103,7 @@ public final class EntryPollTest {
      * Over random iterations of {@code k} assignments (two nodes each), {@code c} calls (each
      * charged CALL_NODES for the inlined callee's straight-line code) and {@code s} sized-work
      * nodes, a strip is a power of two up to STRIP_MAX, runs at most STRIP_NODES node executions
-     * (or is one iteration), at most 128 calls and at most 16 sized operations: a copy or a
+     * (or is one iteration), at most STRIP_MAX calls and at most 16 sized operations: a copy or a
      * concatenation in a loop body cannot run a thousand times between polls (performance.md
      * §8.10), nor can an inlined callee, which does not poll at entry (§8.13).
      */
@@ -162,8 +162,8 @@ public final class EntryPollTest {
             if ((long) strip * s > 16) {
                 throw new AssertionError(what + " runs more than 16 sized operations unpolled");
             }
-            if ((long) strip * c > 128) {
-                throw new AssertionError(what + " runs more than 128 calls unpolled");
+            if ((long) strip * c > Ctl.Repeat.STRIP_MAX) {
+                throw new AssertionError(what + " runs more than STRIP_MAX calls unpolled");
             }
             if (s == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX && strip != Ctl.Repeat.STRIP_MAX) {
                 throw new AssertionError(what + ": a small iteration gets the longest strip");
@@ -174,7 +174,7 @@ public final class EntryPollTest {
     /**
      * A goto block polls once per strip of backward jumps in compiled code; between two of them
      * each statement runs at most once, so a strip of a seeded random block runs at most
-     * STRIP_NODES node executions (or is one jump), at most 128 calls and 16 sized operations.
+     * STRIP_NODES node executions (or is one jump), at most STRIP_MAX calls and 16 sized operations.
      */
     public void testGotoStripBoundsWork() {
         long seed = 0x60_70_5eedL;
@@ -202,8 +202,8 @@ public final class EntryPollTest {
             if (strip > 1 && strip * nodes > Ctl.Repeat.STRIP_NODES) {
                 throw new AssertionError(what + " runs more than STRIP_NODES node executions");
             }
-            if ((long) strip * c > 128 || (long) strip * s > 16) {
-                throw new AssertionError(what + " runs more than 128 calls or 16 sized operations unpolled");
+            if ((long) strip * c > Ctl.Repeat.STRIP_MAX || (long) strip * s > 16) {
+                throw new AssertionError(what + " runs more than STRIP_MAX calls or 16 sized operations unpolled");
             }
             if (c == 0 && s == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX && strip != Ctl.Repeat.STRIP_MAX) {
                 throw new AssertionError(what + ": a small block gets the longest strip");

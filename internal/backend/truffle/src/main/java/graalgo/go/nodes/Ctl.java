@@ -174,12 +174,13 @@ public final class Ctl {
         static final int SIZED_WORK_NODES = STRIP_NODES / 16;
         /**
          * What a call of Go code counts for in {@link #STRIP_NODES}. A callee inlined into the
-         * compiled loop does not poll at entry ({@link Calls.FuncRoot#execute}): its
-         * straight-line code runs in the strip, its loops poll themselves, and the calls it does
-         * not inline poll at their entries. This charge stands for that straight-line code, so a
-         * strip runs at most 128 calls unpolled.
+         * compiled loop does not poll at entry ({@link Calls.FuncRoot}): its straight-line code
+         * runs in the strip, its loops poll themselves, and the calls it does not inline poll at
+         * their entries. The charge bounds a strip to {@link #STRIP_MAX} calls unpolled, as many
+         * as iterations (HotSpot's strips are 1000 iterations, inlined calls included). A charge
+         * of 256 cost {@code deflate} 5–10 % (performance.md §8.13).
          */
-        static final int CALL_NODES = STRIP_NODES / 128;
+        static final int CALL_NODES = STRIP_NODES / STRIP_MAX;
 
         @Child private Bool cond;
         @Child private Stmt body;
