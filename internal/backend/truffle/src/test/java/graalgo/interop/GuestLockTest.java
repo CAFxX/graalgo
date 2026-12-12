@@ -484,6 +484,37 @@ public final class GuestLockTest {
         check(l, !l.acquired(b, w2) && l.owner() == null, "b finds it closed and lets go");
     }
 
+    /** An owner whose bracket ends from a callback (Go frames unwound through it) lets the waiting closer go. */
+    public void testAnOwnerUnwoundFromACallbackLetsTheCloserGo() {
+        GuestLock l = new GuestLock();
+        check(l, l.acquire("owner", 1) == GuestLock.ACQUIRED, "acquire");
+        check(l, l.leaveForCallback("owner", 1), "a callback");
+        GuestLock.Waiter closer = new GuestLock.Waiter("closer", 0);
+        List<GuestLock.Waiter> w = new ArrayList<>();
+        check(l, l.close(closer, w) == GuestLock.WAIT && w.isEmpty(), "close with Go frames inside waits");
+        check(l, !l.release("owner", w), "an uncancelled owner does not wait");
+        check(l, w.size() == 1 && w.get(0) == closer && l.mayClose(closer), "nobody inside: the closer goes");
+    }
+
+    /**
+     * The run's registry: at most {@code max} guests open; the run's end takes every guest's
+     * close once (one future however often it is signalled) and refuses guests after it.
+     */
+    public void testTheRegistryBoundsGuestsAndEndsWithTheRun() {
+        Guests r = new Guests();
+        Guest a = new Guest(List.of("x"), r, null);
+        Guest b = new Guest(List.of("x"), r, null);
+        check(r.add(a, 1) == null, "the registry's first guest");
+        Foreign.Failure f = r.add(b, 1);
+        check(f != null && f.kind() == Foreign.LIMIT, "past the limit: " + f);
+        check(r.entered() == null && !r.exitingHere(null), "no guest is entered here before its context exists");
+        java.util.concurrent.CompletableFuture<Void> end = r.endRun();
+        check(end.isDone() && !end.isCompletedExceptionally(), "nothing to close: done at once");
+        check(r.endRun() == end, "the run's end is one future");
+        f = r.add(b, 1);
+        check(f != null && f.kind() == Foreign.CLOSED, "a guest after the run's end: " + f);
+    }
+
     public void testMisuseFailsFast() {
         GuestLock l = new GuestLock();
         expectIllegalState(() -> l.release("nobody", new ArrayList<>()), "a release without the lock");

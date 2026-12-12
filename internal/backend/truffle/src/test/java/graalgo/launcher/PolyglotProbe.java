@@ -134,14 +134,20 @@ final class PolyglotProbe {
     }
 
     /**
-     * The probe's host side of a guest's {@code "blocked"} hook: {@link #await} returns once a
-     * goroutine is in the guest's frames, where the hook waits (Truffle-blocked) to be cancelled.
+     * The probe's host side of a guest's {@code "blocked"} and {@code "await-call"} hooks:
+     * {@link #await} returns once a goroutine is in the guest's frames, where the hook waits
+     * (Truffle-blocked) to be cancelled, or until {@link #open} lets it call its argument.
      */
     public static final class Sync {
         private final java.util.concurrent.Semaphore entered = new java.util.concurrent.Semaphore(0);
+        private final java.util.concurrent.Semaphore gate = new java.util.concurrent.Semaphore(0);
 
         public void await() throws InterruptedException {
             entered.acquire();
+        }
+
+        public void open() {
+            gate.release();
         }
     }
 
@@ -162,7 +168,34 @@ final class PolyglotProbe {
                     java.util.concurrent.CountDownLatch::await, new java.util.concurrent.CountDownLatch(1));
             throw new IllegalStateException("the blocked hook's latch opened");
         });
+        graalgo.scenario.ScenarioLanguage.HOOKS.put("await-call", (node, args) -> {
+            sync.entered.release();
+            com.oracle.truffle.api.TruffleSafepoint.setBlockedThreadInterruptible(node,
+                    java.util.concurrent.Semaphore::acquire, sync.gate);
+            try {
+                return com.oracle.truffle.api.interop.InteropLibrary.getUncached().execute(args[0]);
+            } catch (com.oracle.truffle.api.interop.InteropException e) {
+                throw new IllegalStateException(e);
+            }
+        });
         try {
+            // An embedder's narrower grants: a permitted guest language Go may not evaluate (Truffle
+            // shows Go no such language), and no inner-context options.
+            Object[][] narrower = {
+                {PolyglotAccess.NONE, false, "other polyglot: NewGuest: language not installed (scenario)"},
+                {PolyglotAccess.ALL, true, "access"},
+                {PolyglotAccess.ALL, false, "ok"},
+            };
+            for (Object[] row : narrower) {
+                try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
+                        .option("go.RunMain", "false").allowPolyglotAccess((PolyglotAccess) row[0])
+                        .allowInnerContextOptions(false).out(OutputStream.nullOutputStream())
+                        .err(OutputStream.nullOutputStream()).build()) {
+                    String got = call(c.eval(source).getMember("main"), "NewGuest", row[1]);
+                    check(got.equals(row[2]), () -> "NewGuest under narrower grants " + java.util.Arrays.toString(row)
+                            + ": " + got);
+                }
+            }
             for (String mode : new String[] {"carrier", "thread"}) {
                 ByteArrayOutputStream streams = new ByteArrayOutputStream();
                 try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
@@ -186,6 +219,7 @@ final class PolyglotProbe {
             }
         } finally {
             graalgo.scenario.ScenarioLanguage.HOOKS.remove("blocked");
+            graalgo.scenario.ScenarioLanguage.HOOKS.remove("await-call");
             if (before == null) {
                 System.clearProperty("graalgo.guests");
             } else {

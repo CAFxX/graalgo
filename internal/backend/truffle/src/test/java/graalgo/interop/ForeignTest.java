@@ -9,6 +9,7 @@ import com.oracle.truffle.api.interop.UnknownIdentifierException;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.interop.UnsupportedTypeException;
 import graalgo.go.runtime.G;
+import graalgo.scenario.ScenarioLanguage.Wrapped;
 import java.util.function.Predicate;
 
 /**
@@ -320,6 +321,44 @@ public final class ForeignTest {
         f = failure(Foreign.classify(NEVER, throwing(new Thrown("wrapped", thrown)), g, 1));
         if (f.goError() != null || f.cause() == null) {
             throw new AssertionError("a wrapping exception is not the error's: " + f);
+        }
+    }
+
+    /**
+     * Rows 3 and 5's identity: the exception that reached the bracket is the one a callback threw
+     * when it is that object, or a wrapper whose crossing identity reads its serial number. Any
+     * other answer — another number, no such member, an interop failure, a guest exception the
+     * guest's own code threw while asked — is "not the same"; the run's end, thrown while asked,
+     * goes on. Mutation: compare the identity with != — red.
+     */
+    public void testSameException() {
+        GoPanicException x = new GoPanicException("go panic", null);
+        Object[][] cases = {
+            {x, true},
+            {new Wrapped(x.identity()), true},
+            {new Wrapped(x.identity() + 1), false},
+            {new Wrapped("not a number"), false},
+            {new Wrapped(null), false},
+            {new Wrapped(Wrapped.UNKNOWN), false},
+            {new Wrapped(new Thrown("a Proxy's trap threw", null)), false},
+        };
+        for (Object[] c : cases) {
+            boolean got = Foreign.sameException(NEVER, (Throwable) c[0], x);
+            if (got != (boolean) c[1]) {
+                throw new AssertionError(c[0] + ": the same is " + got);
+            }
+        }
+        if (Foreign.sameException(NEVER, new Wrapped(x.identity()), new Thrown("not Go's", null))) {
+            throw new AssertionError("an exception Go never threw has a crossing identity");
+        }
+        Thrown end = new Thrown("cancelled", null);
+        try {
+            Foreign.sameException(t -> t == end, new Wrapped(end), x);
+            throw new AssertionError("the run's end, thrown while asked, was swallowed");
+        } catch (Thrown e) {
+            if (e != end) {
+                throw e;
+            }
         }
     }
 

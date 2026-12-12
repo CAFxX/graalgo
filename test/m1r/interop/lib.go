@@ -431,6 +431,20 @@ func PolyglotImport(name string) string {
 
 func PolyglotExport(name string, x any) string { return outcome(polyglot.Export(name, x)) }
 
+// NewGuest builds a guest of the scenario language, with an inner-context
+// option when options, and closes it: its outcome.
+func NewGuest(options bool) string {
+	cfg := polyglot.Config{Languages: []string{"scenario"}}
+	if options {
+		cfg.Options = map[string]string{"scenario.Threads": "multi"}
+	}
+	g, err := polyglot.NewGuest(cfg)
+	if err != nil {
+		return outcome(err)
+	}
+	return outcome(g.Close())
+}
+
 func JavaClass(name string) string {
 	_, err := java.Class(name)
 	return outcome(err)
@@ -523,6 +537,7 @@ func GuestSuite(sync polyglot.Value, seed int) string {
 	t.closeIdle()
 	t.closeInFrames(sync)
 	t.closeInCallback()
+	t.closeRefusesCallbacks(sync)
 	t.closeDeep()
 	t.contention(uint64(seed))
 	t.exits()
@@ -685,6 +700,11 @@ func (t *guestT) wrongGuest() {
 	_, err := scenario(a, "identity").Execute(other)
 	t.check("a value of another guest", errors.Is(err, polyglot.ErrWrongGuest), err)
 	t.check("a value of another guest by Set", errors.Is(scenario(a, "object").Set("x", other), polyglot.ErrWrongGuest), "")
+	t.check("a value of another guest by SetIndex", errors.Is(scenario(a, "object").SetIndex(0, other), polyglot.ErrWrongGuest), "")
+	_, err = scenario(a, "object").Invoke("m", 1, other)
+	t.check("a value of another guest by Invoke", errors.Is(err, polyglot.ErrWrongGuest), err)
+	_, err = scenario(a, "object").New(other)
+	t.check("a value of another guest by New", errors.Is(err, polyglot.ErrWrongGuest), err)
 	t.check("a guest's value to the bindings", errors.Is(polyglot.Export("guestValue", other), polyglot.ErrWrongGuest), "")
 	t.check("values of two guests are never the same", !other.Same(scenario(a, "object")), "same")
 	v, err := scenario(b, "identity").Execute(other)
@@ -748,6 +768,41 @@ func (t *guestT) closeInFrames(sync polyglot.Value) {
 	t.check("Close of a guest a goroutine is in", g.Close() == nil, "error")
 	err := <-res
 	t.check("the cancelled call", errors.Is(err, polyglot.ErrClosed), err)
+}
+
+// closeRefusesCallbacks: a guest that a Close waits for (its owner's Go
+// frames are nested inside) calls no Go function any more: the owner is in
+// the guest's frames two brackets deep (the probe's "await-call" hook) when
+// Close comes, and the hook's call of a Go func then fails in the guest.
+func (t *guestT) closeRefusesCallbacks(sync polyglot.Value) {
+	g := t.guest(polyglot.Config{})
+	call, hook := scenario(g, "call"), scenario(g, "hook")
+	called := false
+	var refused error
+	res := make(chan error)
+	go func() {
+		_, err := call.Execute(func() {
+			_, refused = hook.Execute("await-call", func() { called = true })
+		})
+		res <- err
+	}()
+	if _, err := sync.Invoke("await"); err != nil {
+		panic(err)
+	}
+	closed := make(chan error)
+	go func() { closed <- g.Close() }()
+	// Waited for, unbounded: the closer parked in Close.
+	for !strings.Contains(allStacks(), "[polyglot guest close]") {
+		runtime.Gosched()
+	}
+	if _, err := sync.Invoke("open"); err != nil {
+		panic(err)
+	}
+	err := <-res
+	t.check("a callback while a Close waits", !called && refused != nil && strings.Contains(refused.Error(), "closing"),
+		fmt.Sprint(called, " ", refused))
+	t.check("the owner's call around it", err == nil || errors.Is(err, polyglot.ErrClosed), err)
+	t.check("the waiting Close", <-closed == nil, "error")
 }
 
 // closeInCallback: row 2a and the deferred close. The owner is in a Go

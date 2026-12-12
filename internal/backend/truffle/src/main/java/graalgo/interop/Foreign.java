@@ -217,10 +217,7 @@ public final class Foreign {
      * owner (null: a host call, which takes no guest's value).
      */
     private static Failure wrongGuest(Guest target, Object args, boolean slice) {
-        GoType vt = valueType();
-        if (vt == null) {
-            return null;
-        }
+        GoType vt = valueType(); // registered: a Value method runs only once graalgo/polyglot initialized
         if (!slice) {
             return wrongGuest(target, vt, args);
         }
@@ -803,7 +800,7 @@ public final class Foreign {
      * exception's wrapper from another context is never identical). Reading it may run foreign
      * code, as the bracket's capture of an exception may.
      */
-    private static boolean sameException(Predicate<Throwable> endsRun, Throwable t, Object thrown) {
+    static boolean sameException(Predicate<Throwable> endsRun, Throwable t, Object thrown) {
         if (t == thrown) {
             return true;
         }

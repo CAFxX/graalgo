@@ -237,6 +237,49 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
         }
     }
 
+    /**
+     * An exception of another context whose members all read {@code read}: a number, an exception
+     * the read throws, {@link #UNKNOWN} (an interop failure) — or, null, none is readable. Unit
+     * tests script with it what a foreign wrapper of a crossing exception answers.
+     */
+    @ExportLibrary(InteropLibrary.class)
+    public static final class Wrapped extends AbstractTruffleException {
+        private static final long serialVersionUID = 1L;
+        public static final Object UNKNOWN = new Object();
+        private final transient Object read;
+
+        public Wrapped(Object read) {
+            super("wrapped");
+            this.read = read;
+        }
+
+        @ExportMessage
+        boolean hasMembers() {
+            return true;
+        }
+
+        @ExportMessage
+        Object getMembers(@SuppressWarnings("unused") boolean includeInternal) throws UnsupportedMessageException {
+            throw UnsupportedMessageException.create();
+        }
+
+        @ExportMessage
+        boolean isMemberReadable(@SuppressWarnings("unused") String member) {
+            return read != null;
+        }
+
+        @ExportMessage
+        Object readMember(String member) throws com.oracle.truffle.api.interop.UnknownIdentifierException {
+            if (read == UNKNOWN) {
+                throw com.oracle.truffle.api.interop.UnknownIdentifierException.create(member);
+            }
+            if (read instanceof RuntimeException e) {
+                throw e;
+            }
+            return read;
+        }
+    }
+
     /** The meta-object of {@link ScenarioError}. */
     @ExportLibrary(InteropLibrary.class)
     static final class ErrorType implements TruffleObject {

@@ -136,6 +136,9 @@ public final class Guest {
             // An empty list would permit every language of the Go context.
             return Foreign.Failure.refused(Foreign.ACCESS, "Config.Languages is empty");
         }
+        // The languages Go may evaluate: Truffle builds the map from the context's eval access, so
+        // one the embedder installed but withheld is not in it (ErrNotInstalled, as for Go no
+        // such language exists).
         java.util.Map<String, com.oracle.truffle.api.nodes.LanguageInfo> installed = env.getPublicLanguages();
         com.oracle.truffle.api.nodes.LanguageInfo go = env.getLanguageInfo(graalgo.language.GoLanguage.class);
         for (String id : languages) {
@@ -145,9 +148,6 @@ public final class Guest {
             }
             if (info == go) {
                 return Foreign.Failure.refused(Foreign.ACCESS, "a guest cannot run Go itself");
-            }
-            if (!env.isPolyglotEvalAllowed(info)) {
-                return Foreign.Failure.refused(Foreign.ACCESS, "the context does not let Go evaluate " + id);
             }
         }
         if ((allow & ~ALLOW_ALL) != 0) {

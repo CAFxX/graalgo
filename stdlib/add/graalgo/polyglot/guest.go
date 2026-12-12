@@ -39,10 +39,10 @@ const (
 	AllowHost                       // the guest's own host class lookup (JS Java.type): all of Java, System.exit included
 )
 
-// NewGuest builds a guest now. A language the engine does not have is
-// ErrNotInstalled; one the Go program may not evaluate, a capability it
-// does not hold, or Options without the embedder's inner-context options
-// grant, is ErrAccess; an option the languages refuse is ErrUnsupported;
+// NewGuest builds a guest now. A language the engine does not have, or
+// that the embedder does not let the Go program evaluate, is
+// ErrNotInstalled; a capability it does not hold, or Options without the
+// embedder's inner-context options grant, is ErrAccess; an option the languages refuse is ErrUnsupported;
 // go.MaxGuestContexts guests open (default 64) is ErrLimit.
 func NewGuest(cfg Config) (*Guest, error) {
 	var opts []string

@@ -57,11 +57,6 @@ public final class Guests {
         return false;
     }
 
-    /** The open guests (tests). */
-    public synchronized int size() {
-        return open.size();
-    }
-
     /**
      * The run ends: every open guest takes no call any more and is closed, on a thread outside the
      * context (closing waits for the goroutines inside to leave, which the run's teardown makes

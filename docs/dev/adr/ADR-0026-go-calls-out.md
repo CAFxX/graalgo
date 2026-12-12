@@ -499,7 +499,8 @@ callback's defers, then the guest's handlers, then the outer Go defers.
   permitted that language, gave Go polyglot eval access to it, and allowed
   inner-context options whenever `Options` is used. Otherwise `NewGuest`
   returns `ErrAccess`, or `ErrNotInstalled` when the engine lacks the
-  language. `Import` and `Export` need bindings access.
+  language or Go has no eval access to it (Truffle shows a language only
+  to the languages that may evaluate it). `Import` and `Export` need bindings access.
 
   A context that holds both Go and a single-threaded language (JS) cannot
   work, because Go's threads make it multi-threaded. Embedders keep JS in
@@ -580,7 +581,7 @@ callback's defers, then the guest's handlers, then the outer Go defers.
 
 | Failure | Behaviour |
 |---|---|
-| A language is not installed / not permitted / is the creator | `ErrNotInstalled` / `ErrAccess` / `ErrAccess` from `NewGuest` |
+| A language is not installed or not evaluable by Go / is the creator | `ErrNotInstalled` / `ErrAccess` from `NewGuest` |
 | A capability Go lacks, options without `allowInnerContextOptions` | `ErrAccess` naming it (never Truffle's silent drop or its builder exception) |
 | Use after `Close` or after a guest exit | `ErrClosed`, decided under the guest's lock before any message |
 | A second goroutine wants a busy guest | it parks (Go-visible) until the owner's outermost call returns |
