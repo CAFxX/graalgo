@@ -15,16 +15,17 @@ type Error struct {
 
 // Frame is one frame of an Error's stack trace.
 type Frame struct {
-	Language string // the language id ("js", "go"); "" for a Java frame
+	Language string // the language id of its source ("js", "go"; "host" for a Java frame); "" when it has none
 	Function string // the executable's name; "" when it has none
 	File     string // the source's path or name; "" when unknown
 	Line     int    // 1-based; 0 when unknown
 }
 
-// Error returns Type + ": " + Message (Message alone when Type is ""). It
-// runs no foreign code.
+// Error returns Type + ": " + Message, or Message alone when Type is "" or
+// Message already starts so (a JavaScript error's message is its toString:
+// "TypeError: ..."). It runs no foreign code.
 func (e *Error) Error() string {
-	if e.Type == "" {
+	if prefix := e.Type + ": "; e.Type == "" || len(e.Message) >= len(prefix) && e.Message[:len(prefix)] == prefix {
 		return e.Message
 	}
 	return e.Type + ": " + e.Message

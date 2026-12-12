@@ -901,6 +901,11 @@ public final class Foreign {
             file = path != null ? path : s.getSource().getName();
             line = s.getStartLine();
         }
+        if (language == null && at instanceof SourceSection s) {
+            // Truffle's stack trace elements have no language of their own (and a guest's is no
+            // language of Go's context): the frame's source names it. A Java frame has neither.
+            language = s.getSource().getLanguage();
+        }
         return new Frame(language == null ? "" : (String) language, function, file, line);
     }
 

@@ -226,15 +226,34 @@ func TestException(t *testing.T) {
 	if msg := as[string](t, must(e.Value.Invoke("getMessage"))); msg != e.Message {
 		t.Errorf("the exception object's getMessage() = %q, Message %q", msg, e.Message)
 	}
-	located := false
+	located, caller := false, false
 	for _, f := range e.Stack {
-		located = located || (f.Function != "" && strings.HasSuffix(f.File, ".java") && f.Line > 0)
+		located = located || (f.Language == "host" && f.Function != "" && strings.HasSuffix(f.File, ".java") && f.Line > 0)
+		caller = caller || (f.Language == "go" && strings.HasSuffix(f.Function, ".TestException") && strings.HasSuffix(f.File, "_test.go"))
 	}
-	if !located {
-		t.Errorf("no Java frame with a function, file and line in %+v", e.Stack)
+	if !located || !caller {
+		t.Errorf("no Java frame with a function, file and line, or no frame of the Go caller, in %+v", e.Stack)
 	}
 	if errors.Unwrap(err) != nil {
 		t.Errorf("an exception without a cause unwraps to %v", errors.Unwrap(err))
+	}
+}
+
+// TestErrorText: Error() is Type + ": " + Message, without repeating a type
+// the message already starts with.
+func TestErrorText(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ typ, msg, want string }{
+		{"java.lang.IllegalStateException", "no", "java.lang.IllegalStateException: no"},
+		{"TypeError", "TypeError: x is null", "TypeError: x is null"},
+		{"TypeError", "TypeError:x", "TypeError: TypeError:x"},
+		{"Error", "ErrorProne: y", "Error: ErrorProne: y"},
+		{"", "42", "42"},
+		{"E", "", "E: "},
+	} {
+		if got := (&polyglot.Error{Type: c.typ, Message: c.msg}).Error(); got != c.want {
+			t.Errorf("Error{Type: %q, Message: %q}.Error() = %q, want %q", c.typ, c.msg, got, c.want)
+		}
 	}
 }
 
