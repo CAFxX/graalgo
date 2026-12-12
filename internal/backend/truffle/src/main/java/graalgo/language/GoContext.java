@@ -459,7 +459,8 @@ public final class GoContext {
      * loader), built when this class initializes: a class that cannot be built fails that
      * initialization, loudly. A no-op without the property.
      */
-    private static final java.util.function.Consumer<ExitStep> EXIT_SEAM = exitSeam(System.getProperty("graalgo.test.exitSeam"));
+    private static final java.util.function.Consumer<ExitStep> EXIT_SEAM =
+            exitSeam(System.getProperty("graalgo.test.exitSeam"));
 
     @SuppressWarnings("unchecked")
     private static java.util.function.Consumer<ExitStep> exitSeam(String className) {
@@ -469,7 +470,8 @@ public final class GoContext {
         try {
             return (java.util.function.Consumer<ExitStep>) Class.forName(className).getConstructor().newInstance();
         } catch (ReflectiveOperationException | ClassCastException e) {
-            throw new IllegalStateException("-Dgraalgo.test.exitSeam=" + className + ": not a Consumer<ExitStep> to build", e);
+            throw new IllegalStateException("-Dgraalgo.test.exitSeam=" + className
+                    + ": not a Consumer<ExitStep> to build", e);
         }
     }
 

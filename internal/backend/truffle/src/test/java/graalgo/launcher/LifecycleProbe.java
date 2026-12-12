@@ -32,7 +32,8 @@ import org.graalvm.polyglot.Value;
  * with {@link #expected}. Every wait is for a condition, with a deadline that only a hang reaches.
  *
  * <p>Then the library's exit and panic cells again with the exit race forced ({@link ExitRace},
- * BUG-0460): the call under way decides only once the exiting call's exit is under way.
+ * BUG-0460): whichever of the two calls decides second does so only once the first one's exit
+ * notification began.
  */
 final class LifecycleProbe {
     private LifecycleProbe() {}

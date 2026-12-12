@@ -321,10 +321,12 @@ every call that sees the exit decides how it ends; the probe holds the
 second one until the first one's hard exit has let the library's hold go and
 its notification began, and that notification until the second call has
 decided. It must still end `isExit()`: that the context is a library's is a
-fact of the context, never of its hold. 56 cells in all. In carrier mode (the default) a library
-always has a carrier for an interrupt to reach; in the opt-in thread mode it
-has no Go thread while no goroutine lives, and an interrupt then ends
-nothing (BUG-0346; the bundle probes run carrier mode only).
+fact of the context, never of its hold. 56 cells in all.
+
+In carrier mode (the default) a library always has a carrier for an
+interrupt to reach; in the opt-in thread mode it has no Go thread while no
+goroutine lives, and an interrupt then ends nothing (BUG-0346; the bundle
+probes run carrier mode only).
 
 ## Invariants
 
