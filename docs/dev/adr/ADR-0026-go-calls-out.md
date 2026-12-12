@@ -549,7 +549,7 @@ callback's defers, then the guest's handlers, then the outer Go defers.
   only by programs with the `polyglot` capability. The licences are
   permissive: UPL, MIT and ICU.
   - The jars get a pin directory of their own,
-    `internal/backend/truffle/lib/guest/js/` (planned), with `MAVEN.txt`
+    `internal/backend/truffle/lib/guest/js/` (S3.3), with `MAVEN.txt`
     and `SHA256SUMS.txt`.
   - `tools/jars/fetch_jars.py` and the action add it to their lists, and
     `make graalgo` installs it under `$GRAALGO_HOME`.
@@ -901,6 +901,53 @@ Where S3.1b's code departs from the text above, and why:
   state the JDK erased waits for its goroutine with a plain wait (every way
   the run ends completes one of the futures it waits on); the common pool
   works (`TestCallbackCommonPool`).
+
+## Implementation notes (S3.3)
+
+- **The pin** is the closure beyond the Truffle jars, read from the POMs:
+  `js-language`, `regex`, `icu4j` and `xz` (48.8 MB, not 49.2: the
+  `truffle-runtime` dependencies `truffle-compiler`, `jniutils` and `word`
+  stay out, as for the Truffle pin, because the JDK provides the compiler).
+  `make build` fetches it with the other pins (cold 3.3 s here, a warm check
+  0.05 s); the CI `jars` action caches `lib/guest/*/*.jar` under a key that
+  covers the guest sums. Licences and what a redistributor must ship:
+  [LIB.md](../../../internal/backend/truffle/lib/LIB.md).
+- **The installation** reaches the jars through its link to the tree's
+  runner (`make graalgo`), and its `lib/MANIFEST.sha256`, the hashes of the
+  backend the runner loads, covers them: a changed pin changes the link
+  tool's identity, so `go test` reruns rather than reusing a result.
+- **The class path by capability** was already S3.1a's: the runner scans
+  `lib/guest/<id>/` and names each installed language in `-Dgraalgo.guests`
+  for a `polyglot` bundle only. `graalgo.guests` has no default language:
+  it names what is installed, so a launch without the jars offers none
+  (`ErrNotInstalled`), never a language it cannot load.
+- **The batch runner** (the gates' one JVM for many programs) was launched
+  without any capability, so a `polyglot` program ran there without its
+  guests. It now skips such a program (`SKIP`, `GoPolyglot.launchedFor`),
+  and the gate runs it in its own launch, through its stub: the example takes
+  that path in `make test-examples`.
+- **The example** is `graalgo-only` (a marker `test/examples/run.sh` and
+  `check_examples.py` know): gc builds its `!graalgo` twin, which says it
+  needs graalgo and exits 2, and only graalgo's output is compared.
+- **Real JavaScript** (`PolyglotProbe.js`, `JSSuite` in `test/m1r/interop`):
+  the language-neutral part of the guest suite runs on GraalJS through a
+  table of the scenario behaviours in JavaScript; JS-only checks add a
+  `Close` in an endless loop, D10's views written by JS, and a JS error. The
+  lifecycle matrix gains a JS state. Nothing in the protocol needed a change
+  for JS. Found and fixed: a JS error's message is its `toString`
+  (`TypeError: …`), so `Error()` no longer repeats a type the message starts
+  with; a frame's `Language` comes from its source (Truffle's stack trace
+  elements have none, so every frame said `""`; a Java frame says `host`).
+- **A JavaScript guest's own exit** is `quit(n)`, a shell builtin that needs
+  the guest option `js.shell=true`; GraalJS has no `process.exit` outside
+  Node.js. It takes row 2c as the scenario's exit does.
+- **A write to a closed descriptor** from JavaScript's `console` is
+  swallowed by GraalJS (the scenario's `print` reports `EBADF`): the
+  language's choice; the descriptor routing is the same adapter.
+- **Cost.** `test-m1r`'s interop JVM: the JS leg 0.8–1.0 s wall, 3.3–4.0 s
+  CPU (GraalJS's first context included); the 8 JS lifecycle cells are lost
+  in the matrix's noise. `test-examples`: the example's own launch, about
+  1.7 s wall.
 
 ## Consequences
 
