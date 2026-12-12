@@ -25,7 +25,10 @@
 #     holding a pointer and a struct value per pass) allocate when compiled
 #     (performance.md §8.12; planted with graalgo.go.keepDeadSlots), or
 #     guardWide's encoding/binary word reads are not combined into one read
-#     each (its graph against one built with graalgo.go.noWideLoads);
+#     each (its graph against one built with graalgo.go.noWideLoads), or the
+#     inlined callees of guardPoll or the forward jumps of guardJumps poll
+#     (§8.13: their graphs against ones built with graalgo.go.pollInlined and
+#     graalgo.go.pollEveryGoto);
 #   - (every mode) a package's variable object is not a constant of a
 #     compiled function: graalgo.go.assertConstantGlobals turns that into a
 #     failed compilation (§8.10; planted with graalgo.go.dynamicProcess);
@@ -53,7 +56,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/infra.sh
 . "$HERE/../lib/infra.sh"
 ROOT="$GRAALGO_ROOT"
-GUARDS="guardCall guardLoop guardIface guardIface8 guardStruct guardValues guardPtrs guardAppend guardMap guardDefer guardUnsafe guardGlobals guardWhile guardWide guardGoto guardCont"
+GUARDS="guardCall guardLoop guardIface guardIface8 guardStruct guardValues guardPtrs guardAppend guardMap guardDefer guardUnsafe guardGlobals guardWhile guardWide guardGoto guardCont guardPoll guardJumps"
 
 infra_setup_go
 GRAALVM_HOME="${GRAALVM_HOME:-$HOME/tools/graalvm-jdk-25}"
@@ -150,9 +153,10 @@ if [ "$fail" -eq 0 ]; then
   if [ "$fail" -eq 0 ]; then
     run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true 2>/dev/null
     run_mode canonptr -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.canonicalPtr=true 2>/dev/null
-    # (noWideLoads is the load-combining plant below; it changes no allocation.)
+    # (noWideLoads, pollInlined and pollEveryGoto are the graph-size plants
+    # below; they change no allocation.)
     run_mode icache7 -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS -Dgraalgo.go.ifaceCacheLimit=7 \
-      -Dgraalgo.go.noWideLoads=true 2>/dev/null
+      -Dgraalgo.go.noWideLoads=true -Dgraalgo.go.pollInlined=true -Dgraalgo.go.pollEveryGoto=true 2>/dev/null
     fail=0 # run_mode failed them on the planted output; the verdict is the lines below
     for want in 'keepdead guardValues false' 'keepdead guardGoto false' 'keepdead guardCont false' \
         'canonptr guardPtrs false' 'canonptr guardValues true' \
@@ -169,23 +173,30 @@ if [ "$fail" -eq 0 ]; then
       fi
     done
   fi
-  # Load combining (performance.md §8.12): the compiled encoding/binary word
-  # reads of guardWide are one read each, so without combining
-  # (graalgo.go.noWideLoads) the compiled guardWide is larger by the per-byte
-  # loads, bounds checks, shifts and ORs: its partially evaluated graph must be
-  # at least 5/4 of the combined one's (both from the same deterministic,
-  # synchronous compilation of the same program; measured 1.376). The planted
-  # run is icache7's, with hot's flags otherwise (guardWide makes no interface
-  # call); only the root compilation counts, not an OSR one.
+  # Graph-size checks, each against a planted run (icache7's, with hot's
+  # flags otherwise; none of these guards makes an interface call), both from
+  # the same deterministic, synchronous compilation of the same program; only
+  # the root compilation counts, not an OSR one. The compiled guard's partially
+  # evaluated graph must be at most 4/5 of the planted one's:
+  #   guardWide   load combining (§8.12): without it (noWideLoads) the per-byte
+  #               loads, bounds checks, shifts and ORs (measured 1.376 larger);
+  #   guardPoll   no poll at inlined entries (§8.13): with them (pollInlined)
+  #               a volatile read and a slow-path call per inlined callee
+  #               (measured 232 against 521 nodes);
+  #   guardJumps  one poll per strip of backward jumps (§8.13): with a poll at
+  #               every jump (pollEveryGoto; measured 193 against 341).
   if [ "$fail" -eq 0 ]; then
-    ir() { grep "^\[engine\] opt done .*main\.guardWide[[:space:]]*|Tier 2|" "$WORK/$1.err" \
+    # ir <guard> <mode>: the guard's last Tier 2 root graph size in the mode's trace.
+    ir() { grep "^\[engine\] opt done .*main\.$1[[:space:]]*|Tier 2|" "$WORK/$2.err" \
       | sed -n 's/.*|IR *\([0-9]*\)\/.*/\1/p' | tail -n 1; }
-    with="$(ir hot)" without="$(ir icache7)"
-    echo "peguard: guardWide Tier 2 graph: $with nodes combined, $without without"
-    if [ -z "$with" ] || [ -z "$without" ] || [ $((with * 5)) -gt $((without * 4)) ]; then
-      echo "peguard: guardWide's word reads are not combined (graph $with nodes, $without without load combining)" >&2
-      fail=1
-    fi
+    for g in guardWide guardPoll guardJumps; do
+      with="$(ir "$g" hot)" without="$(ir "$g" icache7)"
+      echo "peguard: $g Tier 2 graph: $with nodes, $without planted"
+      if [ -z "$with" ] || [ -z "$without" ] || [ $((with * 5)) -gt $((without * 4)) ]; then
+        echo "peguard: $g's graph is not at most 4/5 of the planted one's ($with nodes, $without planted)" >&2
+        fail=1
+      fi
+    done
   fi
   # The constant-globals check's planted violation: with the context's run
   # read as a load compiled code cannot fold (graalgo.go.dynamicProcess, the

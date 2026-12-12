@@ -2,10 +2,13 @@
 // CPU-bound goroutines that never block hold the only run slot — loops whose
 // only safepoint is the back-edge (no call in the loop: one with no
 // condition, one testing a package variable, one whose body is a large copy),
-// one whose only safepoints are function entries (recursion, no loop), and
-// two counted loops (a three-clause for and a range over an int). Compiled
-// code strip-mines the loops: one poll per strip of iterations, a short strip
-// where the body copies (performance.md §8.10). The worker main waits for runs only if all
+// one whose only safepoints are function entries (recursion, no loop), two
+// counted loops (a three-clause for and a range over an int), a goto loop that
+// takes forward jumps, and loops calling functions that call (inlined, their
+// entries do not poll) and that copy (inlined, they still do). Compiled code
+// strip-mines the loops: one poll per strip of iterations, a short strip where
+// the body copies (performance.md §8.10), one per strip of backward jumps in
+// the goto loop and none at inlined entries but those that copy (§8.13). The worker main waits for runs only if all
 // are preempted at their quantum; a build whose back-edge, strip or
 // function-entry poll is missing hangs here, and run.sh's timeout fails it.
 // Main's return must then freeze the spinners (exit at the next poll).
@@ -63,6 +66,48 @@ func spinRangeInt(n int) {
 	sink = s
 }
 
+func spinGoto() {
+	n := 0
+loop:
+	if n&1 == 0 {
+		goto even
+	}
+	n += 3
+	goto next
+even:
+	n++
+next:
+	if !stop {
+		goto loop
+	}
+	sink = n
+}
+
+func callLeaf(x int) int { return x*5 + 1 }
+func callMid(x int) int  { return callLeaf(x) ^ callLeaf(x>>1) }
+func callTop(x int) int  { return callMid(x+1) - callMid(x) }
+
+func spinCalls() {
+	n := 0
+	for !stop {
+		n += callTop(n) & 7
+	}
+	sink = n
+}
+
+func copyLeaf(dst, src []byte) int { return copy(dst, src) }
+func copyMid(dst, src []byte) int  { return copyLeaf(dst, src) + copyLeaf(dst[1:], src) }
+
+func spinCallsCopy() {
+	src := make([]byte, 1<<20)
+	dst := make([]byte, 1<<20)
+	n := 0
+	for !stop {
+		n += copyMid(dst, src)
+	}
+	sink = n
+}
+
 func spinRec(d int) int {
 	if d == 0 {
 		return 1
@@ -78,6 +123,9 @@ func main() {
 	go spinCounted(1 << 62)
 	go spinRangeInt(1 << 62)
 	go func() { sink = spinRec(62) }()
+	go spinGoto()
+	go spinCalls()
+	go spinCallsCopy()
 	done := make(chan int)
 	go func() {
 		s := 0

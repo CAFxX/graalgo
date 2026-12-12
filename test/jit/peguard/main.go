@@ -346,6 +346,50 @@ Next:
 	return acc
 }
 
+// guardPoll: a loop calling a chain of small functions that call. Inlined into
+// the compiled loop their entries do not poll, so nothing is reloaded at each
+// one (performance.md §8.13).
+func guardPoll(n int) int {
+	s := 0
+	for i := 0; i < n; i++ {
+		s += pollC1(i)
+	}
+	return s
+}
+
+func pollLeaf(x int) int { return x*3 + 1 }
+func pollC4(x int) int   { return pollLeaf(x) ^ (x >> 3) }
+func pollC3(x int) int   { return pollC4(x+1) + x&7 }
+func pollC2(x int) int   { return pollC3(x^5) - (x >> 2) }
+func pollC1(x int) int   { return pollC2(x*7) + pollC4(x) }
+
+// guardJumps: a goto loop whose passes take forward jumps; only its backward
+// jump polls, once per strip of them in compiled code (§8.13).
+func guardJumps(prog []int, n int) int {
+	s, pc, k := 0, 0, 0
+loop:
+	if k >= n {
+		return s
+	}
+	k++
+	if prog[pc]&1 == 0 {
+		goto even
+	}
+	s += prog[pc]
+	goto next
+even:
+	s -= prog[pc] >> 1
+	if s < 0 {
+		goto neg
+	}
+	goto next
+neg:
+	s = -s
+next:
+	pc = (pc + 1) % len(prog)
+	goto loop
+}
+
 // guardCont: a loop body's pointer and struct value left by continue (§8.12).
 func guardCont(ps []particle) int {
 	e := 0
@@ -449,6 +493,7 @@ func main() {
 		wideBuf[i] = byte(i*29 + 3)
 	}
 	prog := []step{{0, 1, 3, 4}, {1, 2, 5, 6}, {0, 3, 7, 1}, {1, 0, 2, 9}}
+	jumps := []int{3, 8, 5, 12, 7, 2, 9, 4}
 	vals := make([]int64, 16)
 	for i := range vals {
 		vals[i] = int64(i * i)
@@ -474,6 +519,8 @@ func main() {
 		total += int(guardWide(wideBuf))
 		total += guardGoto(prog, 64)
 		total += guardCont(parts)
+		total += guardPoll(100)
+		total += guardJumps(jumps, 100)
 	}
 	fmt.Println(total)
 	vals4k, ptrs := make([]particle, 4096), make([]particle, 256)
