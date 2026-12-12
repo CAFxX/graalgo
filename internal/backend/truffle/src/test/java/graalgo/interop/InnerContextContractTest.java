@@ -34,7 +34,9 @@ import org.graalvm.polyglot.PolyglotAccess;
  *   <li>the caller cannot close the guest from inside a callback (another thread must);
  *   <li>the guest's own exit arrives the same way, also through the callback frames in between,
  *       after {@code onExited} (row 2c);
- *   <li>the {@code single} policy refuses a second thread, as JavaScript does (D4's reason).
+ *   <li>the {@code single} policy refuses a second thread, as JavaScript does (D4's reason);
+ *   <li>an exception that crossed out of a guest refuses every message once the guest is closed
+ *       (BUG-0481: why the boundary judges it, and why {@code isInterrupt} is total).
  * </ul>
  */
 public final class InnerContextContractTest {
@@ -122,6 +124,41 @@ public final class InnerContextContractTest {
 
     private static boolean plain(Throwable t) {
         return t instanceof IllegalStateException && !(t instanceof AbstractTruffleException);
+    }
+
+    /**
+     * An exception that crossed out of a guest refuses every message once the guest is closed
+     * (Truffle throws {@code IllegalStateException}, "... leaks outside to a non-cancelled
+     * context"), and {@link graalgo.language.GoContext#isInterrupt}, which a goroutine's and a
+     * carrier's end ask, answers false for it instead of throwing (BUG-0481).
+     */
+    public void testAClosedGuestsExceptionRefusesMessagesAndIsNoInterrupt() {
+        inCreator((node, env) -> {
+            TruffleContext g = guest(env, new AtomicInteger());
+            Object thrower = eval(g, node, "throw");
+            RuntimeException crossed = null;
+            try {
+                call(thrower, "boom");
+            } catch (RuntimeException e) {
+                crossed = e;
+            }
+            check(crossed != null && LIB.isException(crossed), "a guest's exception crossed: " + crossed);
+            check(!graalgo.language.GoContext.isInterrupt(crossed), "a guest's exception is no interrupt");
+            AtomicReference<Throwable> failed = new AtomicReference<>();
+            join(node, closer(env, g, () -> true, failed));
+            check(failed.get() == null && g.isClosed(), "closeCancelled: " + failed.get());
+            Throwable refused = null;
+            try {
+                LIB.isException(crossed);
+            } catch (Throwable t) {
+                refused = t;
+            }
+            check(refused instanceof IllegalStateException && String.valueOf(refused.getMessage()).contains("leaks outside"),
+                    "a closed guest's exception, asked: " + refused);
+            check(!graalgo.language.GoContext.isInterrupt(crossed), "asked after the close: no interrupt, and no throw");
+            check(!graalgo.language.GoContext.isInterrupt(new IllegalStateException("host")), "a host exception");
+            return 0;
+        });
     }
 
     public void testCancelInGuestFramesArrivesPlainAfterTheCloseAndNeverRefires() {

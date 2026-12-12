@@ -145,9 +145,12 @@ public final class SchedulerCore {
         return terminated;
     }
 
-    /** {@link #endedByHost} saw the context's interrupt. */
+    /** {@link #endedByHost} or {@link #endedInForeign} saw the context's interrupt. */
     private volatile boolean interrupted;
-    /** Completed by {@link #endedByHost}: the run is over without an exit status. */
+    /**
+     * Completed by {@link #endedByHost} or {@link #endedInForeign}: the run is over without an
+     * exit status.
+     */
     private final java.util.concurrent.CompletableFuture<Void> endedFromOutside =
             new java.util.concurrent.CompletableFuture<>();
 
@@ -195,24 +198,27 @@ public final class SchedulerCore {
     /**
      * Whether {@code t}, which a foreign call threw on a goroutine, is the polyglot layer's end of
      * this run — the context's interrupt, or its cancellation or hard exit — and not the foreign
-     * code's own failure (ADR-0026 §5, row 1). Pure: the goroutine's own end
-     * ({@link #endedByHost}) does the bookkeeping when the exception reaches it.
+     * code's own failure (ADR-0026 §5, row 1). Pure: the bookkeeping is the goroutine's own end
+     * ({@link #endedByHost}) when the exception reaches it, or {@link #endedInForeign} when the
+     * call was into a guest (whose exception does not travel on).
      */
     public boolean endsRun(Throwable t) {
         return t instanceof RuntimeException e ? interrupt.test(e) : t instanceof Error && tornDown.getAsBoolean();
     }
 
     /**
-     * Whether the context's interrupt ended this run ({@link #endedByHost}): a run without an exit
-     * status, which a library's later calls cannot reach.
+     * Whether the context's interrupt ended this run ({@link #endedByHost},
+     * {@link #endedInForeign}): a run without an exit status, which a library's later calls
+     * cannot reach.
      */
     public boolean interrupted() {
         return interrupted;
     }
 
     /**
-     * Completes once something outside ended the run ({@link #endedByHost}): a waiter for the run
-     * (a host call) waits for it too, as no exit status may ever come. A copy.
+     * Completes once something outside ended the run ({@link #endedByHost},
+     * {@link #endedInForeign}): a waiter for the run (a host call) waits for it too, as no exit
+     * status may ever come. A copy.
      */
     public java.util.concurrent.CompletableFuture<Void> endedFromOutside() {
         return endedFromOutside.copy();

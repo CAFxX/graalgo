@@ -385,7 +385,7 @@ decides, in this order:
 
 | # | Condition | Go sees |
 |---|---|---|
-| 1 | the Go context is ending (the scheduler's state: `endedByHost`, an exit decided, or this thread's own interrupt or cancellation) | the exception is rethrown unchanged, and the goroutine ends with the run (ADR-0025 Lifecycle). This is the only case that unwinds Go frames, as an exit does under gc |
+| 1 | the Go context is ending (the scheduler's state: `endedByHost`, an exit decided, or this thread's own interrupt or cancellation) | the goroutine ends with the run (ADR-0025 Lifecycle): a host call's exception, and a nested bracket's, is rethrown unchanged; the outermost bracket of a call into a guest records the run's end and ends the goroutine as the teardown does (`SchedulerCore.endedInForeign`), since the guest's exception belongs to a context the run's end closes (BUG-0481). This is the only case that unwinds Go frames, as an exit does under gc |
 | 2a | the guest is `closing` and this bracket is nested inside it: a deferred `Close` (§6), so no Truffle cancellation is in flight | `ErrClosed`, decided at bracket entry under the guest's leaf lock; Go frames unwind normally, with defers |
 | 2b | the guest's cancellation (from a `Close` issued at depth 1, §6) reaches the owner's **outermost** bracket for the guest | `ErrClosed`. What Truffle throws for the cancellation (a plain `IllegalStateException`, "… leaks outside …") reaches the bracket only once the inner context is closed, and the action never fires again: S3.2 measured it (`InnerContextContractTest`), so the absorb loop this row first planned is not needed. A call that returned before the cancellation reached it keeps its result; its bracket waits (Truffle-blocked) for the close before Go code runs |
 | 2c | the guest exited by itself (Python `os._exit`), at any level | the exit cannot be deferred. At a nested level the exit unwinds the Go callback frames between that level and the outermost bracket **without their defers**, as an exit does (gc: C `exit()` in a cgo callback). The outermost bracket absorbs it as in 2b and returns `ErrClosed` with the exit status |
@@ -741,7 +741,8 @@ Where S3.1a's code departs from the text above, and why:
   instead of an internal error.
 - **Row 1** is `SchedulerCore.endsRun`, a pure predicate (the context's
   interrupt, or an `Error` once the context is torn down); the goroutine's
-  own end does the bookkeeping. The classification is
+  own end does the bookkeeping (since S3.3 the outermost bracket of a call
+  into a guest does it, `endedInForeign`: BUG-0481). The classification is
   `Foreign.classify`, unit-tested row by row (`ForeignTest`).
 
 ## Implementation notes (S3.1b)
@@ -945,8 +946,10 @@ Where S3.1b's code departs from the text above, and why:
   swallowed by GraalJS (the scenario's `print` reports `EBADF`): the
   language's choice; the descriptor routing is the same adapter.
 - **Found by real JS:** BUG-0481, an interrupt crossing a guest's frames
-  judged again after the run's end closed the guest; the outermost bracket
-  now judges once (`SchedulerCore.endedInForeign`).
+  asked about again after the run's end closed the guest, which Truffle
+  refuses. `GoContext.isInterrupt` is now total, a bracket asks only while
+  the run is not exiting, and the outermost bracket of a call into a guest
+  ends the goroutine itself (`SchedulerCore.endedInForeign`).
 - **Not done:** the weekly JavaScript metamorphic oracle of the test
   strategy (`json.Marshal` against `JSON.stringify`), BUG-0480.
 - **Cost.** `test-m1r`'s interop JVM: the JS leg 0.8–1.0 s wall, 3.3–4.0 s

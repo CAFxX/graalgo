@@ -682,7 +682,9 @@ public final class Foreign {
             r = classify(sched::endsRun, m, g, level);
         } catch (RuntimeException | Error t) {
             g.guest = outer;
-            boolean endsRun = sched.endsRun(t);
+            // Exiting first: once the run ends it closes the guests, and asking about a closed
+            // guest's exception is pointless (endsRun answers false for it).
+            boolean endsRun = !sched.isExiting() && sched.endsRun(t);
             boolean outermost = owner != null && owner.outermost(level);
             if (owner == null || endsRun || sched.isExiting() || t instanceof VirtualMachineError
                     || !owner.closedUnder() || !outermost || owner.otherExitingHere()) {
@@ -690,10 +692,7 @@ public final class Foreign {
                     owner.exit(null, false);
                 }
                 sched.abandonForeign();
-                if (outermost && t instanceof RuntimeException && (endsRun || sched.isExiting())) {
-                    // Row 1 out of a guest: what it threw is its context's (the interrupt crossing
-                    // it, or its failure while the run exits), and the run's end closes that
-                    // context; judged here, not again by the goroutine's end.
+                if (endsGoroutine(outermost, t, endsRun, sched.isExiting())) {
                     throw sched.endedInForeign(endsRun);
                 }
                 // Rows 1 (an exit decided included), 8, 9; a nested bracket of a guest that closed
@@ -735,13 +734,25 @@ public final class Foreign {
      * C {@code exit} in a cgo callback ends gc's process.
      */
     public static void callbackUnwound(SchedulerCore sched, Throwable t) {
-        if (sched.endsRun(t) || sched.isExiting()) {
+        if (sched.isExiting() || sched.endsRun(t)) {
             return;
         }
         GoProcess p = GoContext.get(null).process();
         if (p != null && p.guests.exitingHere(null)) {
             sched.fatalError("a guest exited while Go code it called was running");
         }
+    }
+
+    /**
+     * Whether a failure of a call into a guest ends the goroutine at its outermost bracket
+     * ({@link SchedulerCore#endedInForeign}) instead of travelling on (row 1, BUG-0481): the run
+     * is ending ({@code endsRun}: the interrupt, judged at the bracket; or the run exits) and what
+     * the guest threw is an exception of the guest's context, which the run's end closes, so
+     * nothing may ask about it later. A nested bracket rethrows (the guest's frames above unwind
+     * as they would), and an {@code Error} is the Go context's own cancellation or a JVM error.
+     */
+    static boolean endsGoroutine(boolean outermost, Throwable t, boolean endsRun, boolean exiting) {
+        return outermost && t instanceof RuntimeException && (endsRun || exiting);
     }
 
     /** {@link #call} for a host call: no guest, no lock. */

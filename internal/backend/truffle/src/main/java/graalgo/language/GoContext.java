@@ -6,6 +6,7 @@ import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleContext;
 import com.oracle.truffle.api.TruffleSafepoint;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
 import com.oracle.truffle.api.interop.ExceptionType;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
@@ -712,14 +713,26 @@ public final class GoContext {
         }
     }
 
-    /** Whether {@code e} is the polyglot layer's interrupt of a context ({@code Context.interrupt}). */
+    /**
+     * Whether {@code e} is the polyglot layer's interrupt of a context ({@code Context.interrupt}).
+     * Total, as the handlers that ask need (a goroutine's or a carrier's end): only a Truffle
+     * exception can be the interrupt, and one that crossed out of a guest the run's end has closed
+     * refuses every message (Truffle throws {@code IllegalStateException}, "... leaks outside to a
+     * non-cancelled context": {@code InnerContextContractTest}). That one is no interrupt here:
+     * a guest closes only once the run is ending, so the caller's exiting branch decides (BUG-0481).
+     */
     @TruffleBoundary
-    private static boolean isInterrupt(RuntimeException e) {
+    public static boolean isInterrupt(RuntimeException e) {
+        if (!(e instanceof AbstractTruffleException)) {
+            return false;
+        }
         InteropLibrary interop = InteropLibrary.getUncached();
         try {
             return interop.isException(e) && interop.getExceptionType(e) == ExceptionType.INTERRUPT;
         } catch (UnsupportedMessageException unreachable) {
             throw new IllegalStateException(unreachable);
+        } catch (IllegalStateException closedGuest) {
+            return false;
         }
     }
 
