@@ -289,7 +289,8 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
 4. **Calls that stay calls** (30 % of call-path samples at the top of the
    stack in `reqpipe`/`jsonrt`, but removing the entry poll and the stack
    bound recovers only ~9 % on `reqpipe`: the rest is the `Object[]`
-   convention, argument-type checks and the call sequence itself).
+   convention, argument-type checks and the call sequence itself; inlined
+   callees no longer poll at entry since §8.13).
    `fib` 1.7× (3.2× gc+PGO's inlining), `ifacemega16` 5.9× (a megamorphic
    site: one indirect Truffle call, ~6–7 ns, and an argument array per
    call; §8.11). Up to 8 types a site's inline cache keeps them (§8.11:
@@ -1245,9 +1246,9 @@ graph dumps of the probe).
 **Tried and dropped.**
 - *No entry poll for a callee inlined into a compiled caller*
   (`inCompiledCode() && !inCompilationRoot()`): `rx` −5 % (0.66 →
-  0.63 ms). It breaks the strip bound of §8.10, where a call counts as
-  bounded work because its callee polls at entry. That costs too much for
-  5 %.
+  0.63 ms). It broke the strip bound of §8.10, where a call counted as
+  bounded work because its callee polled at entry. §8.13 adopted it with
+  the bound restored.
 - *ParallelGC instead of G1*: `rx` 0.676/0.681 ms against 0.665/0.664 ms.
   No gain.
 
@@ -1334,3 +1335,151 @@ within its noise. The programs above +2 % were rerun with 5–7 reps:
 - `jsonrt` and `tmplrender` (4.3–4.5×) are dominated by `reflect` and the
   `encoding/json` arshalers' closures (`makeStringArshaler.func2` 26 %).
   Their cost is the calls themselves (§5 item 4).
+
+### 8.13 Lane perf-next4 (2026-12-12): polls on compiled paths
+
+**Baseline.** Master `e6197c602`, the realistic programs in 20 s windows
+(2 reps, interleaved; load 17 → 20, without the gate lock). Best round
+×gc: `regexscan` 5.5, `tmplrender` 4.5, `jsonrt` 4.3, `deflate` 3.7,
+`reqpipe` 3.4, `textproc` 1.4.
+
+**Diagnosis** (§16 order; JFR execution samples, which attribute to
+nodes, then the cpusampler).
+1. The entry poll of an inlined callee (`FuncRoot.pollEntry`,
+   `SchedulerCore.pollEpoch`, `countCall`) is 10–14 % of the self time of
+   `jsonrt`, `reqpipe`, `tmplrender` and `regexscan`. The cost is not the
+   load: the poll's volatile read is a memory barrier, so the compiler
+   cannot share loads across an inlined call.
+2. In `regexscan`, `GotoBlock` (the backtracker's `goto` loop) is 35 % of
+   the samples, and its poll at every jump 12 %. That poll also kept
+   partial escape analysis from keeping the pass's values virtual (§8.12's
+   `guardGoto`).
+3. `PtrConvCache.generic` → `PtrConv.isIdentity` → `GoType.startsWith` is
+   7–14 % of the `reflect`-heavy programs. Their identity check was not the
+   cost (below).
+4. The call sequence of calls that stay calls
+   (`OptimizedDirectCallNode.call`, `doInvoke`) is ~10 % (§5 item 4).
+
+**Changes.**
+1. *No entry poll in an inlined callee* (`Calls.FuncRoot`; HotSpot polls
+   no inlined method either). The entry polls as a compilation root and in
+   the interpreter. Inlined, it polls only when its body does sized work
+   (`Ctl.SizedWork`: a copy, an append, a concatenation). What the entry
+   poll bounded stays bounded:
+   - a recursion cycle leaves the compilation at the call it does not
+     inline, whose callee polls;
+   - the callee's loops poll themselves;
+   - a loop strip charges each Go call `Ctl.Repeat.CALL_NODES` = 32
+     (`STRIP_NODES / STRIP_MAX`), so a strip runs at most `STRIP_MAX`
+     calls. Their own inlined callees are not charged. A strip's
+     unpolled work is therefore up to `STRIP_MAX` times the inlined call
+     tree's straight-line code (bounded by the inlining budget), plus the
+     iterations its loops run short of a strip of their own. That is the
+     bound a loop nested in place already had (§8.10).
+   - an intrinsic whose work grows with an operand is marked `+sized` in
+     [registry.txt](../../internal/toolexec/intrinsics/registry.txt)
+     (`bytealg`, `memequal`/`memhash`, `typedmemmove`, `math/big`'s vector
+     ops, `crc32`, `runtime.callers`, …) and polls at its own entry, since
+     its inlined Go wrapper (`bytes.IndexByte`, `strings.Compare`) no longer
+     does. `TestSizedSlices` requires every entry that takes a slice to be
+     `+sized` or listed with the reason its work is constant;
+   - a function's defer chain (`DeferRoot`) polls once per record.
+2. *A goto loop polls once per strip of backward jumps* (`Ctl.GotoBlock`):
+   the strip is `stripOf` the block's weight, as for a loop
+   (`Repeat.weight`). Each statement runs at most once between two
+   backward jumps, so the strip bound is a loop's. Forward jumps do not
+   poll. The interpreter polls at every backward jump. The count lives in
+   a frame slot (`NodeFactory` allocates a `tempLong`), so a block
+   re-entered by an enclosing loop continues its strip.
+
+**Tried and dropped.**
+- *The goto counter as a Java local.* Under `MERGE_EXPLODE` it is a
+  partial-evaluation constant that changes at every jump, so the
+  explosion never merges ("too many loop explosion iterations"):
+  `regexscan` became 20–30× slower and `backtrack` failed to compile.
+  Laundering the local through a non-final field fails the same way.
+- *`CALL_NODES` = 256* (a strip of at most 128 calls). `deflate` lost
+  5–10 % (5 reps, load 20–30: best 23.0 ms with a charge of 1, 23.6 with
+  32, 26–30 with 256, master 23.7). 32 measured as 1.
+- *An inline identity check in `PtrConvCache`* (the `isIdentity` path of
+  diagnosis 3, before the generic plan): no measurable gain.
+
+**Result.** Realistic programs (best round, ms, 20 s windows, 3 reps,
+interleaved, both jars as `--gg-jar` legs, load 22 → 23, without the
+gate lock). The baseline jar is master with this lane's intrinsic registry
+(a bundle carries the registry's hash, and `+sized` changes it):
+
+| ms, best round | gc | master | lane | lane/master | median lane/master | lane ×gc |
+|---|---:|---:|---:|---:|---:|---:|
+| `regexscan` | 2.06 | 11.67 | 9.79 | 0.84 | 0.88 | 4.8 |
+| `jsonrt` | 2.18 | 9.87 | 9.19 | 0.93 | 0.97 | 4.2 |
+| `tmplrender` | 2.15 | 9.85 | 9.63 | 0.98 | 0.79 | 4.5 |
+| `reqpipe` | 1.47 | 5.35 | 4.57 | 0.85 | 1.04 | 3.1 |
+| `deflate` | 7.89 | 25.57 | 26.96 | 1.05 | 0.92 | 3.4 |
+| `textproc` | 4.10 | 7.21 | 6.94 | 0.96 | 1.00 | 1.7 |
+
+`deflate`'s best round is within its noise at this load (median 0.92; the
+CALL_NODES sweep at 5 reps put 32 level with master: 23.6 against 23.7 ms).
+
+The whole suite (29 programs, 3 reps, interleaved, both jars as
+`--gg-jar` legs, load 23 → 27): geomean lane/master 0.987 best round,
+0.947 median. Above +5 % on the best round: `ifacesplit` (0.04 ms; median
+1.09), `ifacemega` (median 0.95) and `mapstr` (1.05; median 1.23); all
+three are under 1 ms per run, at a load of 23–27.
+
+**Guards.**
+- [peguard](../../test/jit/peguard/main.go):
+  - `guardPoll` (a loop over a chain of four inlined callees): its Tier 2
+    graph must be at most 4/5 of the one compiled with the plant
+    `graalgo.go.pollInlined` (measured 232 against 521 nodes).
+  - `guardJumps` (a `goto` loop taking forward jumps): at most 4/5 of the
+    graph with `graalgo.go.gotoPolls=all`, a poll at every jump (193
+    against 341).
+  - `guardGoto` must not allocate even under `graalgo.go.keepDeadSlots`:
+    with the strip, only the poll's rare path materializes the kept slot's
+    values. With `graalgo.go.gotoPolls=back` as well (a poll at every
+    backward jump, the strip lost) it allocates, so the check can fail.
+- [EntryPollTest](../../internal/backend/truffle/src/test/java/graalgo/go/nodes/EntryPollTest.java):
+  which bodies poll when inlined, and over seeded random loop bodies and
+  goto blocks (calls, sized work, assignments) a strip runs at most
+  `STRIP_NODES` of its own node executions, `STRIP_MAX` calls and 16 sized
+  operations, whatever a call is charged; and a small body's strip runs more
+  than `STRIP_MAX/8` calls (a charge of 256 fails it).
+- `TestSized` (internal/toolexec/intrinsics): a `+sized` entry's root polls
+  at entry, no other does, and the registry hash covers the bit.
+- [preempt_spin.go](../../test/m1r/programs/preempt_spin.go): at
+  `GOMAXPROCS(1)`, spinners in a goto loop, in a loop over inlined calls,
+  and in one over inlined callees that copy. It checks liveness only: a
+  missing poll hangs it, a longer unpolled stretch does not.
+- [poll_paths.go](../../test/m1r/programs/poll_paths.go) (gc as the
+  oracle): goto loops past many strips, re-entered, recursive and left by
+  a recovered panic; inlined callees that call, defer, recover, copy and
+  append; wrappers of sized intrinsics in a hot loop; a defer chain built
+  in a loop, with a range-over-func body; goroutines handing off at
+  `GOMAXPROCS(1)`, the defer chain and the intrinsics beside a CPU-bound
+  goroutine, so their polls yield. It matches gc by default and under
+  `CompileImmediately`.
+
+**For the owner.** GG-SCHED-0007 (locked) names the poll sites as "loop
+back-edges and function entries in the Truffle AST". Compiled code has
+polled once per strip of back-edges since §8.10, and no longer polls at
+inlined entries or forward jumps. A suggested rewording: "at poll sites
+placed so that compiled code runs a bounded stretch between two polls
+(loop strips, function entries outside inlined code, sized work)". The
+requirement is locked, so the wording is the owner's decision.
+
+**Next.**
+- `PtrConvCache`: the conversion of a `reflect` pointer goes through
+  `generic` → `isIdentity` → `GoType.startsWith` on megamorphic sites
+  (7–14 % of `jsonrt`). A per-site type cache keyed on the descriptor
+  would let the identity case fold.
+- The call sequence of calls that stay calls (~10 %, §5 item 4).
+- Slice and string headers in struct fields, and store combining for
+  `PutUint*` (§8.12).
+- String comparisons are not sized work (§8.10's gap, kept so that string
+  `switch` strips do not collapse). Since inlined callees do not poll at
+  entry, a strip can also run `STRIP_MAX` of them inside its calls.
+- A loop that ends before its strip does not poll on the way out
+  (`stripWhile` returning on its condition, a `break`). An exit poll once
+  the iterations since the last poll pass a threshold would tighten the
+  bound above.
