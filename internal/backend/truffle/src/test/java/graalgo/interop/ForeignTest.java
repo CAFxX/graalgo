@@ -362,6 +362,16 @@ public final class ForeignTest {
         }
     }
 
+    /** Go's own interop objects — nil, the exception of a callback's failure — name Go as their language. */
+    public void testGoObjectsNameGo() throws Exception {
+        com.oracle.truffle.api.interop.InteropLibrary l = com.oracle.truffle.api.interop.InteropLibrary.getUncached();
+        for (Object o : new Object[] {GoNil.INSTANCE, new GoPanicException("p", null), new GoRefusal("r")}) {
+            if (!l.hasLanguage(o) || l.getLanguage(o) != graalgo.language.GoLanguage.class) {
+                throw new AssertionError(o + " does not name Go");
+            }
+        }
+    }
+
     /**
      * Records are per level: a bracket reads its own, never an outer or inner one's; a Goexit is
      * never replaced by a later callback's end at its level.
