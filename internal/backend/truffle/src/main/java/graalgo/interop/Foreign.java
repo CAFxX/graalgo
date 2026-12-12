@@ -682,7 +682,6 @@ public final class Foreign {
             r = classify(sched::endsRunStrict, m, g, level);
         } catch (RuntimeException | Error t) {
             g.guest = outer;
-            clearCrossing(g, level); // a classification that failed may not have consumed it
             // Exiting first: once the run ends it closes the guests, and asking about a closed
             // guest's exception is pointless. Exiting is read again after the question: a run's
             // end that lands between the two (and closes the guest, so the question answers
@@ -798,7 +797,14 @@ public final class Foreign {
         } catch (InteropException e) {
             result = refusal(e); // row 7, unless a Goexit crossed (row 4)
         } catch (RuntimeException | Error t) {
-            if (endsRun.test(t) || !(t instanceof AbstractTruffleException)) {
+            boolean travels;
+            try {
+                travels = endsRun.test(t) || !(t instanceof AbstractTruffleException);
+            } catch (RuntimeException | Error refused) {
+                clearCrossing(g, level); // a closed guest refused the question (rows 2b, 2c)
+                throw refused;
+            }
+            if (travels) {
                 clearCrossing(g, level);
                 throw t; // row 1; rows 8 and 9, never swallowed (not even by a Goexit)
             }

@@ -730,7 +730,8 @@ public final class GoContext {
         try {
             return interop.isException(e) && interop.getExceptionType(e) == ExceptionType.INTERRUPT;
         } catch (UnsupportedMessageException unreachable) {
-            throw new IllegalStateException(unreachable);
+            // Not an IllegalStateException: the scheduler takes those for a closed guest's refusal.
+            throw new AssertionError(unreachable);
         }
     }
 

@@ -273,6 +273,28 @@ public final class ForeignTest {
     }
 
     /**
+     * A closed guest refuses the run's-end question (BUG-0481: the bracket's strict predicate
+     * throws Truffle's {@code IllegalStateException}): the refusal travels on, and the record is
+     * consumed anyway — a sticky Goexit left behind would resume at the level's next bracket.
+     */
+    public void testARefusedQuestionClearsTheRecord() {
+        IllegalStateException refusal = new IllegalStateException("leaks outside: the guest is closed");
+        G g = recorded(Crossing.GOEXIT, new RuntimeException("goexit"), null);
+        Throwable got = null;
+        try {
+            Foreign.classify(t -> {
+                throw refusal;
+            }, throwing(new Thrown("a closed guest's", null)), g, 1);
+        } catch (IllegalStateException e) {
+            got = e;
+        }
+        if (got != refusal) {
+            throw new AssertionError("the refusal did not travel on: " + got);
+        }
+        assertCleared(g);
+    }
+
+    /**
      * Row 3: a panic whose exception comes back unhandled resumes with its own value; one the
      * guest handled — it returned, or threw something else (row 6 then) — does not, and the
      * record is cleared either way. Mutation: test the record before the identity — red.
