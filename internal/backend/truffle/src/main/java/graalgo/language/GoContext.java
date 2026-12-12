@@ -443,14 +443,21 @@ public final class GoContext {
         /** A host call saw the program's exit and is about to decide how it ends ({@link #callFromHost}). */
         DECIDING,
         /** A thread takes the context's hard exit ({@link #hardExit}). */
-        HARD_EXIT
+        HARD_EXIT,
+        /**
+         * A hard exit's notification begins ({@link #exitContext}), on the thread that took it:
+         * other threads still run, and the context is not exiting yet.
+         */
+        NOTIFYING
     }
 
     /**
      * Runs at each {@link ExitStep} on the thread that takes it: a test seam, through which
      * LifecycleProbe forces BUG-0460's interleaving (one call decides only once another call's
      * hard exit is under way). The class named by {@code -Dgraalgo.test.exitSeam} (a
-     * {@code Consumer<ExitStep>} with a public no-argument constructor); a no-op without it.
+     * {@code Consumer<ExitStep>} with a public no-argument constructor, visible from this class's
+     * loader), built when this class initializes: a class that cannot be built fails that
+     * initialization, loudly. A no-op without the property.
      */
     private static final java.util.function.Consumer<ExitStep> EXIT_SEAM = exitSeam(System.getProperty("graalgo.test.exitSeam"));
 
@@ -614,6 +621,9 @@ public final class GoContext {
      * calls do not run on exit.
      */
     void exitContext(boolean hard, int status) {
+        if (hard) {
+            EXIT_SEAM.accept(ExitStep.NOTIFYING);
+        }
         try {
             endRun(status); // children's output already read reaches the streams before the flush
         } finally {

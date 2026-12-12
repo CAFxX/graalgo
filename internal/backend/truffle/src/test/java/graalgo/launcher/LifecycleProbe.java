@@ -272,7 +272,7 @@ final class LifecycleProbe {
             this.mode = mode;
             this.state = state;
             this.event = event;
-            this.race = forceExitRace ? new ExitRace(out) : null;
+            this.race = forceExitRace ? new ExitRace() : null;
             this.in = new Gate(state == State.CHILD ? "ping\n" : "");
         }
 
@@ -314,7 +314,7 @@ final class LifecycleProbe {
                 }
                 Value lib = m;
                 if (race != null) {
-                    race.arm();
+                    ExitSeam.armed = race;
                     race.watch(running);
                 }
                 ev = switch (event) {
@@ -330,8 +330,8 @@ final class LifecycleProbe {
                         c.close(true);
                         return null;
                     });
-                    case EXIT -> mode == Mode.LIBRARY ? outcome(() -> lib.getMember("Exit").execute(3)) : pull(trigger);
-                    case PANIC -> mode == Mode.LIBRARY ? outcome(() -> lib.getMember("Crash").execute()) : pull(trigger);
+                    case EXIT -> mode == Mode.LIBRARY ? exiting(() -> lib.getMember("Exit").execute(3)) : pull(trigger);
+                    case PANIC -> mode == Mode.LIBRARY ? exiting(() -> lib.getMember("Crash").execute()) : pull(trigger);
                 };
                 if (event == Event.CLOSE && running != null) {
                     in.release(); // the run goes on after the refusal: cancel it
@@ -447,6 +447,11 @@ final class LifecycleProbe {
         }
 
         private Outcome outcome(Callable<?> step) throws InterruptedException {
+            return await(async(step));
+        }
+
+        /** A library's call that exits or panics: the other call of a forced exit race. */
+        private Outcome exiting(Callable<?> step) throws InterruptedException {
             CompletableFuture<Outcome> f = async(step);
             if (race != null) {
                 race.watch(f);
@@ -483,20 +488,8 @@ final class LifecycleProbe {
         return sb.toString();
     }
 
-    /** An output stream whose text can be awaited, and whose flush by a hard exit can be held. */
+    /** An output stream whose text can be awaited. */
     private static final class Watched extends ByteArrayOutputStream {
-        /** Runs when a hard exit's notification ({@code GoLanguage.exitContext}) flushes the stream. */
-        volatile Runnable onExitFlush;
-
-        @Override
-        public void flush() {
-            Runnable hook = onExitFlush;
-            if (hook != null && StackWalker.getInstance().walk(frames -> frames.anyMatch(
-                    f -> f.getClassName().equals("graalgo.language.GoLanguage") && f.getMethodName().equals("exitContext")))) {
-                hook.run();
-            }
-        }
-
         @Override
         public synchronized void write(byte[] b, int off, int len) {
             super.write(b, off, len);
@@ -563,31 +556,24 @@ final class LifecycleProbe {
      * BUG-0460's interleaving, forced: two library calls under way, the one that holds the state
      * and the one that exits (or panics), both see the program's exit ({@link GoContext.ExitStep}).
      * The first to decide goes on to the context's hard exit; the other decides only once that
-     * exit's notification ran ({@code GoLanguage.exitContext} flushing the output: the exiting
-     * thread has let the library's hold go), and the notification is held until that call ended
-     * or took the hard exit itself. It must end in the same exit (ADR-0025 Lifecycle: the exit
-     * wins), decided before the context is exiting, so that the polyglot layer cannot turn another
-     * outcome into the exit on its way out.
+     * exit's notification began ({@code NOTIFYING}: the exiting thread has let the library's hold
+     * go), and the notification is held until that call ended or took the hard exit itself. It
+     * must end in the same exit (ADR-0025 Lifecycle: the exit wins), decided before the context is
+     * exiting, so that the polyglot layer cannot turn another outcome into the exit on its way
+     * out. Both waits are plain monitor waits on threads inside the context (no Truffle safepoint
+     * reaches them), bounded by the probe's deadline: a test seam, not a pattern.
      */
     private static final class ExitRace {
-        private final Watched out;
         private int deciding;
         private int hardExits;
         private boolean notified;
         private boolean ended;
         private String missed;
 
-        ExitRace(Watched out) {
-            this.out = out;
-        }
-
-        /** Installs the seams, just before the event. */
-        void arm() {
-            out.onExitFlush = this::exitNotified;
-            ExitSeam.armed = this;
-        }
-
-        /** {@code call} is one of the two calls: its end lets a held notification go. */
+        /**
+         * {@code call} is one of the two calls under way. Either one's end lets a held notification
+         * go: the one whose hard exit it is cannot end while it is held, so an end is the other's.
+         */
         void watch(CompletableFuture<Outcome> call) {
             call.whenComplete((r, t) -> callEnded());
         }
@@ -596,23 +582,19 @@ final class LifecycleProbe {
             switch (step) {
                 case DECIDING -> {
                     if (deciding++ > 0) {
-                        await(() -> notified, "the first call's hard exit never ran its notification");
+                        await(() -> notified, "the first call's hard exit never began its notification");
                     }
                 }
                 case HARD_EXIT -> {
                     hardExits++;
                     notifyAll();
                 }
+                case NOTIFYING -> {
+                    notified = true;
+                    notifyAll();
+                    await(() -> ended || hardExits >= 2, "the second call neither ended nor took the hard exit");
+                }
             }
-        }
-
-        private synchronized void exitNotified() {
-            if (notified) {
-                return;
-            }
-            notified = true;
-            notifyAll();
-            await(() -> ended || hardExits >= 2, "the second call neither ended nor took the hard exit");
         }
 
         private synchronized void callEnded() {

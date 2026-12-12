@@ -315,11 +315,12 @@ call) and the close with the table, the polyglot layer's and graalgo's texts
 pinned. Every event comes once the state is held — a program's own exit or
 panic too: its `main` waits for a byte the probe writes to a FIFO then. A
 library's exit and panic with a call under way run once more with the exit
-race forced (BUG-0460; `GoContext`'s exit seam, `-Dgraalgo.test.exitSeam`): every call that
-sees the exit decides how it ends, and the probe holds the second one until
-the first one's hard exit has let the library's hold go and its notification
-flushed the output, and that notification until the second call has
-decided; it must still end `isExit()`: that the context is a library's is a
+race forced (BUG-0460) through `GoContext`'s exit seam
+(`-Dgraalgo.test.exitSeam`, steps `DECIDING`, `HARD_EXIT`, `NOTIFYING`):
+every call that sees the exit decides how it ends; the probe holds the
+second one until the first one's hard exit has let the library's hold go and
+its notification began, and that notification until the second call has
+decided. It must still end `isExit()`: that the context is a library's is a
 fact of the context, never of its hold. 56 cells in all. In carrier mode (the default) a library
 always has a carrier for an interrupt to reach; in the opt-in thread mode it
 has no Go thread while no goroutine lives, and an interrupt then ends
