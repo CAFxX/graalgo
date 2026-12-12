@@ -1,0 +1,10 @@
+eval: 42
+greet: hello gopher hello gopher
+sum: 10
+doubled in JS, seen by Go: [2 4 6 8]
+map: GO,JS
+add: 42
+error type: SyntaxError
+callback error is ours: true
+recovered: out of tea
+js says: bye

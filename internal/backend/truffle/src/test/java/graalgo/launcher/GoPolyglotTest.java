@@ -40,6 +40,25 @@ public final class GoPolyglotTest {
         check(GoPolyglot.guests(" python,,js ,go,python"), List.of("python", "js"));
     }
 
+    /** A batch JVM runs a {@code polyglot} program only if it was launched with the guests' class path. */
+    public void testLaunchedFor() {
+        Object[][] rows = {
+            {List.of(), null, true},
+            {List.of("java"), null, true},
+            {List.of("polyglot"), null, false},
+            {List.of("java", "polyglot"), null, false},
+            {List.of("polyglot"), "", true},
+            {List.of("polyglot"), "js", true},
+        };
+        for (Object[] row : rows) {
+            @SuppressWarnings("unchecked")
+            List<String> caps = (List<String>) row[0];
+            if (GoPolyglot.launchedFor(caps, (String) row[1]) != (boolean) row[2]) {
+                throw new AssertionError("launchedFor" + java.util.Arrays.toString(row));
+            }
+        }
+    }
+
     public void testHostClassesArePackages() {
         Predicate<String> p = GoPolyglot.hostClasses(" com.example ,");
         for (String yes : List.of("java.util.ArrayList", "java.lang.Math", "javax.crypto.Cipher",

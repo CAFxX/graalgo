@@ -20,8 +20,8 @@ call runs on a new goroutine, so Go code may start goroutines and block.
 | a returned `error` or a panic as a host exception | works (this example) |
 | exported types and their methods | **no**, [BUG-0311](../../docs/dev/bugs.md) |
 | inspect channels, complex numbers, pointers to non-structs | **no**, [BUG-0312](../../docs/dev/bugs.md): opaque handles |
-| Go calling a host function, a host function as a Go `func` | **no**, [BUG-0242](../../docs/dev/bugs.md): see [embed-guest-language](../embed-guest-language/README.md) (planned) |
-| a JavaScript (or any other GraalVM language) host | needs a guest-language distribution, [BUG-0243](../../docs/dev/bugs.md) |
+| Go calling a host function, a host function as a Go `func` | works through `graalgo/polyglot` and `graalgo/java` ([ADR-0026](../../docs/dev/adr/ADR-0026-go-calls-out.md)) |
+| a JavaScript host in Go's own context | **no**: GraalJS refuses the threads Go's goroutines run on (ADR-0026 §7); Go embeds JavaScript instead, [embed-guest-language](../embed-guest-language/README.md) |
 
 ## Run
 

@@ -14,7 +14,9 @@ expected/ files. This gate keeps the tree itself honest, without a JVM:
    else in expected/ but an optional `status` (a non-zero number). Its README
    contains each expected file's text verbatim, so documentation and the gate's
    oracle cannot drift apart. `testargs` needs tests, `via-go-run` a main
-   package.
+   package. `graalgo-only` (a program that needs graalgo, ADR-0026 D8) needs a
+   main package in a file built with the tag `graalgo` and a twin under
+   `!graalgo`, so gc builds the module too.
 3. A planned example is a README whose title says "(planned)", beside nothing
    else but that README: no Go, no Java, no expected files (code that is not
    run is not an example), and its index row says "(planned)".
@@ -28,6 +30,7 @@ from pathlib import Path
 
 EXPECTED = {"run.out", "test.out", "status"}
 MAIN_PKG = re.compile(r"^package main\s*$", re.M)
+BUILD_LINE = re.compile(r"^//go:build (.+)$", re.M)
 
 
 def has_main(d):
@@ -68,6 +71,16 @@ def check_runnable(d, readme, errs):
         errs.append(f"examples/{name}: testargs without tests")
     if (d / "via-go-run").exists() and not main:
         errs.append(f"examples/{name}: via-go-run without a main package")
+    if (d / "graalgo-only").exists():
+        mains = {}
+        for f in d.glob("*.go"):
+            text = f.read_text(errors="replace")
+            if MAIN_PKG.search(text):
+                m = BUILD_LINE.search(text)
+                mains[m.group(1).strip() if m else ""] = f.name
+        for want in ("graalgo", "!graalgo"):
+            if want not in mains:
+                errs.append(f"examples/{name}: graalgo-only without a main package file under //go:build {want}")
 
 
 def check_planned(d, readme, errs):

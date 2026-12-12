@@ -18,7 +18,10 @@
 #                              (the caller's per-process leg; returns the
 #                              exit status) for every program the batch did
 #                              not finish: the JVM died or a cancel hung —
-#                              that program and every one after it. Sets
+#                              that program and every one after it —, and
+#                              for every program the JVM skipped (SKIP: its
+#                              capabilities need a launch of their own, the
+#                              guest languages' class path). Sets
 #                              BATCH_STATUS[<id>] for every queued id.
 #   batch_isolated <file|dir>  true when the program must run in its own
 #                              process (below)
@@ -69,7 +72,7 @@ batch_add() {
 }
 
 batch_run() {
-    local runner="$1" proc_fn="$2" id st status=0 done_n rest=0
+    local runner="$1" proc_fn="$2" id st status=0 done_n rest=0 skipped=0
     [ "${#BATCH_IDS[@]}" -eq 0 ] && return 0
     : > "$BATCH_DIR/results"
     if [ "${GRAALGO_BATCH:-on}" != off ]; then
@@ -78,7 +81,10 @@ batch_run() {
         timeout "$((BATCH_TOTAL_TIMEOUT + 60))" "$runner" --batch "$BATCH_DIR/manifest" "$BATCH_DIR/results" \
             >"$BATCH_DIR/jvm.out" 2>"$BATCH_DIR/jvm.err" </dev/null || status=$?
         while read -r tag id st; do
-            [ "$tag" = END ] && BATCH_STATUS[$id]=$st
+            case "$tag" in
+                END) BATCH_STATUS[$id]=$st ;;
+                SKIP) skipped=$((skipped + 1)) ;;
+            esac
         done < "$BATCH_DIR/results"
     fi
     done_n=${#BATCH_STATUS[@]}
@@ -89,12 +95,12 @@ batch_run() {
         "$proc_fn" "$id" || st=$?
         BATCH_STATUS[$id]=$st
     done
-    if [ "${GRAALGO_BATCH:-on}" != off ] && [ "$rest" -gt 0 ]; then
+    if [ "${GRAALGO_BATCH:-on}" != off ] && [ "$rest" -gt "$skipped" ]; then
         echo "batch: the JVM stopped (exit $status) after $done_n of ${#BATCH_IDS[@]} programs;" \
-            "ran the other $rest in their own processes" >&2
+            "ran the other $rest in their own processes ($skipped skipped by it)" >&2
         grep -v '^WARNING: ' "$BATCH_DIR/jvm.err" | tail -5 | sed 's/^/    /' >&2
     elif [ "${GRAALGO_BATCH:-on}" != off ]; then
-        echo "batch: $done_n programs in one JVM" >&2
+        echo "batch: $done_n programs in one JVM, $skipped in their own launch (capabilities)" >&2
     fi
     if [ -n "${BATCH_SAVE:-}" ]; then
         local tag f1 f2 f3 out err rest_f k=1

@@ -22,8 +22,13 @@
 #                 --host`, with the Go program built from the example as its
 #                 argument; compared to expected/run.out only (gc cannot run a
 #                 Java host).
+#   graalgo-only  a program that needs graalgo (graalgo/polyglot; ADR-0026 D8):
+#                 gc builds its `!graalgo` twin, which is not run; the graalgo
+#                 build runs (in its own launch when its capabilities need one:
+#                 test/lib/batchrun.sh) and is compared to expected/run.out.
 # UPDATE_EXAMPLES=1 rewrites the expected files from gc (never from graalgo; a
-# Host.java example's expected file is its own and is never rewritten).
+# Host.java or graalgo-only example's expected file is its own and is never
+# rewritten).
 #
 # Planted failure: the first plain example's gc output against a corrupted copy
 # of its expected file must be reported as failing — or the gate fails.
@@ -72,6 +77,7 @@ fail() { echo "EXAMPLES FAIL $*"; FAILURES=$((FAILURES + 1)); }
 has_main() { grep -qs '^package main$' "$ROOT/$1"/*.go; }
 has_tests() { [ -n "$(find "$ROOT/$1" -name '*_test.go' -print -quit)" ]; }
 is_host() { [ -f "$ROOT/$1/Host.java" ]; }
+graalgo_only() { [ -f "$ROOT/$1/graalgo-only" ]; }
 # lines_of <file> <array name>: one argument per line, [] when absent.
 lines_of() { local -n out="$2"; out=(); [ -f "$1" ] && mapfile -t out <"$1"; return 0; }
 # test_args <example> <array name>: the flags of `go test`, -v by default.
@@ -114,7 +120,7 @@ update_expected() {
     local ex="$1" args=() status
     lines_of "$ROOT/$ex/args" args
     mkdir -p "$ROOT/$ex/expected"
-    if has_main "$ex" && ! is_host "$ex"; then
+    if has_main "$ex" && ! is_host "$ex" && ! graalgo_only "$ex"; then
         (cd "$ROOT/$ex" && "$GO" build -o "$TMP/gc/$ex" .) || infra_die "gc cannot build $ex"
         (cd "$ROOT/$ex" && "$TMP/gc/$ex" "${args[@]}" <"$(stdin_of "$ex")" >"$ROOT/$ex/expected/run.out" 2>/dev/null)
         status=$?
@@ -166,7 +172,7 @@ for ex in "${EXAMPLES[@]}"; do
     has_main "$ex" && [ ! -f "$TMP/out/$ex.buildfail" ] || continue
     args=()
     lines_of "$ROOT/$ex/args" args
-    if ! is_host "$ex"; then
+    if ! is_host "$ex" && ! graalgo_only "$ex"; then
         (cd "$ROOT/$ex" && timeout "$TIMEOUT" "$TMP/gc/$ex" "${args[@]}" <"$(stdin_of "$ex")" >"$TMP/gc/$ex.out" 2>"$TMP/gc/$ex.err")
         compare "$ex" gc "$TMP/gc/$ex.out" $?
     fi
@@ -256,7 +262,7 @@ done
 # example must not be able to pass.
 want_legs=0
 for ex in "${EXAMPLES[@]}"; do
-    if is_host "$ex"; then want_legs=$((want_legs + 1)); elif has_main "$ex"; then want_legs=$((want_legs + 2)); fi
+    if is_host "$ex" || graalgo_only "$ex"; then want_legs=$((want_legs + 1)); elif has_main "$ex"; then want_legs=$((want_legs + 2)); fi
     if has_tests "$ex"; then want_legs=$((want_legs + 2)); fi
 done
 [ "$FAILURES" -ne 0 ] || [ "$LEGS" -eq "$want_legs" ] || fail "$LEGS of $want_legs legs were compared"
@@ -268,7 +274,7 @@ echo "examples: ${#EXAMPLES[@]} example(s) match their expected files under gc a
 # The comparison and verdict of this run, on gc output it already produced.
 plain=""
 for ex in "${EXAMPLES[@]}"; do
-    if has_main "$ex" && ! is_host "$ex" && [ -f "$ROOT/$ex/expected/run.out" ]; then plain="$ex"; break; fi
+    if has_main "$ex" && ! is_host "$ex" && ! graalgo_only "$ex" && [ -f "$ROOT/$ex/expected/run.out" ]; then plain="$ex"; break; fi
 done
 [ -n "$plain" ] || infra_die "no plain example to plant a failure in"
 mkdir -p "$TMP/plant"

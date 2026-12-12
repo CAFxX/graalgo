@@ -143,7 +143,8 @@ func batchable(p Program, workRoot string) bool {
 }
 
 // runOneBatch runs part in one batch process, fills outs for every program
-// it finished and returns the indices of those it did not.
+// it finished and returns the indices of those it did not: the ones it
+// skipped (SKIP) and, when it stopped, every one from there on.
 func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, workRoot string, k int,
 	outs []Outcome, log io.Writer) []int {
 	dir := filepath.Join(workRoot, fmt.Sprintf(".batch-%d", k))
@@ -202,6 +203,7 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 	runErr := cmd.Run()
 
 	status := map[int]int{}
+	skipped := map[int]bool{} // SKIP: its capabilities need a launch of its own
 	if f, err := os.Open(results); err == nil {
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
@@ -212,14 +214,23 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 				if err1 == nil && err2 == nil {
 					status[id] = st
 				}
+			} else if len(fs) == 2 && fs[0] == "SKIP" {
+				if id, err := strconv.Atoi(fs[1]); err == nil {
+					skipped[id] = true
+				}
 			}
 		}
 		f.Close()
 	}
+	var own []int
 	for j, e := range part {
 		st, ok := status[e.idx]
+		if !ok && skipped[e.idx] {
+			own = append(own, e.idx)
+			continue
+		}
 		if !ok {
-			left := rest(j)
+			left := append(own, rest(j)...)
 			fmt.Fprintf(log, "batch: the JVM stopped (%v) after %d of %d programs; running the other %d in their own processes\n",
 				runErr, j, len(part), len(left))
 			if data, err := os.ReadFile(filepath.Join(dir, "batch.stderr")); err == nil {
@@ -235,7 +246,7 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 		}
 		outs[e.idx] = batchOutcome(b, progs[e.idx], outs[e.idx], e, st)
 	}
-	return nil
+	return own
 }
 
 // batchOutcome is the Outcome of a finished batched program, normalized as

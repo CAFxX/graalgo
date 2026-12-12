@@ -12,12 +12,14 @@ import (
 // The batch tests run shell stand-ins (no JVM, no go build): the "build"
 // writes a shell script as the program; fakeBatch is a batch launcher that
 // speaks test/lib/batchrun.sh's protocol and, with FAKE_DIE_AFTER=N, dies
-// after N programs (the JVM crash a batch must survive).
+// after N programs (the JVM crash a batch must survive), and with
+// FAKE_SKIP=ID skips program ID (one whose capabilities need its own launch).
 const fakeBatch = `#!/bin/sh
 n=0
 while IFS='	' read -r id cwd argv0 stdin out err to rest; do
   [ -n "$FAKE_DIE_AFTER" ] && [ "$n" -ge "$FAKE_DIE_AFTER" ] && { echo "fake: dying" >&2; exit 137; }
   echo "START $id" >> "$2"
+  [ "$id" = "$FAKE_SKIP" ] && { echo "SKIP $id" >> "$2"; n=$((n + 1)); continue; }
   (cd "$cwd" && FAKE_BATCHED=1 timeout "$to" "$argv0" $rest < "$stdin" > "$out" 2> "$err"); st=$?
   echo "END $id $st" >> "$2"
   n=$((n + 1))
@@ -112,6 +114,31 @@ func TestRunBatch_DeadBatchRerunsTheRest(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "after 1 of 3 programs") || !strings.Contains(log.String(), "fake: dying") {
 		t.Fatalf("a dead batch must be reported with its stderr: %q", log.String())
+	}
+}
+
+func TestRunBatch_SkippedRunsInItsOwnProcess(t *testing.T) {
+	for _, c := range []struct {
+		env  map[string]string
+		want []string
+	}{
+		{map[string]string{"FAKE_SKIP": "1"}, []string{"a batched=1\n", "b batched=\n", "c batched=1\n"}},
+		// skipped, then the batch dies: both run per process
+		{map[string]string{"FAKE_SKIP": "0", "FAKE_DIE_AFTER": "2"}, []string{"a batched=\n", "b batched=1\n", "c batched=\n"}},
+	} {
+		b, ps, work := batchFixture(t, map[string]string{
+			"a": "//sh echo \"a batched=$FAKE_BATCHED\"\n",
+			"b": "//sh echo \"b batched=$FAKE_BATCHED\"\n",
+			"c": "//sh echo \"c batched=$FAKE_BATCHED\"\n",
+		})
+		b.Env = c.env
+		var log strings.Builder
+		outs := RunBatch(&Config{TimeoutSec: 5}, b, ps, work, 1, &log)
+		for i := range c.want {
+			if outs[i].Stdout != c.want[i] || outs[i].ExitCode != 0 {
+				t.Fatalf("%v: %d: %+v (want stdout %q); log %q", c.env, i, outs[i], c.want[i], log.String())
+			}
+		}
 	}
 }
 

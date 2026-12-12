@@ -42,7 +42,9 @@ import org.graalvm.polyglot.io.ByteSequence;
  * {@code START id} before a program runs and {@code END id status} after; a program without its
  * {@code END} line (the JVM died, or its cancel did not finish within {@link #CLOSE_GRACE_S}:
  * this JVM halts with status 3) is the caller's to rerun in its own process, together with every
- * program after it. A program never takes the batch down silently.
+ * program after it. A program never takes the batch down silently. A program whose capabilities
+ * need a launch this JVM did not have ({@link GoPolyglot#launchedFor}: the guest languages' class
+ * path) is not run: {@code SKIP id}, and the caller runs it in its own process.
  */
 public final class BundleBatchMain {
     private BundleBatchMain() {}
@@ -51,6 +53,8 @@ public final class BundleBatchMain {
     static final int CLOSE_GRACE_S = 20;
     /** {@code timeout(1)}'s status for a command it timed out. */
     static final int TIMED_OUT = 124;
+    /** {@link #run}'s result for a program this JVM was not launched for: never an exit status. */
+    static final int NOT_LAUNCHED_FOR = -1;
 
     record Entry(String id, String cwd, String argv0, String stdin, String stdout, String stderr,
             int timeoutSeconds, List<String> args) {
@@ -96,7 +100,7 @@ public final class BundleBatchMain {
             for (Entry e : entries) {
                 results.println("START " + e.id());
                 int status = runOne(e, saved);
-                results.println("END " + e.id() + " " + status);
+                results.println(status == NOT_LAUNCHED_FOR ? "SKIP " + e.id() : "END " + e.id() + " " + status);
             }
         }
         ProcessHalt.halt(0);
@@ -146,6 +150,9 @@ public final class BundleBatchMain {
             capabilities = graalgo.go.loader.Program.capabilities(bundle);
         } catch (IllegalArgumentException ex) {
             return internalError(ex);
+        }
+        if (!GoPolyglot.launchedFor(capabilities)) {
+            return NOT_LAUNCHED_FOR;
         }
         Context context = GoPolyglot.newContext(BundleMain.gomaxprocs(), argv, capabilities);
         AtomicBoolean timedOut = new AtomicBoolean();

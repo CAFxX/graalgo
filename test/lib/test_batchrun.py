@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Self-test of test/lib/batchrun.sh's driver logic (run by `make check`;
 no JVM: a fake runner plays BundleBatchMain). Every queued program gets a
-status; a program the batch did not END (the JVM died) and every later one
-run through the caller's per-process leg, in order; GRAALGO_BATCH=off never
+status; a program the batch did not END (the JVM died) and every later one,
+and one it SKIPped, run through the caller's per-process leg, in order; GRAALGO_BATCH=off never
 starts the runner; a field with a tab is refused; batch_isolated picks the
 process-global mutators. The real runner's planted failures are
 test/m1r/batch.sh (make test-goroutine-modes)."""
@@ -14,13 +14,15 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Ends programs 1..$DIE_AT-1 with status 10+id, STARTs $DIE_AT and exits
-# 3 (a dead JVM); DIE_AT=0 finishes them all; STARTED marks a launch.
+# 3 (a dead JVM); DIE_AT=0 finishes them all; program $SKIP is SKIPped (its
+# capabilities need a launch of its own); STARTED marks a launch.
 FAKE_RUNNER = """#!/bin/bash
 [ "$1" = --batch ] || exit 99
 echo started >> "$STARTED"
 while IFS=$'\\t' read -r id cwd argv0 in out err to rest; do
     echo "START $id" >> "$3"
     [ "$id" = "${DIE_AT:-0}" ] && exit 3
+    [ "$id" = "${SKIP:-0}" ] && { echo "SKIP $id" >> "$3"; continue; }
     echo "batch $id $rest" > "$out"
     echo "END $id $((10 + id))" >> "$3"
 done < "$2"
@@ -81,6 +83,21 @@ class BatchRunTest(unittest.TestCase):
                          ["1 11 batch 1 x\ty z", "2 12 batch 2 x\ty z", "3 23 proc 3", "4 24 proc 4"])
         self.assertEqual(self.proc_log(), ["proc 3", "proc 4"])
         self.assertIn("after 2 of 4 programs; ran the other 2 in their own processes", out.stderr)
+
+    def test_skipped_runs_per_process_and_the_batch_goes_on(self):
+        out = self.run_driver(SKIP="2")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(),
+                         ["1 11 batch 1 x\ty z", "2 22 proc 2", "3 13 batch 3 x\ty z", "4 14 batch 4 x\ty z"])
+        self.assertEqual(self.proc_log(), ["proc 2"])
+        self.assertIn("batch: 3 programs in one JVM, 1 in their own launch (capabilities)", out.stderr)
+        self.assertNotIn("stopped", out.stderr)
+
+    def test_skip_and_dead_jvm(self):
+        out = self.run_driver(SKIP="1", DIE_AT="3")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.proc_log(), ["proc 1", "proc 3", "proc 4"])
+        self.assertIn("after 1 of 4 programs; ran the other 3 in their own processes (1 skipped by it)", out.stderr)
 
     def test_runner_that_never_starts(self):
         out = self.run_driver(RUNNER="/nonexistent/runner")

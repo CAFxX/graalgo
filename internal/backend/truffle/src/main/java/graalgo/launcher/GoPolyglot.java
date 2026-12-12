@@ -106,6 +106,22 @@ public final class GoPolyglot {
         return b;
     }
 
+    /**
+     * Whether this JVM was launched for a program with {@code capabilities}: {@code polyglot} needs
+     * the guest languages' class path, fixed at JVM start, which the runner sets up with
+     * {@code -Dgraalgo.guests} ({@code graalgo-bundle-run --capabilities}, possibly naming none);
+     * a JVM launched without it would run the program without the guests the program's own launch
+     * gives it.
+     */
+    static boolean launchedFor(List<String> capabilities) {
+        return launchedFor(capabilities, System.getProperty("graalgo.guests"));
+    }
+
+    /** {@link #launchedFor(List)} with {@code graalgo.guests} as given (null: unset). */
+    static boolean launchedFor(List<String> capabilities, String guestsProperty) {
+        return !capabilities.contains("polyglot") || guestsProperty != null;
+    }
+
     /** The guest language ids the launcher installed ({@code graalgo-bundle-run}: comma-separated). */
     static List<String> guests(String property) {
         List<String> out = new ArrayList<>();
