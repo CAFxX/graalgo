@@ -506,18 +506,25 @@ public final class Data {
         private final int p;
         private final int r;
         private final int b;
+        /** The value's region sizes, constants of its static type: the copy is element-wise. */
+        private final int np;
+        private final int nr;
+        private final int nb;
         @Child private Expr value;
 
-        public InitSub(int p, int r, int b, Expr value) {
+        public InitSub(GoType type, int p, int r, int b, Expr value) {
             this.p = p;
             this.r = r;
             this.b = b;
+            this.np = type.nPrim();
+            this.nr = type.nRef();
+            this.nb = type.nByte();
             this.value = value;
         }
 
         @Override
         public void init(VirtualFrame frame, Flat o) {
-            o.store(p, r, b, (Flat) value.executeGeneric(frame));
+            o.storeFixed(p, r, b, (Flat) value.executeGeneric(frame), np, nr, nb);
         }
     }
 
@@ -744,8 +751,8 @@ public final class Data {
             }
             s = room(s, values.length);
             for (int i = 0; i < values.length; i++) {
-                s.base().store(s.prim() + (s.len() + i) * np, s.ref() + (s.len() + i) * nr, s.byt() + (s.len() + i) * nb,
-                        (Flat) v[i]);
+                s.base().storeFixed(s.prim() + (s.len() + i) * np, s.ref() + (s.len() + i) * nr, s.byt() + (s.len() + i) * nb,
+                        (Flat) v[i], np, nr, nb);
             }
             return extended(s, values.length);
         }

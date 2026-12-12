@@ -142,8 +142,6 @@ public final class NodeFactory {
      * it; its locals are cleared by the enclosing list ({@link #deadAfter}).
      */
     private boolean notScope;
-    /** The body has a {@code goto}: no dead-slot clearing ({@link #deadAfter}). */
-    private final boolean hasGoto;
     private boolean hasDefer;
     /** Defers are open-coded: each site has a bit and two slots (function, arguments). */
     private boolean openDefers;
@@ -225,7 +223,6 @@ public final class NodeFactory {
                 walk(r.body(), inner -> repeatable[0] |= inner instanceof Gir.Stmt.Defer);
             }
         });
-        this.hasGoto = Arrays.stream(gotoJumps).anyMatch(j -> j != null);
         // gc's rule: open-code only when no defer statement can execute twice.
         this.openDefers = hasDefer && !repeatable[0] && defers[0] <= MAX_OPEN_DEFERS && !FORCE_DEFER_CHAIN;
         if (openDefers) {
@@ -2023,7 +2020,7 @@ public final class NodeFactory {
             case GoType.C_REF:
                 return new Data.InitRef(r, v);
             case GoType.C_FLAT:
-                return new Data.InitSub(p, r, b, v);
+                return new Data.InitSub(t, p, r, b, v);
             default:
                 return t.isByteLeaf() ? new Data.InitByte(b, raw(t, v)) : new Data.InitPrim(p, raw(t, v));
         }
@@ -2522,7 +2519,7 @@ public final class NodeFactory {
         }
         Stmt[] out = new Stmt[ss.length];
         if (!labels) {
-            int[][] dead = !scope || hasGoto || KEEP_DEAD_SLOTS ? null : deadAfter(ss);
+            int[][] dead = !scope || KEEP_DEAD_SLOTS ? null : deadAfter(ss);
             // After each statement, one clear of its temporaries and of the locals dead there.
             List<Stmt> withClears = new ArrayList<>(ss.length + 2);
             List<Integer> clears = new ArrayList<>();
@@ -2548,10 +2545,12 @@ public final class NodeFactory {
             out[i] = stmt(ss[i]);
         }
         int[] targetsOf = new int[at.size()];
+        int[][] deadAt = new int[at.size()][];
         for (int i = 0; i < targetsOf.length; i++) {
             targetsOf[i] = at.get(i);
+            deadAt[i] = declaredRefSlots(ss, targetsOf[i]);
         }
-        return new Ctl.GotoBlock(out, jumps.toArray(new Jump[0]), targetsOf);
+        return new Ctl.GotoBlock(out, jumps.toArray(new Jump[0]), targetsOf, deadAt);
     }
 
     /**
@@ -2572,25 +2571,19 @@ public final class NodeFactory {
      * <p>A later reference that re-executes (a loop) re-declares the local first, and every
      * declaration writes its slot. A captured or address-taken local's slot holds its box:
      * closures and pointers keep the box, the slot is only this frame's path to it. Not applied
-     * to a body with {@code goto}: a backward jump can re-enter a statement after its local's
-     * last use. Parameters, results and the factory's temporaries are not cleared. References
+     * to a list with {@code goto} targets: a backward jump can re-enter a statement after its
+     * local's last use (such a list clears at each jump instead, {@link Ctl.GotoBlock}). A
+     * {@code goto} out of a list leaves the scope of its locals, and no jump enters a list
+     * from outside, so a list without targets is safe in a body with {@code goto}.
+     * Parameters, results and the factory's temporaries are not cleared. References
      * come from the generated {@link GirLocals} visitor, so no reference kind is missed.
      */
     private int[][] deadAfter(Gir.Stmt[] ss) {
         int[][] dead = null;
         int[][] refs = new int[ss.length][];
         for (int j = 0; j < ss.length; j++) {
-            Gir.Stmt s = ss[j];
-            while (s instanceof Gir.Stmt.Labeled l) {
-                s = l.stmt();
-            }
-            int[] direct = switch (s) {
-                case Gir.Stmt.Define d -> d.fresh();
-                case Gir.Stmt.Var v -> v.locals();
-                case Gir.Stmt.Block g when declGroup(g.stmts()) ->
-                    Arrays.stream(g.stmts()).flatMapToInt(v -> Arrays.stream(((Gir.Stmt.Var) v).locals())).toArray();
-                default -> NO_LOCALS;
-            };
+            Gir.Stmt s = unlabeled(ss[j]);
+            int[] direct = directDecls(s);
             for (int x : direct) {
                 if (isRefLocal(x)) {
                     int k = j;
@@ -2621,6 +2614,46 @@ public final class NodeFactory {
     }
 
     private static final int[] NO_LOCALS = new int[0];
+
+    private static Gir.Stmt unlabeled(Gir.Stmt s) {
+        while (s instanceof Gir.Stmt.Labeled l) {
+            s = l.stmt();
+        }
+        return s;
+    }
+
+    /** The locals a statement of a list declares into the list's own scope (not nested ones). */
+    private static int[] directDecls(Gir.Stmt s) {
+        return switch (unlabeled(s)) {
+            case Gir.Stmt.Define d -> d.fresh();
+            case Gir.Stmt.Var v -> v.locals();
+            case Gir.Stmt.Block g when declGroup(g.stmts()) ->
+                Arrays.stream(g.stmts()).flatMapToInt(v -> Arrays.stream(((Gir.Stmt.Var) v).locals())).toArray();
+            default -> NO_LOCALS;
+        };
+    }
+
+    /**
+     * The sorted distinct reference slots of the locals declared inside {@code ss[from..]} at any
+     * depth, plus those declared in nested scopes of {@code ss[..from-1]}: the locals that are
+     * out of scope, or not yet declared, at the start of statement {@code from}. Null when there
+     * are none or dead-slot clearing is off.
+     */
+    private int[] declaredRefSlots(Gir.Stmt[] ss, int from) {
+        if (KEEP_DEAD_SLOTS) {
+            return null;
+        }
+        java.util.TreeSet<Integer> out = new java.util.TreeSet<>();
+        for (int j = 0; j < ss.length; j++) {
+            int[] keep = j < from ? directDecls(ss[j]) : NO_LOCALS;
+            declaredInside(ss[j], x -> {
+                if (isRefLocal(x) && Arrays.stream(keep).noneMatch(k -> k == x)) {
+                    out.add(slots[x]);
+                }
+            });
+        }
+        return out.isEmpty() ? null : out.stream().mapToInt(Integer::intValue).toArray();
+    }
 
     /**
      * A {@code var ( ... )} group: the emitter lowers it to a block of {@code Var} statements
@@ -3363,6 +3396,12 @@ public final class NodeFactory {
                 post.add(new N.WriteRef(slots[local], new Mem.Copy(new N.ReadRef(slots[local]))));
             }
         }
+        // Everything the body declares is out of scope at the back-edge, which `continue` reaches
+        // past the clears deadAfter puts after each statement: cleared here, which it runs.
+        int[] bodyRefs = declaredRefSlots(f.body(), 0);
+        if (bodyRefs != null) {
+            post.add(new N.ClearRefs(bodyRefs));
+        }
         if (f.post() != null) {
             post.add(stmt(f.post()));
         }
@@ -3457,7 +3496,9 @@ public final class NodeFactory {
         // `continue` must still run the post statement: it targets the user body only.
         Stmt inner = target.cont == null ? b : new Ctl.BreakTarget(b, target.cont);
         prelude.add(inner);
-        return new Ctl.For(cond, seq(prelude), post, target.brk, null, idx, limit);
+        // As forStmt's: the body's locals are dead at the back-edge, `continue` included.
+        return new Ctl.For(cond, seq(prelude), afterIteration(declaredRefSlots(bodyStmts, 0), post), target.brk, null,
+                idx, limit);
     }
 
     /**
@@ -3466,10 +3507,10 @@ public final class NodeFactory {
      * a slot still holding the last iteration's value at the back-edge makes the loop header
      * merge two different objects — escape analysis then materializes every iteration's copy
      * of a struct value ({@code for _, v := range structs}). {@link #deadAfter} clears them only
-     * after the whole loop; not applied with {@code goto}, as there.
+     * after the whole loop.
      */
     private int[] iterationRefs(Gir.Stmt.Range r) {
-        if (!r.define() || !r.perIter() || hasGoto || KEEP_DEAD_SLOTS) {
+        if (!r.define() || !r.perIter() || KEEP_DEAD_SLOTS) {
             return null;
         }
         int[] refs = Arrays.stream(r.fresh()).filter(this::isRefLocal).map(x -> slots[x]).toArray();

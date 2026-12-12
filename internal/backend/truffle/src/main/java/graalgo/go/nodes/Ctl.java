@@ -360,11 +360,20 @@ public final class Ctl {
         @Children private final Stmt[] stmts;
         @CompilationFinal(dimensions = 1) private final Jump[] labels;
         @CompilationFinal(dimensions = 1) private final int[] targets;
+        /**
+         * Per label, the reference slots dead when the jump lands (null: none): the locals the
+         * statements from the target on declare, which run their declarations again before any
+         * read (a goto cannot jump over one), and those of nested scopes, which the jump left. A
+         * slot still holding the object of the pass before would merge it with the next pass's
+         * at the loop a backward goto makes, and escape analysis would materialize both.
+         */
+        @CompilationFinal(dimensions = 2) private final int[][] deadAt;
 
-        public GotoBlock(Stmt[] stmts, Jump[] labels, int[] targets) {
+        public GotoBlock(Stmt[] stmts, Jump[] labels, int[] targets, int[][] deadAt) {
             this.stmts = stmts;
             this.labels = labels;
             this.targets = targets;
+            this.deadAt = deadAt;
         }
 
         @Override
@@ -385,6 +394,11 @@ public final class Ctl {
                                 // A backward goto is a loop's back-edge: count it like one, so
                                 // a goto loop's function reaches compilation (F-6.4).
                                 reportIterations(this, 1);
+                            }
+                            if (deadAt[i] != null) {
+                                for (int slot : deadAt[i]) {
+                                    frame.clearObjectStatic(slot);
+                                }
                             }
                             pc = targets[i];
                             continue dispatch;
