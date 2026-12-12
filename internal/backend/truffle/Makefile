@@ -72,9 +72,11 @@ all: main
 main: $(OUT_MAIN)/.built $(OUT_JAR)
 
 # Order-only below: checked on every run, rebuilds nothing by itself (the
-# classes already depend on lib/SHA256SUMS.txt).
+# classes already depend on lib/SHA256SUMS.txt). The guest languages' pins
+# (lib/guest/<language id>/, ADR-0026 §8) are no compile input: the runner puts
+# them on a program's class path by its capabilities (graalgo-bundle-run).
 jars:
-	@$(FETCH_JARS) lib
+	@$(FETCH_JARS) lib $(wildcard lib/guest/*)
 $(OUT_MAIN)/.built: $(SRC_MAIN) $(SRC_GIR) $(SRC_RES) $(DIRS_MAIN) lib/SHA256SUMS.txt | jars
 	rm -rf $(OUT_MAIN)
 	mkdir -p $(OUT_MAIN)

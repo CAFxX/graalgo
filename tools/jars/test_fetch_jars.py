@@ -244,9 +244,17 @@ class Repository(unittest.TestCase):
     """The repo's own pins."""
 
     # verifies: GG-0027 (the Truffle jars are those of one pinned GraalVM
-    # release, by checksum: every build fetches or checks them with fetch())
+    # release, by checksum: every build fetches or checks them with fetch());
+    # the guest languages' pins move in lockstep with it (lib/LIB.md)
     def test_truffle_jars_are_one_release(self):
-        pins = fetch_jars.pins(os.path.join(fetch_jars.ROOT, "internal/backend/truffle/lib"))
+        lib = os.path.join(fetch_jars.ROOT, "internal/backend/truffle/lib")
+        guests = [os.path.join("internal/backend/truffle/lib/guest", g)
+                  for g in sorted(os.listdir(os.path.join(lib, "guest")))]
+        self.assertTrue(guests, "no guest language is pinned")
+        self.assertTrue(set(guests) <= set(fetch_jars.PIN_DIRS), f"a guest pin fetch_jars does not fetch: {guests}")
+        pins = {}
+        for d in ["internal/backend/truffle/lib", *guests]:
+            pins |= fetch_jars.pins(os.path.join(fetch_jars.ROOT, d))
         for name, (_, path) in pins.items():
             artifact = name.removesuffix("-25.0.4.1.1.jar")
             self.assertNotEqual(artifact, name)

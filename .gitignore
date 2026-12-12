@@ -2,6 +2,8 @@
 # (and its downloads in progress)
 /internal/backend/truffle/lib/*.jar
 /internal/backend/truffle/lib/*.part
+/internal/backend/truffle/lib/guest/*/*.jar
+/internal/backend/truffle/lib/guest/*/*.part
 /tools/coverage/lib/*.jar
 /tools/coverage/lib/*.part
 

@@ -1,0 +1,5 @@
+# <file name here>  <path in a Maven repository> (tools/jars/fetch_jars.py)
+icu4j-25.0.4.1.1.jar  org/graalvm/shadowed/icu4j/25.0.4.1.1/icu4j-25.0.4.1.1.jar
+js-language-25.0.4.1.1.jar  org/graalvm/js/js-language/25.0.4.1.1/js-language-25.0.4.1.1.jar
+regex-25.0.4.1.1.jar  org/graalvm/regex/regex/25.0.4.1.1/regex-25.0.4.1.1.jar
+xz-25.0.4.1.1.jar  org/graalvm/shadowed/xz/25.0.4.1.1/xz-25.0.4.1.1.jar

@@ -103,7 +103,9 @@ restores and fetches the pinned jars is
       `make test-java-fast`/`test-java-slow`/`test` run their classes (the
       module Makefile has no `test` target). The Truffle jars are pinned in
       [lib/](../internal/backend/truffle/lib/) and fetched there
-      (gitignored) by the build; the runner script
+      (gitignored) by the build, the guest languages' (GraalJS) in
+      [lib/guest/js/](../internal/backend/truffle/lib/guest/js/MAVEN.txt),
+      on a program's class path only by its `polyglot` capability; the runner script
       [graalgo-bundle-run](../internal/backend/graalgo-bundle-run) sits
       alongside.
       The node package (toolexec W4, decision D12):

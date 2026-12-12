@@ -12,8 +12,9 @@ runs:
       with:
         path: |
           internal/backend/truffle/lib/*.jar
+          internal/backend/truffle/lib/guest/*/*.jar
           tools/coverage/lib/*.jar
-        key: jars-${{ hashFiles('internal/backend/truffle/lib/SHA256SUMS.txt', 'tools/coverage/lib/SHA256SUMS.txt') }}
+        key: jars-${{ hashFiles('internal/backend/truffle/lib/SHA256SUMS.txt', 'internal/backend/truffle/lib/guest/*/SHA256SUMS.txt', 'tools/coverage/lib/SHA256SUMS.txt') }}
     - run: python3 tools/jars/fetch_jars.py
       shell: bash
     - if: steps.cache.outputs.cache-hit != 'true'
@@ -21,5 +22,6 @@ runs:
       with:
         path: |
           internal/backend/truffle/lib/*.jar
+          internal/backend/truffle/lib/guest/*/*.jar
           tools/coverage/lib/*.jar
         key: ${{ steps.cache.outputs.cache-primary-key }}
