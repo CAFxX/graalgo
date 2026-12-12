@@ -105,7 +105,6 @@ public final class NodeConventions {
     }
 
     private static final String NODE = "com/oracle/truffle/api/nodes/Node";
-    private static final String THROWABLE = "java/lang/Throwable";
     private static final String OBJECT = "java/lang/Object";
     private static final String A_CHILD = "Lcom/oracle/truffle/api/nodes/Node$Child;";
     private static final String A_CHILDREN = "Lcom/oracle/truffle/api/nodes/Node$Children;";
