@@ -157,7 +157,7 @@ public final class Ctl {
      * growth copies are paid once per doubling). Not marked, known gaps: string comparisons
      * (marking them would collapse the strips of every string {@code switch}; since an inlined
      * callee no longer polls at entry, performance.md §8.13, a strip can also run
-     * {@link Repeat#STRIP_MAX} of them inside the inlined calls it makes), a value copy,
+     * {@link Repeat#STRIP_MAX} times those of its inlined call tree), a value copy,
      * zeroing or comparison of a large array type (its size is fixed by the type but not small:
      * it needs a per-instance weight), and a map's size hint.
      */

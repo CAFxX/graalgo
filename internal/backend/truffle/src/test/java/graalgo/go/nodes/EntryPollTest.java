@@ -105,9 +105,9 @@ public final class EntryPollTest {
      * STRIP_NODES node executions of the loop's own nodes (or is one iteration), at most STRIP_MAX
      * calls and at most 16 sized operations: a copy or a concatenation in a loop body cannot run
      * a thousand times between polls (performance.md §8.10), nor can a strip's calls of inlined
-     * callees, which do not poll at entry, add up past STRIP_MAX (§8.13). The bounds hold
-     * whatever a call is charged; only a loop without calls or sized work must get the longest
-     * strip its size allows.
+     * callees, which do not poll at entry, add up past STRIP_MAX (§8.13). These upper bounds hold
+     * whatever a call is charged. From below, a small body's strip runs more than STRIP_MAX/8
+     * calls, and a loop without calls or sized work gets the longest strip its size allows.
      */
     public void testStripBoundsWork() {
         long seed = 0x5713_b0d5L;

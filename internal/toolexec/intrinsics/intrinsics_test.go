@@ -146,11 +146,11 @@ func TestSized(t *testing.T) {
 // `+sized`, each with the reason its work does not grow with the slice
 // between two polls.
 var constantWorkSlices = map[string]string{
-	"reflect.rselect":              "a select: its cases are the statement's, and it parks",
+	"reflect.rselect":              "reflect.Select first loops over the same cases in Go, which polls",
 	"reflect.callFunc":             "a call: the slices are its arguments, and the Go callee polls at entry",
 	"reflect.callMethodByName":     "a call: the slices are its arguments, and the Go callee polls at entry",
-	"reflect.typeFuncOf":           "a type constructor: once per type (interned), its parameters",
-	"reflect.typeStructOf":         "a type constructor: once per type (interned), its fields",
+	"reflect.typeFuncOf":           "FuncOf panics above 128 parameters before calling it",
+	"reflect.typeStructOf":         "StructOf first loops over the same fields in Go, which polls",
 	"graalgo/polyglot.execute":     "a foreign call: the slice is its arguments",
 	"graalgo/polyglot.invoke":      "a foreign call: the slice is its arguments",
 	"graalgo/polyglot.instantiate": "a foreign call: the slice is its arguments",

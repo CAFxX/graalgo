@@ -1374,15 +1374,18 @@ nodes, then the cpusampler).
      calls. Their own inlined callees are not charged. A strip's
      unpolled work is therefore up to `STRIP_MAX` times the inlined call
      tree's straight-line code (bounded by the inlining budget), plus the
-     iterations its loops run short of a strip of their own. That is the
-     bound a loop nested in place already had (§8.10).
+     iterations its loops run short of a strip of their own, and the
+     unmarked work of Next (string comparisons, string-key hashing). That is
+     the bound a loop nested in place already had (§8.10).
    - an intrinsic whose work grows with an operand is marked `+sized` in
      [registry.txt](../../internal/toolexec/intrinsics/registry.txt)
      (`bytealg`, `memequal`/`memhash`, `typedmemmove`, `math/big`'s vector
      ops, `crc32`, `runtime.callers`, …) and polls at its own entry, since
      its inlined Go wrapper (`bytes.IndexByte`, `strings.Compare`) no longer
      does. `TestSizedSlices` requires every entry that takes a slice to be
-     `+sized` or listed with the reason its work is constant;
+     `+sized` or listed with the reason its work is constant; entries whose
+     work grows with a string or map operand are marked by review only
+     (string-keyed map access is not: Next);
    - a function's defer chain (`DeferRoot`) polls once per record.
 2. *A goto loop polls once per strip of backward jumps* (`Ctl.GotoBlock`):
    the strip is `stripOf` the block's weight, as for a loop
@@ -1457,7 +1460,8 @@ three are under 1 ms per run, at a load of 23–27.
   append; wrappers of sized intrinsics in a hot loop; a defer chain built
   in a loop, with a range-over-func body; goroutines handing off at
   `GOMAXPROCS(1)`, the defer chain and the intrinsics beside a CPU-bound
-  goroutine, so their polls yield. It matches gc by default and under
+  goroutine, so their polls may yield (at quantum expiry: `sized` very
+  likely does, the defer chain by chance). It matches gc by default and under
   `CompileImmediately`.
 
 **For the owner.** GG-SCHED-0007 (locked) names the poll sites as "loop
@@ -1477,8 +1481,10 @@ requirement is locked, so the wording is the owner's decision.
 - Slice and string headers in struct fields, and store combining for
   `PutUint*` (§8.12).
 - String comparisons are not sized work (§8.10's gap, kept so that string
-  `switch` strips do not collapse). Since inlined callees do not poll at
-  entry, a strip can also run `STRIP_MAX` of them inside its calls.
+  `switch` strips do not collapse), nor is hashing a string key
+  (`reflect.mapaccess_faststr` and its kin are not `+sized`). Since inlined
+  callees do not poll at entry, a strip can run `STRIP_MAX` times those of
+  its inlined call tree.
 - A loop that ends before its strip does not poll on the way out
   (`stripWhile` returning on its condition, a `break`). An exit poll once
   the iterations since the last poll pass a threshold would tighten the

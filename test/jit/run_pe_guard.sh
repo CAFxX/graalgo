@@ -23,10 +23,13 @@
 #     docs/arch/performance.md §8.8, §8.9);
 #   - guardGoto and guardCont (a goto loop and a loop left by continue,
 #     holding a pointer and a struct value per pass) allocate when compiled
-#     (performance.md §8.12; planted with graalgo.go.keepDeadSlots), or
-#     guardGoto allocates under graalgo.go.keepDeadSlots alone (§8.13: the
-#     strip keeps the kept slot's values virtual; planted with
-#     graalgo.go.gotoPolls=back, a poll at every backward jump), or
+#     (performance.md §8.12; guardCont planted with graalgo.go.keepDeadSlots),
+#     or guardGoto allocates under graalgo.go.keepDeadSlots alone (§8.13: the
+#     strip keeps the kept slot's values virtual, so a lost goto strip fails
+#     it; planted with graalgo.go.gotoPolls=back, a poll at every backward
+#     jump). The strip also masks a lost dead-slot clear in goto blocks
+#     (about one allocation a strip of up to 1024 jumps): goto_slots.go
+#     (test/m1a) pins the clearing's semantics, regexscan its cost, or
 #     guardWide's encoding/binary word reads are not combined into one read
 #     each (its graph against one built with graalgo.go.noWideLoads), or the
 #     inlined callees of guardPoll or the forward jumps of guardJumps poll
@@ -173,7 +176,9 @@ if [ "$fail" -eq 0 ]; then
         'icache7 guardIface8 false' 'icache7 guardValues true'; do
       set -- $want
       if ! grep -qx "$2 allocation-free: $3" "$WORK/$1.out"; then
-        if [ "$3" = true ] && [ "$2" = guardGoto ]; then
+        if ! grep -q "^$2 allocation-free: " "$WORK/$1.out"; then
+          echo "peguard: under $1, $2 reported no allocation (the run crashed or diverged first)" >&2
+        elif [ "$3" = true ] && [ "$2" = guardGoto ]; then
           echo "peguard: under keepDeadSlots the compiled guardGoto allocates — its goto loop no longer polls once per strip (§8.13)" >&2
         else
           echo "peguard: under the planted violation $1, $2 allocation-free is not $3 — the allocation check cannot fail" >&2
