@@ -148,20 +148,19 @@ final class RuntimeIntrinsics {
         long startMs = rt.getStartTime();
         int cpus = Runtime.getRuntime().availableProcessors();
         GoProcess proc = GoProcess.get(node);
-        long allocated = 0;
+        long total = 0;
+        long self = 0;
         if (threads != null) {
             // Last, after every allocating call: this call's own allocation is left out
             // (GoProcess.memStatsAllocated). Both counter reads are on one platform thread: the
             // call is a boundary that never parks, so a goroutine's carrier does not change in
             // between. A virtual thread (thread-per-goroutine mode) has no counter (-1): nothing
             // is left out there.
-            long total = threads.getTotalThreadAllocatedBytes();
+            total = threads.getTotalThreadAllocatedBytes();
             long selfEnd = threads.getCurrentThreadAllocatedBytes();
-            long self = proc.memStatsAllocated.addAndGet(selfStart < 0 || selfEnd < 0 ? 0 : selfEnd - selfStart);
-            allocated = Math.max(0, total - self);
+            self = proc.memStatsAllocated.addAndGet(selfStart < 0 || selfEnd < 0 ? 0 : selfEnd - selfStart);
         }
-        // Never below the heap in use, never decreasing (GoProcess.totalAlloc).
-        long totalAlloc = proc.totalAlloc.accumulateAndGet(Math.max(allocated, heap.getUsed()), Math::max);
+        long totalAlloc = totalAlloc(proc.totalAlloc, total, self, heap.getUsed());
         w[o + 0] = heap.getUsed();
         w[o + 1] = totalAlloc;
         w[o + 2] = heap.getCommitted();
@@ -173,6 +172,17 @@ final class RuntimeIntrinsics {
         w[o + 8] = proc.numForcedGC.get();
         w[o + 9] = lastDur * 1_000_000L;
         return Math.min(1.0, (double) pauseMs / ((double) uptimeMs * cpus));
+    }
+
+    /**
+     * {@code MemStats.TotalAlloc}: the bytes all threads allocated ({@code total}) less
+     * ReadMemStats' own ({@code self}), never below the heap in use, never below what
+     * {@code reported} (the process's running maximum, updated) already holds. gc's is cumulative;
+     * the JVM's figures are not monotonic (concurrent calls subtracting each other's share, the
+     * heap in use falling after a collection, an exited thread's bytes).
+     */
+    static long totalAlloc(java.util.concurrent.atomic.AtomicLong reported, long total, long self, long heapUsed) {
+        return reported.accumulateAndGet(Math.max(Math.max(0, total - self), heapUsed), Math::max);
     }
 
     // ------------------------------------------------------------------ memory hashing
