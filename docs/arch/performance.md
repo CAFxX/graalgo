@@ -1297,6 +1297,12 @@ within its noise. The programs above +2 % were rerun with 5–7 reps:
     compiled with the plant `graalgo.go.noWideLoads` (measured 306 against
     421 nodes). Both compilations are synchronous and deterministic, and
     use the same flags apart from the plant.
+- The allocation guards' instrument (BUG-0470). `runtime.ReadMemStats`
+  allocated ~20 KB on the JVM side before it read `TotalAlloc`, so every
+  window started with most of `guardPtrs`' 25.6 KB bound already used, and
+  a pre-land at load 14 failed it. `TotalAlloc` now leaves that allocation
+  out, which brings the floor down to 7–8.5 KB (the Go-side `MemStats`
+  value). peguard checks the floor is under 12 KB; it was over on master.
 - [WideLoadTest](../../internal/backend/truffle/src/test/java/graalgo/go/nodes/WideLoadTest.java):
   20,000 seeded cases of slices and strings at random offsets, lengths,
   start indexes, widths and byte orders, checked against a bytewise

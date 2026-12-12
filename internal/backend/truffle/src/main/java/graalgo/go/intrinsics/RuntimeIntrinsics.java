@@ -112,6 +112,10 @@ final class RuntimeIntrinsics {
      */
     @TruffleBoundary
     static double runtime_readMemStats(Node node, Object out) {
+        com.sun.management.ThreadMXBean threads =
+                        java.lang.management.ManagementFactory.getThreadMXBean() instanceof com.sun.management.ThreadMXBean t
+                                        && t.isThreadAllocatedMemorySupported() ? t : null;
+        long selfStart = threads == null ? 0 : threads.getCurrentThreadAllocatedBytes();
         long[] w;
         int o;
         if (out instanceof graalgo.go.values.Ptr p) {
@@ -139,24 +143,30 @@ final class RuntimeIntrinsics {
                 }
             }
         }
-        long allocated = 0;
-        if (java.lang.management.ManagementFactory.getThreadMXBean() instanceof com.sun.management.ThreadMXBean t
-                        && t.isThreadAllocatedMemorySupported()) {
-            allocated = Math.max(0, t.getTotalThreadAllocatedBytes());
-        }
         java.lang.management.RuntimeMXBean rt = java.lang.management.ManagementFactory.getRuntimeMXBean();
         long uptimeMs = Math.max(1, rt.getUptime());
+        long startMs = rt.getStartTime();
+        int cpus = Runtime.getRuntime().availableProcessors();
+        GoProcess proc = GoProcess.get(node);
+        long allocated = 0;
+        if (threads != null) {
+            // Last, after every allocating call: this call's own allocation is left out
+            // (GoProcess.memStatsAllocated).
+            long total = threads.getTotalThreadAllocatedBytes();
+            long self = proc.memStatsAllocated.addAndGet(threads.getCurrentThreadAllocatedBytes() - selfStart);
+            allocated = Math.max(0, total - self);
+        }
         w[o + 0] = heap.getUsed();
         w[o + 1] = Math.max(allocated, heap.getUsed());
         w[o + 2] = heap.getCommitted();
         w[o + 3] = nonHeap.getCommitted();
         w[o + 4] = heap.getMax() > 0 ? heap.getMax() : heap.getCommitted();
-        w[o + 5] = lastEnd < 0 ? 0 : (rt.getStartTime() + lastEnd) * 1_000_000L;
+        w[o + 5] = lastEnd < 0 ? 0 : (startMs + lastEnd) * 1_000_000L;
         w[o + 6] = pauseMs * 1_000_000L;
         w[o + 7] = numGC;
-        w[o + 8] = GoProcess.get(node).numForcedGC.get();
+        w[o + 8] = proc.numForcedGC.get();
         w[o + 9] = lastDur * 1_000_000L;
-        return Math.min(1.0, (double) pauseMs / ((double) uptimeMs * Runtime.getRuntime().availableProcessors()));
+        return Math.min(1.0, (double) pauseMs / ((double) uptimeMs * cpus));
     }
 
     // ------------------------------------------------------------------ memory hashing

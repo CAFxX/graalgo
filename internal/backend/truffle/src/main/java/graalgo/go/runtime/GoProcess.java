@@ -109,6 +109,13 @@ public final class GoProcess {
     public final Finalizers finalizers;
     /** {@code runtime.GC} calls so far (gc {@code MemStats.NumForcedGC}). */
     public final java.util.concurrent.atomic.AtomicLong numForcedGC = new java.util.concurrent.atomic.AtomicLong();
+    /**
+     * Bytes {@code runtime.ReadMemStats} of this process allocated itself (MXBean results, a
+     * collector's {@code GcInfo}: ~20 KB a call) before reading the allocation counter. gc's
+     * allocates nothing, so its {@code TotalAlloc} leaves them out: otherwise a program that
+     * measures a window between two calls sees the second call's own allocation (BUG-0470).
+     */
+    public final java.util.concurrent.atomic.AtomicLong memStatsAllocated = new java.util.concurrent.atomic.AtomicLong();
 
     /** The link's {@code -X runtime.godebugDefault}: the program's default GODEBUG settings. */
     public final String godebugDefault;

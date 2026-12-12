@@ -260,6 +260,22 @@ func allocFree(guard func(), n int) (bool, uint64) {
 	return best < uint64(100*n), best
 }
 
+// memStatsWindow: the bytes two consecutive runtime.ReadMemStats calls report
+// allocated between them, the smallest of 5 tries: the floor of every
+// allocFree window. gc's is 0; graalgo's counts what ReadMemStats allocates
+// on the Go side, but not the JVM-side allocation of the call itself (20 KB,
+// most of guardPtrs' 25.6 KB bound: BUG-0470).
+func memStatsWindow() uint64 {
+	best := ^uint64(0)
+	for range 5 {
+		var m0, m1 runtime.MemStats
+		runtime.ReadMemStats(&m0)
+		runtime.ReadMemStats(&m1)
+		best = min(best, m1.TotalAlloc-m0.TotalAlloc)
+	}
+	return best
+}
+
 // report prints a guard's verdict as gc's run prints it (expected.txt), and
 // only when it fails, the evidence the diff against it then shows.
 func report(name string, guard func(), n int) {
@@ -461,6 +477,7 @@ func main() {
 	}
 	fmt.Println(total)
 	vals4k, ptrs := make([]particle, 4096), make([]particle, 256)
+	fmt.Println("ReadMemStats window under 12 KB:", memStatsWindow() < 12<<10)
 	report("guardValues", func() { guardValues(vals4k) }, len(vals4k))
 	report("guardPtrs", func() { guardPtrs(ptrs) }, len(ptrs))
 	report("guardIface8", func() { guardIface8(shapes8) }, len(shapes8))
