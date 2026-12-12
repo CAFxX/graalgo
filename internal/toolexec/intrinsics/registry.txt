@@ -46,6 +46,12 @@
 # a package: the capability travels with the entry. A `method` entry carries
 # none: reflection calls methods the link's reachability does not see.
 #
+# A declaration may end with `+sized` (before any `@CAPABILITY`): the
+# entry's work grows with an operand (a length, a size), so its root polls
+# at entry (docs/arch/performance.md §8.13). Mark every such entry: an
+# inlined Go wrapper does not poll, and a loop charges a call as a call, so
+# without the mark a strip of calls to it runs unpolled.
+#
 # A declaration whose trailing comment is `TEMPORARY (BUG-NNNN)` is a
 # stop-gap the named bug of docs/dev/bugs.md retires; the marker is only
 # valid on a declaration line, and a test (TestTemporaryEntries) fails when
@@ -77,7 +83,7 @@ intrinsic syscall.Exit RuntimeIntrinsics func(int)
 
 # --- maps: provided by the runtime through //go:linkname (upstream
 # runtime/map.go maps_clone) ------------------------------------------------
-intrinsic maps.clone MapsIntrinsics func(interface {}) interface {}
+intrinsic maps.clone MapsIntrinsics func(interface {}) interface {} +sized
 
 # --- math: the amd64 assembly functions (floor_asm.go, dim_asm.go,
 # hypot_asm.go, exp_asm.go, log_asm.go) --------------------------------------
@@ -172,7 +178,7 @@ intrinsic sync/atomic.runtime_procUnpin AtomicIntrinsics func()
 intrinsic internal/reflectlite.resolveNameOff ReflectliteIntrinsics func(unsafe.Pointer, int32) unsafe.Pointer
 intrinsic internal/reflectlite.resolveTypeOff ReflectliteIntrinsics func(unsafe.Pointer, int32) unsafe.Pointer
 intrinsic internal/reflectlite.unsafe_New     ReflectliteIntrinsics func(*internal/abi.Type) unsafe.Pointer
-intrinsic internal/reflectlite.typedmemmove   ReflectliteIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer)
+intrinsic internal/reflectlite.typedmemmove   ReflectliteIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer) +sized
 intrinsic internal/reflectlite.ifaceE2I       ReflectliteIntrinsics func(*internal/abi.Type, interface {}, unsafe.Pointer)
 intrinsic internal/reflectlite.chanlen        ReflectliteIntrinsics func(unsafe.Pointer) int
 intrinsic internal/reflectlite.maplen         ReflectliteIntrinsics func(unsafe.Pointer) int
@@ -240,17 +246,17 @@ intrinsic internal/synctest.isAssociated    SyncIntrinsics func(unsafe.Pointer) 
 # count_native.go, index_native.go, indexbyte_native.go) over the byte
 # region, and MakeNoZero, which the runtime provides by //go:linkname
 # (runtime/slice.go) -----------------------------------------------------------
-intrinsic internal/bytealg.Compare          BytealgIntrinsics func([]uint8, []uint8) int
-intrinsic internal/bytealg.IndexByte        BytealgIntrinsics func([]uint8, uint8) int
-intrinsic internal/bytealg.IndexByteString  BytealgIntrinsics func(string, uint8) int
-intrinsic internal/bytealg.Count            BytealgIntrinsics func([]uint8, uint8) int
-intrinsic internal/bytealg.CountString      BytealgIntrinsics func(string, uint8) int
-intrinsic internal/bytealg.Index            BytealgIntrinsics func([]uint8, []uint8) int
-intrinsic internal/bytealg.IndexString      BytealgIntrinsics func(string, string) int
-intrinsic internal/bytealg.MakeNoZero       BytealgIntrinsics func(int) []uint8
+intrinsic internal/bytealg.Compare          BytealgIntrinsics func([]uint8, []uint8) int +sized
+intrinsic internal/bytealg.IndexByte        BytealgIntrinsics func([]uint8, uint8) int +sized
+intrinsic internal/bytealg.IndexByteString  BytealgIntrinsics func(string, uint8) int +sized
+intrinsic internal/bytealg.Count            BytealgIntrinsics func([]uint8, uint8) int +sized
+intrinsic internal/bytealg.CountString      BytealgIntrinsics func(string, uint8) int +sized
+intrinsic internal/bytealg.Index            BytealgIntrinsics func([]uint8, []uint8) int +sized
+intrinsic internal/bytealg.IndexString      BytealgIntrinsics func(string, string) int +sized
+intrinsic internal/bytealg.MakeNoZero       BytealgIntrinsics func(int) []uint8 +sized
 # runtime.cmpstring: the assembly's string compare (compare_amd64.s), which
 # bytealg.CompareString calls through its abigen //go:linkname declaration
-intrinsic runtime.cmpstring                 BytealgIntrinsics func(string, string) int
+intrinsic runtime.cmpstring                 BytealgIntrinsics func(string, string) int +sized
 # --- internal/runtime/atomic: the assembly store-release sync.Pool uses
 # (atomic_amd64.s; a plain store is a release store on amd64) ---------------
 intrinsic internal/runtime/atomic.StoreReluintptr AtomicIntrinsics func(*uintptr, uintptr)
@@ -358,7 +364,7 @@ intrinsic reflect.resolveTextOff ReflectIntrinsics func(unsafe.Pointer, int32) u
 intrinsic reflect.addReflectOff  ReflectIntrinsics func(unsafe.Pointer) int32
 intrinsic reflect.compiledTypelinks ReflectIntrinsics func() ([]*internal/abi.Type, [][]*internal/abi.Type)
 intrinsic reflect.unsafe_New     ReflectIntrinsics func(*internal/abi.Type) unsafe.Pointer
-intrinsic reflect.typedmemmove   ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer)
+intrinsic reflect.typedmemmove   ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer) +sized
 intrinsic reflect.ifaceE2I       ReflectIntrinsics func(*internal/abi.Type, interface {}, unsafe.Pointer)
 intrinsic reflect.chanlen        ReflectIntrinsics func(unsafe.Pointer) int
 intrinsic reflect.maplen         ReflectIntrinsics func(unsafe.Pointer) int
@@ -369,11 +375,11 @@ intrinsic reflect.adjustAIXGCDataForRuntime ReflectIntrinsics func(*uint8) *uint
 # pointer upstream compares a method value's code with; calling it is the
 # call path of W9b.
 intrinsic reflect.methodValueCall ReflectIntrinsics func()
-intrinsic reflect.unsafe_NewArray ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer
-intrinsic reflect.typedmemclr     ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer)
-intrinsic reflect.typedarrayclear ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, int)
-intrinsic reflect.typedslicecopy  ReflectIntrinsics func(*internal/abi.Type, internal/unsafeheader.Slice, internal/unsafeheader.Slice) int
-intrinsic reflect.growslice       ReflectIntrinsics func(*internal/abi.Type, internal/unsafeheader.Slice, int) internal/unsafeheader.Slice
+intrinsic reflect.unsafe_NewArray ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer +sized
+intrinsic reflect.typedmemclr     ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer) +sized
+intrinsic reflect.typedarrayclear ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, int) +sized
+intrinsic reflect.typedslicecopy  ReflectIntrinsics func(*internal/abi.Type, internal/unsafeheader.Slice, internal/unsafeheader.Slice) int +sized
+intrinsic reflect.growslice       ReflectIntrinsics func(*internal/abi.Type, internal/unsafeheader.Slice, int) internal/unsafeheader.Slice +sized
 intrinsic reflect.unsafeslice     ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, int)
 intrinsic reflect.makemap         ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer
 intrinsic reflect.mapaccess       ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer) unsafe.Pointer
@@ -382,7 +388,7 @@ intrinsic reflect.mapassign0      ReflectIntrinsics func(*internal/abi.Type, uns
 intrinsic reflect.mapassign_faststr0 ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, string, unsafe.Pointer)
 intrinsic reflect.mapdelete       ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, unsafe.Pointer)
 intrinsic reflect.mapdelete_faststr ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, string)
-intrinsic reflect.mapclear        ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer)
+intrinsic reflect.mapclear        ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer) +sized
 intrinsic reflect.makechan        ReflectIntrinsics func(*internal/abi.Type, int) unsafe.Pointer
 intrinsic reflect.chancap         ReflectIntrinsics func(unsafe.Pointer) int
 intrinsic reflect.chanrecv        ReflectIntrinsics func(unsafe.Pointer, bool, unsafe.Pointer) (bool, bool)
@@ -396,7 +402,7 @@ intrinsic reflect.callFunc         ReflectIntrinsics func(*internal/abi.Type, un
 intrinsic reflect.callMethodByName ReflectIntrinsics func(interface {}, string, *internal/abi.Type, []unsafe.Pointer, []unsafe.Pointer)
 intrinsic reflect.makeFuncValue    ReflectIntrinsics func(*internal/abi.Type, func([]unsafe.Pointer, []unsafe.Pointer)) unsafe.Pointer
 intrinsic reflect.methodFunc       ReflectIntrinsics func(*internal/abi.Type, string) unsafe.Pointer
-intrinsic reflect.typehash        ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, uintptr) uintptr
+intrinsic reflect.typehash        ReflectIntrinsics func(*internal/abi.Type, unsafe.Pointer, uintptr) uintptr +sized
 # --- reflect's type constructors (stdlib/patches/reflect: ptrTo, SliceOf,
 # ArrayOf, ChanOf, MapOf, FuncOf and StructOf intern the type in the
 # runtime's type table instead of filling a descriptor of their own, so a
@@ -434,8 +440,8 @@ intrinsic runtime.addCleanup   RuntimeIntrinsics func(unsafe.Pointer, func(), in
 intrinsic runtime.stopCleanup  RuntimeIntrinsics func(int64)
 intrinsic runtime.readMemStats RuntimeIntrinsics func(*[10]uint64) float64
 intrinsic runtime.breakpoint   RuntimeIntrinsics func()
-intrinsic runtime.memhash      RuntimeIntrinsics func(unsafe.Pointer, uintptr, uintptr) uintptr
-intrinsic runtime.memequal     RuntimeIntrinsics func(unsafe.Pointer, unsafe.Pointer, uintptr) bool
+intrinsic runtime.memhash      RuntimeIntrinsics func(unsafe.Pointer, uintptr, uintptr) uintptr +sized
+intrinsic runtime.memequal     RuntimeIntrinsics func(unsafe.Pointer, unsafe.Pointer, uintptr) bool +sized
 # What upstream's runtime provides to crypto by //go:linkname (fipsbypass.go,
 # runtime1.go, panic.go, dit.go, time.go, mgc.go).
 intrinsic crypto/fips140.setBypass                 RuntimeIntrinsics func()
@@ -454,7 +460,7 @@ intrinsic runtime.swapCrashFD                RuntimeIntrinsics func(uintptr) uin
 intrinsic runtime.setMaxThreads              RuntimeIntrinsics func(int) int
 intrinsic runtime/debug.setPanicOnFault            RuntimeIntrinsics func(bool) bool
 intrinsic syscall.runtimeClearenv                  GodebugIntrinsics func(map[string]int)
-intrinsic runtime.vgetrandom                       SyscallIntrinsics func([]uint8, uint32) (int, bool)
+intrinsic runtime.vgetrandom                       SyscallIntrinsics func([]uint8, uint32) (int, bool) +sized
 # crypto/internal/boring/sig (sig_amd64.s): markers whose code bytes tools
 # search binaries for; as calls they do nothing.
 intrinsic crypto/internal/boring/sig.BoringCrypto   CryptoIntrinsics func()
@@ -465,18 +471,18 @@ intrinsic crypto/internal/boring/sig.StandardCrypto CryptoIntrinsics func()
 # the target has a conditional move).
 replace crypto/internal/constanttime.boolToUint8 CryptoIntrinsics func(bool) uint8
 replace crypto/internal/constanttime.Select      CryptoIntrinsics func(int, int, int) int
-replace crypto/internal/fips140/subtle.xorBytes CryptoIntrinsics func(*uint8, *uint8, *uint8, int) # TEMPORARY (BUG-0058)
+replace crypto/internal/fips140/subtle.xorBytes CryptoIntrinsics func(*uint8, *uint8, *uint8, int) +sized # TEMPORARY (BUG-0058)
 # Assembly kernels of math/big (arith_amd64.s), hash/crc32 (crc32_amd64.s)
 # and internal/chacha8rand (chacha8_amd64.s).
-intrinsic math/big.addVV      BigIntrinsics func([]math/big.Word, []math/big.Word, []math/big.Word) math/big.Word
-intrinsic math/big.subVV      BigIntrinsics func([]math/big.Word, []math/big.Word, []math/big.Word) math/big.Word
-intrinsic math/big.lshVU      BigIntrinsics func([]math/big.Word, []math/big.Word, uint) math/big.Word
-intrinsic math/big.rshVU      BigIntrinsics func([]math/big.Word, []math/big.Word, uint) math/big.Word
-intrinsic math/big.mulAddVWW  BigIntrinsics func([]math/big.Word, []math/big.Word, math/big.Word, math/big.Word) math/big.Word
-intrinsic math/big.addMulVVWW BigIntrinsics func([]math/big.Word, []math/big.Word, []math/big.Word, math/big.Word, math/big.Word) math/big.Word
-intrinsic hash/crc32.castagnoliSSE42       CrcIntrinsics func(uint32, []uint8) uint32
-intrinsic hash/crc32.castagnoliSSE42Triple CrcIntrinsics func(uint32, uint32, uint32, []uint8, []uint8, []uint8, uint32) (uint32, uint32, uint32)
-intrinsic hash/crc32.ieeeCLMUL             CrcIntrinsics func(uint32, []uint8) uint32
+intrinsic math/big.addVV      BigIntrinsics func([]math/big.Word, []math/big.Word, []math/big.Word) math/big.Word +sized
+intrinsic math/big.subVV      BigIntrinsics func([]math/big.Word, []math/big.Word, []math/big.Word) math/big.Word +sized
+intrinsic math/big.lshVU      BigIntrinsics func([]math/big.Word, []math/big.Word, uint) math/big.Word +sized
+intrinsic math/big.rshVU      BigIntrinsics func([]math/big.Word, []math/big.Word, uint) math/big.Word +sized
+intrinsic math/big.mulAddVWW  BigIntrinsics func([]math/big.Word, []math/big.Word, math/big.Word, math/big.Word) math/big.Word +sized
+intrinsic math/big.addMulVVWW BigIntrinsics func([]math/big.Word, []math/big.Word, []math/big.Word, math/big.Word, math/big.Word) math/big.Word +sized
+intrinsic hash/crc32.castagnoliSSE42       CrcIntrinsics func(uint32, []uint8) uint32 +sized
+intrinsic hash/crc32.castagnoliSSE42Triple CrcIntrinsics func(uint32, uint32, uint32, []uint8, []uint8, []uint8, uint32) (uint32, uint32, uint32) +sized
+intrinsic hash/crc32.ieeeCLMUL             CrcIntrinsics func(uint32, []uint8) uint32 +sized
 intrinsic internal/chacha8rand.block ChachaIntrinsics func(*[4]uint64, *[32]uint64, uint32)
 # x86 feature probes (internal/cpu cpu_x86.s, golang.org/x/sys/cpu
 # cpu_gc_x86.s): the model of graalgo's feature set (CpuIntrinsics).

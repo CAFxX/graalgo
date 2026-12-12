@@ -46,6 +46,11 @@ type Entry struct {
 	// the launcher grants access and adds guest jars by capability, never
 	// by package name).
 	Capability string
+	// Sized: the entry's work grows with an operand (a length, a size), so
+	// its root polls at entry (`+sized`; performance.md §8.13). An inlined
+	// Go wrapper does not poll, and the loop that calls it charges the call
+	// as one, so without this a strip of calls would run unpolled.
+	Sized bool
 }
 
 // Capabilities are the capabilities an entry may carry, sorted:
@@ -143,11 +148,18 @@ func Parse(text string) (*Table, error) {
 					return nil, fail("a method entry carries no capability: reflection reaches methods the link does not")
 				}
 			}
-			if len(f) < 4 {
-				return nil, fail("want `%s SYMBOL CLASS SIGNATURE [@CAPABILITY]`", f[0])
+			sized := false
+			if last := f[len(f)-1]; strings.HasPrefix(last, "+") {
+				if last != "+sized" {
+					return nil, fail("unknown attribute %s (known: +sized)", last)
+				}
+				sized, f = true, f[:len(f)-1]
+			}
+			if len(f) < 4 || slices.ContainsFunc(f[3:], func(s string) bool { return strings.ContainsAny(s[:1], "+@") }) {
+				return nil, fail("want `%s SYMBOL CLASS SIGNATURE [+sized] [@CAPABILITY]`", f[0])
 			}
 			e := Entry{Symbol: f[1], Class: f[2], Sig: strings.Join(f[3:], " "), Replace: f[0] == "replace", Method: f[0] == "method",
-				Temporary: temporary, Capability: capability}
+				Temporary: temporary, Capability: capability, Sized: sized}
 			if !strings.Contains(e.Symbol, ".") {
 				return nil, fail("symbol %q has no package", e.Symbol)
 			}
@@ -182,7 +194,7 @@ func Parse(text string) (*Table, error) {
 	fmt.Fprintf(h, "version %d\n", t.Version)
 	for i, e := range t.Entries {
 		t.bySym[e.Symbol] = i
-		fmt.Fprintf(h, "%q %q %q %v %v %q\n", e.Symbol, e.Class, e.Sig, e.Replace, e.Method, e.Capability)
+		fmt.Fprintf(h, "%q %q %q %v %v %q %v\n", e.Symbol, e.Class, e.Sig, e.Replace, e.Method, e.Capability, e.Sized)
 	}
 	copy(t.Hash[:], h.Sum(nil))
 	return t, nil

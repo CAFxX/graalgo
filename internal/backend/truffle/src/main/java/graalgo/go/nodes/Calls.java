@@ -78,8 +78,11 @@ public final class Calls {
      * a memory barrier, and at every inlined entry it kept the compiler from sharing loads across
      * the call. The work it bounded stays bounded: a recursion cycle leaves the compilation at the
      * call it does not inline, whose callee polls as a compilation root or interpreted; the
-     * callee's loops poll themselves; and a loop strip charges each call {@link
-     * Ctl.Repeat#CALL_NODES} for the callee's straight-line code.
+     * callee's loops poll themselves (once per strip of their own); a loop strip charges each
+     * call {@link Ctl.Repeat#CALL_NODES}, so a strip runs at most {@code STRIP_MAX} iterations of
+     * the inlined call tree's straight-line code (its size bounded by the inlining budget, not
+     * by the charge); and an intrinsic whose work grows with an operand polls at its own entry
+     * (registry.txt {@code +sized}).
      */
     public static class FuncRoot extends RootNode implements Positions.Root {
         private final Positions positions;
@@ -528,12 +531,16 @@ public final class Calls {
                 cur = p;
                 resumeCall(g, below);
             }
+            // The chain is as long as the body made it: one poll per record, as an inlined
+            // deferred callee does not poll at entry (§8.13).
             while (g.defers != mark) {
+                Safepoint.poll(this);
                 G.Defer d = g.defers;
                 g.defers = d.next;
                 if (d instanceof G.RangeDefers r) {
                     // The defers of a range-over-func body (RangeFunc), in their place.
                     while (r.list != null) {
+                        Safepoint.poll(this);
                         G.Defer x = r.list;
                         r.list = x.next;
                         cur = callDeferred(site, x.target, x.args, cur, frame.getArguments());

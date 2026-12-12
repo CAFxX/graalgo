@@ -95,6 +95,9 @@ func (t *Table) Java() string {
 		p("    static final class R_%s extends Root {\n", m)
 		p("        R_%s(GoLanguage language) {\n            super(language, %q);\n        }\n\n", m, e.Symbol)
 		p("        @Override\n        public Object execute(VirtualFrame frame) {\n")
+		if e.Sized {
+			p("            graalgo.safepoint.Safepoint.poll(this);\n")
+		}
 		if len(params) > 0 || e.Method {
 			p("            Object[] a = frame.getArguments();\n")
 		}

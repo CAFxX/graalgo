@@ -176,9 +176,13 @@ public final class Ctl {
          * What a call of Go code counts for in {@link #STRIP_NODES}. A callee inlined into the
          * compiled loop does not poll at entry ({@link Calls.FuncRoot}): its straight-line code
          * runs in the strip, its loops poll themselves, and the calls it does not inline poll at
-         * their entries. The charge bounds a strip to {@link #STRIP_MAX} calls unpolled, as many
-         * as iterations (HotSpot's strips are 1000 iterations, inlined calls included). A charge
-         * of 256 cost {@code deflate} 5–10 % (performance.md §8.13).
+         * their entries. The charge bounds a strip to {@link #STRIP_MAX} iterations whatever its
+         * calls; the calls' own inlined callees are not charged, so what one strip runs unpolled
+         * is up to {@link #STRIP_MAX} times the straight-line code of the call tree the compiler
+         * inlined (bounded by its inlining budget) plus the iterations its loops run short of a
+         * strip of their own, which is the bound a loop nested in place already had (HotSpot's
+         * strips are 1000 iterations, inlined calls included). A charge of 256 cost
+         * {@code deflate} 5–10 % (performance.md §8.13).
          */
         static final int CALL_NODES = STRIP_NODES / STRIP_MAX;
 
@@ -406,14 +410,23 @@ public final class Ctl {
             for (Stmt st : stmts) {
                 nodes += Repeat.weight(st);
             }
-            this.strip = POLL_EVERY_GOTO ? 1 : Repeat.stripOf(nodes);
+            this.strip = GOTO_POLLS.equals("strip") ? Repeat.stripOf(nodes) : 1;
         }
 
         /**
-         * {@code graalgo.go.pollEveryGoto}: every jump polls, as before strips (performance.md
-         * §8.13): the planted violation of the JIT guard's goto check (test/jit/run_pe_guard.sh).
+         * {@code graalgo.go.gotoPolls}: {@code strip} (the default), or the planted violations of
+         * the JIT guard's goto checks (test/jit/run_pe_guard.sh; performance.md §8.13): {@code back}
+         * polls at every backward jump in compiled code too, as the interpreter does, and
+         * {@code all} at every jump, forward ones included, as before §8.13.
          */
-        private static final boolean POLL_EVERY_GOTO = Boolean.getBoolean("graalgo.go.pollEveryGoto");
+        private static final String GOTO_POLLS = System.getProperty("graalgo.go.gotoPolls", "strip");
+        private static final boolean POLL_EVERY_JUMP = GOTO_POLLS.equals("all");
+
+        static {
+            if (!java.util.List.of("strip", "back", "all").contains(GOTO_POLLS)) {
+                throw new IllegalArgumentException("graalgo.go.gotoPolls=" + GOTO_POLLS + ": want strip, back or all");
+            }
+        }
 
         /** Backward jumps per poll in compiled code (tests). */
         int strip() {
@@ -431,7 +444,7 @@ public final class Ctl {
                     stmts[pc].executeVoid(frame);
                     pc++;
                 } catch (Jump j) {
-                    if (POLL_EVERY_GOTO) {
+                    if (POLL_EVERY_JUMP) {
                         Safepoint.poll(this);
                     }
                     for (int i = 0; i < labels.length; i++) {
@@ -467,7 +480,7 @@ public final class Ctl {
                 }
                 frame.setLongStatic(counter, 0);
             }
-            if (!POLL_EVERY_GOTO) {
+            if (!POLL_EVERY_JUMP) {
                 Safepoint.poll(this);
             }
         }

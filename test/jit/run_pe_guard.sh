@@ -23,13 +23,14 @@
 #     docs/arch/performance.md §8.8, §8.9);
 #   - guardGoto and guardCont (a goto loop and a loop left by continue,
 #     holding a pointer and a struct value per pass) allocate when compiled
-#     (performance.md §8.12; planted with graalgo.go.keepDeadSlots, and
-#     graalgo.go.pollEveryGoto for guardGoto), or
+#     (performance.md §8.12; planted with graalgo.go.keepDeadSlots, and for
+#     guardGoto with graalgo.go.gotoPolls=back: a poll at every backward
+#     jump, the strip lost), or
 #     guardWide's encoding/binary word reads are not combined into one read
 #     each (its graph against one built with graalgo.go.noWideLoads), or the
 #     inlined callees of guardPoll or the forward jumps of guardJumps poll
 #     (§8.13: their graphs against ones built with graalgo.go.pollInlined and
-#     graalgo.go.pollEveryGoto);
+#     graalgo.go.gotoPolls=all);
 #   - (every mode) a package's variable object is not a constant of a
 #     compiled function: graalgo.go.assertConstantGlobals turns that into a
 #     failed compilation (§8.10; planted with graalgo.go.dynamicProcess);
@@ -147,8 +148,8 @@ if [ "$fail" -eq 0 ]; then
   # The allocation checks' planted violations, one run each, so that each
   # proves its own check can fail: without dead-slot clearing
   # (graalgo.go.keepDeadSlots) the compiled guardValues allocates (and so does
-  # guardPtrs), and so does guardGoto when its jumps poll too
-  # (graalgo.go.pollEveryGoto: since §8.13 only a strip's last jump polls, and
+  # guardPtrs), and so does guardGoto when every backward jump polls
+  # (graalgo.go.gotoPolls=back: since §8.13 only a strip's last jump polls, and
   # partial escape analysis materializes the values a kept slot merges on that
   # path alone); with the canonical pointer at a run-time offset
   # (graalgo.go.canonicalPtr) the compiled guardPtrs does and guardValues not;
@@ -156,12 +157,12 @@ if [ "$fail" -eq 0 ]; then
   # guardIface8's site goes megamorphic and allocates an argument array a call.
   if [ "$fail" -eq 0 ]; then
     run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true \
-      -Dgraalgo.go.pollEveryGoto=true 2>/dev/null
+      -Dgraalgo.go.gotoPolls=back 2>/dev/null
     run_mode canonptr -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.canonicalPtr=true 2>/dev/null
-    # (noWideLoads, pollInlined and pollEveryGoto are the graph-size plants
+    # (noWideLoads, pollInlined and gotoPolls=all are the graph-size plants
     # below; they change no allocation.)
     run_mode icache7 -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS -Dgraalgo.go.ifaceCacheLimit=7 \
-      -Dgraalgo.go.noWideLoads=true -Dgraalgo.go.pollInlined=true -Dgraalgo.go.pollEveryGoto=true 2>/dev/null
+      -Dgraalgo.go.noWideLoads=true -Dgraalgo.go.pollInlined=true -Dgraalgo.go.gotoPolls=all 2>/dev/null
     fail=0 # run_mode failed them on the planted output; the verdict is the lines below
     for want in 'keepdead guardValues false' 'keepdead guardGoto false' 'keepdead guardCont false' \
         'canonptr guardPtrs false' 'canonptr guardValues true' \
@@ -188,8 +189,10 @@ if [ "$fail" -eq 0 ]; then
   #   guardPoll   no poll at inlined entries (§8.13): with them (pollInlined)
   #               a volatile read and a slow-path call per inlined callee
   #               (measured 232 against 521 nodes);
-  #   guardJumps  one poll per strip of backward jumps (§8.13): with a poll at
-  #               every jump (pollEveryGoto; measured 193 against 341).
+  #   guardJumps  no poll at forward jumps (§8.13): with a poll at every jump
+  #               (gotoPolls=all; measured 193 against 341). That backward
+  #               jumps poll once per strip is keepdead's guardGoto check:
+  #               with a poll at each (gotoPolls=back) it allocates.
   if [ "$fail" -eq 0 ]; then
     # ir <guard> <mode>: the guard's last Tier 2 root graph size in the mode's trace.
     ir() { grep "^\[engine\] opt done .*main\.$1[[:space:]]*|Tier 2|" "$WORK/$2.err" \

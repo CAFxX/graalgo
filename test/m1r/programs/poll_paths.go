@@ -6,12 +6,16 @@
 // frame), recurse (one count per frame), are left by a recovered panic and
 // entered again, and run in goroutines that hand off through channels at
 // GOMAXPROCS(1); chains of callees that call, defer, recover, copy and
-// append run inlined in hot loops. gc is the oracle.
+// append run inlined in hot loops, as do wrappers of O(n) intrinsics (which
+// poll at entry); a defer chain built in a loop runs with a poll per record.
+// gc is the oracle.
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"runtime"
+	"strings"
 )
 
 // collatz counts the steps to 1 in a goto loop with forward jumps.
@@ -143,8 +147,57 @@ func calls(n int) (int, int) {
 	return s, len(buf)
 }
 
+// deferChain defers in a loop (the goroutine's defer chain, one poll per
+// record), one record a panic that a later-running record recovers, and runs
+// a range-over-func body that defers too (its records run in their place).
+func deferChain(n int) (r int) {
+	for i := 0; i < n; i++ {
+		defer func() { r = r*31 + leaf(i) }()
+		if i == n/2 {
+			defer func() {
+				if e := recover(); e != nil {
+					r += e.(int)
+				}
+			}()
+		}
+	}
+	for v := range upTo(n) {
+		defer func() { r ^= mid(v) }()
+	}
+	if n > 0 {
+		panic(n)
+	}
+	return 0
+}
+
+func upTo(n int) func(func(int) bool) {
+	return func(yield func(int) bool) {
+		for i := 0; i < n && yield(i); i++ {
+		}
+	}
+}
+
+// sized calls the standard library's wrappers of O(n) intrinsics in a hot
+// loop: inlined, the wrappers do not poll, and the intrinsics poll at entry.
+func sized(n int) int {
+	s := strings.Repeat("abcdefgh", 64) + "z"
+	b := []byte(s)
+	t := 0
+	for i := 0; i < n; i++ {
+		t += strings.IndexByte(s, 'z') + bytes.Count(b[i%64:], []byte{'a'}) + strings.Compare(s[i%8:], s)
+		if bytes.Equal(b[:i%512], b[:i%512]) {
+			t++
+		}
+	}
+	return t
+}
+
 func main() {
 	runtime.GOMAXPROCS(1)
+	for _, n := range []int{0, 1, 7, 3000} {
+		fmt.Println("deferChain", n, deferChain(n))
+	}
+	fmt.Println("sized", sized(20000))
 	sum := 0
 	for i := 1; i < 3000; i++ {
 		sum += collatz(i)

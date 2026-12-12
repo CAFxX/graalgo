@@ -100,12 +100,14 @@ public final class EntryPollTest {
     }
 
     /**
-     * Over random iterations of {@code k} assignments (two nodes each), {@code c} calls (each
-     * charged CALL_NODES for the inlined callee's straight-line code) and {@code s} sized-work
-     * nodes, a strip is a power of two up to STRIP_MAX, runs at most STRIP_NODES node executions
-     * (or is one iteration), at most STRIP_MAX calls and at most 16 sized operations: a copy or a
-     * concatenation in a loop body cannot run a thousand times between polls (performance.md
-     * §8.10), nor can an inlined callee, which does not poll at entry (§8.13).
+     * Over random iterations of {@code k} assignments (two nodes each), {@code c} calls and
+     * {@code s} sized-work nodes, a strip is a power of two up to STRIP_MAX, runs at most
+     * STRIP_NODES node executions of the loop's own nodes (or is one iteration), at most STRIP_MAX
+     * calls and at most 16 sized operations: a copy or a concatenation in a loop body cannot run
+     * a thousand times between polls (performance.md §8.10), nor can a strip's calls of inlined
+     * callees, which do not poll at entry, add up past STRIP_MAX (§8.13). The bounds hold
+     * whatever a call is charged; only a loop without calls or sized work must get the longest
+     * strip its size allows.
      */
     public void testStripBoundsWork() {
         long seed = 0x5713_b0d5L;
@@ -145,8 +147,6 @@ public final class EntryPollTest {
                 post = where == 2 ? new Ctl.Block(sizedStmts) : null;
                 nodes = 2 + 2 * n + s;
             }
-            // Each call is charged CALL_NODES in place of its own node.
-            nodes += c * (Ctl.Repeat.CALL_NODES - 1);
             boolean counted = r.nextBoolean();
             N.Bool cond = counted ? null : new N.ConstBool(true);
             int strip = Ctl.Repeat.stripLength(cond, body, post);
@@ -165,7 +165,8 @@ public final class EntryPollTest {
             if ((long) strip * c > Ctl.Repeat.STRIP_MAX) {
                 throw new AssertionError(what + " runs more than STRIP_MAX calls unpolled");
             }
-            if (s == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX && strip != Ctl.Repeat.STRIP_MAX) {
+            if (s == 0 && c == 0 && nodes <= Ctl.Repeat.STRIP_NODES / Ctl.Repeat.STRIP_MAX
+                    && strip != Ctl.Repeat.STRIP_MAX) {
                 throw new AssertionError(what + ": a small iteration gets the longest strip");
             }
         }
@@ -174,7 +175,8 @@ public final class EntryPollTest {
     /**
      * A goto block polls once per strip of backward jumps in compiled code; between two of them
      * each statement runs at most once, so a strip of a seeded random block runs at most
-     * STRIP_NODES node executions (or is one jump), at most STRIP_MAX calls and 16 sized operations.
+     * STRIP_NODES node executions of its own (or is one jump), at most STRIP_MAX calls and 16
+     * sized operations, whatever a call is charged.
      */
     public void testGotoStripBoundsWork() {
         long seed = 0x60_70_5eedL;
@@ -194,7 +196,7 @@ public final class EntryPollTest {
                 stmts[i] = new Sized();
             }
             int strip = new Ctl.GotoBlock(stmts, new Jump[0], new int[0], new int[0][], SLOT).strip();
-            long nodes = 1 + 2L * k + (Ctl.Repeat.CALL_NODES + 1L) * c + (long) Ctl.Repeat.SIZED_WORK_NODES * s;
+            long nodes = 1 + 2L * k + 2L * c + (long) Ctl.Repeat.SIZED_WORK_NODES * s;
             String what = "seed " + seed + " case " + t + " (k=" + k + ", c=" + c + ", s=" + s + "): strip " + strip;
             if (strip < 1 || strip > Ctl.Repeat.STRIP_MAX || Integer.bitCount(strip) != 1) {
                 throw new AssertionError(what + " is not a power of two in [1, STRIP_MAX]");

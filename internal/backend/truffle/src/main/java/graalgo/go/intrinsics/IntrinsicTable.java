@@ -17,7 +17,7 @@ public final class IntrinsicTable {
     private IntrinsicTable() {}
 
     public static final int VERSION = 3;
-    public static final String HASH = "1e11f0cfcde67bf2";
+    public static final String HASH = "af3a4e9f788575c1";
 
     /** The capabilities a registry entry may carry (ADR-0026 §2), sorted. */
     public static final java.util.List<String> CAPABILITIES = java.util.List.of("java", "polyglot");
@@ -790,6 +790,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             CryptoIntrinsics.crypto_internal_fips140_subtle_xorBytes(this, a[1], a[2], a[3], (long) a[4]);
             return null;
@@ -1156,6 +1157,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return CrcIntrinsics.hash_crc32_castagnoliSSE42(this, (long) a[1], a[2]);
         }
@@ -1169,6 +1171,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return CrcIntrinsics.hash_crc32_castagnoliSSE42Triple(this, (long) a[1], (long) a[2], (long) a[3], a[4], a[5], a[6], (long) a[7]);
         }
@@ -1182,6 +1185,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return CrcIntrinsics.hash_crc32_ieeeCLMUL(this, (long) a[1], a[2]);
         }
@@ -1221,6 +1225,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_Compare(this, a[1], a[2]);
         }
@@ -1234,6 +1239,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_Count(this, a[1], (long) a[2]);
         }
@@ -1247,6 +1253,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_CountString(this, (Str) a[1], (long) a[2]);
         }
@@ -1260,6 +1267,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_Index(this, a[1], a[2]);
         }
@@ -1273,6 +1281,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_IndexByte(this, a[1], (long) a[2]);
         }
@@ -1286,6 +1295,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_IndexByteString(this, (Str) a[1], (long) a[2]);
         }
@@ -1299,6 +1309,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_IndexString(this, (Str) a[1], (Str) a[2]);
         }
@@ -1312,6 +1323,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.internal_bytealg_MakeNoZero(this, (long) a[1]);
         }
@@ -1659,6 +1671,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             ReflectliteIntrinsics.internal_reflectlite_typedmemmove(this, a[1], a[2], a[3]);
             return null;
@@ -1884,6 +1897,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return MapsIntrinsics.maps_clone(this, a[1]);
         }
@@ -2066,6 +2080,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BigIntrinsics.math_big_addMulVVWW(this, a[1], a[2], a[3], a[4], a[5]);
         }
@@ -2079,6 +2094,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BigIntrinsics.math_big_addVV(this, a[1], a[2], a[3]);
         }
@@ -2092,6 +2108,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BigIntrinsics.math_big_lshVU(this, a[1], a[2], (long) a[3]);
         }
@@ -2105,6 +2122,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BigIntrinsics.math_big_mulAddVWW(this, a[1], a[2], a[3], a[4]);
         }
@@ -2118,6 +2136,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BigIntrinsics.math_big_rshVU(this, a[1], a[2], (long) a[3]);
         }
@@ -2131,6 +2150,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BigIntrinsics.math_big_subVV(this, a[1], a[2], a[3]);
         }
@@ -2575,6 +2595,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return ReflectIntrinsics.reflect_growslice(this, a[1], a[2], (long) a[3]);
         }
@@ -2695,6 +2716,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             ReflectIntrinsics.reflect_mapclear(this, a[1], a[2]);
             return null;
@@ -2919,6 +2941,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             ReflectIntrinsics.reflect_typedarrayclear(this, a[1], a[2], (long) a[3]);
             return null;
@@ -2933,6 +2956,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             ReflectIntrinsics.reflect_typedmemclr(this, a[1], a[2]);
             return null;
@@ -2947,6 +2971,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             ReflectIntrinsics.reflect_typedmemmove(this, a[1], a[2], a[3]);
             return null;
@@ -2961,6 +2986,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return ReflectIntrinsics.reflect_typedslicecopy(this, a[1], a[2], a[3]);
         }
@@ -2974,6 +3000,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return ReflectIntrinsics.reflect_typehash(this, a[1], a[2], (long) a[3]);
         }
@@ -3000,6 +3027,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return ReflectIntrinsics.reflect_unsafe_NewArray(this, a[1], (long) a[2]);
         }
@@ -3196,6 +3224,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return BytealgIntrinsics.runtime_cmpstring(this, (Str) a[1], (Str) a[2]);
         }
@@ -3274,6 +3303,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return RuntimeIntrinsics.runtime_memequal(this, a[1], a[2], (long) a[3]);
         }
@@ -3287,6 +3317,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return RuntimeIntrinsics.runtime_memhash(this, a[1], (long) a[2], (long) a[3]);
         }
@@ -3469,6 +3500,7 @@ public final class IntrinsicTable {
 
         @Override
         public Object execute(VirtualFrame frame) {
+            graalgo.safepoint.Safepoint.poll(this);
             Object[] a = frame.getArguments();
             return SyscallIntrinsics.runtime_vgetrandom(this, a[1], (long) a[2]);
         }

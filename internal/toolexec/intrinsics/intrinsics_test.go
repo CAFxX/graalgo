@@ -76,7 +76,11 @@ func TestParseErrors(t *testing.T) {
 		"version 1\nintrinsic a.F C func() @nope\n":                       "unknown capability @nope",
 		"version 1\nreplace a.F C func() @java\n":                         "carries no capability",
 		"version 1\nmethod a.T.M C func() @java\n":                        "a method entry carries no capability",
-		"version 1\nintrinsic a.F C @java\n":                              "want `intrinsic SYMBOL CLASS SIGNATURE [@CAPABILITY]`",
+		"version 1\nintrinsic a.F C @java\n":                              "want `intrinsic SYMBOL CLASS SIGNATURE [+sized] [@CAPABILITY]`",
+		"version 1\nintrinsic a.F C +sized\n":                             "want `intrinsic SYMBOL CLASS SIGNATURE [+sized] [@CAPABILITY]`",
+		"version 1\nintrinsic a.F C func() +big\n":                        "unknown attribute +big",
+		"version 1\nintrinsic a.F C func() @java +sized\n":                "want `intrinsic SYMBOL CLASS SIGNATURE [+sized] [@CAPABILITY]`",
+		"version 1\nintrinsic a.F C func() +sized +sized\n":               "want `intrinsic SYMBOL CLASS SIGNATURE [+sized] [@CAPABILITY]`",
 	} {
 		if _, err := Parse(text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Parse(%q) = %v, want error containing %q", text, err, want)
@@ -105,6 +109,36 @@ func TestCapability(t *testing.T) {
 	}
 	if !slices.IsSorted(Capabilities) || !strings.Contains(tab.Java(), `CAPABILITIES = java.util.List.of("java", "polyglot");`) {
 		t.Errorf("Capabilities %q unsorted or not generated", Capabilities)
+	}
+}
+
+// A `+sized` entry's root polls at entry, before its O(n) work, and no other
+// root does; the attribute is never part of the signature, and the hash
+// covers it.
+func TestSized(t *testing.T) {
+	text := "version 1\nintrinsic a.F C func([]uint8) int +sized @java\nreplace a.G C func(string) int +sized\nintrinsic a.H C func(int) int\n"
+	tab, err := Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sym, want := range map[string]bool{"a.F": true, "a.G": true, "a.H": false} {
+		e, _ := tab.Lookup(sym)
+		if e.Sized != want || strings.Contains(e.Sig, "+") {
+			t.Errorf("%s: sized %v, signature %q; want sized %v", sym, e.Sized, e.Sig, want)
+		}
+		java := tab.Java()
+		body := java[strings.Index(java, "class R_"+MethodName(sym)+" "):]
+		body = body[:strings.Index(body, "\n    }\n")]
+		if polls := strings.Contains(body, "Safepoint.poll(this);\n            "); polls != want {
+			t.Errorf("%s: root polls at entry = %v, want %v:\n%s", sym, polls, want, body)
+		}
+	}
+	other, err := Parse(strings.Replace(text, "int +sized @java", "int @java", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Hash == tab.Hash {
+		t.Errorf("the registry hash does not cover the sized bit")
 	}
 }
 
