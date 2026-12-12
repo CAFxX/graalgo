@@ -477,7 +477,12 @@ func main() {
 	}
 	fmt.Println(total)
 	vals4k, ptrs := make([]particle, 4096), make([]particle, 256)
-	fmt.Println("ReadMemStats window under 12 KB:", memStatsWindow() < 12<<10)
+	if w := memStatsWindow(); w < 12<<10 {
+		fmt.Println("ReadMemStats window under 12 KB: true")
+	} else {
+		fmt.Println("ReadMemStats window under 12 KB: false")
+		fmt.Println("  smallest of 5 windows of two calls allocated", w, "bytes")
+	}
 	report("guardValues", func() { guardValues(vals4k) }, len(vals4k))
 	report("guardPtrs", func() { guardPtrs(ptrs) }, len(ptrs))
 	report("guardIface8", func() { guardIface8(shapes8) }, len(shapes8))

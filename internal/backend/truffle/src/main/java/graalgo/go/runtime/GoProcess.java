@@ -116,6 +116,12 @@ public final class GoProcess {
      * measures a window between two calls sees the second call's own allocation (BUG-0470).
      */
     public final java.util.concurrent.atomic.AtomicLong memStatsAllocated = new java.util.concurrent.atomic.AtomicLong();
+    /**
+     * The largest {@code MemStats.TotalAlloc} reported so far: gc's is cumulative, and the JVM's
+     * figures are not monotonic (concurrent calls subtracting each other's {@link
+     * #memStatsAllocated}, the heap in use falling after a collection, an exited thread's bytes).
+     */
+    public final java.util.concurrent.atomic.AtomicLong totalAlloc = new java.util.concurrent.atomic.AtomicLong();
 
     /** The link's {@code -X runtime.godebugDefault}: the program's default GODEBUG settings. */
     public final String godebugDefault;

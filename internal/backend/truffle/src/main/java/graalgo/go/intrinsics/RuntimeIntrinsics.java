@@ -151,13 +151,19 @@ final class RuntimeIntrinsics {
         long allocated = 0;
         if (threads != null) {
             // Last, after every allocating call: this call's own allocation is left out
-            // (GoProcess.memStatsAllocated).
+            // (GoProcess.memStatsAllocated). Both counter reads are on one platform thread: the
+            // call is a boundary that never parks, so a goroutine's carrier does not change in
+            // between. A virtual thread (thread-per-goroutine mode) has no counter (-1): nothing
+            // is left out there.
             long total = threads.getTotalThreadAllocatedBytes();
-            long self = proc.memStatsAllocated.addAndGet(threads.getCurrentThreadAllocatedBytes() - selfStart);
+            long selfEnd = threads.getCurrentThreadAllocatedBytes();
+            long self = proc.memStatsAllocated.addAndGet(selfStart < 0 || selfEnd < 0 ? 0 : selfEnd - selfStart);
             allocated = Math.max(0, total - self);
         }
+        // Never below the heap in use, never decreasing (GoProcess.totalAlloc).
+        long totalAlloc = proc.totalAlloc.accumulateAndGet(Math.max(allocated, heap.getUsed()), Math::max);
         w[o + 0] = heap.getUsed();
-        w[o + 1] = Math.max(allocated, heap.getUsed());
+        w[o + 1] = totalAlloc;
         w[o + 2] = heap.getCommitted();
         w[o + 3] = nonHeap.getCommitted();
         w[o + 4] = heap.getMax() > 0 ? heap.getMax() : heap.getCommitted();

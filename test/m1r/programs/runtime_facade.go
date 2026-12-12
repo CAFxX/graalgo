@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"syscall"
 	_ "unsafe"
 )
@@ -97,6 +98,42 @@ func main() {
 	surface()
 }
 
+// totalAllocMonotonic: TotalAlloc is cumulative. A ReadMemStats that starts
+// after another returned reports at least as much, with goroutines calling it
+// concurrently and collections in between (BUG-0470: the runtime's
+// correction for its own allocation could make it fall).
+func totalAllocMonotonic() bool {
+	var mu sync.Mutex
+	var published uint64
+	ok := true
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var keep [][]byte
+			for i := 0; i < 200; i++ {
+				keep = append(keep, make([]byte, 512))
+				if g == 0 && i%50 == 0 {
+					runtime.GC()
+				}
+				mu.Lock()
+				before := published
+				mu.Unlock()
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				mu.Lock()
+				ok = ok && m.TotalAlloc >= before
+				published = max(published, m.TotalAlloc)
+				mu.Unlock()
+			}
+			_ = keep
+		}()
+	}
+	wg.Wait()
+	return ok
+}
+
 // surface: the runtime API M3's gap G2 adds to the facade — memory
 // statistics (JVM figures under gc's invariants), the runtime/debug knobs
 // (gc's defaults, previous values returned), profiles, thread wiring,
@@ -111,6 +148,7 @@ func surface() {
 	runtime.GC()
 	runtime.ReadMemStats(&ms)
 	println("gc", ms.NumForcedGC-forced, ms.NumGC >= 2, ms.LastGC > 0, ms.GCCPUFraction >= 0 && ms.GCCPUFraction <= 1)
+	println("memstats monotonic", totalAllocMonotonic())
 	var st debug.GCStats
 	debug.ReadGCStats(&st)
 	println("gcstats", st.NumGC >= 2, len(st.Pause) > 0, !st.LastGC.IsZero())
