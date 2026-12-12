@@ -240,6 +240,45 @@ public final class LifecycleTest {
         }
     }
 
+    /**
+     * A question a closed guest's exception refuses (Truffle's {@code IllegalStateException}) is
+     * no answer for the handlers: {@code endsRun} and a goroutine's end take it for "not the run's
+     * end" and keep the refusal on the exception, so the goroutine's end is the orderly crash
+     * report, never a failure of the handler itself (BUG-0481); the bracket's question passes
+     * it on.
+     */
+    public void testARefusedQuestionIsNoRunEnd() throws Exception {
+        SchedulerCore sched = new SchedulerCore(1, SchedulerCore.DEFAULT_QUANTUM_NANOS);
+        sched.interruptForTest(e -> {
+            throw new IllegalStateException("leaks outside: the guest is closed");
+        });
+        RuntimeException guest = new RuntimeException("a closed guest's");
+        assertTrue(!sched.endsRun(guest) && guest.getSuppressed().length == 1, "endsRun: " + java.util.Arrays.toString(guest.getSuppressed()));
+        Throwable strict = null;
+        try {
+            sched.endsRunStrict(guest);
+        } catch (IllegalStateException e) {
+            strict = e;
+        }
+        assertTrue(strict != null, "the bracket's question passes the refusal on");
+        PrintStream oldErr = System.err;
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+        int status;
+        try {
+            sched.start();
+            sched.spawn(() -> {
+                throw new RuntimeException("another closed guest's");
+            });
+            status = sched.exitRequested().get(20, TimeUnit.SECONDS);
+            assertTrue(sched.terminate(10_000).isEmpty(), "goroutines did not stop");
+        } finally {
+            System.setErr(oldErr);
+        }
+        assertTrue(status == 1 && sched.crashed() && err.toString().contains("another closed guest's")
+                && err.toString().contains("leaks outside"), "status " + status + ", report: " + err);
+    }
+
     // ---------- fatal panic ----------
 
     /** An uncaught panic in a non-main goroutine prints and exits 2 at once. */

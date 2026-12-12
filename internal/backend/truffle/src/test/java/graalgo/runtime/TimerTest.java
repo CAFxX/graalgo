@@ -144,15 +144,18 @@ public final class TimerTest {
     // P2-7: a throwing timer callback does not kill the timer thread —
     // the next timer still fires.
     public void testThrowingCallbackDoesNotKillTimerThread() throws Exception {
-        AtomicBoolean secondRan = new AtomicBoolean();
+        // Waits for the second callback, never for a guessed duration (BUG-0482: a 400 ms sleep
+        // failed under load).
+        java.util.concurrent.CountDownLatch secondRan = new java.util.concurrent.CountDownLatch(1);
+        AtomicBoolean ran = new AtomicBoolean();
         withScheduler(1, () -> {
             SchedulerCore.current().timerHeap().addCallback(System.nanoTime() + 50_000_000L,
                     () -> { throw new RuntimeException("boom"); });
             SchedulerCore.current().timerHeap().addCallback(System.nanoTime() + 150_000_000L,
-                    () -> secondRan.set(true));
-            Thread.sleep(400);
+                    secondRan::countDown);
+            ran.set(secondRan.await(60, java.util.concurrent.TimeUnit.SECONDS));
         });
-        assertTrue(secondRan.get(),
+        assertTrue(ran.get(),
                 "timer thread died after throwing callback");
     }
 

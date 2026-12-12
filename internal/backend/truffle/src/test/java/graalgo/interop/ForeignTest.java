@@ -189,7 +189,7 @@ public final class ForeignTest {
                 Foreign.Failed got = Foreign.failed(t, runEnds, outermost, closed, other);
                 boolean ends = got == Foreign.Failed.END_GOROUTINE, absorbs = got == Foreign.Failed.CLOSED;
                 if (ends != (runEnds && outermost && t == guest)
-                        || absorbs && (runEnds || !outermost || !closed || other || t == vm)) {
+                        || absorbs != (!runEnds && outermost && closed && !other && t != vm)) {
                     throw new AssertionError(t + " " + Integer.toBinaryString(bits) + ": " + got);
                 }
             }

@@ -947,10 +947,11 @@ Where S3.1b's code departs from the text above, and why:
   language's choice; the descriptor routing is the same adapter.
 - **Found by real JS:** BUG-0481, an interrupt crossing a guest's frames
   asked about again after the run's end closed the guest, which Truffle
-  refuses. `GoContext.isInterrupt` takes that refusal for "no interrupt"
-  once the run is ending (it rethrows it before), the bracket's catch asks
-  only while the run is not exiting, and the outermost bracket of a call
-  into a guest ends the goroutine itself (`Foreign.failed`,
+  refuses. The scheduler's handlers take that refusal for "not the run's
+  end" (`SchedulerCore.endsRun`; the bracket's classification,
+  `endsRunStrict`, takes it for the guest's close), the bracket's catch
+  asks only while the run is not exiting, and the outermost bracket of a
+  call into a guest ends the goroutine itself (`Foreign.failed`,
   `SchedulerCore.endedInForeign`).
 - **Not done:** the weekly JavaScript metamorphic oracle of the test
   strategy (`json.Marshal` against `JSON.stringify`), BUG-0480.

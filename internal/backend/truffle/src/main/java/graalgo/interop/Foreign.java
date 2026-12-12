@@ -679,9 +679,10 @@ public final class Foreign {
         g.guest = owner;
         Object r;
         try {
-            r = classify(sched::endsRun, m, g, level);
+            r = classify(sched::endsRunStrict, m, g, level);
         } catch (RuntimeException | Error t) {
             g.guest = outer;
+            clearCrossing(g, level); // a classification that failed may not have consumed it
             // Exiting first: once the run ends it closes the guests, and asking about a closed
             // guest's exception is pointless. Exiting is read again after the question: a run's
             // end that lands between the two (and closes the guest, so the question answers
@@ -700,7 +701,8 @@ public final class Foreign {
                 }
                 throw t;
             }
-            clearCrossing(g, level);
+            // Rows 2b, 2c: the guest closed under its outermost bracket; what Truffle threw for it
+            // ("... leaks outside ...") arrives once the inner context is closed.
             g.defers = defers;
             g.panic = panic;
             g.stackBytes = stackBytes;

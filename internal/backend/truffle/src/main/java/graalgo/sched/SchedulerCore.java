@@ -163,7 +163,7 @@ public final class SchedulerCore {
      * turn its interrupt into an exit. Not a crash: nothing is reported.
      */
     boolean endedByHost(Throwable t) {
-        boolean isInterrupt = t instanceof RuntimeException e && interrupt.test(e);
+        boolean isInterrupt = t instanceof RuntimeException e && isInterrupt(e);
         if (!isInterrupt && !(t instanceof Error && tornDown.getAsBoolean())) {
             return false;
         }
@@ -200,10 +200,30 @@ public final class SchedulerCore {
      * this run — the context's interrupt, or its cancellation or hard exit — and not the foreign
      * code's own failure (ADR-0026 §5, row 1). Pure: the bookkeeping is the goroutine's own end
      * ({@link #endedByHost}) when the exception reaches it, or {@link #endedInForeign} when the
-     * call was into a guest (whose exception does not travel on).
+     * call was into a guest (whose exception does not travel on). Total, for the handlers that
+     * ask (they must not fail): an exception of a closed guest, which refuses the question, is no
+     * end of this run, and the refusal stays on it as a suppressed exception (BUG-0481).
      */
     public boolean endsRun(Throwable t) {
+        return t instanceof RuntimeException e ? isInterrupt(e) : t instanceof Error && tornDown.getAsBoolean();
+    }
+
+    /**
+     * {@link #endsRun} for the bracket's classification, where a closed guest's refusal of the
+     * question is an answer of its own: the guest closed under the call (ADR-0026 §5 rows 2b, 2c),
+     * so the refusal is thrown on.
+     */
+    public boolean endsRunStrict(Throwable t) {
         return t instanceof RuntimeException e ? interrupt.test(e) : t instanceof Error && tornDown.getAsBoolean();
+    }
+
+    private boolean isInterrupt(RuntimeException e) {
+        try {
+            return interrupt.test(e);
+        } catch (IllegalStateException refused) {
+            e.addSuppressed(refused);
+            return false;
+        }
     }
 
     /**
