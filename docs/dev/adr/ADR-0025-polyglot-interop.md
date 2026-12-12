@@ -30,7 +30,7 @@ The three stages land separately, each green on `make pre-land`:
 |---|---|---|
 | S1 | BUG-0240 | descriptors 0–2 of a program are the context's `in`/`out`/`err` |
 | S2 | BUG-0241 | `go.RunMain=false`: eval returns the module object; exported functions, variables and constants with Go↔host conversions; panics and errors as guest exceptions |
-| S3 | BUG-0242, BUG-0243 | `graalgo/java`: Go evaluates, looks up and calls host and guest-language values, and is called back |
+| S3 | BUG-0242, BUG-0243 | Go calling out: superseded by [ADR-0026](ADR-0026-go-calls-out.md) |
 
 ## Decision
 
@@ -233,41 +233,8 @@ language's exports).
 
 ### S3 — Go calling the host and other languages
 
-**Superseded by [ADR-0026](ADR-0026-go-calls-out.md)** (the detailed
-design, the guest-language pin and the slices). The outline below is
-kept as history.
-
-`graalgo/java` (SPEC §4.3 names it; truffle-design §5.5) is an ordinary Go
-package in graalgo's GOROOT whose body-less functions are intrinsics (D9).
-The stage implements the minimal surface:
-
-```go
-type Value struct{ /* a foreign or host object */ }
-func Eval(language, source string) (Value, error)  // Env.parsePublic + call
-func Import(name string) (Value, error)            // Env.importSymbol (polyglot bindings)
-func Export(name string, v any) error              // Env.exportSymbol (S2's conversions)
-func Class(name string) (Value, error)             // Env.lookupHostSymbol
-func (v Value) IsNull() bool
-func (v Value) Call(args ...any) (Value, error)                  // execute
-func (v Value) Invoke(member string, args ...any) (Value, error) // invokeMember
-func (v Value) New(args ...any) (Value, error)                   // instantiate
-func (v Value) Get(member string) (Value, error)                 // readMember
-func (v Value) String() string                                   // asString, else toDisplayString
-func (v Value) Int() (int64, error); func (v Value) Float() (float64, error); func (v Value) Bool() (bool, error)
-```
-
-A foreign exception (`InteropLibrary.isException`) is returned as a Go
-`error` (`*java.Throwable` semantics of §5.5: message, never a panic). Go
-arguments convert with S2's `ToInterop`, so a Go `func` passed to a guest is
-a `GoFunction` the guest can call back (on a new goroutine, as a host call).
-Host access stays the embedder's policy (`HostAccess`, `allowHostClassLookup`);
-`allowAllAccess` is never used (truffle-design §5.6).
-
-**Guest languages.** No JavaScript or Python distribution is pinned
-(BUG-0243: an owner decision on size, licence and CI cache; the options,
-measured, are in ADR-0026 §8). Both-way calls with another
-Truffle language are tested against a minimal test-only language registered
-from the test tree; the host (Java) side is real in the examples.
+Superseded by [ADR-0026](ADR-0026-go-calls-out.md): the API (`graalgo/polyglot`,
+`graalgo/java`), the guest-language pin, the slices and the tests.
 
 ### Lifecycle — every way a run ends (S1, S2)
 
@@ -347,12 +314,12 @@ probes run carrier mode only).
 
 ## Test matrix
 
-| Layer | S1 | S2 | S3 |
-|---|---|---|---|
-| unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | — (the views are typed by a loaded bundle) | — |
-| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report, an eval interrupted in a read | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits; `LifecycleProbe`, in the same JVM: the Lifecycle table, a program's and a library's cells | (planned) `JavaPackageBundleTest`: `Class`, `Import`/`Export`, `Eval` of the test language, callbacks both ways, foreign exceptions as `error` |
-| example gate (`test-examples`) | `embed-go-in-java` captures the program's output | `embed-go-calls` | (planned) `embed-guest-language` |
-| modes | carrier (default) — the bundle tests run in the default mode only; thread mode is the `test-goroutine-modes` gate's | same | same |
+| Layer | S1 | S2 |
+|---|---|---|
+| unit (no Go) | `StdioTest`: emulation table, slot transitions, random write/read sequences against a byte model (printed seed) | — (the views are typed by a loaded bundle) |
+| bundle (built Go program, in-process context) | `test/m1r/stdio.sh` (`StdioProbe`): stdin→stdout of random bytes (seeded), one stream for both outputs, `fstat`/seek, close, `dup2` to a file, a child given all three, a panic's report, an eval interrupted in a read | `test/m1r/interop.sh` (`InteropProbe`): one check per interop message row, round trips Go → host → Go through identity functions per kind (random values, printed seed), calls, panics, errors, views, concurrency, exits; `LifecycleProbe`, in the same JVM: the Lifecycle table, a program's and a library's cells |
+| example gate (`test-examples`) | `embed-go-in-java` captures the program's output | `embed-go-calls` |
+| modes | carrier (default) — the bundle tests run in the default mode only; thread mode is the `test-goroutine-modes` gate's | same |
 
 The Polyglot TCK (`truffle-tck-tests`) is not pinned; adding it is BUG-0313.
 
