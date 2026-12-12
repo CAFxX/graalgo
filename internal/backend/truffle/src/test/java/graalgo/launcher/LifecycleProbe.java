@@ -275,6 +275,8 @@ final class LifecycleProbe {
         final ExitRace race;
         /** The scenario language's loops entered before the cell (GUEST waits for one more). */
         final int loopsBefore = graalgo.scenario.ScenarioLanguage.loops();
+        /** The scenario language's contexts open before the cell: every cell leaves as many. */
+        final int liveBefore = graalgo.scenario.ScenarioLanguage.live();
         boolean hung;
 
         Cell(Source source, String exe, String trigger, Mode mode, State state, Event event, boolean forceExitRace) {
@@ -401,8 +403,11 @@ final class LifecycleProbe {
             if (race != null && race.missed() != null) {
                 wrong.add(race.missed());
             }
-            if (state == State.GUEST && graalgo.scenario.ScenarioLanguage.live() != 0) {
-                wrong.add(graalgo.scenario.ScenarioLanguage.live() + " guest(s) open after the run's end");
+            // The context's close awaits its runs' guests' close: none of this cell's is left (a
+            // count over the JVM, so measured against the cell's start: a leak is its cell's alone).
+            int leaked = graalgo.scenario.ScenarioLanguage.live() - liveBefore;
+            if (leaked != 0) {
+                wrong.add(leaked + " guest(s) open after the run's end");
             }
             return wrong.isEmpty() ? null : String.join("; ", wrong);
         }
@@ -425,14 +430,16 @@ final class LifecycleProbe {
             if (!err.await("ready " + state.word(), n, running)) {
                 return false;
             }
+            if (state == State.GUEST) {
+                // In the guest's loop (the nth run's), not on its way there.
+                return graalgo.scenario.ScenarioLanguage.awaitLoops(loopsBefore + n, DEADLINE_SECONDS * 1000);
+            }
             if (n > 1) {
                 return true; // the first run's read is still the input's one read under way
             }
             return switch (state) {
                 case READ -> in.awaitAsked(running);
                 case CHILD -> out.await("ping", 1, running); // cat echoed: both pumps live
-                // In the guest's loop, not on its way there.
-                case GUEST -> graalgo.scenario.ScenarioLanguage.awaitLoops(loopsBefore + 1, DEADLINE_SECONDS * 1000);
                 default -> true;
             };
         }

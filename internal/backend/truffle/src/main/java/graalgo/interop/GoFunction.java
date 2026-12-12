@@ -102,6 +102,9 @@ final class GoFunction extends GoValue {
             // the error passes the foreign frames, which may catch it.
             sched.reportStackOverflow(e);
             throw e;
+        } catch (RuntimeException | Error e) {
+            Foreign.callbackUnwound(sched, g, e);
+            throw e;
         }
         if (errorLast(sig, p.types)) {
             int n = sig.results.length;

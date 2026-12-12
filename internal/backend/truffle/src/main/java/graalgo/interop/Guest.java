@@ -22,8 +22,11 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class Guest {
     private final GuestLock lock = new GuestLock();
-    /** The inner context; set once, before the guest is handed to Go. */
-    private TruffleContext context;
+    /**
+     * The inner context: set once ({@link #bind}), before the guest is handed to Go, under the
+     * leaf lock, which {@link #endRun} also reads it under (the run may end during the build).
+     */
+    private volatile TruffleContext context;
     /** The languages the guest permits ({@code Config.Languages}). */
     final List<String> languages;
     private final Guests registry;
@@ -37,12 +40,30 @@ public final class Guest {
         this.sched = sched;
     }
 
-    void bind(TruffleContext c) {
-        context = c;
+    /**
+     * Gives the guest its built inner context: false when the run ended during the build
+     * ({@link #endRun} found no context to close), and the builder closes it itself.
+     */
+    private boolean bind(TruffleContext c) {
+        synchronized (lock) {
+            context = c;
+            return lock.state() == GuestLock.OPEN;
+        }
     }
 
-    TruffleContext context() {
-        return context;
+    /**
+     * Whether the calling thread is inside the guest's inner context: active, not entered — a
+     * guest's call into a Go value enters the Go context on top of it.
+     */
+    boolean enteredHere() {
+        TruffleContext c = context;
+        return c != null && c.isActive();
+    }
+
+    /** Whether the calling thread is inside the guest's inner context while it exits or after it closed. */
+    boolean exitingHere() {
+        TruffleContext c = context;
+        return c != null && c.isActive() && (c.isExiting() || c.isClosed());
     }
 
     // --- construction and Eval ---
@@ -72,20 +93,32 @@ public final class Guest {
         if (refused != null) {
             return new Object[] {null, refused};
         }
-        Object r = Foreign.call(() -> {
-            try {
-                g.bind(build(env, g, allow, options, p.stdio));
-            } catch (IllegalArgumentException e) {
-                // An option the languages do not have, or a value they refuse.
-                return Foreign.Failure.refused(Foreign.UNSUPPORTED, e.getMessage());
+        boolean made = false;
+        try {
+            Object r = Foreign.call(() -> {
+                TruffleContext c;
+                try {
+                    c = build(env, g, allow, options, p.stdio);
+                } catch (IllegalArgumentException e) {
+                    // An option the languages do not have, or a value they refuse.
+                    return Foreign.Failure.refused(Foreign.UNSUPPORTED, e.getMessage());
+                }
+                if (!g.bind(c)) {
+                    g.cancelForRunEnd(); // the run ended during the build: nobody else closes it
+                    return g.closedFailure();
+                }
+                return g;
+            });
+            if (r instanceof Foreign.Failure f) {
+                return new Object[] {null, f};
             }
-            return g;
-        });
-        if (r instanceof Foreign.Failure f) {
-            p.guests.remove(g);
-            return new Object[] {null, f};
+            made = true;
+            return new Object[] {g, null};
+        } finally {
+            if (!made) {
+                p.guests.remove(g); // its slot of go.MaxGuestContexts, however the build failed
+            }
         }
-        return new Object[] {g, null};
     }
 
     /** What the Go context cannot grant of a request, or null. */
@@ -229,10 +262,14 @@ public final class Guest {
         }
     }
 
-    /** Whether the guest takes calls. */
-    boolean open() {
+    /**
+     * Whether the guest is closed, or its cancellation was issued: only then may an exception
+     * that reaches the owner's outermost bracket be the close's own (rows 2b, 2c). A deferred
+     * close ({@code CLOSING}, nothing issued) sends nothing into the guest.
+     */
+    boolean closedUnder() {
         synchronized (lock) {
-            return lock.state() == GuestLock.OPEN;
+            return lock.state() == GuestLock.CLOSED || lock.cancelIssued();
         }
     }
 
@@ -308,15 +345,22 @@ public final class Guest {
                 break;
         }
         // In a bracket: Truffle's close waits for the owner to leave (its P is retaken meanwhile).
-        Object r = Foreign.call(null, () -> {
-            cancel(node, "closed by graalgo/polyglot.Guest.Close");
-            return null;
-        });
-        finish();
+        Object r;
+        try {
+            r = Foreign.call(null, () -> {
+                cancel(node, "closed by graalgo/polyglot.Guest.Close");
+                return null;
+            });
+        } finally {
+            finish(); // however the close ended: an owner waiting for it must not wait forever
+        }
         return r instanceof Foreign.Failure f ? f : null;
     }
 
-    /** Cancels the inner context unless it is closed already (its own exit, its parent's close). */
+    /**
+     * Cancels the inner context unless it is closed already. Another close may be under way
+     * (the guest's own exit, the run's end): Truffle's refusal then is no failure.
+     */
     private void cancel(Node node, String why) {
         TruffleContext c = context;
         if (c.isClosed()) {
@@ -325,7 +369,11 @@ public final class Guest {
         try {
             c.closeCancelled(node, why);
         } catch (IllegalStateException e) {
-            if (!c.isClosed()) {
+            boolean closedElsewhere;
+            synchronized (lock) {
+                closedElsewhere = lock.state() == GuestLock.CLOSED;
+            }
+            if (!c.isClosed() && !closedElsewhere) {
                 throw e;
             }
         }
@@ -342,7 +390,10 @@ public final class Guest {
         wakeAll(wake);
     }
 
-    /** {@code onExited}: the guest exited by itself (row 2c); runs on the exiting thread. */
+    /**
+     * {@code onExited}: the guest exited by itself (row 2c). Truffle runs it on the thread whose
+     * call first meets the exit at the inner context's boundary, not on the exiting thread.
+     */
     void exited(int status) {
         List<GuestLock.Waiter> wake = new ArrayList<>(2);
         synchronized (lock) {
@@ -359,11 +410,17 @@ public final class Guest {
      */
     boolean endRun() {
         List<GuestLock.Waiter> wake = new ArrayList<>(2);
+        TruffleContext c;
         synchronized (lock) {
             lock.closed(wake);
+            c = context; // null: still being built, and the builder closes it (bind)
         }
         wakeAll(wake);
-        return !context.isClosed();
+        if (c == null || c.isClosed()) {
+            closed.complete(null);
+            return false;
+        }
+        return true;
     }
 
     /** Closes the inner context at the run's end, on a thread outside the context. */

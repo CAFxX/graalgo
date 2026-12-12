@@ -59,6 +59,9 @@ func NewGuest(cfg Config) (*Guest, error) {
 // Eval evaluates source, of language (one of the guest's), in the guest:
 // its value (JavaScript: the completion value). A syntax error is an *Error.
 func (g *Guest) Eval(language, source string) (Value, error) {
+	if g.h == nil {
+		return Value{}, notBuilt("Eval")
+	}
 	r, f := guestEval(g.h, language, source)
 	return result("Eval", r, f)
 }
@@ -72,7 +75,16 @@ func (g *Guest) Eval(language, source string) (Value, error) {
 // by itself (Python's os._exit) is closed: its calls are ErrClosed, which
 // names the exit status.
 func (g *Guest) Close() error {
+	if g.h == nil {
+		return notBuilt("Close")
+	}
 	return failed("Close", guestClose(g.h))
+}
+
+// notBuilt is the failure of a Guest that NewGuest did not make (a zero
+// Guest): it has no context, as a closed one has none.
+func notBuilt(op string) error {
+	return &opError{op: op, err: ErrClosed.(*sentinel), detail: "a zero Guest: NewGuest made none"}
 }
 
 //go:linkname newGuest graalgo/polyglot.newGuest

@@ -184,9 +184,17 @@ public final class Foreign {
         return foreign(h);
     }
 
-    /** The guest of the calling goroutine's innermost bracket, or null. */
+    /**
+     * The guest whose values the calling thread hands over: the guest of the calling goroutine's
+     * innermost bracket (null: a host call, or none); on a thread that runs no goroutine — one a
+     * guest created calls Go (S2's path) — the guest it is entered in.
+     */
     private static Guest currentGuest() {
-        return G.current(null).guest;
+        GoProcess p = GoContext.get(null).process();
+        if (p == null || p.scheduler().onGoroutine()) {
+            return G.current(null).guest;
+        }
+        return p.guests.entered();
     }
 
     /** {@link #wrap} for an interface: the Value of {@code x}, or null when there is no Value type. */
@@ -677,14 +685,18 @@ public final class Foreign {
             r = classify(sched::endsRun, m, g, level);
         } catch (RuntimeException | Error t) {
             g.guest = outer;
-            if (owner == null || owner.open() || sched.endsRun(t) || t instanceof VirtualMachineError
-                    || !owner.outermost(level)) {
+            if (owner == null || sched.endsRun(t) || sched.isExiting() || t instanceof VirtualMachineError
+                    || !owner.closedUnder() || !owner.outermost(level)) {
                 if (owner != null) {
                     owner.exit(null, false);
+                    if (!sched.endsRun(t) && !sched.isExiting() && owner.closedUnder()) {
+                        g.guestExit = t; // row 2c, nested: it unwinds the Go frames up to the outermost bracket
+                    }
                 }
                 sched.abandonForeign();
-                throw t; // rows 1, 8, 9; a nested bracket of a guest that closed (2c)
+                throw t; // rows 1 (an exit decided included), 8, 9; a nested bracket of a guest that closed (2c)
             }
+            g.guestExit = null;
             // Rows 2b, 2c: the guest closed under its outermost bracket; what Truffle threw for it
             // ("... leaks outside ...") arrives once the inner context is closed.
             clearCrossing(g, level);
@@ -707,6 +719,23 @@ public final class Foreign {
             throw resume.unwinding();
         }
         return r;
+    }
+
+    /**
+     * {@code t} unwinds a callback's Go frames. A guest's exit does so legitimately only when a
+     * nested bracket rethrows it (row 2c, {@link G#guestExit}). Any other guest exit fired in the
+     * Go frames themselves — a thread of the guest exited it while its owner ran Go code, a Go
+     * wait included, whose registration would stay behind — so it is Go's fatal error, as a C
+     * {@code exit} in a cgo callback ends gc's process.
+     */
+    public static void callbackUnwound(SchedulerCore sched, G g, Throwable t) {
+        if (t == g.guestExit || sched.endsRun(t) || sched.isExiting()) {
+            return;
+        }
+        GoProcess p = GoContext.get(null).process();
+        if (p != null && p.guests.exitingHere()) {
+            sched.fatalError("a guest exited while Go code it called was running");
+        }
     }
 
     /** {@link #call} for a host call: no guest, no lock. */
@@ -740,7 +769,7 @@ public final class Foreign {
                 if (c.kind == Crossing.GOEXIT) {
                     return new Resume((RuntimeException) c.value); // row 4: whatever the call ended with
                 }
-                if (thrown != null && sameException(thrown, c.thrown)) {
+                if (thrown != null && sameException(endsRun, thrown, c.thrown)) {
                     if (c.kind == Crossing.PANIC) {
                         return new Resume((RuntimeException) c.value); // row 3
                     }
@@ -773,7 +802,7 @@ public final class Foreign {
      * exception's wrapper from another context is never identical). Reading it may run foreign
      * code, as the bracket's capture of an exception may.
      */
-    private static boolean sameException(Throwable t, Object thrown) {
+    private static boolean sameException(Predicate<Throwable> endsRun, Throwable t, Object thrown) {
         if (t == thrown) {
             return true;
         }
@@ -787,6 +816,14 @@ public final class Foreign {
             }
             return l.readMember(t, GoGuestException.IDENTITY) instanceof Long id && id == x.identity();
         } catch (InteropException e) {
+            return false;
+        } catch (AbstractTruffleException e) {
+            // The guest's own code threw while it was asked (a JavaScript Proxy's trap, a Python
+            // __getattr__): Go threw no such object. The run's end, or the guest's close, is no
+            // answer: it goes on, to the bracket.
+            if (endsRun.test(e) || !lib(e).isException(e)) {
+                throw e;
+            }
             return false;
         }
     }

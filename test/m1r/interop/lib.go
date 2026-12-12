@@ -523,8 +523,10 @@ func GuestSuite(sync polyglot.Value, seed int) string {
 	t.closeIdle()
 	t.closeInFrames(sync)
 	t.closeInCallback()
-	t.contention()
+	t.closeDeep()
+	t.contention(uint64(seed))
 	t.exits()
+	t.guestThreads()
 	if len(t.fails) == 0 {
 		return "ok"
 	}
@@ -764,10 +766,9 @@ func (t *guestT) closeInCallback() {
 			in <- true
 			<-release
 			// The closer waits for this callback: once it is closing, calls are refused at entry.
-			_, nested = g.Eval("scenario", "identity")
-			for i := 0; i < 1e6 && !errors.Is(nested, polyglot.ErrClosed); i++ {
+			// Waited for unbounded: a yield from a callback lets the closer run.
+			for _, nested = g.Eval("scenario", "identity"); nested == nil; _, nested = g.Eval("scenario", "identity") {
 				runtime.Gosched()
-				_, nested = g.Eval("scenario", "identity")
 			}
 		})
 		res <- err
@@ -785,10 +786,101 @@ func (t *guestT) closeInCallback() {
 	t.check("Eval after the deferred close", errors.Is(err, polyglot.ErrClosed), err)
 }
 
+// closeDeep: Close while the owner is two levels deep (guest, Go, guest, Go):
+// Close waits until the owner is back at the guest's outermost level, every
+// Go defer runs, and no cancellation reaches Go code afterwards.
+func (t *guestT) closeDeep() {
+	g := t.guest(polyglot.Config{})
+	call := scenario(g, "call")
+	in, release := make(chan bool), make(chan bool)
+	outer, inner := 0, 0
+	res := make(chan error)
+	go func() {
+		_, err := call.Execute(func() {
+			defer func() { outer++ }()
+			call.Execute(func() {
+				defer func() { inner++ }()
+				in <- true
+				<-release
+			})
+		})
+		res <- err
+	}()
+	<-in
+	closed := make(chan error)
+	go func() { closed <- g.Close() }()
+	// Waited for, unbounded: the closer parked in Close.
+	buf := make([]byte, 1<<16)
+	for !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "[polyglot guest close]") {
+		runtime.Gosched()
+	}
+	release <- true
+	err := <-res
+	t.check("the owner's call around a close at depth 2", err == nil || errors.Is(err, polyglot.ErrClosed), err)
+	t.check("Close at depth 2", <-closed == nil, "error")
+	t.check("every Go defer ran", outer == 1 && inner == 1, fmt.Sprint(outer, inner))
+	// Go code goes on: no cancellation of the closed guest fires in it.
+	c := make(chan int, 1)
+	for i := 0; i < 100; i++ {
+		c <- i
+		runtime.Gosched()
+		<-c
+	}
+	_, err = call.Execute(func() {})
+	t.check("a call after the close", errors.Is(err, polyglot.ErrClosed), err)
+}
+
+// guestThreads: a thread the guest created (AllowThreads) calls Go: what it
+// hands over is that guest's, so it goes into no other guest, calls on it take
+// the guest's lock, and it is closed with the guest.
+func (t *guestT) guestThreads() {
+	g := t.guest(polyglot.Config{Allow: polyglot.AllowThreads, Options: map[string]string{"scenario.Threads": "multi"}})
+	other := t.guest(polyglot.Config{})
+	defer other.Close()
+	// The callback runs on a new goroutine while this one, the guest's owner, waits in the
+	// guest for the thread: it must not call into g itself (D4: it would wait for this one).
+	var own polyglot.Value
+	var into error
+	back, err := scenario(g, "thread-call").Execute(func(v polyglot.Value) polyglot.Value {
+		own = v
+		_, into = scenario(other, "identity").Execute(v)
+		return v
+	})
+	t.check("a guest thread's value into another guest", errors.Is(into, polyglot.ErrWrongGuest), into)
+	t.check("a guest thread's value back to its thread", err == nil && back.Same(own), fmt.Sprint(err, " ", back))
+	v, err := own.Execute(9)
+	n, err2 := polyglot.As[int](v)
+	t.check("a guest thread's value called from a goroutine", err == nil && err2 == nil && n == 9, fmt.Sprint(err, err2, n))
+	t.check("Close", g.Close() == nil, "error")
+	_, err = own.Execute(9)
+	t.check("a guest thread's value after Close", errors.Is(err, polyglot.ErrClosed), err)
+}
+
+// GuestExitFatal: a thread of a guest exits it while the goroutine that owns
+// the guest runs Go code nested inside it (here: a host call, then a park in
+// the callback). The exit would unwind those Go frames wherever they are, so
+// it ends the program: gc's process ends when C code exits inside a cgo
+// callback. latch is a host CountDownLatch: the guest's thread exits once the
+// callback opened it, so the goroutine is in Go code by then. Never returns.
+func GuestExitFatal(latch polyglot.Value) string {
+	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}, Allow: polyglot.AllowThreads,
+		Options: map[string]string{"scenario.Threads": "multi"}})
+	if err != nil {
+		return err.Error()
+	}
+	exit := scenario(g, "exit-thread")
+	_, err = scenario(g, "call").Execute(func() {
+		exit.Execute(5, latch)
+		latch.Invoke("countDown")
+		select {}
+	})
+	return fmt.Sprint("the call returned: ", err)
+}
+
 // contention: one goroutine at a time in a guest (D4). A goroutine that calls
 // while another is in it waits in Go, and many callers never see the
 // single-threaded guest refuse a thread.
-func (t *guestT) contention() {
+func (t *guestT) contention(seed uint64) {
 	g := t.guest(polyglot.Config{})
 	defer g.Close()
 	call, id := scenario(g, "call"), scenario(g, "identity")
@@ -803,25 +895,42 @@ func (t *guestT) contention() {
 		_, err := id.Execute(1)
 		waited <- err
 	}()
+	// Waited for, unbounded: the waiter's park in Go, named in its stack header.
 	buf := make([]byte, 1<<16)
-	seen := false
-	for i := 0; i < 1e6 && !seen; i++ {
-		seen = strings.Contains(string(buf[:runtime.Stack(buf, true)]), "[polyglot guest]")
+	for !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "[polyglot guest]") {
 		runtime.Gosched()
 	}
-	t.check("a second caller waits in Go", seen, "no goroutine in [polyglot guest]")
 	release <- true
 	t.check("the owner", <-done == nil, "error")
 	t.check("the waiter", <-waited == nil, "error")
+	// Many goroutines, each call at a random depth: a call into the guest whose callback calls
+	// it again (the owner's re-entry) up to three levels deep (seeded).
 	const workers, calls = 8, 50
+	var nest func(depth, n int) (int, error)
+	nest = func(depth, n int) (int, error) {
+		if depth == 0 {
+			v, err := id.Execute(n)
+			if err != nil {
+				return 0, err
+			}
+			return polyglot.As[int](v)
+		}
+		var got int
+		var err error
+		_, err2 := call.Execute(func() { got, err = nest(depth-1, n) })
+		if err2 != nil {
+			return 0, err2
+		}
+		return got, err
+	}
 	errs := make(chan string, workers)
 	for w := 0; w < workers; w++ {
 		go func() {
+			r := rand.New(rand.NewPCG(seed, uint64(w)))
 			for i := 0; i < calls; i++ {
-				v, err := id.Execute(w*1000 + i)
-				n, err2 := polyglot.As[int](v)
-				if err != nil || err2 != nil || n != w*1000+i {
-					errs <- fmt.Sprint(err, err2, n)
+				n, err := nest(r.IntN(4), w*1000+i)
+				if err != nil || n != w*1000+i {
+					errs <- fmt.Sprintf("worker %d call %d (seed %d): %v %v", w, i, seed, n, err)
 					return
 				}
 			}
@@ -861,6 +970,16 @@ func (t *guestT) exits() {
 		panic("after")
 	}()
 	t.check("panics after an exit", r == "after", r)
+	// A thread of the guest exits it while no Go code is nested inside: the guest's calls are
+	// ErrClosed from then on (the exit is noticed at the next call, or unwinds the one under way).
+	g = t.guest(polyglot.Config{Allow: polyglot.AllowThreads, Options: map[string]string{"scenario.Threads": "multi"}})
+	id := scenario(g, "identity")
+	_, err = scenario(g, "exit-thread").Execute(6)
+	for err == nil { // waited for, unbounded: the thread's exit
+		runtime.Gosched()
+		_, err = id.Execute(1)
+	}
+	t.check("an exit by a guest's thread", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 6"), err)
 }
 
 // GuestSays writes a line before and after a guest's line s, and leaves the

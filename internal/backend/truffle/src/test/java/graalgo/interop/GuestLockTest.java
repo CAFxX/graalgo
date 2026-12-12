@@ -85,10 +85,23 @@ public final class GuestLockTest {
         }
     }
 
+    /** A party handed the lock that has not returned from its park yet: it owns the guest. */
+    private static boolean handedOver(Party p) {
+        return p.lockWait != null && p.lockWait.granted;
+    }
+
+    /**
+     * Whether {@code o}, the owner, runs no Go code nested inside the guest: one bracket deep in
+     * the guest's frames, or handed the lock and about to enter at its outermost level.
+     */
+    private static boolean atOuterFrames(Party o) {
+        return (o.levels.size() == 1 && !o.inCallback.get(0)) || (o.levels.isEmpty() && handedOver(o));
+    }
+
     private Party owner() {
         Party o = null;
         for (Party p : parties) {
-            if (!p.levels.isEmpty()) {
+            if (!p.levels.isEmpty() || handedOver(p)) {
                 check(o == null, "two parties hold brackets: " + o + " and " + p);
                 o = p;
             }
@@ -97,11 +110,36 @@ public final class GuestLockTest {
         return o;
     }
 
-    /** Applies a step's wake list: each waiter exactly once. */
+    /**
+     * Waiters woken whose parties have not resumed yet. A real wake (an unpark) and the woken
+     * goroutine's return from its park are apart in time: other steps — closes, exits, the run's
+     * end, releases — run in between, so a party resumes at a later random step of its own.
+     */
+    private final List<GuestLock.Waiter> pending = new ArrayList<>();
+
+    /** Applies a step's wake list: each waiter exactly once; each resumes later ({@link #resume}). */
     private void wake(List<GuestLock.Waiter> wake) {
         for (GuestLock.Waiter w : wake) {
             check(woken.add(w), "a waiter of " + w.party + " woken twice");
             check(w.woken, "a waiter in the wake list is not marked woken");
+            pending.add(w);
+        }
+    }
+
+    /** The woken party of {@code p}'s waiter returns from its park, or null if it has none pending. */
+    private GuestLock.Waiter pendingOf(Party p) {
+        for (GuestLock.Waiter w : pending) {
+            if (w.party == p) {
+                return w;
+            }
+        }
+        return null;
+    }
+
+    /** {@code w}'s party returns from its park and acts on what the protocol says. */
+    private void resume(GuestLock.Waiter w) {
+        pending.remove(w);
+        {
             Party p = (Party) w.party;
             if (p.lockWait == w) {
                 p.lockWait = null;
@@ -113,6 +151,9 @@ public final class GuestLockTest {
                     p.levels.add(p.lockLevel);
                     p.inCallback.add(false);
                 } else {
+                    if (w.granted) {
+                        saw("handoff to a guest closed meanwhile given back");
+                    }
                     queue.remove(p);
                     check(lock.state() != GuestLock.OPEN, p + " woken without the lock while the guest is open");
                 }
@@ -120,6 +161,9 @@ public final class GuestLockTest {
                 p.closeWait = null;
                 p.closing = lock.mayClose(w);
                 check(!p.closing || lock.state() == GuestLock.CLOSING, p + " closes a guest that is not closing");
+                if (!p.closing && lock.state() == GuestLock.CLOSED) {
+                    saw("close woken after another closed it");
+                }
             } else {
                 check(false, "a wake of " + p + ", which does not wait on it");
             }
@@ -149,8 +193,16 @@ public final class GuestLockTest {
     /** One random step of a random party that can act. */
     private void step() {
         steps++;
+        if (lock.state() != GuestLock.CLOSED && rnd.nextInt(60) == 0) {
+            end(rnd.nextBoolean()); // the guest's exit or the run's end, whatever the parties are doing
+            return;
+        }
         Party p = parties[rnd.nextInt(PARTIES)];
         if (p.lockWait != null || p.closeWait != null) {
+            GuestLock.Waiter w = pendingOf(p);
+            if (w != null && rnd.nextBoolean()) {
+                resume(w); // woken earlier: it returns from its park now
+            }
             return; // parked: only a wake moves it
         }
         if (p.awaitingClosed) {
@@ -264,7 +316,7 @@ public final class GuestLockTest {
         int stateBefore = lock.state();
         boolean wasOwner = lock.owner() == p;
         Party owner = owner();
-        boolean ownerAtOuterFrames = owner != null && owner.levels.size() == 1 && !owner.inCallback.get(0);
+        boolean ownerAtOuterFrames = owner != null && atOuterFrames(owner);
         List<GuestLock.Waiter> w = list();
         int d = lock.close(me, w);
         switch (d) {
@@ -292,7 +344,8 @@ public final class GuestLockTest {
             }
         }
         wake(w); // the lock waiters, flushed when the guest started closing
-        check(lock.state() == GuestLock.OPEN || queue.isEmpty(), "lock waiters left queued on a closing guest: " + queue);
+        check(lock.state() == GuestLock.OPEN || queue.stream().allMatch(q -> q.lockWait.woken),
+                "lock waiters left unwoken on a closing guest: " + queue);
     }
 
     /** The closer's close: the owner, cancelled if inside, leaves its one bracket; then closed. */
@@ -300,10 +353,14 @@ public final class GuestLockTest {
         p.closing = false;
         Party owner = owner();
         if (owner != null && lock.state() == GuestLock.CLOSING) {
-            check(owner.levels.size() == 1 && !owner.inCallback.get(0), "a cancellation reaches Go frames of " + owner);
+            check(atOuterFrames(owner), "a cancellation reaches Go frames of " + owner);
             check(lock.cancelIssued(), "the closer cancels without having decided to");
-            exitBracket(owner); // Truffle's cancellation unwinds its guest frames to its bracket
-            check(owner.awaitingClosed || lock.state() == GuestLock.CLOSED, "the cancelled owner returns before the close");
+            if (!owner.levels.isEmpty()) {
+                exitBracket(owner); // Truffle's cancellation unwinds its guest frames to its bracket
+                check(owner.awaitingClosed || lock.state() == GuestLock.CLOSED, "the cancelled owner returns before the close");
+            } else {
+                saw("close cancels an owner handed the lock"); // it finds the guest closed when it resumes
+            }
         }
         if (lock.state() != GuestLock.CLOSED) {
             List<GuestLock.Waiter> w = list();
@@ -317,6 +374,9 @@ public final class GuestLockTest {
         List<GuestLock.Waiter> w = list();
         saw(exit ? "exit" : "run end");
         if (exit) {
+            Party owner = owner();
+            saw(owner == null ? "exit with nobody inside" : atOuterFrames(owner) ? "exit with the owner in the guest's frames"
+                    : "exit with Go frames nested");
             lock.exited(7, w);
             check(lock.exitStatus() == 7, "the exit status");
         } else {
@@ -329,7 +389,10 @@ public final class GuestLockTest {
     /** Everyone unwinds: callbacks return, brackets end, closers close; nobody may stay parked. */
     private void drain() {
         for (int round = 0; round < 100; round++) {
-            boolean moved = false;
+            boolean moved = !pending.isEmpty();
+            while (!pending.isEmpty()) {
+                resume(pending.get(rnd.nextInt(pending.size())));
+            }
             for (Party p : parties) {
                 if (p.closing) {
                     closeNow(p);
@@ -377,7 +440,10 @@ public final class GuestLockTest {
         System.err.println("GuestLockTest: 2000 runs, seeds " + base + "..+1999: " + SEEN);
         for (String outcome : new String[] {"handoff", "refused at entry", "lock wait", "callback refused",
                 "cancel on the callback's return", "busy", "close idle", "close cancels the owner",
-                "close waits for Go frames", "close waits for another close", "cancelled owner waits", "exit", "run end"}) {
+                "close waits for Go frames", "close waits for another close", "cancelled owner waits", "exit", "run end",
+                "close cancels an owner handed the lock", "close woken after another closed it",
+                "exit with nobody inside", "exit with the owner in the guest's frames", "exit with Go frames nested",
+                "handoff to a guest closed meanwhile given back"}) {
             if (!SEEN.containsKey(outcome)) {
                 throw new AssertionError("guest lock: the walk never reached '" + outcome + "' (seed " + base + "): " + SEEN);
             }

@@ -1,6 +1,7 @@
 package graalgo.launcher;
 
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Supplier;
 import org.graalvm.polyglot.Context;
@@ -180,6 +181,7 @@ final class PolyglotProbe {
                 check(graalgo.scenario.ScenarioLanguage.live() == 0, () -> "a guest outlived its Go context (" + mode + ")");
                 String out = streams.toString(StandardCharsets.UTF_8);
                 check(out.equals("go before\nfrom the guest\ngo after\n"), () -> "the streams (" + mode + "): " + out);
+                guestExitFatal(source, exe, mode);
             }
         } finally {
             graalgo.scenario.ScenarioLanguage.HOOKS.remove("blocked");
@@ -190,5 +192,34 @@ final class PolyglotProbe {
             }
         }
         return checks;
+    }
+
+    /**
+     * A guest's thread exits the guest while its owner is parked in a Go callback
+     * ({@code GuestExitFatal}): the Go program dies of it (exit status 2, gc's {@code fatal error}
+     * line on the runtime's report stream), and the guest closes with the context.
+     */
+    private static void guestExitFatal(Source source, String exe, String mode) {
+        java.io.PrintStream err = System.err;
+        ByteArrayOutputStream report = new ByteArrayOutputStream();
+        int status = -1;
+        String result = null;
+        System.setErr(new java.io.PrintStream(report, true, StandardCharsets.UTF_8));
+        try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
+                .option("go.RunMain", "false").option("go.GoroutineThreads", mode).allowHostAccess(HostAccess.ALL)
+                .out(OutputStream.nullOutputStream()).err(OutputStream.nullOutputStream()).build()) {
+            result = c.eval(source).getMember("main").getMember("GuestExitFatal").execute(new java.util.concurrent.CountDownLatch(1)).asString();
+        } catch (PolyglotException e) {
+            status = e.isExit() ? e.getExitStatus() : -2;
+        } finally {
+            System.setErr(err);
+        }
+        String text = report.toString(StandardCharsets.UTF_8);
+        int got = status;
+        String returned = result;
+        check(got == 2 && text.contains("fatal error: a guest exited while Go code it called was running"),
+                () -> "a guest's exit under a parked callback (" + mode + "): status " + got + ", returned " + returned
+                        + ", report:\n" + text);
+        check(graalgo.scenario.ScenarioLanguage.live() == 0, () -> "the exited guest outlived its Go context (" + mode + ")");
     }
 }

@@ -45,6 +45,11 @@ import org.graalvm.options.OptionStability;
  *   <li>{@code grants}: the context's effective grants, {@code "io=B threads=B process=B native=B
  *       host=B"};
  *   <li>{@code thread}: starts and joins a thread of its context: {@code "ok"}, or the refusal;
+ *   <li>{@code thread-call f}: on a new thread of its context, calls {@code f(o)} with {@code o} a
+ *       new {@code object} of its own; returns what {@code f} returned, after joining the thread;
+ *   <li>{@code exit-thread code [latch]}: starts a thread of its context that exits it with
+ *       {@code code} (once the host {@code CountDownLatch} opens, if given), and returns at once
+ *       (the exit reaches this thread wherever it is then);
  *   <li>{@code hostclass name}: looks a host class up: {@code "ok"}, or the refusal;
  *   <li>{@code print s} / {@code eprint s}: writes {@code s} to the context's out / err;
  *   <li>{@code object}: a new executable (an identity) of its own;
@@ -309,6 +314,18 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
                             + env.isHostLookupAllowed();
                 case "thread":
                     return thread(state.env);
+                case "thread-call":
+                    return threadCall(lib, state.env, arg(a, 0));
+                case "exit-thread":
+                    int code = (int) number(lib, arg(a, 0), 1);
+                    Object gate = a.length > 1 && state.env.isHostObject(a[1]) ? state.env.asHostObject(a[1]) : null;
+                    state.env.newTruffleThreadBuilder(() -> {
+                        if (gate instanceof CountDownLatch l) {
+                            TruffleSafepoint.setBlockedThreadInterruptible(null, CountDownLatch::await, l);
+                        }
+                        state.env.getContext().closeExited(null, code);
+                    }).build().start();
+                    return "started";
                 case "hostclass":
                     try {
                         state.env.lookupHostSymbol(text(lib, arg(a, 0), ""));
@@ -358,6 +375,22 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
             } catch (IllegalStateException | SecurityException e) {
                 return "refused: " + e.getMessage();
             }
+        }
+
+        private Object threadCall(InteropLibrary lib, Env env, Object f) {
+            Object own = new ScenarioFn("identity", new ScenarioRoot(getLanguage(ScenarioLanguage.class), "identity")
+                    .getCallTarget());
+            Object[] result = new Object[1];
+            Thread t = env.newTruffleThreadBuilder(() -> {
+                try {
+                    result[0] = lib.execute(f, own);
+                } catch (InteropException | AbstractTruffleException e) {
+                    result[0] = "error: " + e.getMessage();
+                }
+            }).build();
+            t.start();
+            TruffleSafepoint.setBlockedThreadInterruptible(this, Thread::join, t);
+            return result[0];
         }
 
         private static Object arg(Object[] a, int i) {

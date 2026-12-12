@@ -551,7 +551,13 @@ public final class GoContext {
                 throw graalgo.interop.Guest.closing();
             }
             sched.leaveForeign();
-            T r = body.apply(p);
+            T r;
+            try {
+                r = body.apply(p);
+            } catch (RuntimeException | Error e) {
+                graalgo.interop.Foreign.callbackUnwound(sched, g, e);
+                throw e;
+            }
             sched.returnToForeign();
             graalgo.interop.Guest.callbackReturned(g, level);
             return r;
@@ -609,12 +615,15 @@ public final class GoContext {
             // cancellation, which reaches every thread in the context — but a Go thread may have
             // ended the run before this thread's own action arrived: it is awaited, Truffle-blocked
             // and bounded. A call that began after the end is refused.
-            if (spawned) {
-                TruffleSafepoint.setBlockedThreadInterruptible(location,
-                        l -> l.await(OWN_EVENT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS),
-                        new java.util.concurrent.CountDownLatch(1));
+            // A thread without its Truffle state (BUG-0430) gets no action: the error is its answer.
+            if (safepointsServe()) {
+                if (spawned) {
+                    TruffleSafepoint.setBlockedThreadInterruptible(location,
+                            l -> l.await(OWN_EVENT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS),
+                            new java.util.concurrent.CountDownLatch(1));
+                }
+                TruffleSafepoint.poll(location);
             }
-            TruffleSafepoint.poll(location);
             throw new IllegalStateException("the Go " + (library ? "library's" : "program's") + " run was "
                     + (sched.interrupted() ? "interrupted (Context.interrupt)" : "ended by its context's cancellation")
                     + ": its goroutines are stopped; close the context");

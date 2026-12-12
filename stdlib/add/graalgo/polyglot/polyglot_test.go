@@ -382,3 +382,14 @@ func TestNewGuestRefusals(t *testing.T) {
 		}
 	}
 }
+
+// TestZeroGuest: a Guest NewGuest did not make has no context, as a closed one.
+func TestZeroGuest(t *testing.T) {
+	var g polyglot.Guest
+	if _, err := g.Eval("js", "1"); !errors.Is(err, polyglot.ErrClosed) || !strings.HasPrefix(err.Error(), "polyglot: Eval: ") {
+		t.Errorf("Eval of a zero Guest: %v", err)
+	}
+	if err := g.Close(); !errors.Is(err, polyglot.ErrClosed) || !strings.HasPrefix(err.Error(), "polyglot: Close: ") {
+		t.Errorf("Close of a zero Guest: %v", err)
+	}
+}

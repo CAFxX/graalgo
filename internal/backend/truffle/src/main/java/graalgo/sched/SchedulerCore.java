@@ -549,6 +549,19 @@ public final class SchedulerCore {
         return true;
     }
 
+    /**
+     * A fatal error that a thread outside the program's goroutines finds (gc's {@code throw}
+     * from the runtime): {@code fatal error: text}, reported once, exit status 2; every
+     * goroutine freezes at its next safepoint.
+     */
+    public void fatalError(String text) {
+        crashCount.incrementAndGet();
+        if (claimFatalReport()) {
+            report("fatal error: " + text + "\n", "");
+            requestExit(2);
+        }
+    }
+
     /** Starts the timer heap. */
     public void start() {
         timerHeap.start();

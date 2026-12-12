@@ -351,7 +351,13 @@ runs; gc reaches roughly three times deeper. Deviations and costs:
   of that guest, the Go frames between the exit and the outermost call into
   the guest unwind as an exit unwinds them: their `defer`s do not run, and a
   lock they held stays held. The outermost caller gets `ErrClosed` and goes
-  on (ADR-0026 §5 row 2c).
+  on (ADR-0026 §5 row 2c). An exit by another thread of the guest
+  (`AllowThreads`) while its caller runs Go code inside it is Go's fatal
+  error instead: it would unwind that code wherever it is.
+- **A guest's value laundered through a host object** (stored by the guest
+  in a Java collection Go passed it, read back by Go) is owned by nobody, so
+  calls on it take no guest lock and fail fatally once the guest closed
+  (BUG-0440).
 - **`Close` waits for Go code.** `Close` of a guest whose caller is in a Go
   callback waits until the callback returns to the guest (a cancellation
   must not reach Go frames); a callback that never returns makes `Close`
