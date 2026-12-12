@@ -34,6 +34,7 @@ public final class Runner {
         TESTS.add(graalgo.go.runtime.EnvironTest.class);
         TESTS.add(graalgo.go.nodes.KeyOpsTest.class);
         TESTS.add(graalgo.go.nodes.EntryPollTest.class);
+        TESTS.add(graalgo.go.nodes.WideLoadTest.class);
         TESTS.add(graalgo.go.nodes.StackBoundTest.class);
         TESTS.add(graalgo.go.nodes.FrameEnvTest.class);
         TESTS.add(graalgo.go.nodes.SourcesTest.class);

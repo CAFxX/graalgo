@@ -3,6 +3,7 @@ package graalgo.go.nodes;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.VirtualFrame;
+import com.oracle.truffle.api.memory.ByteArraySupport;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.profiles.BranchProfile;
 import graalgo.go.nodes.Mem.Loc;
@@ -71,6 +72,72 @@ public final class Data {
                 throw Panics.index(this, i, str.len, signed);
             }
             return str.b[str.off + (int) i] & 0xFF;
+        }
+    }
+
+    /**
+     * {@code n} (2, 4 or 8) consecutive bytes from index {@code k0} of a byte slice or string, as
+     * one little- or big-endian unsigned integer: the combined form of an OR of shifted byte loads
+     * (load combining, as gc's rewrite rules do: {@code encoding/binary}'s and
+     * {@code internal/byteorder}'s {@code Uint16/32/64}). When the operand holds all {@code n}
+     * bytes it is one array read; otherwise {@code fallback}, the operation as written, runs and
+     * panics as it would (the first index out of range, in evaluation order). The operand is a
+     * local read, so evaluating it again in the fallback is unobservable.
+     */
+    public static final class WideLoad extends I64 {
+        private static final ByteArraySupport LE = ByteArraySupport.littleEndian();
+        private static final ByteArraySupport BE = ByteArraySupport.bigEndian();
+
+        @Child private Expr x;
+        @Child private I64 fallback;
+        private final boolean string;
+        private final int k0;
+        private final int n;
+        private final boolean bigEndian;
+        private final BranchProfile partial = BranchProfile.create();
+
+        public WideLoad(Expr x, boolean string, int k0, int n, boolean bigEndian, I64 fallback) {
+            if (n != 2 && n != 4 && n != 8 || k0 < 0 || k0 > Integer.MAX_VALUE - n) {
+                throw new IllegalArgumentException("wide load of " + n + " bytes at " + k0);
+            }
+            this.x = x;
+            this.string = string;
+            this.k0 = k0;
+            this.n = n;
+            this.bigEndian = bigEndian;
+            this.fallback = fallback;
+        }
+
+        @Override
+        public long executeLong(VirtualFrame frame) {
+            Object v = x.executeGeneric(frame);
+            byte[] a;
+            int off;
+            int len;
+            if (string) {
+                Str s = (Str) v;
+                a = s.b;
+                off = s.off;
+                len = s.len;
+            } else {
+                Slice s = (Slice) v;
+                Flat base = s.base();
+                // A slice of a length and no storage (an unsafe header) keeps the slow path's error.
+                a = base == null ? null : base.bytes;
+                off = s.byt();
+                len = base == null ? 0 : s.len();
+            }
+            if (len < k0 + n) {
+                partial.enter();
+                return fallback.executeLong(frame);
+            }
+            ByteArraySupport order = bigEndian ? BE : LE;
+            int at = off + k0;
+            return switch (n) {
+                case 2 -> order.getShort(a, at) & 0xFFFFL;
+                case 4 -> order.getInt(a, at) & 0xFFFFFFFFL;
+                default -> order.getLong(a, at);
+            };
         }
     }
 

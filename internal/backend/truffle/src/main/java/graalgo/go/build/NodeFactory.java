@@ -166,6 +166,11 @@ public final class NodeFactory {
      * {@link #iterationRefs}), to measure what it costs and to show it is unobservable.
      */
     private static final boolean KEEP_DEAD_SLOTS = Boolean.getBoolean("graalgo.go.keepDeadSlots");
+    /**
+     * {@code graalgo.go.noWideLoads}: no load combining ({@link #wideLoad}), to measure it and to
+     * plant the regression test/jit/run_pe_guard.sh must catch.
+     */
+    private static final boolean NO_WIDE_LOADS = Boolean.getBoolean("graalgo.go.noWideLoads");
     private boolean inThunk;
     /** Nesting depth of range-over-func bodies being built (their defers and recover differ). */
     private int rangeFuncDepth;
@@ -1404,9 +1409,12 @@ public final class NodeFactory {
                 throw new IllegalStateException("_ used as a value");
             case Gir.Expr.Unary u:
                 return unary(u);
-            case Gir.Expr.Binary b:
-                return binary(b.op(), ty(b.x()), ty(b.y()), b.x(), b.y(), () -> expr(b.x()), () -> expr(b.y()),
-                        ty(b.type()));
+            case Gir.Expr.Binary b: {
+                Expr wide = wideLoad(b);
+                return wide != null ? wide
+                        : binary(b.op(), ty(b.x()), ty(b.y()), b.x(), b.y(), () -> expr(b.x()), () -> expr(b.y()),
+                                ty(b.type()));
+            }
             case Gir.Expr.Deref d:
                 aux();
                 return load(ty(d.type()), new Mem.PtrLoc(asRef(expr(d.x())), ty(d.x()).u().elem, 0, 0, 0, aux));
@@ -1523,6 +1531,90 @@ public final class NodeFactory {
                 }
                 return new Arith.NegC(x);
         }
+    }
+
+    /**
+     * Load combining (gc's generic rewrite rules do the same): an OR of the bytes
+     * {@code x[k0..k0+n)} of one byte-slice or string local, each converted to the result type
+     * and shifted by a constant into little- or big-endian position, with n 2, 4 or 8, is one
+     * n-byte read ({@link Data.WideLoad}) instead of n bounds-checked loads, shifts and ORs.
+     * This is the shape of {@code encoding/binary}'s and {@code internal/byteorder}'s
+     * {@code Uint16/32/64}, which hashes, ciphers, compressors and protocol decoders call per word.
+     * Null when {@code b} is not such an OR.
+     */
+    private Expr wideLoad(Gir.Expr.Binary b) {
+        GoType t = ty(b.type()).u();
+        if (b.op() != Gir.BinOp.OR || !t.isInteger() || NO_WIDE_LOADS) {
+            return null;
+        }
+        List<Gir.Expr> terms = new ArrayList<>();
+        orTerms(b, t, terms);
+        int n = terms.size();
+        if (n != 2 && n != 4 && n != 8 || t.gcSize() < n) {
+            return null;
+        }
+        int local = -1;
+        boolean string = false;
+        long[] at = new long[n];
+        long[] shift = new long[n];
+        for (int i = 0; i < n; i++) {
+            Gir.Expr x = terms.get(i);
+            if (x instanceof Gir.Expr.Binary s && s.op() == Gir.BinOp.SHL) {
+                Long c = intConst(s.y());
+                if (c == null) {
+                    return null;
+                }
+                shift[i] = c;
+                x = s.x();
+            }
+            if (!(x instanceof Gir.Expr.Convert cv) || ty(cv.type()).u().kind != t.kind
+                    || !(cv.x() instanceof Gir.Expr.Index ix) || ix.commaOk()
+                    || ty(ix.type()).u().kind != GoType.UINT8 || !(ix.x() instanceof Gir.Expr.Local l)) {
+                return null;
+            }
+            int kind = ty(l).u().kind;
+            Long k = intConst(ix.index());
+            if (k == null || kind != GoType.SLICE && kind != GoType.STRING || local >= 0 && l.local() != local) {
+                return null;
+            }
+            local = l.local();
+            string = kind == GoType.STRING;
+            at[i] = k;
+        }
+        long k0 = Arrays.stream(at).min().getAsLong();
+        boolean little = true;
+        boolean big = true;
+        long seen = 0;
+        for (int i = 0; i < n; i++) {
+            long d = at[i] - k0;
+            if (d >= n || (seen & (1L << d)) != 0) {
+                return null;
+            }
+            seen |= 1L << d;
+            little &= shift[i] == 8 * d;
+            big &= shift[i] == 8 * (n - 1 - d);
+        }
+        if (!little && !big || k0 > Integer.MAX_VALUE - n) {
+            return null;
+        }
+        I64 fallback = asI64(binary(b.op(), ty(b.x()), ty(b.y()), b.x(), b.y(), () -> expr(b.x()), () -> expr(b.y()),
+                ty(b.type())));
+        return wrap(t, new Data.WideLoad(readLocal(local), string, (int) k0, n, !little, fallback));
+    }
+
+    /** The operands of a tree of ORs of type {@code t}, left to right. */
+    private void orTerms(Gir.Expr e, GoType t, List<Gir.Expr> out) {
+        if (e instanceof Gir.Expr.Binary b && b.op() == Gir.BinOp.OR && ty(b.type()).u().kind == t.kind) {
+            orTerms(b.x(), t, out);
+            orTerms(b.y(), t, out);
+        } else {
+            out.add(e);
+        }
+    }
+
+    /** The value of an integer constant expression, or null. */
+    private Long intConst(Gir.Expr e) {
+        return e instanceof Gir.Expr.Const c && pkg.constant(ty(c.type()), c.value()) instanceof Long v ? v : null;
     }
 
     /**

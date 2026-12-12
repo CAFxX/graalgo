@@ -6,6 +6,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"runtime"
 	"strings"
@@ -289,6 +290,60 @@ func guardMap(n int) int {
 	return len(m) + m[7]
 }
 
+// guardWide: words read as encoding/binary reads them, an OR of shifted byte
+// loads that load combining turns into one read (performance.md §8.12).
+func guardWide(b []byte) uint64 {
+	var s uint64
+	for i := 0; i+8 <= len(b); i += 8 {
+		w := b[i:]
+		s += binary.LittleEndian.Uint64(w) ^ binary.BigEndian.Uint64(w)
+	}
+	return s
+}
+
+type step struct{ op, next, a, b int }
+
+type ab struct{ a, b int }
+
+// guardGoto: a goto loop in regexp's backtracker shape holding a pointer into
+// a slice and a struct value per pass; the jump clears them (§8.12).
+func guardGoto(prog []step, n int) int {
+	pc, steps, acc := 0, 0, 0
+Next:
+	in := &prog[pc]
+	v := ab{in.a, in.b}
+	steps++
+	switch in.op {
+	case 0:
+		acc += v.a
+		pc = in.next
+		if steps < n {
+			goto Next
+		}
+	default:
+		acc -= v.b
+		pc = in.next
+		if steps < n {
+			goto Next
+		}
+	}
+	return acc
+}
+
+// guardCont: a loop body's pointer and struct value left by continue (§8.12).
+func guardCont(ps []particle) int {
+	e := 0
+	for i := range ps {
+		p := &ps[i]
+		v := vec3{p.pos.x, p.vel.y, i}
+		if v.z&3 == 1 {
+			continue
+		}
+		e += v.x + v.y
+	}
+	return e
+}
+
 // guardDefer: defer on a hot path.
 func guardDefer(x int) (r int) {
 	defer func() { r += x }()
@@ -373,6 +428,11 @@ func main() {
 		parts[i] = particle{vec3{i, -i, 2 * i}, vec3{1, i & 3, -1}}
 	}
 	total := 0
+	wideBuf := make([]byte, 256)
+	for i := range wideBuf {
+		wideBuf[i] = byte(i*29 + 3)
+	}
+	prog := []step{{0, 1, 3, 4}, {1, 2, 5, 6}, {0, 3, 7, 1}, {1, 0, 2, 9}}
 	vals := make([]int64, 16)
 	for i := range vals {
 		vals[i] = int64(i * i)
@@ -395,10 +455,15 @@ func main() {
 		total += int(guardUnsafe(vals, many))
 		total += guardGlobals()
 		total += guardWhile(round % 2100)
+		total += int(guardWide(wideBuf))
+		total += guardGoto(prog, 64)
+		total += guardCont(parts)
 	}
 	fmt.Println(total)
 	vals4k, ptrs := make([]particle, 4096), make([]particle, 256)
 	report("guardValues", func() { guardValues(vals4k) }, len(vals4k))
 	report("guardPtrs", func() { guardPtrs(ptrs) }, len(ptrs))
 	report("guardIface8", func() { guardIface8(shapes8) }, len(shapes8))
+	report("guardGoto", func() { guardGoto(prog, 1024) }, 1024)
+	report("guardCont", func() { guardCont(vals4k) }, len(vals4k))
 }
