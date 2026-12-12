@@ -1599,7 +1599,7 @@ public final class NodeFactory {
         }
         I64 fallback = asI64(binary(b.op(), ty(b.x()), ty(b.y()), b.x(), b.y(), () -> expr(b.x()), () -> expr(b.y()),
                 ty(b.type())));
-        return wrap(t, new Data.WideLoad(readLocal(local), string, (int) k0, n, !little, fallback));
+        return wrap(t, Data.WideLoad.of(readLocal(local), string, (int) k0, n, !little, fallback));
     }
 
     /** The operands of a tree of ORs of type {@code t}, left to right. */

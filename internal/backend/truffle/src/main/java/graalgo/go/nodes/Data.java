@@ -82,34 +82,45 @@ public final class Data {
      * {@code internal/byteorder}'s {@code Uint16/32/64}). When the operand holds all {@code n}
      * bytes it is one array read; otherwise {@code fallback}, the operation as written, runs and
      * panics as it would (the first index out of range, in evaluation order). The operand is a
-     * local read, so evaluating it again in the fallback is unobservable.
+     * local read, so evaluating it again in the fallback is unobservable. {@link #of} picks the
+     * class of the width.
      */
-    public static final class WideLoad extends I64 {
-        private static final ByteArraySupport LE = ByteArraySupport.littleEndian();
-        private static final ByteArraySupport BE = ByteArraySupport.bigEndian();
-
+    public abstract static sealed class WideLoad extends I64 {
         @Child private Expr x;
         @Child private I64 fallback;
         private final boolean string;
         private final int k0;
         private final int n;
-        private final boolean bigEndian;
+        private final ByteArraySupport order;
         private final BranchProfile partial = BranchProfile.create();
 
-        public WideLoad(Expr x, boolean string, int k0, int n, boolean bigEndian, I64 fallback) {
-            if (n != 2 && n != 4 && n != 8 || k0 < 0 || k0 > Integer.MAX_VALUE - n) {
+        private WideLoad(Expr x, boolean string, int k0, int n, boolean bigEndian, I64 fallback) {
+            if (k0 < 0 || k0 > Integer.MAX_VALUE - n) {
                 throw new IllegalArgumentException("wide load of " + n + " bytes at " + k0);
             }
             this.x = x;
             this.string = string;
             this.k0 = k0;
             this.n = n;
-            this.bigEndian = bigEndian;
+            this.order = bigEndian ? ByteArraySupport.bigEndian() : ByteArraySupport.littleEndian();
             this.fallback = fallback;
         }
 
+        /** The load of {@code n} (2, 4 or 8) bytes from index {@code k0}. */
+        public static WideLoad of(Expr x, boolean string, int k0, int n, boolean bigEndian, I64 fallback) {
+            return switch (n) {
+                case 2 -> new Load16(x, string, k0, bigEndian, fallback);
+                case 4 -> new Load32(x, string, k0, bigEndian, fallback);
+                case 8 -> new Load64(x, string, k0, bigEndian, fallback);
+                default -> throw new IllegalArgumentException("wide load of " + n + " bytes at " + k0);
+            };
+        }
+
+        /** The {@code n} bytes at {@code a[at]}, zero-extended. */
+        abstract long read(ByteArraySupport bytes, byte[] a, int at);
+
         @Override
-        public long executeLong(VirtualFrame frame) {
+        public final long executeLong(VirtualFrame frame) {
             Object v = x.executeGeneric(frame);
             byte[] a;
             int off;
@@ -131,13 +142,40 @@ public final class Data {
                 partial.enter();
                 return fallback.executeLong(frame);
             }
-            ByteArraySupport order = bigEndian ? BE : LE;
-            int at = off + k0;
-            return switch (n) {
-                case 2 -> order.getShort(a, at) & 0xFFFFL;
-                case 4 -> order.getInt(a, at) & 0xFFFFFFFFL;
-                default -> order.getLong(a, at);
-            };
+            return read(order, a, off + k0);
+        }
+
+        static final class Load16 extends WideLoad {
+            Load16(Expr x, boolean string, int k0, boolean bigEndian, I64 fallback) {
+                super(x, string, k0, 2, bigEndian, fallback);
+            }
+
+            @Override
+            long read(ByteArraySupport bytes, byte[] a, int at) {
+                return bytes.getShort(a, at) & 0xFFFFL;
+            }
+        }
+
+        static final class Load32 extends WideLoad {
+            Load32(Expr x, boolean string, int k0, boolean bigEndian, I64 fallback) {
+                super(x, string, k0, 4, bigEndian, fallback);
+            }
+
+            @Override
+            long read(ByteArraySupport bytes, byte[] a, int at) {
+                return bytes.getInt(a, at) & 0xFFFFFFFFL;
+            }
+        }
+
+        static final class Load64 extends WideLoad {
+            Load64(Expr x, boolean string, int k0, boolean bigEndian, I64 fallback) {
+                super(x, string, k0, 8, bigEndian, fallback);
+            }
+
+            @Override
+            long read(ByteArraySupport bytes, byte[] a, int at) {
+                return bytes.getLong(a, at);
+            }
         }
     }
 

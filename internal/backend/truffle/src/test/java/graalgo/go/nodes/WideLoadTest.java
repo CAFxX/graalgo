@@ -61,7 +61,7 @@ public final class WideLoadTest {
             Object operand = string ? new Str(a, off, len)
                     : new Slice(new Flat(null, Flat.NO_PRIMS, Flat.NO_REFS, a), 0, 0, off, len, a.length - off);
             Fallback fb = new Fallback();
-            long got = new Data.WideLoad(new N.ConstRef(operand), string, k0, n, big, fb).executeLong(null);
+            long got = Data.WideLoad.of(new N.ConstRef(operand), string, k0, n, big, fb).executeLong(null);
             String what = "case " + c + " (seed " + SEED + "): n=" + n + " big=" + big + " string=" + string + " off="
                     + off + " len=" + len + " k0=" + k0;
             if (len < k0 + n) {
@@ -81,7 +81,7 @@ public final class WideLoadTest {
     public void testNoStorageFallsBack() {
         for (Slice s : new Slice[] {Slice.NIL, new Slice(null, 0, 0, 0, 16, 16)}) {
             Fallback fb = new Fallback();
-            long got = new Data.WideLoad(new N.ConstRef(s), false, 0, 8, false, fb).executeLong(null);
+            long got = Data.WideLoad.of(new N.ConstRef(s), false, 0, 8, false, fb).executeLong(null);
             check(got == FALLBACK && fb.runs == 1, "no storage, len " + s.len() + ": got " + got);
         }
     }
@@ -90,7 +90,7 @@ public final class WideLoadTest {
     public void testRejectsOtherShapes() {
         for (int[] bad : new int[][] {{0, 1}, {0, 3}, {0, 16}, {-1, 4}, {Integer.MAX_VALUE - 3, 4}}) {
             try {
-                new Data.WideLoad(new N.ConstRef(Slice.NIL), false, bad[0], bad[1], false, new Fallback());
+                Data.WideLoad.of(new N.ConstRef(Slice.NIL), false, bad[0], bad[1], false, new Fallback());
                 throw new AssertionError("accepted k0=" + bad[0] + " n=" + bad[1]);
             } catch (IllegalArgumentException expected) {
                 // the shape is refused
