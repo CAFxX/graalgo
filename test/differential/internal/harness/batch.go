@@ -113,15 +113,18 @@ func RunBatch(cfg *Config, b *Backend, progs []Program, workRoot string, jobs in
 	n := min(jobs, len(queue))
 	var unfinished []int
 	var mu sync.Mutex
+	stopped := false
 	forEach(n, n, func(k int) {
 		part := queue[k*len(queue)/n : (k+1)*len(queue)/n]
-		left := runOneBatch(cfg, b, progs, part, workRoot, k, outs, log)
+		left, died := runOneBatch(cfg, b, progs, part, workRoot, k, outs, log)
 		mu.Lock()
 		unfinished = append(unfinished, left...)
+		stopped = stopped || died
 		mu.Unlock()
 	})
-	if len(queue) > 0 && len(unfinished) == 0 {
-		fmt.Fprintf(log, "batch: %d programs in %d JVM(s); %d in their own process\n", len(queue), n, len(solo))
+	if len(queue) > 0 && !stopped {
+		fmt.Fprintf(log, "batch: %d programs in %d JVM(s); %d in their own process\n",
+			len(queue)-len(unfinished), n, len(solo)+len(unfinished))
 	}
 	solo = append(solo, unfinished...)
 	forEach(len(solo), jobs, func(k int) {
@@ -144,9 +147,9 @@ func batchable(p Program, workRoot string) bool {
 
 // runOneBatch runs part in one batch process, fills outs for every program
 // it finished and returns the indices of those it did not: the ones it
-// skipped (SKIP) and, when it stopped, every one from there on.
+// skipped (SKIP) and, when it stopped (died), every one from there on.
 func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, workRoot string, k int,
-	outs []Outcome, log io.Writer) []int {
+	outs []Outcome, log io.Writer) (left []int, died bool) {
 	dir := filepath.Join(workRoot, fmt.Sprintf(".batch-%d", k))
 	manifest, results := filepath.Join(dir, "manifest"), filepath.Join(dir, "results")
 	rest := func(from int) []int {
@@ -158,7 +161,7 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		fmt.Fprintf(log, "batch: %v; running %d programs in their own processes\n", err, len(part))
-		return rest(0)
+		return rest(0), true
 	}
 	var lines []string
 	var total time.Duration
@@ -170,7 +173,7 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 			d, err := os.MkdirTemp("", "diffharness-run-*")
 			if err != nil {
 				fmt.Fprintf(log, "batch: %v; running %d programs in their own processes\n", err, len(part))
-				return rest(0)
+				return rest(0), true
 			}
 			defer os.RemoveAll(d)
 			e.runDir = d
@@ -184,7 +187,7 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 	}
 	if err := os.WriteFile(manifest, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		fmt.Fprintf(log, "batch: %v; running %d programs in their own processes\n", err, len(part))
-		return rest(0)
+		return rest(0), true
 	}
 	cmdline := substitute(b.render(b.BatchRun), map[string]string{"MANIFEST": manifest, "RESULTS": results})
 	// The outer bound only guards the watchdog: every program has its own
@@ -232,7 +235,7 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 		if !ok {
 			left := append(own, rest(j)...)
 			fmt.Fprintf(log, "batch: the JVM stopped (%v) after %d of %d programs; running the other %d in their own processes\n",
-				runErr, j, len(part), len(left))
+				runErr, j-len(own), len(part), len(left))
 			if data, err := os.ReadFile(filepath.Join(dir, "batch.stderr")); err == nil {
 				var tail []string
 				for _, l := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
@@ -242,11 +245,11 @@ func runOneBatch(cfg *Config, b *Backend, progs []Program, part []batchEntry, wo
 				}
 				fmt.Fprintln(log, strings.Join(tail[max(0, len(tail)-5):], "\n"))
 			}
-			return left
+			return left, true
 		}
 		outs[e.idx] = batchOutcome(b, progs[e.idx], outs[e.idx], e, st)
 	}
-	return own
+	return own, false
 }
 
 // batchOutcome is the Outcome of a finished batched program, normalized as

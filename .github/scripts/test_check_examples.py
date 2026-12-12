@@ -118,6 +118,9 @@ class ExamplesGate(unittest.TestCase):
                        "graalgo-only without a main package file under //go:build !graalgo")
         self.assertOne(scan(**{**both, "examples/hello/main.go": "package main\n\nfunc main() {}\n"}),
                        "graalgo-only without a main package file under //go:build graalgo")
+        self.assertOne(scan(**{**both, "examples/hello/a_test.go": "package main\n",
+                               "examples/hello/expected/test.out": "hi\n"}),
+                       "graalgo-only with tests")
 
     def test_planned_with_code(self):
         self.assertOne(scan(**{"examples/later/Host.java": "class Host {}"}), "code that is not run is not an example")

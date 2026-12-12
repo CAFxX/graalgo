@@ -209,13 +209,7 @@ final class LifecycleProbe {
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("lifecycle");
         String trigger = dir.resolve("trigger").toString();
         String guests = System.getProperty("graalgo.guests");
-        try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create()) {
-            jsInstalled = engine.getLanguages().containsKey(PolyglotProbe.JS);
-        }
-        if (!jsInstalled) {
-            System.err.println("lifecycle matrix: its JS cells SKIPPED: no language '" + PolyglotProbe.JS
-                    + "' on the class path (the GraalJS jars of internal/backend/truffle/lib/guest/js)");
-        }
+        jsInstalled = PolyglotProbe.jsInstalled("lifecycle matrix: its JS cells");
         // GUEST's and JS's languages
         System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID + (jsInstalled ? "," + PolyglotProbe.JS : ""));
         try {

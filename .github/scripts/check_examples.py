@@ -16,7 +16,8 @@ expected/ files. This gate keeps the tree itself honest, without a JVM:
    oracle cannot drift apart. `testargs` needs tests, `via-go-run` a main
    package. `graalgo-only` (a program that needs graalgo, ADR-0026 D8) needs a
    main package in a file built with the tag `graalgo` and a twin under
-   `!graalgo`, so gc builds the module too.
+   `!graalgo`, so gc builds the module too, and no tests (the gate would
+   compare their gc run with an oracle gc cannot produce).
 3. A planned example is a README whose title says "(planned)", beside nothing
    else but that README: no Go, no Java, no expected files (code that is not
    run is not an example), and its index row says "(planned)".
@@ -81,6 +82,8 @@ def check_runnable(d, readme, errs):
         for want in ("graalgo", "!graalgo"):
             if want not in mains:
                 errs.append(f"examples/{name}: graalgo-only without a main package file under //go:build {want}")
+        if tests:
+            errs.append(f"examples/{name}: graalgo-only with tests: gc cannot run them as graalgo does")
 
 
 def check_planned(d, readme, errs):

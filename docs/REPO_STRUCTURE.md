@@ -205,9 +205,10 @@ restores and fetches the pinned jars is
 - [examples/](../examples/README.md) — one self-contained, runnable demo per
   feature (its own `go.mod`, a README with the command and the expected
   output): drop-in `go run`/`build`/`test`, concurrency, generics, the
-  standard library, and a Java host running a Go program; the embedding
-  examples that are blocked (calls both ways, another language inside Go)
-  are README-only `(planned)` directories naming their bug rows. Gated by
+  standard library, a Java host running a Go program or calling into it,
+  and a Go program embedding JavaScript (`graalgo-only`: gc only builds its
+  `!graalgo` twin); a feature that cannot be shown yet is a README-only
+  `(planned)` directory naming its bug rows. Gated by
   `make test-examples` ([test/examples/](../test/examples/run.sh)) and,
   structurally, by `make check`
   ([check_examples.py](../.github/scripts/check_examples.py)).

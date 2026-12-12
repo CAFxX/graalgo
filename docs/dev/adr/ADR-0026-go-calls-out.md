@@ -944,6 +944,8 @@ Where S3.1b's code departs from the text above, and why:
 - **A write to a closed descriptor** from JavaScript's `console` is
   swallowed by GraalJS (the scenario's `print` reports `EBADF`): the
   language's choice; the descriptor routing is the same adapter.
+- **Not done:** the weekly JavaScript metamorphic oracle of the test
+  strategy (`json.Marshal` against `JSON.stringify`), BUG-0480.
 - **Cost.** `test-m1r`'s interop JVM: the JS leg 0.8–1.0 s wall, 3.3–4.0 s
   CPU (GraalJS's first context included); the 8 JS lifecycle cells are lost
   in the matrix's noise. `test-examples`: the example's own launch, about

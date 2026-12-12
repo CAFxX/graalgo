@@ -102,8 +102,9 @@ the rest) at the tag `vm-25.0.4.1.1` of
 [github.com/oracle/graaljs](https://github.com/oracle/graaljs), the UPL
 notice of [github.com/oracle/graal](https://github.com/oracle/graal) for
 `regex` and `xz`, and the
-[ICU licence](https://raw.githubusercontent.com/unicode-org/icu/main/LICENSE)
-the icu4j POM names.
+ICU licence the icu4j POM names, at the ICU release the jar shadows (its
+`icuver.res`: 76.1,
+[release-76-1/LICENSE](https://raw.githubusercontent.com/unicode-org/icu/release-76-1/LICENSE)).
 
 **Build policy (standing directive 2026-10-04):** `javac` runs with
 `-Xlint:deprecation -Werror` — any use of a deprecated Truffle/JDK API is a

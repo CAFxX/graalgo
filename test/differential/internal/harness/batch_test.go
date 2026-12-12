@@ -121,10 +121,13 @@ func TestRunBatch_SkippedRunsInItsOwnProcess(t *testing.T) {
 	for _, c := range []struct {
 		env  map[string]string
 		want []string
+		log  string
 	}{
-		{map[string]string{"FAKE_SKIP": "1"}, []string{"a batched=1\n", "b batched=\n", "c batched=1\n"}},
+		{map[string]string{"FAKE_SKIP": "1"}, []string{"a batched=1\n", "b batched=\n", "c batched=1\n"},
+			"batch: 2 programs in 1 JVM(s); 1 in their own process"},
 		// skipped, then the batch dies: both run per process
-		{map[string]string{"FAKE_SKIP": "0", "FAKE_DIE_AFTER": "2"}, []string{"a batched=\n", "b batched=1\n", "c batched=\n"}},
+		{map[string]string{"FAKE_SKIP": "0", "FAKE_DIE_AFTER": "2"}, []string{"a batched=\n", "b batched=1\n", "c batched=\n"},
+			"after 1 of 3 programs; running the other 2"},
 	} {
 		b, ps, work := batchFixture(t, map[string]string{
 			"a": "//sh echo \"a batched=$FAKE_BATCHED\"\n",
@@ -138,6 +141,9 @@ func TestRunBatch_SkippedRunsInItsOwnProcess(t *testing.T) {
 			if outs[i].Stdout != c.want[i] || outs[i].ExitCode != 0 {
 				t.Fatalf("%v: %d: %+v (want stdout %q); log %q", c.env, i, outs[i], c.want[i], log.String())
 			}
+		}
+		if !strings.Contains(log.String(), c.log) {
+			t.Fatalf("%v: log %q, want %q in it", c.env, log.String(), c.log)
 		}
 	}
 }

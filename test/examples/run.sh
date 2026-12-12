@@ -164,7 +164,8 @@ for ex in "${EXAMPLES[@]}"; do
     fi
 done
 
-# --- phase 2: run. gc leg per process; graalgo leg: all built programs in one JVM
+# --- phase 2: run. gc leg per process; graalgo leg: the built programs in one JVM
+# (one whose capabilities need a launch of its own runs through its stub: batchrun.sh)
 via_run=()
 batched=()
 batch_init

@@ -382,7 +382,7 @@ func TestBindings(t *testing.T) {
 
 // TestNewGuestRefusals: what NewGuest refuses before it builds anything (the
 // guests themselves run in PolyglotProbe, test-m1r, over the test-only
-// scenario language: a standalone launch installs no guest language here).
+// scenario language and over GraalJS).
 func TestNewGuestRefusals(t *testing.T) {
 	for _, c := range []struct {
 		cfg  polyglot.Config

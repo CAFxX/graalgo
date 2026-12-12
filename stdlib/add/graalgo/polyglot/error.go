@@ -23,7 +23,8 @@ type Frame struct {
 
 // Error returns Type + ": " + Message, or Message alone when Type is "" or
 // Message already starts so (a JavaScript error's message is its toString:
-// "TypeError: ..."). It runs no foreign code.
+// "TypeError: ..."; so is a Java exception's whose message begins with its
+// own class name). It runs no foreign code.
 func (e *Error) Error() string {
 	if prefix := e.Type + ": "; e.Type == "" || len(e.Message) >= len(prefix) && e.Message[:len(prefix)] == prefix {
 		return e.Message

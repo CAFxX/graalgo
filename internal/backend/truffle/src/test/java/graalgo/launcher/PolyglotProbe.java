@@ -234,6 +234,27 @@ final class PolyglotProbe {
     static final String JS = "js";
 
     /**
+     * Whether GraalJS is on this JVM's class path. When it is not, the {@code leg} that needs it
+     * is skipped and says so on stderr — unless {@code -Dgraalgo.test.requireJs=true} (the gate
+     * passes it whenever the jars are fetched): then a missing JavaScript is a failure, so a
+     * broken class path cannot turn the real-JS checks off unnoticed.
+     */
+    static boolean jsInstalled(String leg) {
+        boolean installed;
+        try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create()) {
+            installed = engine.getLanguages().containsKey(JS);
+        }
+        if (!installed) {
+            String why = "no language '" + JS + "' on the class path (the GraalJS jars of internal/backend/truffle/lib/guest/js)";
+            if (Boolean.getBoolean("graalgo.test.requireJs")) {
+                throw new AssertionError(leg + ": " + why + ", but graalgo.test.requireJs is set");
+            }
+            System.err.println(leg + " SKIPPED: " + why);
+        }
+        return installed;
+    }
+
+    /**
      * The guests' real-language leg (ADR-0026 S3.3): the library's {@code JSSuite} over GraalJS in
      * each goroutine mode, in a context the launcher's {@code polyglot} capability builds with
      * {@code graalgo.guests=js}, then a JavaScript guest's output in order with Go's writes. When
@@ -241,13 +262,7 @@ final class PolyglotProbe {
      * says so on stderr: never silently. Returns the number of checks, 0 when skipped.
      */
     static int js(Source source, String exe, long seed) {
-        boolean installed;
-        try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create()) {
-            installed = engine.getLanguages().containsKey(JS);
-        }
-        if (!installed) {
-            System.err.println("interop probe: real JS SKIPPED: no language '" + JS
-                    + "' on the class path (the GraalJS jars of internal/backend/truffle/lib/guest/js)");
+        if (!jsInstalled("interop probe: real JS")) {
             return 0;
         }
         String before = System.getProperty("graalgo.guests");

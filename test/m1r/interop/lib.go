@@ -549,7 +549,7 @@ func outcome(err error) string {
 // the failures, one per line; sync is the probe's host object whose await
 // returns once a guest's "blocked" hook is in the guest's frames.
 func GuestSuite(sync polyglot.Value, seed int) string {
-	t := &guestT{lang: "scenario", errType: "scenario.Error"}
+	t := &guestT{lang: "scenario", errType: "scenario.Error", errText: "%s"}
 	t.config()
 	t.common(uint64(seed))
 	t.closeInFrames(sync)
@@ -563,12 +563,13 @@ func GuestSuite(sync polyglot.Value, seed int) string {
 // jars are installed): the checks that need no scenario hook, run against
 // JavaScript (jsBehaviours), plus what only a real language shows.
 func JSSuite(seed int) string {
-	t := &guestT{lang: "js", src: behaviours["js"], errType: "Error",
+	t := &guestT{lang: "js", src: behaviours["js"], errType: "Error", errText: "Error: %s",
 		options: map[string]string{"js.shell": "true"}} // quit(n): a guest's own exit
 	t.common(uint64(seed))
 	t.closeInLoop()
 	t.jsValues()
 	t.jsErrors()
+	t.noneOpen()
 	return t.result()
 }
 
@@ -645,6 +646,24 @@ func (t *guestT) jsErrors() {
 	t.check("a JavaScript error's stack: its frames and its Go caller's", jsFrame && goFrame, fmt.Sprintf("%+v", e.Stack))
 }
 
+// noneOpen: every guest the suite made is closed (each check closes its
+// guests, by Close, an exit or a cancellation): as many as the limit (6 in the
+// probe's context) open again.
+func (t *guestT) noneOpen() {
+	var open []*polyglot.Guest
+	for range 6 {
+		g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{t.lang}})
+		if err != nil {
+			t.check(fmt.Sprintf("a guest left open by the suite: guest %d of the limit", len(open)+1), false, err)
+			break
+		}
+		open = append(open, g)
+	}
+	for _, g := range open {
+		g.Close()
+	}
+}
+
 // common is the suite of every guest language.
 func (t *guestT) common(seed uint64) {
 	t.roundTrip(seed)
@@ -679,6 +698,7 @@ type guestT struct {
 	lang    string            // the guest language
 	src     map[string]string // its source of each behaviour; nil: the name (the scenario language)
 	errType string            // the type of its "throw" behaviour's exception
+	errText string            // the message of an exception it throws with text %s
 	options map[string]string // every guest's options
 	fails   []string
 }
@@ -855,7 +875,7 @@ func (t *guestT) crossings() {
 	t.check("a callback's error comes back as itself", errors.Is(err, mine), err)
 	_, err = t.fn(g, "throw").Execute("thrown")
 	var e *polyglot.Error
-	t.check("a guest exception", errors.As(err, &e) && e.Type == t.errType && strings.HasSuffix(e.Message, "thrown"), err)
+	t.check("a guest exception", errors.As(err, &e) && e.Type == t.errType && e.Message == fmt.Sprintf(t.errText, "thrown"), err)
 	report := asString(t.fn(g, "catch-report").Execute(func() { panic("seen") }))
 	t.check("a callback's panic read by the guest", strings.Contains(report, "seen"), report)
 	got = func() (r any) {
@@ -865,7 +885,7 @@ func (t *guestT) crossings() {
 	}()
 	t.check("a callback's panic rethrown by the guest resumes", got == "again", got)
 	_, err = t.fn(g, "catch-other").Execute(func() { panic("hidden") })
-	t.check("a guest that throws another exception for a panic: its own wins", errors.As(err, &e) && strings.HasSuffix(e.Message, "other"), err)
+	t.check("a guest that throws another exception for a panic: its own wins", errors.As(err, &e) && e.Message == fmt.Sprintf(t.errText, "other"), err)
 	swallowed := asString(t.fn(g, "catch-swallow").Execute(func() { panic("gone") }))
 	t.check("a callback's panic the guest swallowed", swallowed == "swallowed", swallowed)
 	done := make(chan bool)
