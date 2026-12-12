@@ -103,7 +103,7 @@ final class GoFunction extends GoValue {
             sched.reportStackOverflow(e);
             throw e;
         } catch (RuntimeException | Error e) {
-            Foreign.callbackUnwound(sched, g, e);
+            Foreign.callbackUnwound(sched, e);
             throw e;
         }
         if (errorLast(sig, p.types)) {

@@ -72,13 +72,6 @@ public final class G {
      */
     public graalgo.interop.Guest guest;
 
-    /**
-     * The guest exit a nested bracket rethrows to unwind the Go frames between it and the
-     * guest's outermost bracket (ADR-0026 §5 row 2c); null when none is unwinding. A guest exit
-     * that reaches a callback's frames otherwise fired in them asynchronously.
-     */
-    public Throwable guestExit;
-
     /** The goroutine running on the current thread. */
     public static G current(Node node) {
         return of(GoLanguage.get(node).threadSlot());

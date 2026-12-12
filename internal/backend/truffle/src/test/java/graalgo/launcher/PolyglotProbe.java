@@ -152,7 +152,7 @@ final class PolyglotProbe {
      * writes to the context's stream (in order with Go's own writes) and closes with the
      * context. Returns the number of checks.
      */
-    static int guests(Source source, String exe, long seed) {
+    static int guests(Source source, String exe, long seed) throws InterruptedException {
         String before = System.getProperty("graalgo.guests");
         System.setProperty("graalgo.guests", graalgo.scenario.ScenarioLanguage.ID);
         Sync sync = new Sync();
@@ -172,7 +172,7 @@ final class PolyglotProbe {
                     Value m = c.eval(source).getMember("main");
                     String got = m.getMember("GuestSuite").execute(sync, seed).asString();
                     check(got.equals("ok"), () -> "guests, " + mode + " mode, seed " + seed + ":\n" + got);
-                    check(graalgo.scenario.ScenarioLanguage.live() == 0,
+                    check(graalgo.scenario.ScenarioLanguage.awaitLive(0, 10_000),
                             () -> "guests left open by the suite (" + mode + "): " + graalgo.scenario.ScenarioLanguage.live());
                     String said = m.getMember("GuestSays").execute("from the guest").asString();
                     check(said.equals("ok"), () -> "a guest's output: " + said);

@@ -810,8 +810,7 @@ func (t *guestT) closeDeep() {
 	closed := make(chan error)
 	go func() { closed <- g.Close() }()
 	// Waited for, unbounded: the closer parked in Close.
-	buf := make([]byte, 1<<16)
-	for !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "[polyglot guest close]") {
+	for !strings.Contains(allStacks(), "[polyglot guest close]") {
 		runtime.Gosched()
 	}
 	release <- true
@@ -877,6 +876,17 @@ func GuestExitFatal(latch polyglot.Value) string {
 	return fmt.Sprint("the call returned: ", err)
 }
 
+// allStacks is every goroutine's stack, whole: the buffer grows until the dump fits.
+func allStacks() string {
+	buf := make([]byte, 1<<16)
+	for {
+		if n := runtime.Stack(buf, true); n < len(buf) {
+			return string(buf[:n])
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+}
+
 // contention: one goroutine at a time in a guest (D4). A goroutine that calls
 // while another is in it waits in Go, and many callers never see the
 // single-threaded guest refuse a thread.
@@ -896,8 +906,7 @@ func (t *guestT) contention(seed uint64) {
 		waited <- err
 	}()
 	// Waited for, unbounded: the waiter's park in Go, named in its stack header.
-	buf := make([]byte, 1<<16)
-	for !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "[polyglot guest]") {
+	for !strings.Contains(allStacks(), "[polyglot guest]") {
 		runtime.Gosched()
 	}
 	release <- true
@@ -980,6 +989,23 @@ func (t *guestT) exits() {
 		_, err = id.Execute(1)
 	}
 	t.check("an exit by a guest's thread", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 6"), err)
+	// Close races such an exit: it closes the guest or finds it closed, never fails otherwise.
+	g = t.guest(polyglot.Config{Allow: polyglot.AllowThreads, Options: map[string]string{"scenario.Threads": "multi"}})
+	scenario(g, "exit-thread").Execute(8)
+	err = g.Close()
+	t.check("Close racing a guest thread's exit", err == nil || errors.Is(err, polyglot.ErrClosed), err)
+	// The owner's own exit unwinds through a second guest's frames (g1, Go, g2, Go, g1 exits):
+	// g1 closes, g2 stays open and usable.
+	g1, g2 := t.guest(polyglot.Config{}), t.guest(polyglot.Config{})
+	defer g2.Close()
+	exit1, call2 := scenario(g1, "exit"), scenario(g2, "call")
+	_, err = scenario(g1, "call").Execute(func() {
+		call2.Execute(func() { exit1.Execute(9) })
+	})
+	t.check("an exit through another guest's frames", errors.Is(err, polyglot.ErrClosed) && strings.Contains(err.Error(), "status 9"), err)
+	v, err := scenario(g2, "identity").Execute(4)
+	n, err2 := polyglot.As[int](v)
+	t.check("the other guest after the exit", err == nil && err2 == nil && n == 4, fmt.Sprint(err, err2, n))
 }
 
 // GuestSays writes a line before and after a guest's line s, and leaves the

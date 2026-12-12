@@ -689,14 +689,10 @@ public final class Foreign {
                     || !owner.closedUnder() || !owner.outermost(level)) {
                 if (owner != null) {
                     owner.exit(null, false);
-                    if (!sched.endsRun(t) && !sched.isExiting() && owner.closedUnder()) {
-                        g.guestExit = t; // row 2c, nested: it unwinds the Go frames up to the outermost bracket
-                    }
                 }
                 sched.abandonForeign();
                 throw t; // rows 1 (an exit decided included), 8, 9; a nested bracket of a guest that closed (2c)
             }
-            g.guestExit = null;
             // Rows 2b, 2c: the guest closed under its outermost bracket; what Truffle threw for it
             // ("... leaks outside ...") arrives once the inner context is closed.
             clearCrossing(g, level);
@@ -722,14 +718,16 @@ public final class Foreign {
     }
 
     /**
-     * {@code t} unwinds a callback's Go frames. A guest's exit does so legitimately only when a
-     * nested bracket rethrows it (row 2c, {@link G#guestExit}). Any other guest exit fired in the
-     * Go frames themselves — a thread of the guest exited it while its owner ran Go code, a Go
-     * wait included, whose registration would stay behind — so it is Go's fatal error, as a C
-     * {@code exit} in a cgo callback ends gc's process.
+     * {@code t} unwinds a callback's Go frames. A guest's exit does so legitimately when a nested
+     * bracket rethrows it (row 2c): Truffle runs the guest's {@code onExited} where the exit
+     * meets that bracket's boundary, so the guest is no open one any more by the time it gets
+     * here. An exit of a guest the thread is still inside fired in the Go frames themselves, or
+     * in the runtime's Java code under them (a thread of the guest exited it while its owner ran
+     * Go code, a Go wait included, whose registration would stay behind): Go's fatal error, as a
+     * C {@code exit} in a cgo callback ends gc's process.
      */
-    public static void callbackUnwound(SchedulerCore sched, G g, Throwable t) {
-        if (t == g.guestExit || sched.endsRun(t) || sched.isExiting()) {
+    public static void callbackUnwound(SchedulerCore sched, Throwable t) {
+        if (sched.endsRun(t) || sched.isExiting()) {
             return;
         }
         GoProcess p = GoContext.get(null).process();

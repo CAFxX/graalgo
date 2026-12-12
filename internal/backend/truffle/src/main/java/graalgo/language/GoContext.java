@@ -555,7 +555,7 @@ public final class GoContext {
             try {
                 r = body.apply(p);
             } catch (RuntimeException | Error e) {
-                graalgo.interop.Foreign.callbackUnwound(sched, g, e);
+                graalgo.interop.Foreign.callbackUnwound(sched, e);
                 throw e;
             }
             sched.returnToForeign();

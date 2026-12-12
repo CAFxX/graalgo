@@ -591,7 +591,7 @@ callback's defers, then the guest's handlers, then the outer Go defers.
 | Foreign calls hold more carriers than `debug.SetMaxThreads` | gc's `fatal error: thread exhaustion`, exit 2 |
 | A goroutine waits forever after the program handed a Go func out | it waits: deadlock detection stands down once foreign code may call Go, as gc's does once cgo callbacks are possible |
 | `Close` while the owner is in a Go callback or nested deeper than one level | `Close` waits (Go park) until the owner is back at its outermost guest level; never unwinds Go frames; waits until the run ends if the owner never gets back |
-| The guest exits by itself while Go callback frames are nested inside it | from the owner's own thread: those intermediate Go frames unwind without their defers, as an exit does (row 2c); the outermost caller gets `ErrClosed`. From another thread (a guest thread): Go's fatal error, exit 2 (Implementation notes S3.2) |
+| The guest exits by itself while Go callback frames are nested inside it | from the owner's own thread: those intermediate Go frames unwind without their defers, as an exit does (row 2c); the outermost caller gets `ErrClosed`. From another thread (a guest thread) while the owner runs Go code inside the guest: Go's fatal error, exit 2 (Implementation notes S3.2) |
 | The guest throws | `*Error`; a Go panic or Goexit that went through resumes |
 | A guest `Value` used with another guest | `ErrWrongGuest` |
 | Go↔guest recursion too deep | the guest's stack error, or Go's fatal stack overflow (whichever side overflowed) |
@@ -843,18 +843,18 @@ Where S3.1b's code departs from the text above, and why:
   the guest, so an exception then is the guest's own or a bug), and never
   while the program is exiting (row 1).
 - **A guest's exit from another thread** (a thread it created under
-  `AllowThreads`) while its owner has Go frames nested inside it — in a
-  callback, or deeper than one level — would unwind those frames
-  asynchronously, wherever they are: out of a Go wait, whose registration
-  (a channel's waiter, a semaphore's) would stay behind. It is Go's fatal
-  error instead (`fatal error: a guest exited while Go code it called was
-  running`, exit 2), as a C `exit` in a cgo callback ends gc's process. A
-  callback's frames tell the two apart: the owner's own exit reaches them
-  rethrown by a nested bracket (row 2c), an asynchronous one fires in them
-  while the thread is inside the exiting guest. Truffle runs `onExited` on
-  the thread whose call first meets the exit at the inner context's
-  boundary, not on the exiting thread. An exit with the owner absent or one
-  level deep in the guest's frames stays row 2c.
+  `AllowThreads`) reaches its owner wherever the owner is. In the guest's
+  frames, at any depth, it unwinds as row 2c: Truffle runs `onExited` where
+  the exit meets a bracket's boundary (on that thread, not the exiting one),
+  so the Go frames it passes are suspended at a call. In Go frames, or in the
+  runtime's Java code under a callback, it would leave whatever that code was
+  in the middle of — a Go wait's registration (a channel's waiter, a
+  semaphore's) — behind. That is Go's fatal error instead (`fatal error: a
+  guest exited while Go code it called was running`, exit 2), as a C `exit`
+  in a cgo callback ends gc's process: an exception that unwinds a callback
+  while the thread is still inside an exiting guest (one whose `onExited` has
+  not run) fired there. `Close` of a guest that is exiting, or exited with
+  nobody noticing yet, is `ErrClosed`.
 - **A thread a guest created calls Go** (S2's path): what it hands over is
   owned by the guest whose inner context it is entered in (the run's open
   guests, at most `go.MaxGuestContexts`, are asked), so those values go into

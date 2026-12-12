@@ -347,10 +347,7 @@ public final class Guest {
         // In a bracket: Truffle's close waits for the owner to leave (its P is retaken meanwhile).
         Object r;
         try {
-            r = Foreign.call(null, () -> {
-                cancel(node, "closed by graalgo/polyglot.Guest.Close");
-                return null;
-            });
+            r = Foreign.call(null, () -> cancel(node, "closed by graalgo/polyglot.Guest.Close") ? null : closedFailure());
         } finally {
             finish(); // however the close ended: an owner waiting for it must not wait forever
         }
@@ -358,24 +355,27 @@ public final class Guest {
     }
 
     /**
-     * Cancels the inner context unless it is closed already. Another close may be under way
-     * (the guest's own exit, the run's end): Truffle's refusal then is no failure.
+     * Cancels the inner context: false when it was closed already, or is closing another way (its
+     * own exit — which a thread of the guest may have started with no call to notice it yet —
+     * or the run's end): Truffle's refusal then is no failure.
      */
-    private void cancel(Node node, String why) {
+    private boolean cancel(Node node, String why) {
         TruffleContext c = context;
-        if (c.isClosed()) {
-            return;
+        if (c.isClosed() || c.isExiting()) {
+            return false;
         }
         try {
             c.closeCancelled(node, why);
+            return true;
         } catch (IllegalStateException e) {
             boolean closedElsewhere;
             synchronized (lock) {
-                closedElsewhere = lock.state() == GuestLock.CLOSED;
+                closedElsewhere = lock.state() == GuestLock.CLOSED; // its exit noticed, or the run's end
             }
-            if (!c.isClosed() && !closedElsewhere) {
+            if (!closedElsewhere && !c.isClosed() && !c.isExiting()) {
                 throw e;
             }
+            return false;
         }
     }
 

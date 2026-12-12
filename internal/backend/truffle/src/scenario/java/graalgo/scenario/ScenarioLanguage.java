@@ -101,13 +101,28 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
 
     /** Waits until {@link #loops} reaches {@code n}, for at most {@code millis}: whether it did. */
     public static boolean awaitLoops(int n, long millis) throws InterruptedException {
+        return await(LOOPS, c -> c >= n, millis);
+    }
+
+    /**
+     * Waits until {@link #live} is {@code n}, for at most {@code millis}: whether it did. A guest
+     * that a thread of its own exited is closed for Go before Truffle disposes of it, once that
+     * thread has left.
+     */
+    public static boolean awaitLive(int n, long millis) throws InterruptedException {
+        return await(LIVE, c -> c == n, millis);
+    }
+
+    private static boolean await(AtomicInteger counter, java.util.function.IntPredicate done, long millis)
+            throws InterruptedException {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
-        synchronized (LOOPS) {
-            for (long left = millis; LOOPS.get() < n; left = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())) {
+        synchronized (counter) {
+            for (long left = millis; !done.test(counter.get());
+                    left = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())) {
                 if (left <= 0) {
                     return false;
                 }
-                LOOPS.wait(left);
+                counter.wait(left);
             }
         }
         return true;
@@ -138,7 +153,10 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
 
     @Override
     protected void disposeContext(State state) {
-        LIVE.decrementAndGet();
+        synchronized (LIVE) {
+            LIVE.decrementAndGet();
+            LIVE.notifyAll();
+        }
     }
 
     @Override
