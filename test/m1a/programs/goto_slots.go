@@ -158,6 +158,48 @@ loop:
 	return r
 }
 
+type shape interface{ area() int }
+type sq struct{ s int }
+type rect struct{ w, h int }
+
+func (q sq) area() int   { return q.s * q.s }
+func (r rect) area() int { return r.w * r.h }
+
+// A three-clause loop whose variable escapes (one copy per iteration, made
+// before the body's locals are cleared) beside a captured body local, left by
+// continue; type-switch and select clause locals in a loop left by continue.
+func perIter(xs []shape, ch chan int) (int, []func() int) {
+	var fs []func() int
+	sum := 0
+	for i := 0; i < len(xs); i++ {
+		v := vec{i, i * 3}
+		fs = append(fs, func() int { return i*1000 + v.y })
+		switch s := xs[i].(type) {
+		case sq:
+			t := &vec{s.s, s.area()}
+			if t.x%2 == 0 {
+				continue
+			}
+			sum += t.y
+		case rect:
+			r := vec{s.w, s.h}
+			sum += r.x * r.y
+		}
+		select {
+		case n := <-ch:
+			w := vec{n, v.x}
+			if w.x > 2 {
+				continue
+			}
+			sum += w.x + w.y
+		default:
+			d := &vec{v.y, 1}
+			sum += d.x
+		}
+	}
+	return sum, fs
+}
+
 func main() {
 	prog := []inst{
 		{op: 0, out: 1, arg: 3}, // 0: alt(1, 3)
@@ -202,4 +244,21 @@ func main() {
 		c += v + clauses(r%10)
 	}
 	println("hot2", c, clauses(7))
+
+	shapes := []shape{sq{3}, rect{2, 5}, sq{4}, sq{5}, rect{1, 1}, sq{7}}
+	q := 0
+	var pfs []func() int
+	for r := 0; r < 3000; r++ {
+		ch := make(chan int, 4)
+		ch <- r % 5
+		ch <- 1
+		v, fs := perIter(shapes, ch)
+		q += v
+		pfs = fs
+	}
+	print("perIter ", q)
+	for _, f := range pfs {
+		print(" ", f())
+	}
+	println()
 }

@@ -151,7 +151,7 @@ if [ "$fail" -eq 0 ]; then
     run_mode keepdead -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.keepDeadSlots=true 2>/dev/null
     run_mode canonptr -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.canonicalPtr=true 2>/dev/null
     # (noWideLoads is the load-combining plant below; it changes no allocation.)
-    run_mode icache7 -Dpolyglot.engine.OSRCompilationThreshold=1024 -Dgraalgo.go.ifaceCacheLimit=7 \
+    run_mode icache7 -Dpolyglot.engine.OSRCompilationThreshold=1024 $GLOBALS -Dgraalgo.go.ifaceCacheLimit=7 \
       -Dgraalgo.go.noWideLoads=true 2>/dev/null
     fail=0 # run_mode failed them on the planted output; the verdict is the lines below
     for want in 'keepdead guardValues false' 'keepdead guardGoto false' 'keepdead guardCont false' \
@@ -174,10 +174,11 @@ if [ "$fail" -eq 0 ]; then
   # (graalgo.go.noWideLoads) the compiled guardWide is larger by the per-byte
   # loads, bounds checks, shifts and ORs: its partially evaluated graph must be
   # at least 5/4 of the combined one's (both from the same deterministic,
-  # synchronous compilation of the same program; measured 1.4). The planted
-  # run is icache7's (the interface cache does not touch guardWide).
+  # synchronous compilation of the same program; measured 1.376). The planted
+  # run is icache7's, with hot's flags otherwise (guardWide makes no interface
+  # call); only the root compilation counts, not an OSR one.
   if [ "$fail" -eq 0 ]; then
-    ir() { grep "^\[engine\] opt done .*main\.guardWide[[:space:]].*|Tier 2|" "$WORK/$1.err" \
+    ir() { grep "^\[engine\] opt done .*main\.guardWide[[:space:]]*|Tier 2|" "$WORK/$1.err" \
       | sed -n 's/.*|IR *\([0-9]*\)\/.*/\1/p' | tail -n 1; }
     with="$(ir hot)" without="$(ir icache7)"
     echo "peguard: guardWide Tier 2 graph: $with nodes combined, $without without"

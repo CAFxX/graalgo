@@ -273,7 +273,8 @@ pipelines, 25× on goroutine churn) and the worst micro-benchmarks.
    `tmplrender` samples (11–16 % of `reqpipe`) are `Unsafes.ToPtr`
    conversions and `Unsafe.load*/store*` accesses that leave compiled code
    through a `@TruffleBoundary` and walk `GoType` leaf tables
-   (conversions addressed by §8.6; the accesses remain).
+   (conversions addressed by §8.6; the accesses remain). `deflate`'s cost
+   was elsewhere, byte loads gc combines: 2.9× since §8.12.
 2. **Scheduler: one drainer thread, 4–5 boxed tokens per goroutine
    lifecycle** (`goroutines` 25–33×, spawn 6×; `chanpingpong` 4.5×;
    `workerpool` 6–9× under load). **Done 2026-12-06** (§8.5,
@@ -538,8 +539,9 @@ What changed:
    the last statement of that list that references it; a local declared
    inside a statement (header, nested block, case clause) after that
    statement. References come from `GirLocals`, generated from the GIR
-   schema (every `local` field; a literal's captures, not its body). Bodies
-   with `goto` are skipped; GIR `Block` statements are not treated as
+   schema (every `local` field; a literal's captures, not its body). A
+   statement list with `goto` targets clears at each jump instead (§8.12);
+   GIR `Block` statements are not treated as
    scopes (a `var ( ... )` group and a switch header's init are lowered to
    blocks). `test/m1r/programs/frame_liveness.go` checks with weak
    pointers that gc and graalgo free the same dead objects.
@@ -1177,3 +1179,152 @@ are still warming up there, and `jsonrt`'s and `reqpipe`'s medians move
   keyed by type id, and a receiver adaptation that the itab precomputes.
 - `striter`'s rune loop (`StrDecode`) is 2.4× gc; `bytesops` 2×,
   `chanpingpong` 2×, `strbuild` and `structs` 2.2×.
+
+### 8.12 Lane perf-next3 (2026-12-12): byte-load combining, dead slots in `goto` bodies
+
+**Baseline.** Master `93588ae02`, the realistic programs in 20 s windows
+(2 reps, interleaved; load 5 → 15). graalgo ran at `nice -n 19` and gc at
+0, without the gate lock. Best round ×gc: `regexscan` 6.2, `jsonrt` 4.4,
+`tmplrender` 4.5, `deflate` 4.4, `reqpipe` 3.5, `textproc` 1.3. The
+lane took these instead of the micro-benchmarks, because a server is made
+of them.
+
+**Diagnosis** (§16 order: cpusampler after warm-up, then probes, then
+graph dumps of the probe).
+1. `deflate`: 55 % of the self time is `loadLE64`, compress/flate's
+   `binary.LittleEndian.Uint64` shape: eight byte loads, eight bounds
+   checks, shifts and ORs. A probe of that loop was 2.3× gc, and the same
+   loop with two byte loads ran at parity. gc compiles the shape to one
+   8-byte load (its `generic.rules` load combining). Graal does not
+   combine loads from a `byte[]`.
+2. `regexscan`: 69 % of the samples are `bitState.shouldVisit`, but a
+   probe of `shouldVisit` alone ran at parity (0.28 ms vs gc 0.30). The
+   sampler charges a callee's entry poll as its self time. The real cost
+   is in `backtrack`, a `goto` loop. A probe of that shape (`gotovm`) was
+   7.9× gc. Its graph after partial escape analysis held 14 allocations:
+   - `p := &prog[pc]` and job values were materialized at the jump. Any
+     function with a `goto` skipped dead-slot clearing (§8.3), so a slot
+     still held the previous pass's object when control merged at the
+     label. A loop body's locals were not cleared before `continue`
+     either.
+   - `append` of a struct literal copied the element's arrays
+     (`Flat.store`'s `arraycopy` of a virtual array materializes it).
+   - The `Slice` header written into a struct field each time
+     (representation-inherent: below).
+3. `rx` allocates ~2.8 KB per `FindStringSubmatch`: `Slice` headers
+   43 %, `Str` 28 %, call argument arrays 17 % (JFR allocation samples).
+
+**Changes.**
+1. *Load combining* (`NodeFactory.wideLoad`, `Data.WideLoad`). An OR of
+   2, 4 or 8 terms `T(b[k]) << s` becomes one node when all of these
+   hold:
+   - every term is a zero-extended `uint8` index of the same `[]byte` or
+     string local, at constant indexes `k0 … k0+n-1`, each used once;
+   - the shifts are `8·d` (little-endian) or `8·(n-1-d)` (big-endian);
+   - the result type is at least `n` bytes wide.
+
+   The node reads one word with `ByteArraySupport` when the operand
+   holds `k0+n` bytes. Otherwise it runs the expression as written, so a
+   short operand panics on the same first index. This covers
+   `encoding/binary`'s `Uint16/32/64` in both byte orders and every hand
+   copy of them (compress/flate, hash/crc, crypto, net). Stores
+   (`PutUint*`) are not combined yet.
+2. *Dead slots with `goto`*:
+   - Label-free statement lists clear after each statement, as in any
+     body.
+   - A list with `goto` targets clears, at each jump to target `i`
+     (`Ctl.GotoBlock`), the reference slots of the locals declared from
+     `i` on, at any depth, and the nested-scope locals before `i`. None of
+     them is live at the label: Go forbids jumping over a declaration
+     into its scope.
+   - A loop clears its body's declared reference slots after each pass,
+     `continue` included (`NodeFactory.declaredRefSlots`).
+3. *Struct `append` and composite-literal stores* copy element-wise
+   (`Flat.storeFixed`), so a virtual literal stays virtual.
+
+**Tried and dropped.**
+- *No entry poll for a callee inlined into a compiled caller*
+  (`inCompiledCode() && !inCompilationRoot()`): `rx` −5 % (0.66 →
+  0.63 ms). It breaks the strip bound of §8.10, where a call counts as
+  bounded work because its callee polls at entry. That costs too much for
+  5 %.
+- *ParallelGC instead of G1*: `rx` 0.676/0.681 ms against 0.665/0.664 ms.
+  No gain.
+
+**Result.** Probes (best round, ms, interleaved with master's jar):
+
+| probe | gc | master | lane |
+|---|---:|---:|---:|
+| `le64` (deflate's `loadLE64` loop) | 0.219 | 0.505 | 0.158 |
+| `gotovm` (regexp backtracker shape) | 0.362 | 2.32 | 1.87 |
+| `structvm` (struct `append` in a loop) | 0.403 | 1.53 | 1.14 |
+| `rx` (`regexp` `FindStringSubmatch`) | 0.141 | 0.75 | 0.66 |
+
+Realistic programs (20 s windows, 2 reps, interleaved, load 4.7 → 3.8):
+
+| ms, best round | gc | master | lane | lane/master | lane ×gc |
+|---|---:|---:|---:|---:|---:|
+| `deflate` | 7.75 | 29.75 | 22.26 | 0.75 | 2.9 |
+| `regexscan` | 2.02 | 12.65 | 11.12 | 0.88 | 5.5 |
+| `reqpipe` | 1.43 | 5.11 | 4.98 | 0.97 | 3.5 |
+| `jsonrt` | 2.12 | 9.11 | 9.16 | 1.01 | 4.3 |
+| `tmplrender` | 2.13 | 9.55 | 9.55 | 1.00 | 4.5 |
+| `textproc` | 4.38 | 6.79 | 6.81 | 1.00 | 1.6 |
+
+The whole suite (29 programs, 2 reps, interleaved, load 2.8 → 7.4):
+geomean best round lane/master 0.991 (median 1.008), ×gc 1.21 → 1.20.
+`nbody` improved by 24 % (7.83 → 5.92 ms, 1.64× → 1.24× gc; 5 reps:
+7.80 → 5.93). Its two pointer locals across the inner loop (§8.8's
+leftover) are now cleared at the back-edge. `chanpingpong` was 0.90,
+within its noise. The programs above +2 % were rerun with 5–7 reps:
+- `fib` measured ×0.995 and `strconv` ×1.013.
+- `ifacemega` (+5–7 %) and `ifacepoly` (+5–8 %) are a harness artifact.
+  The same jar measured 0.420 ms best in suite.py's default `graalgo`
+  leg and 0.350 ms in a `--gg-jar` leg (medians 0.444 and 0.434).
+  `--gg-jar` legs of the lane's and master's jars measured 0.389 and
+  0.394. When an A/B has a program near 1×, put both jars in `--gg-jar`
+  legs.
+
+**Guards.**
+- [peguard](../../test/jit/peguard/main.go):
+  - `guardGoto` (a `goto` loop holding `&prog[pc]` and a struct value
+    per pass) and `guardCont` (a loop body left by `continue`) must be
+    allocation-free when compiled (smallest of 5 windows: BUG-0400), and
+    must allocate under the plant `graalgo.go.keepDeadSlots`.
+  - On master both allocate 7–10 MB per 100 runs.
+  - `guardWide` (`binary.LittleEndian/BigEndian.Uint64` in a loop): its
+    Tier 2 root compilation must be at most 4/5 of the size of the one
+    compiled with the plant `graalgo.go.noWideLoads` (measured 306 against
+    421 nodes). Both compilations are synchronous and deterministic, and
+    use the same flags apart from the plant.
+- [WideLoadTest](../../internal/backend/truffle/src/test/java/graalgo/go/nodes/WideLoadTest.java):
+  20,000 seeded cases of slices and strings at random offsets, lengths,
+  start indexes, widths and byte orders, checked against a bytewise
+  reference. The fallback must run exactly when the operand is short.
+- [wide_loads.go](../../test/m1a/programs/wide_loads.go) (m1a, gc as the
+  oracle): every width and byte order, signed and wider results, strings,
+  shuffled terms, a captured slice, near misses that must not combine,
+  and the panics of short operands.
+- [goto_slots.go](../../test/m1a/programs/goto_slots.go) (m1a, gc as the
+  oracle): a backtracker, locals before and after a label, closures and
+  pointers across backward jumps, re-entered loops, `continue` and
+  labeled `continue`, clause locals (`switch`, type switch, `select`),
+  `defer`, and a three-clause loop's per-iteration copy of its variable
+  beside a captured body local. Clearing the locals
+  declared before a target fails it.
+
+**Next.**
+- *Slice and string headers in struct fields.* Storing a `[]T` or a
+  `string` into a field allocates a `Slice` or `Str` each time: 71 % of
+  `rx`'s bytes. Flattening the header into the `Flat`'s slots (pointer in
+  `refs`, offset/len/cap in `prims`) would remove the allocation. It is
+  the next structural item for `regexp`, `bufio`, `bytes.Buffer` and
+  `strings.Builder`.
+- Store combining for `PutUint*` (gc's rules combine stores too).
+- `Ctl.Repeat.stripLength` also counts a `WideLoad`'s fallback tree,
+  which compiled code does not run. Strips of loops with combined loads
+  are therefore shorter than they need to be. This is conservative, but
+  not free.
+- `jsonrt` and `tmplrender` (4.3–4.5×) are dominated by `reflect` and the
+  `encoding/json` arshalers' closures (`makeStringArshaler.func2` 26 %).
+  Their cost is the calls themselves (§5 item 4).
