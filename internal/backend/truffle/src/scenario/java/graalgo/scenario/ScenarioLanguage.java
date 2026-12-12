@@ -40,7 +40,8 @@ import org.graalvm.options.OptionStability;
  *       an exception it throws is reported (its message returned), rethrown, swallowed (returns
  *       {@code "swallowed"}) or replaced by a {@code ScenarioError("other")};
  *   <li>{@code block}: waits forever, Truffle-blocked (a cancellation ends it);
- *   <li>{@code loop}: polls safepoints forever;
+ *   <li>{@code loop [latch]}: polls safepoints forever, once it opened the host
+ *       {@code CountDownLatch}, if given;
  *   <li>{@code exit code}: exits its own context ({@code TruffleContext.closeExited});
  *   <li>{@code grants}: the context's effective grants, {@code "io=B threads=B process=B native=B
  *       host=B"};
@@ -318,6 +319,9 @@ public final class ScenarioLanguage extends TruffleLanguage<ScenarioLanguage.Sta
                     synchronized (LOOPS) {
                         LOOPS.incrementAndGet();
                         LOOPS.notifyAll();
+                    }
+                    if (a.length > 0 && state.env.isHostObject(a[0]) && state.env.asHostObject(a[0]) instanceof CountDownLatch l) {
+                        l.countDown();
                     }
                     for (;;) {
                         TruffleSafepoint.poll(this);

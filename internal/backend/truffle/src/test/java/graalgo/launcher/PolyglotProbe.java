@@ -181,7 +181,8 @@ final class PolyglotProbe {
                 check(graalgo.scenario.ScenarioLanguage.live() == 0, () -> "a guest outlived its Go context (" + mode + ")");
                 String out = streams.toString(StandardCharsets.UTF_8);
                 check(out.equals("go before\nfrom the guest\ngo after\n"), () -> "the streams (" + mode + "): " + out);
-                guestExitFatal(source, exe, mode);
+                guestExitFatal(source, exe, mode, false);
+                guestExitFatal(source, exe, mode, true);
             }
         } finally {
             graalgo.scenario.ScenarioLanguage.HOOKS.remove("blocked");
@@ -199,7 +200,8 @@ final class PolyglotProbe {
      * ({@code GuestExitFatal}): the Go program dies of it (exit status 2, gc's {@code fatal error}
      * line on the runtime's report stream), and the guest closes with the context.
      */
-    private static void guestExitFatal(Source source, String exe, String mode) {
+    private static void guestExitFatal(Source source, String exe, String mode, boolean nested)
+            throws InterruptedException {
         java.io.PrintStream err = System.err;
         ByteArrayOutputStream report = new ByteArrayOutputStream();
         int status = -1;
@@ -208,7 +210,8 @@ final class PolyglotProbe {
         try (Context c = GoPolyglot.newContextBuilder(2, new String[] {exe}, java.util.List.of("polyglot"))
                 .option("go.RunMain", "false").option("go.GoroutineThreads", mode).allowHostAccess(HostAccess.ALL)
                 .out(OutputStream.nullOutputStream()).err(OutputStream.nullOutputStream()).build()) {
-            result = c.eval(source).getMember("main").getMember("GuestExitFatal").execute(new java.util.concurrent.CountDownLatch(1)).asString();
+            result = c.eval(source).getMember("main").getMember("GuestExitFatal")
+                    .execute(new java.util.concurrent.CountDownLatch(1), nested).asString();
         } catch (PolyglotException e) {
             status = e.isExit() ? e.getExitStatus() : -2;
         } finally {
@@ -218,8 +221,10 @@ final class PolyglotProbe {
         int got = status;
         String returned = result;
         check(got == 2 && text.contains("fatal error: a guest exited while Go code it called was running"),
-                () -> "a guest's exit under a parked callback (" + mode + "): status " + got + ", returned " + returned
+                () -> "a guest's exit under a callback (" + mode + (nested ? ", in a second guest's frames" : ", parked")
+                        + "): status " + got + ", returned " + returned
                         + ", report:\n" + text);
-        check(graalgo.scenario.ScenarioLanguage.live() == 0, () -> "the exited guest outlived its Go context (" + mode + ")");
+        check(graalgo.scenario.ScenarioLanguage.awaitLive(0, 10_000),
+                () -> "a guest outlived its Go context (" + mode + "): " + graalgo.scenario.ScenarioLanguage.live());
     }
 }

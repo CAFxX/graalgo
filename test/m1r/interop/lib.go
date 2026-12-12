@@ -856,20 +856,32 @@ func (t *guestT) guestThreads() {
 }
 
 // GuestExitFatal: a thread of a guest exits it while the goroutine that owns
-// the guest runs Go code nested inside it (here: a host call, then a park in
-// the callback). The exit would unwind those Go frames wherever they are, so
-// it ends the program: gc's process ends when C code exits inside a cgo
-// callback. latch is a host CountDownLatch: the guest's thread exits once the
-// callback opened it, so the goroutine is in Go code by then. Never returns.
-func GuestExitFatal(latch polyglot.Value) string {
-	g, err := polyglot.NewGuest(polyglot.Config{Languages: []string{"scenario"}, Allow: polyglot.AllowThreads,
-		Options: map[string]string{"scenario.Threads": "multi"}})
+// the guest runs Go code nested inside it. The exit would unwind those Go
+// frames wherever they are, so it ends the program: gc's process ends when C
+// code exits inside a cgo callback. latch is a host CountDownLatch: the
+// guest's thread exits once it opened, which the callback does in Go code (a
+// host call, then a park) or, nested, a second guest does in its own frames
+// (a loop there): the exit then crosses that guest's boundary on its way to
+// the callback, which must neither close that guest nor stop the exit there.
+// Never returns.
+func GuestExitFatal(latch polyglot.Value, nested bool) string {
+	cfg := polyglot.Config{Languages: []string{"scenario"}, Allow: polyglot.AllowThreads,
+		Options: map[string]string{"scenario.Threads": "multi"}}
+	g, err := polyglot.NewGuest(cfg)
 	if err != nil {
 		return err.Error()
 	}
-	exit := scenario(g, "exit-thread")
+	g2, err := polyglot.NewGuest(cfg)
+	if err != nil {
+		return err.Error()
+	}
+	exit, loop := scenario(g, "exit-thread"), scenario(g2, "loop")
 	_, err = scenario(g, "call").Execute(func() {
 		exit.Execute(5, latch)
+		if nested {
+			_, err := loop.Execute(latch)
+			panic(fmt.Sprint("the second guest's loop returned: ", err))
+		}
 		latch.Invoke("countDown")
 		select {}
 	})

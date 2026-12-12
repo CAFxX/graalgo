@@ -843,18 +843,23 @@ Where S3.1b's code departs from the text above, and why:
   the guest, so an exception then is the guest's own or a bug), and never
   while the program is exiting (row 1).
 - **A guest's exit from another thread** (a thread it created under
-  `AllowThreads`) reaches its owner wherever the owner is. In the guest's
-  frames, at any depth, it unwinds as row 2c: Truffle runs `onExited` where
-  the exit meets a bracket's boundary (on that thread, not the exiting one),
-  so the Go frames it passes are suspended at a call. In Go frames, or in the
-  runtime's Java code under a callback, it would leave whatever that code was
-  in the middle of — a Go wait's registration (a channel's waiter, a
-  semaphore's) — behind. That is Go's fatal error instead (`fatal error: a
-  guest exited while Go code it called was running`, exit 2), as a C `exit`
-  in a cgo callback ends gc's process: an exception that unwinds a callback
-  while the thread is still inside an exiting guest (one whose `onExited` has
-  not run) fired there. `Close` of a guest that is exiting, or exited with
-  nobody noticing yet, is `ErrClosed`.
+  `AllowThreads`) reaches its owner wherever the owner is. In the guest's own
+  frames, at any depth, it unwinds as row 2c: Truffle runs `onExited` on every
+  thread whose call meets the exit at an inner context's boundary (not on the
+  exiting thread), so the Go frames it passes are suspended at a call. In Go
+  frames, or in the runtime's Java code under a callback, it would leave
+  whatever that code was in the middle of — a Go wait's registration (a
+  channel's waiter, a semaphore's) — behind. That is Go's fatal error instead
+  (`fatal error: a guest exited while Go code it called was running`, exit
+  2), as a C `exit` in a cgo callback ends gc's process: an exception that
+  unwinds a callback while the thread is still inside an exiting guest (one
+  whose `onExited` has not run) fired there. In a second guest's frames under
+  that callback it is the same fatal error: Truffle runs the second guest's
+  `onExited` for an exit that is not its own, which closes nothing (only a
+  guest whose own context is closed takes it). `Close` racing such an exit
+  either closes the guest first (nil) or finds it closing (`ErrClosed`,
+  without the status while no call met the exit yet); a `Close` that waited
+  for the owner and finds the guest closed meanwhile is `ErrClosed` too.
 - **A thread a guest created calls Go** (S2's path): what it hands over is
   owned by the guest whose inner context it is entered in (the run's open
   guests, at most `go.MaxGuestContexts`, are asked), so those values go into

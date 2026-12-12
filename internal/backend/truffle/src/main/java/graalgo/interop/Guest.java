@@ -60,10 +60,13 @@ public final class Guest {
         return c != null && c.isActive();
     }
 
-    /** Whether the calling thread is inside the guest's inner context while it exits or after it closed. */
+    /**
+     * Whether the calling thread is inside the guest's inner context while it exits or after it
+     * closed ({@code isClosed} covers an exit, a cancellation and a close under way).
+     */
     boolean exitingHere() {
         TruffleContext c = context;
-        return c != null && c.isActive() && (c.isExiting() || c.isClosed());
+        return c != null && c.isActive() && c.isClosed();
     }
 
     // --- construction and Eval ---
@@ -337,7 +340,7 @@ public final class Guest {
                 sched.parkCurrent(null, ParkReason.UNKNOWN, "polyglot guest close");
                 synchronized (lock) {
                     if (!lock.mayClose(me)) {
-                        return null;
+                        return closedFailure(); // closed meanwhile: its exit, the run's end, another Close
                     }
                 }
                 break;
@@ -357,11 +360,12 @@ public final class Guest {
     /**
      * Cancels the inner context: false when it was closed already, or is closing another way (its
      * own exit — which a thread of the guest may have started with no call to notice it yet —
-     * or the run's end): Truffle's refusal then is no failure.
+     * or the run's end; {@code isClosed} covers a close under way): Truffle's refusal then is no
+     * failure.
      */
     private boolean cancel(Node node, String why) {
         TruffleContext c = context;
-        if (c.isClosed() || c.isExiting()) {
+        if (c.isClosed()) {
             return false;
         }
         try {
@@ -372,7 +376,7 @@ public final class Guest {
             synchronized (lock) {
                 closedElsewhere = lock.state() == GuestLock.CLOSED; // its exit noticed, or the run's end
             }
-            if (!closedElsewhere && !c.isClosed() && !c.isExiting()) {
+            if (!closedElsewhere && !c.isClosed()) {
                 throw e;
             }
             return false;
@@ -391,10 +395,17 @@ public final class Guest {
     }
 
     /**
-     * {@code onExited}: the guest exited by itself (row 2c). Truffle runs it on the thread whose
-     * call first meets the exit at the inner context's boundary, not on the exiting thread.
+     * {@code onExited}: the guest exited by itself (row 2c). Truffle runs it on every thread
+     * whose call meets an exit at the inner context's boundary (so possibly more than once), not
+     * on the exiting thread — and for any context's exit crossing it: another guest's, whose
+     * thread exited it while this thread ran in this guest's frames under its callback. Only an
+     * exit of this guest's own context, which is closed from the exit on, closes it.
      */
     void exited(int status) {
+        TruffleContext c = context;
+        if (c == null || !c.isClosed()) {
+            return; // another context's exit: it unwinds on, to a callback of the exiting guest
+        }
         List<GuestLock.Waiter> wake = new ArrayList<>(2);
         synchronized (lock) {
             lock.exited(status, wake);
